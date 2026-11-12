@@ -553,6 +553,8 @@ fn emit_appends_a_named_event_and_prints_its_seq() {
         (vec!["emit", "two words"], "", "bad event name"),
         (vec!["emit", "x", "1", "--board", "nope"], "", "no board \"nope\""),
         (vec!["emit", "handler.failed"], "", "the runner's own"),
+        // a project the store does not have: refused, with the ones it has
+        (vec!["emit", "x", "--project", "typo"], "", "no project \"typo\""),
         (vec!["emit"], "", "missing <name>"),
     ] {
         let (ok, out, err) = run(&argv, stdin);
@@ -564,6 +566,12 @@ fn emit_appends_a_named_event_and_prints_its_seq() {
     assert_eq!(evs[0], serde_json::json!({"v": 1, "seq": 1, "at": evs[0]["at"], "artifact": "", "id": "", "kind": "deploy.finished", "value": {"sha": "abc", "ok": true}, "by": "you", "via": "emit", "rev": 0}));
     assert_eq!((&evs[1]["artifact"], &evs[1]["id"], &evs[1]["value"], &evs[1]["rev"]), (&serde_json::json!("ci"), &serde_json::json!("x"), &serde_json::json!([1, 2]), &serde_json::json!(1)));
     assert!(evs[2]["value"].is_null());
+    // the refusal made no directory; --create starts the project and logs the event there
+    assert!(!home.join("typo").exists());
+    let (_, _, err) = run(&["emit", "x", "--project", "typo"], "");
+    assert!(err.contains("(it has ") && err.contains("--create") && err.trim_end().lines().count() == 1, "{err}");
+    let (ok, out, _) = run(&["emit", "x", "--project", "fresh", "--create"], "");
+    assert!(ok && out == "1\n" && home.join("fresh").is_dir(), "{out}");
     // one board's events: --board, and --artifact (the older spelling) still means the same
     let (ok, new, _) = run(&["events", "--name", "*", "--json", "--board", "ci"], "");
     let (ok2, old, _) = run(&["events", "--name", "*", "--json", "--artifact", "ci"], "");
@@ -582,7 +590,7 @@ fn concurrent_emits_from_two_processes_get_consecutive_seqs() {
     let _daemons = Daemons(home.clone());
     let mut seqs = Vec::new();
     for _ in 0..10 {
-        let kids: Vec<_> = (0..2).map(|i| bare(&decoy, &home, &["emit", "race", &i.to_string()]).spawn().unwrap()).collect();
+        let kids: Vec<_> = (0..2).map(|i| bare(&decoy, &home, &["emit", "race", &i.to_string(), "--create"]).spawn().unwrap()).collect();
         for k in kids {
             let o = k.wait_with_output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -604,7 +612,7 @@ fn events_reads_by_name_and_through_a_named_cursor() {
     let run = |argv: &[&str]| plain(&decoy, &home, argv, "");
     let kinds = |out: &str| json_lines(out).iter().map(|e| format!("{}:{}", e["seq"], e["kind"].as_str().unwrap())).collect::<Vec<_>>();
     for n in ["a.one", "b.one", "a.two"] {
-        assert!(run(&["emit", n]).0);
+        assert!(run(&["emit", n, "--create"]).0, "the first emit starts the project");
     }
     assert_eq!(kinds(&run(&["events", "--name", "a.*", "--json"]).1), ["1:a.one", "3:a.two"]);
     assert_eq!(kinds(&run(&["events", "--name", "*.one", "--since", "1", "--json"]).1), ["2:b.one"]);
@@ -657,7 +665,7 @@ fn events_follow_sees_an_event_emitted_after_it_started() {
     use std::io::{BufRead, BufReader};
     let (decoy, home) = (temp("follow-decoy"), temp("follow-home"));
     let _daemons = Daemons(home.clone());
-    assert!(plain(&decoy, &home, &["emit", "before"], "").0);
+    assert!(plain(&decoy, &home, &["emit", "before", "--create"], "").0);
     let mut ch = bare(&decoy, &home, &["events", "--follow", "--cursor", "f", "--name", "late.*", "--json"]).spawn().unwrap();
     // it is following once its cursor exists (created at the end: seq 1)
     let t = Instant::now();

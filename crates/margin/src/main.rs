@@ -186,7 +186,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
     Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit"], max_pos: Some(0) },
-    Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a job registered with --on 'deploy.*' is run for them (margin help jobs)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id"], max_pos: Some(2) },
+    Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a job registered with --on 'deploy.*' is run for them (margin help jobs)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
     Cmd { name: "act", help: "margin act <board> <id> <action> [VALUE]\n  what an action's key does in the pane, from the command line: append the event\n  <board>.<action> with id <id> and a snapshot of that block (a table row's cells, target and\n  detail; any other block's fields), and print its seq. <id> - is the board itself. VALUE (JSON,\n  or text) rides along as value.arg. A handler registered with --on '<board>.<action>' handles it\n  (margin help handlers). Works on rows someone else owns: it changes no content\n  refused, with exit 1 and the reason: a missing board or id, an action the block does not offer\n    margin act reviews pr-4812 open\n", flags: &["--json"], max_pos: Some(4) },
     Cmd { name: "hook", help: "margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end\n  Claude Code hook: reads the hook JSON on stdin; prints sulin's new decisions, the linked pane's\n  one-line state (start, prompt) and a nudge when the pane has gone stale (post-tool)\nmargin claude hook rewake [--timeout 58m]\n  the Stop hook that waits (\"asyncRewake\": true): blocks until sulin is done in the pane, then\n  prints his decisions on stderr and exits 2, which wakes an idle Claude; exits 0 when a newer turn\n  starts, the session has no pane, or the timeout passes\n", flags: &["--timeout"], max_pos: Some(1) },
     Cmd { name: "doc", help: "margin doc <board> <id> [--title T] [--parent P] < notes.md\n  long-form beside the chat: markdown becomes one section <id>, replaced in place on every\n  write. Ids follow the content, so a revision marks only what changed. What it reads:\n    # heading        the first names the section (unless --title); deeper ones nest as sections,\n                     and one more than four levels in is a bold line\n    paragraph        text; two trailing spaces or a backslash break the line\n    - item, 1. item  bullets, nested by indent; a number is kept; - [ ] and - [x] draw a box\n    > quote          dim italic text behind a bar, one bar a level\n    ``` or ~~~       a code block, the first word after the fence its language: colored when\n                     it names one (cpp python json jsonnet starlark rust sh toml yaml\n                     markdown diff and more; an extension or a file name works too: cc,\n                     libsonnet, BUILD, defs.bzl), plain otherwise; a line too long is cut\n                     and wraps while the block has the focus\n    | a | b |        a table with rows (alignment from |:--|--:|, numbers to the right); rows\n                     of unequal length stay a code block\n    ---              a rule\n    inline           **bold** *italic* _italic_ ~~struck~~ `code` [label](url) <url> and a bare\n                     https:// URL; [label][ref] with its [ref]: url line; ![alt](path) shows\n                     alt (path); HTML and footnotes stay as written\n  links: a paragraph or bullet with one link opens it (enter or a click: an open event, like\n  any target); with several, each is a link row under it; a table row opens its one link.\n  The focused block shows the URL.\n", flags: &["--title", "--parent", "--base-rev", "--json"], max_pos: Some(2) },
@@ -466,7 +466,7 @@ struct Args {
 }
 
 const BOOL_FLAGS: &[&str] = &[
-    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show",
+    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create",
 ];
 
 impl Args {
@@ -1195,6 +1195,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     return Err(format!("{f} needs a value"));
                 }
             }
+            // a project nobody made yet is most often a typo in --project or $MARGIN_PROJECT: the
+            // event would land in a log no handler reads, and the command would say it worked
+            if !st.dir().is_dir() && !a.has("--create") {
+                return Err(no_project(&st));
+            }
             let ev = st.emit(name, a.get("--board").unwrap_or(""), a.get("--id").unwrap_or(""), value, &st.author, "emit")?;
             println!("{}", ev.seq);
         }
@@ -1740,11 +1745,20 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
     }
 }
 
+/// The one-line refusal of `margin emit` for a project with no directory: it names the project
+/// and the ones the store has.
+fn no_project(st: &Store) -> String {
+    let mut have = store::projects(&st.home);
+    have.sort();
+    let have = if have.is_empty() { "it has no project yet".to_string() } else { format!("it has {}", have.join(", ")) };
+    format!("no project {:?} in {} ({have}): check --project and $MARGIN_PROJECT, or pass --create to start it", st.project, st.home.display())
+}
+
 /// The exit code for an error: 3 when the thing named is not there (an artifact, a component, a
-/// handler, an owner), 1 for everything else (refused, invalid, failed). A script can
+/// handler, an owner, a project), 1 for everything else (refused, invalid, failed). A script can
 /// tell "not created yet" from "something is wrong" without reading the message.
 fn exit_code(e: &str) -> i32 {
-    if ["no board ", "no component ", "no handler ", "no owner ", "no dataset "].iter().any(|p| e.starts_with(p)) {
+    if ["no board ", "no component ", "no handler ", "no owner ", "no dataset ", "no project "].iter().any(|p| e.starts_with(p)) {
         3
     } else {
         1

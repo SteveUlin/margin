@@ -59,8 +59,9 @@ margin view services                         # anywhere else: run it in a second
 - Every command run inside one repository reaches the same boards; `margin ls` lists them.
 - A pane carries its project: `margin open` starts it with `--project` and `--home`.
 - A writer that runs somewhere else (cron, CI, a nested repository, another directory) derives
-  another project: a board write fails with "no board", and `margin emit` appends to a log no
-  handler reads. Name the project once per workspace and use it everywhere:
+  another project: a board write fails with "no board", and `margin emit` fails with "no
+  project" and the names the store has (both exit 3). Name the project once per workspace and
+  use it everywhere:
 
 - One pane across projects: add a board of another project as a tab (`margin tab --help`).
 

@@ -87,6 +87,9 @@ margin handler add reviews-refresh --on reviews.refresh --board reviews --owns p
 # crontab -e:   */5 * * * *  margin emit reviews.refresh --project boards
 ```
 
+`margin emit` refuses a project the store does not have (exit 3, with the names it has), so a
+mistyped `--project` in the cron line fails where cron can report it.
+
 The script ignores its stdin and prints the table; a `u refresh` action on the board
 (`"actions": [{"key": "u", "name": "refresh"}]` in the document) makes the same event from a
 key. `margin help integrate` has the cron, systemd-timer and file-watch recipes in full.

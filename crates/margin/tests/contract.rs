@@ -389,6 +389,7 @@ fn the_exit_codes_are_as_documented() {
         (&["apply", "nope"], r#"{"op":"rm","id":"x"}"#, 3, "no board"),
         (&["act", "nope", "x", "open"], "", 3, "no board"),
         (&["emit", "x.y", "--board", "nope"], "", 3, "no board"),
+        (&["emit", "x.y", "--project", "typo"], "", 3, "no project \"typo\""),
         (&["handler", "rm", "nope"], "", 3, "no handler"),
         (&["handler", "logs", "nope"], "", 3, "no handler"),
         (&["owner", "rm", "nope"], "", 3, "no owner"),
@@ -431,7 +432,7 @@ fn the_exit_codes_are_as_documented() {
 #[test]
 fn cursors_deliver_at_most_once_or_at_least_once() {
     let t = Tmp::new("cursor");
-    t.ok(&["emit", "old.news"], "");
+    t.ok(&["emit", "old.news", "--create"], "");
     let seqs = |more: &[&str]| -> Vec<u64> {
         let mut argv = vec!["--cursor", "mine", "--all"];
         argv.extend(more);

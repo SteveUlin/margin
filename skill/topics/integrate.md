@@ -26,7 +26,7 @@ margin daemon status --json
 ```
 
 Exit codes: 0 done; 1 refused, invalid or failed; 3 not found (no such board, component,
-handler, owner or dataset). The message is on stderr, and stdout stays empty on failure.
+handler, owner, dataset or project). The message is on stderr, and stdout stays empty on failure.
 
 ## Submit work or news from anywhere
 
@@ -36,7 +36,9 @@ jq -c .summary report.json | margin emit ci.report - --board ci --project boards
 ```
 
 The value is one JSON value (`-` reads it from stdin; text that is not JSON is an error). The
-event is logged with `via: "emit"`; a handler registered `--on 'deploy.*'` runs for it, a
+project must exist: a name the store does not have is exit 3, `no project "NAME" in <home>
+(it has …)`, and nothing is logged, so a typo in `--project` loses no event (`--create` starts
+a project from an emit). The event is logged with `via: "emit"`; a handler registered `--on 'deploy.*'` runs for it, a
 follower sees it, and no Claude session is handed it as an instruction.
 
 ## A fetcher on a timer: cron
