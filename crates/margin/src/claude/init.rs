@@ -370,6 +370,97 @@ pub fn run(o: &Opts) -> Result<String, String> {
     Ok(out.join("\n") + "\n")
 }
 
+/// Take margin's hooks out of a settings document: every entry that runs a margin hook, in
+/// either spelling and whatever its path. A group, an event's list and the `hooks` object go
+/// only when this emptied them; every other hook and key stays as written. Returns the names
+/// of the hooks removed.
+pub fn unmerge_hooks(settings: &mut Value) -> Result<Vec<String>, String> {
+    let root = settings.as_object_mut().ok_or("settings.json isn't a JSON object")?;
+    let Some(hooks) = root.get_mut("hooks") else { return Ok(vec![]) };
+    let hooks = hooks.as_object_mut().ok_or("settings.json: \"hooks\" isn't an object")?;
+    let mut removed = Vec::new();
+    for spec in HOOKS {
+        let Some(groups) = hooks.get_mut(spec.event) else { continue };
+        let groups = groups.as_array_mut().ok_or_else(|| format!("settings.json: hooks.{} isn't an array", spec.event))?;
+        let mut hit = false;
+        groups.retain_mut(|g| {
+            let Some(list) = g.get_mut("hooks").and_then(|h| h.as_array_mut()) else { return true };
+            let n = list.len();
+            list.retain(|h| !h.get("command").and_then(|c| c.as_str()).map(|c| is_margin_hook(c, spec.kind)).unwrap_or(false));
+            hit |= list.len() < n;
+            // a group this emptied goes; one that was empty already is someone else's
+            !(list.is_empty() && n > 0)
+        });
+        if hit {
+            removed.push(spec.name());
+            if groups.is_empty() {
+                hooks.shift_remove(spec.event);
+            }
+        }
+    }
+    if !removed.is_empty() && hooks.is_empty() {
+        root.shift_remove("hooks");
+    }
+    Ok(removed)
+}
+
+/// `margin claude init --undo`: remove what `init` wrote into Claude Code's directory, and
+/// nothing else. margin's hook entries leave `settings.json` (the file as it was is copied to
+/// `settings.json.undo.bak` first; `settings.json.bak`, the file from before init's first
+/// change, is left alone), and the installed skill goes (`skills/margin/SKILL.md`, and its
+/// directory when nothing else is in it). margin's own config, `user_name` included, stays.
+/// Decided before the first write, like `run`: a settings file that won't parse changes nothing.
+pub fn undo(o: &Opts) -> Result<String, String> {
+    let mut out = vec![if o.dry_run { "margin claude init --undo (dry run: nothing is changed; a real run would do this)".to_string() } else { "margin claude init --undo".to_string() }];
+    let mut changes = 0;
+    let settings_path = o.claude_dir.join("settings.json");
+    let mut write = None;
+    match std::fs::read_to_string(&settings_path).ok().filter(|t| !t.trim().is_empty()) {
+        None => out.push(format!("  hooks    {}: no settings, nothing to remove", settings_path.display())),
+        Some(old) => {
+            let mut settings: Value = serde_json::from_str(&old).map_err(|e| format!("{}: not JSON ({e}); nothing was changed", settings_path.display()))?;
+            let removed = unmerge_hooks(&mut settings).map_err(|e| format!("{}: {e}; nothing was changed", settings_path.display()))?;
+            if removed.is_empty() {
+                out.push(format!("  hooks    {}: no margin hooks, left as it is", settings_path.display()));
+            } else {
+                let bak = settings_path.with_file_name("settings.json.undo.bak");
+                out.push(format!("  hooks    {}: removed {} ({}); every other hook and key stays", settings_path.display(), removed.len(), removed.join(", ")));
+                out.push(format!("           backup of the file as it was: {}", bak.display()));
+                write = Some(Write { path: settings_path.clone(), text: serde_json::to_string_pretty(&settings).unwrap() + "\n", backup: Some(bak), unlink: false });
+                changes += 1;
+            }
+        }
+    }
+    let dir = o.claude_dir.join("skills/margin");
+    let skill = dir.join("SKILL.md");
+    let has_skill = std::fs::symlink_metadata(&skill).is_ok();
+    let others = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.file_name() != "SKILL.md").count()).unwrap_or(0);
+    match (has_skill, others) {
+        (false, _) => out.push(format!("  skill    {}: not installed", skill.display())),
+        (true, 0) => out.push(format!("  skill    {}: removed, with its directory", skill.display())),
+        (true, n) => out.push(format!("  skill    {}: removed; {} keeps {n} file{} init did not write", skill.display(), dir.display(), if n == 1 { "" } else { "s" })),
+    }
+    changes += has_skill as usize;
+    out.push(format!("  config   {}: left as it is (margin's own settings, user_name included)", o.config.display()));
+    if !o.dry_run {
+        if let Some(w) = &write {
+            write_atomic(w)?;
+        }
+        if has_skill {
+            std::fs::remove_file(&skill).map_err(|e| format!("{}: {e}", skill.display()))?;
+            if others == 0 {
+                std::fs::remove_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+        }
+    }
+    out.push(match (o.dry_run, changes) {
+        (_, 0) => "nothing to remove".to_string(),
+        (true, _) => "would remove the above".to_string(),
+        (false, _) => "removed; restart running Claude Code sessions: hooks and skills load at session start".to_string(),
+    });
+    Ok(out.join("\n") + "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +633,63 @@ mod tests {
         assert!(out.contains("replaced a symlink"), "{out}");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "template {{user}}\n");
         assert!(!std::fs::symlink_metadata(dir.join("SKILL.md")).unwrap().file_type().is_symlink());
+        done(&o);
+    }
+
+    /// `--undo` removes what init wrote and nothing else: a foreign hook in the same group, a
+    /// foreign group, a hook of another tool named like ours and every other key survive, and
+    /// with nothing of its own beforehand the file comes back exactly as it was.
+    #[test]
+    fn undo_removes_margins_hooks_and_skill_and_leaves_the_rest() {
+        let mut o = opts("undo");
+        o.user_name = Some("robin".into());
+        std::fs::create_dir_all(&o.claude_dir).unwrap();
+        let before = json!({
+            "model": "opus",
+            "hooks": {
+                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/opt/mine/on-prompt.sh"}]}],
+                "PreCompact": [{"hooks": [{"type": "command", "command": "/opt/mine/margin-notes hook pre-tool"}]}]
+            },
+            "statusLine": {"type": "command", "command": "margin-status"}
+        });
+        let text = serde_json::to_string_pretty(&before).unwrap() + "\n";
+        let path = o.claude_dir.join("settings.json");
+        std::fs::write(&path, &text).unwrap();
+        run(&o).unwrap();
+        let installed = std::fs::read_to_string(&path).unwrap();
+        assert!(installed.contains("claude hook rewake") && o.claude_dir.join("skills/margin/SKILL.md").is_file());
+
+        // a dry run says what would go and changes nothing
+        o.dry_run = true;
+        let out = undo(&o).unwrap();
+        assert!(out.contains("dry run") && out.contains("removed 9 (") && out.contains("would remove"), "{out}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
+        assert!(o.claude_dir.join("skills/margin/SKILL.md").is_file() && !o.claude_dir.join("settings.json.undo.bak").exists());
+
+        o.dry_run = false;
+        let out = undo(&o).unwrap();
+        assert!(out.contains("removed 9 (") && out.contains("removed, with its directory") && out.contains("left as it is"), "{out}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the file is what it was before init");
+        assert_eq!(settings(&o)["hooks"]["UserPromptSubmit"], before["hooks"]["UserPromptSubmit"], "the foreign hook survives");
+        assert_eq!(std::fs::read_to_string(o.claude_dir.join("settings.json.undo.bak")).unwrap(), installed, "the backup is the file undo found");
+        assert_eq!(std::fs::read_to_string(o.claude_dir.join("settings.json.bak")).unwrap(), text, "init's own backup is left alone");
+        assert!(!o.claude_dir.join("skills/margin").exists() && o.claude_dir.join("skills").is_dir());
+        assert_eq!(crate::config::read_key(&o.config, "user_name").as_deref(), Some("robin"), "margin's config stays");
+        // again: nothing left to remove
+        let out = undo(&o).unwrap();
+        assert!(out.contains("no margin hooks") && out.contains("not installed") && out.contains("nothing to remove"), "{out}");
+
+        // a foreign hook inside margin's own group stays, and so does a file beside the skill
+        let mut v = json!({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": "/x/margin hook stop"},
+            {"type": "command", "command": "/opt/mine/done.sh"}]}]}});
+        assert_eq!(unmerge_hooks(&mut v).unwrap(), vec!["Stop".to_string()]);
+        assert_eq!(v, json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/opt/mine/done.sh"}]}]}}));
+        std::fs::create_dir_all(o.claude_dir.join("skills/margin")).unwrap();
+        std::fs::write(o.claude_dir.join("skills/margin/SKILL.md"), "x").unwrap();
+        std::fs::write(o.claude_dir.join("skills/margin/notes.md"), "mine").unwrap();
+        let out = undo(&o).unwrap();
+        assert!(out.contains("keeps 1 file init did not write") && o.claude_dir.join("skills/margin/notes.md").is_file() && !o.claude_dir.join("skills/margin/SKILL.md").exists(), "{out}");
         done(&o);
     }
 

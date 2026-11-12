@@ -118,13 +118,10 @@ margin claude init --bin "$HOME/.local/state/margin/bin/margin" --user-name "NAM
 - Restart running Claude Code sessions: hooks and skills load at session start.
 - `wake` (config key, default `auto`) lets a finished pane wake an idle session. To start
   without that, put `{"wake": "off"}` in the config file; decisions then arrive at its next prompt or tool call.
-- Undo (no command does it): delete `<claude-dir>/skills/margin/`, drop `user_name` from the
-  config, and remove the hook entries; this prints `settings.json` without them:
-
-```sh
-jq '.hooks |= (map_values(map(.hooks |= map(select(.command | contains(" claude hook ") | not)))
-    | map(select(.hooks != []))) | with_entries(select(.value != [])))' settings.json
-```
+- Undo: `margin claude init --undo` (with `--dry-run` first, and the same `--claude-dir`). It
+  removes margin's hook entries from `settings.json`, keeping every other hook and key and
+  the file as it was in `settings.json.undo.bak`, and removes `<claude-dir>/skills/margin/SKILL.md`.
+  margin's own config, `user_name` included, stays.
 
 ## 9. Check and repair
 
