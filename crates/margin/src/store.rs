@@ -671,14 +671,28 @@ impl Drop for Lock {
     }
 }
 
+/// The store's home when no `Store` is in hand: `$MARGIN_HOME` (`--home` sets it, main.rs
+/// `export_store_flags`), else `$XDG_STATE_HOME/margin`, else `~/.local/state/margin`. The one
+/// place that names the real home: everything outside a project directory (select.log, the
+/// Zellij pane records, the pin) is found through here.
+///
+/// A unit test never gets the real home: with `$MARGIN_HOME` unset it is a directory of this
+/// test process under the temp dir (`cargo test` once appended to the real select.log).
 pub fn default_home() -> PathBuf {
     if let Ok(h) = std::env::var("MARGIN_HOME") {
         return PathBuf::from(h);
     }
-    let base = std::env::var("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
-    base.join("margin")
+    #[cfg(test)]
+    {
+        std::env::temp_dir().join(format!("margin-test-home-{}", std::process::id()))
+    }
+    #[cfg(not(test))]
+    {
+        let base = std::env::var("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+        base.join("margin")
+    }
 }
 
 /// The project: `$MARGIN_PROJECT`, else the nearest jj/git root above `cwd`, else `cwd`, as a slug.
@@ -2829,6 +2843,17 @@ pub mod tests {
         assert!(q.blocks.iter().all(|e| e.parent.as_deref() == Some("jobs") && e.after.is_none() && e.block.id.starts_with("q-")));
         assert!(!s.art("dash").join("owned/owner.ci.json").exists(), "an owner that has not written has no file");
         fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// A unit test cannot reach the real store: the home is `$MARGIN_HOME` when that is set, and
+    /// a directory under the temp dir otherwise, never the one under `~/.local/state`.
+    #[test]
+    fn a_unit_test_never_resolves_the_real_home() {
+        let real = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state/margin");
+        match std::env::var("MARGIN_HOME") {
+            Ok(h) => assert_eq!(default_home(), PathBuf::from(h)),
+            Err(_) => assert!(default_home().starts_with(std::env::temp_dir()) && default_home() != real, "{}", default_home().display()),
+        }
     }
 
     /// A verdict is on the diff's content, not its id: new content under the same id reads as

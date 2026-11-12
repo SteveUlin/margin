@@ -302,6 +302,8 @@ fn truncate_for_log(s: &str) -> String {
     vellum::text::truncate(s, 80).into_owned()
 }
 
+/// Append a line to `<home>/select.log`: the home the store resolves (`default_home`), so
+/// `--home` and `$MARGIN_HOME` move the log with the store, and a unit test writes to its own.
 pub fn log_line(s: &str) {
     let p = default_home().join("select.log");
     let _ = std::fs::create_dir_all(default_home());
