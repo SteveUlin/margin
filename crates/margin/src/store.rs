@@ -51,6 +51,11 @@ pub struct Decision {
     /// the mark (one decision slot per id, so without this a clear lost Claude's status).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<Value>,
+    /// On a verdict: the fingerprint of the diff it was given on (`verdict_hash`). A verdict
+    /// whose block has other content since counts as not given (`Store::state`). Absent on a
+    /// verdict stored before 2026-11-12: that one stands whatever the block holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -614,6 +619,33 @@ pub fn row_hash(b: &crate::doc::Block) -> String {
     format!("{h:08x}")
 }
 
+/// A diff block's content fingerprint: a verdict is on this content, not on the id. The
+/// block's own fields, without its children and without a proposal (an offer on the block is
+/// not a change to what was approved).
+pub fn verdict_hash(b: &crate::doc::Block) -> String {
+    let mut c = b.clone();
+    c.children.clear();
+    c.f.remove("proposal");
+    format!("{:016x}", crate::util::fnv64(serde_json::to_string(&c).unwrap_or_default().as_bytes()))
+}
+
+/// Where a verdict given on a block's earlier content is kept in a `State` as read for display
+/// (`Store::state`): out of the block's own slot, so every reader sees a diff with no verdict.
+pub fn earlier_key(id: &str) -> String {
+    format!("{id}#earlier")
+}
+
+/// Move each verdict whose block has changed since out of the block's slot (to `earlier_key`).
+/// In memory only: state.json keeps what the person decided.
+fn set_aside_earlier_verdicts(st: &mut State, d: &Doc) {
+    let gone: Vec<String> = st.decisions.iter().filter(|(k, v)| v.kind == "verdict" && v.hash.as_ref().is_some_and(|h| d.find(k).is_some_and(|b| verdict_hash(b) != *h))).map(|(k, _)| k.clone()).collect();
+    for k in gone {
+        if let Some(v) = st.decisions.remove(&k) {
+            st.decisions.insert(earlier_key(&k), v);
+        }
+    }
+}
+
 /// Where a todo's start and finish times live in state.json: a `time` decision whose value is
 /// `{started, done}` (RFC 3339), written by `Store::patch` when Claude sets the step's status.
 pub fn step_time_key(id: &str) -> String {
@@ -1092,8 +1124,15 @@ impl Store {
     }
 
     /// For display: an unparseable state.json reads as empty. Never write this back.
+    /// A verdict given on a diff's earlier content is not in the diff's slot (`earlier_key`).
     pub fn state(&self, a: &str) -> State {
-        read_json(&self.state_path(a))
+        let mut st: State = read_json(&self.state_path(a));
+        if st.decisions.values().any(|v| v.kind == "verdict" && v.hash.is_some()) {
+            if let Ok(d) = self.load(a) {
+                set_aside_earlier_verdicts(&mut st, &d);
+            }
+        }
+        st
     }
 
     /// For a read-modify-write of state.json (call it before anything else is written).
@@ -1573,11 +1612,11 @@ impl Store {
                     _ => {}
                 }
                 if t != was {
-                    st.decisions.insert(key, Decision { kind: "time".into(), value: t, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None });
+                    st.decisions.insert(key, Decision { kind: "time".into(), value: t, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None });
                 }
                 st.decisions.insert(
                     id.clone(),
-                    Decision { kind: "status".into(), value: v, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None },
+                    Decision { kind: "status".into(), value: v, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None },
                 );
             }
             write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
@@ -1606,7 +1645,7 @@ impl Store {
         if reaction.is_empty() {
             st.decisions.remove(&key);
         } else {
-            st.decisions.insert(key, Decision { kind: "note".into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None });
+            st.decisions.insert(key, Decision { kind: "note".into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None });
         }
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
@@ -1626,7 +1665,10 @@ impl Store {
         let mut st = self.state_rw(a)?;
         let ev = self.append_event_locked(a, id, kind, value.clone(), crate::who::HUMAN, via, d.rev)?;
         let prev = st.decisions.get(id).cloned();
-        let mut dec = Decision { kind: kind.into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason, via: Some(via.into()), seq: ev.seq, under: None };
+        let mut dec = Decision { kind: kind.into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason, via: Some(via.into()), seq: ev.seq, under: None, hash: None };
+        if kind == "verdict" {
+            dec.hash = d.find(id).map(verdict_hash);
+        }
         if kind == "tick" {
             dec.kind = "status".into();
             // keep Claude's status under the mark: his own, or the one already kept under his
@@ -1637,7 +1679,7 @@ impl Store {
             // the step is Claude's again, at the status Claude last gave it
             match prev.and_then(|p| p.under) {
                 Some(v) => {
-                    st.decisions.insert(key, Decision { kind: "status".into(), value: v, by: "claude".into(), at: ev.at.clone(), reason: None, via: None, seq: 0, under: None });
+                    st.decisions.insert(key, Decision { kind: "status".into(), value: v, by: "claude".into(), at: ev.at.clone(), reason: None, via: None, seq: 0, under: None, hash: None });
                 }
                 None => {
                     st.decisions.remove(&key);
@@ -1663,7 +1705,7 @@ impl Store {
         let mut st = self.state_rw(a)?;
         let v = json!({"accepted": accepted, "verb": proposal["verb"], "value": proposal["value"]});
         let ev = self.append_event_locked(a, id, "proposal", v, crate::who::HUMAN, via, d.rev)?;
-        let dec = Decision { kind: "proposal".into(), value: json!({"at": proposal["at"], "accepted": accepted}), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None };
+        let dec = Decision { kind: "proposal".into(), value: json!({"at": proposal["at"], "accepted": accepted}), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None };
         st.decisions.insert(format!("{id}#proposal"), dec);
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
@@ -1680,7 +1722,7 @@ impl Store {
         }
         let mut st = self.state_rw(a)?;
         let ev = self.append_event_locked(a, id, if own { "own" } else { "unown" }, json!(own), crate::who::HUMAN, via, d.rev)?;
-        st.decisions.insert(format!("{id}#own"), Decision { kind: "own".into(), value: json!(own), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None });
+        st.decisions.insert(format!("{id}#own"), Decision { kind: "own".into(), value: json!(own), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None });
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
     }
@@ -2786,6 +2828,38 @@ pub mod tests {
         assert_eq!((q.by.as_str(), q.owns.as_str(), q.rev, q.blocks.len()), ("owner:queue", "q", 25, 5));
         assert!(q.blocks.iter().all(|e| e.parent.as_deref() == Some("jobs") && e.after.is_none() && e.block.id.starts_with("q-")));
         assert!(!s.art("dash").join("owned/owner.ci.json").exists(), "an owner that has not written has no file");
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// A verdict is on the diff's content, not its id: new content under the same id reads as
+    /// no verdict (the earlier one set aside, state.json untouched), the same content written
+    /// again keeps it, and a verdict stored without a hash stands.
+    #[test]
+    fn a_verdict_does_not_carry_over_to_new_content_under_the_same_id() {
+        let s = temp_store();
+        let diff = |text: &str| line(json!({"type": "diff", "id": "d1", "path": "x.rs", "text": text}));
+        s.create(Doc::empty("plan")).unwrap();
+        s.patch("plan", &diff("-a\n+b"), None).unwrap();
+        s.decide("plan", "d1", "verdict", json!("approved"), "pane", None).unwrap();
+        assert!(s.state("plan").decisions["d1"].hash.is_some());
+        s.patch("plan", &diff("-a\n+b"), None).unwrap();
+        assert_eq!(s.state("plan").decisions["d1"].value, json!("approved"), "the same content again");
+        let stored = fs::read(s.state_path("plan")).unwrap();
+        s.patch("plan", &diff("-a\n+c"), None).unwrap();
+        let st = s.state("plan");
+        assert!(!st.decisions.contains_key("d1"), "new content: no verdict");
+        assert_eq!(st.decisions[&earlier_key("d1")].value, json!("approved"));
+        assert_eq!(fs::read(s.state_path("plan")).unwrap(), stored, "nothing was written for him");
+        // a verdict on what is there now replaces it
+        s.decide("plan", "d1", "verdict", json!("rejected"), "pane", None).unwrap();
+        let st = s.state("plan");
+        assert!(st.decisions["d1"].value == json!("rejected") && !st.decisions.contains_key(&earlier_key("d1")));
+        // one stored before verdicts carried a hash
+        let mut raw: Value = serde_json::from_slice(&fs::read(s.state_path("plan")).unwrap()).unwrap();
+        raw["decisions"]["d1"].as_object_mut().unwrap().remove("hash");
+        fs::write(s.state_path("plan"), raw.to_string()).unwrap();
+        s.patch("plan", &diff("-a\n+d"), None).unwrap();
+        assert_eq!(s.state("plan").decisions["d1"].value, json!("rejected"));
         fs::remove_dir_all(&s.home).ok();
     }
 

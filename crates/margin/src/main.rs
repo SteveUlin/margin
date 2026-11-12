@@ -1101,7 +1101,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let st = store(a);
             let art = a.pos(0, "board")?;
             let d = st.load(art)?;
-            let s = st.state(art);
+            let mut s = st.state(art);
+            // a verdict on a diff's earlier content is not a verdict on what is there now
+            s.decisions.retain(|k, _| !k.ends_with("#earlier"));
             if let Some(id) = a.pos.get(1) {
                 let b = d.find(id).ok_or_else(|| format!("no component {id:?} in {art}; margin show {art}"))?;
                 println!("{}", serde_json::to_string_pretty(&json!({"v": 1, "artifact": art, "rev": d.rev, "block": b, "decision": s.decisions.get(id)})).unwrap());

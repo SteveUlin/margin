@@ -325,7 +325,9 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let hidden = lines.len().saturating_sub(max_rows);
     lines.truncate(max_rows);
     let verdict = cx.state.decisions.get(&b.id).filter(|d| d.kind == "verdict").and_then(|d| d.value.as_str().map(String::from));
-    let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + 1;
+    // a verdict given on other content does not stand; one line under the buttons says there was one
+    let earlier = cx.state.decisions.get(&crate::store::earlier_key(&b.id)).and_then(|d| d.value.as_str().map(String::from)).filter(|_| verdict.is_none());
+    let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + 1 + earlier.is_some() as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
     g.fill(a, Style::default().on(g0));
@@ -393,19 +395,22 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 g.put(e + 1, y, if cx.linked { "Claude reads it next turn" } else { "sent" }, Style::fg(p.grey1).on(g0));
             }
         }
-        None if cx.mouse => {
-            // buttons, always shown: the verdict is the whole point of the block
-            let mut x = x0;
-            for (verb, c) in [("approve", p.green), ("reject", p.red), ("ask", p.yellow)] {
-                let x1 = parts::tag(&mut g, x, y, &format!(" {verb} "), c, g0, a);
-                buttons.push((x, y, x1 - x, crate::select::short(verb, &b.id, None)));
-                x = x1 + 1;
-            }
-        }
         None => {
             let mut x = x0;
-            for verb in ["approve", "reject", "ask"] {
-                x = parts::token(&mut g, x, y, &crate::select::short(verb, &b.id, None), p, g0, 0.0, a) + 2;
+            if cx.mouse {
+                // buttons, always shown: the verdict is the whole point of the block
+                for (verb, c) in [("approve", p.green), ("reject", p.red), ("ask", p.yellow)] {
+                    let x1 = parts::tag(&mut g, x, y, &format!(" {verb} "), c, g0, a);
+                    buttons.push((x, y, x1 - x, crate::select::short(verb, &b.id, None)));
+                    x = x1 + 1;
+                }
+            } else {
+                for verb in ["approve", "reject", "ask"] {
+                    x = parts::token(&mut g, x, y, &crate::select::short(verb, &b.id, None), p, g0, 0.0, a) + 2;
+                }
+            }
+            if let Some(v) = &earlier {
+                g.put(x0, y + 1, &format!("you {v} an earlier version"), Style::fg(p.grey1).on(g0));
             }
         }
     }

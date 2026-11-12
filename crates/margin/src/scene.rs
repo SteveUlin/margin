@@ -2374,7 +2374,7 @@ mod tests {
         let open = text(&State::default());
         assert!(open.contains("proposes") && open.contains("pick mcp") && open.contains("mg:accept/Q1") && open.contains("mg:decline/Q1"), "{open}");
         let mut st = State::default();
-        let dec = |at: &str| crate::store::Decision { kind: "proposal".into(), value: json!({"at": at, "accepted": false}), by: crate::who::HUMAN.into(), at: at.into(), reason: None, via: None, seq: 1, under: None };
+        let dec = |at: &str| crate::store::Decision { kind: "proposal".into(), value: json!({"at": at, "accepted": false}), by: crate::who::HUMAN.into(), at: at.into(), reason: None, via: None, seq: 1, under: None, hash: None };
         st.decisions.insert("Q1#proposal".into(), dec("2026-11-06T10:00:00Z"));
         let done = text(&st);
         assert!(!done.contains("proposes") && !done.contains("Orphaned"), "{done}");
@@ -2722,6 +2722,14 @@ mod tests {
         let text = sc.frame(&Input { state: &asked, ..inp }).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
         assert_eq!(toks, ["mg:ask/d1=clear"], "{text}");
+        // a verdict on the block's earlier content (`Store::state` sets it aside): the buttons
+        // are back, and one dim line says there was one
+        let earlier: State = serde_json::from_value(json!({"decisions": {"d1#earlier": {"kind": "verdict", "value": "approved", "by": "sulin", "at": ""}}})).unwrap();
+        let mut sc = Scene::new(&cfg);
+        let text = sc.frame(&Input { state: &earlier, ..inp }).grid.to_text();
+        let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
+        assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1"], "{text}");
+        assert!(text.contains("you approved an earlier version"), "{text}");
     }
 
     /// A question card's status line stays inside its ring at the pane widths where it ran into
@@ -2734,7 +2742,7 @@ mod tests {
              "default": "stdio", "applies": "at 14:30 if you don't pick"}]})).unwrap();
         let mut picked = State::default();
         picked.decisions.insert("Q1".into(), crate::store::Decision {
-            kind: "pick".into(), value: json!("websocket"), by: crate::who::HUMAN.into(), at: String::new(), reason: None, via: None, seq: 0, under: None });
+            kind: "pick".into(), value: json!("websocket"), by: crate::who::HUMAN.into(), at: String::new(), reason: None, via: None, seq: 0, under: None, hash: None });
         let cfg = Config::default();
         let view = View::default();
         for (state, want) in [(State::default(), "applies"), (picked, "reads it")] {

@@ -20,8 +20,9 @@ margin diff plan d1 --rev @-- --to @- src/retry.cc
 - The answer is given on the block by {{user}}: approve (`a`), reject (`r`), or ask. The verdict reaches you as a
   `margin:` line and is a `verdict` event (`margin events`); a click on the verdict takes it back.
   A verdict is theirs: to suggest one, `margin claude propose <board> <id> approve`.
-- A verdict stays on the id when the block is replaced. After a new diff under an old id, say in
-  chat that the content changed, or use a new id.
+- A verdict is on the content it was given on. A new diff under the same id shows no verdict
+  and waits for one again (`margin show` too), with a dim "you approved an earlier version"
+  under the buttons. The same content written again keeps its verdict.
 - margin runs difftastic (`difft`) to compute the diff and does not include it: `$MARGIN_DIFFT`,
   else `difft` on PATH, else the config key `difft`, else the path the nix build compiled in.
   Without it `margin diff` fails with one line that says so, and writes nothing.
