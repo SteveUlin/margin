@@ -1,0 +1,124 @@
+%YAML 1.2
+---
+# Starlark (Bazel's BUILD, BUILD.bazel, WORKSPACE, MODULE.bazel and .bzl files) for margin's code
+# blocks. Written for this repository (MIT, like the rest of it) from the language spec at
+# github.com/bazelbuild/starlark: neither syntect's bundled grammars nor bat's include one, and
+# Python's marks words Starlark does not have (class, import, try, while, with).
+#
+# It marks what the pane colors: comments, strings, the fifteen keywords, True/False/None,
+# numbers, the name a statement calls (`cc_library(`, `native.genrule(`: a rule or a macro), the
+# name a `def` defines, and the names of keyword arguments (`name =`, `srcs =`), which read as a
+# map's keys do. A Bazel label (`//pkg:target`, `:local`, `@repo//x`) is a string like any other.
+#
+# The statement rule holds only outside brackets: `(`, `[` and `{` each push a context, so a call
+# on its own line inside a list or an argument list (`glob(`, `select(`) is not taken for a rule,
+# and `name =` is a keyword argument only inside parentheses, never an assignment.
+name: Starlark
+file_extensions:
+  - bzl
+  - bazel
+  - star
+  - BUILD
+  - WORKSPACE
+scope: source.starlark
+contexts:
+  main:
+    - match: '^\s*(def)\s+([A-Za-z_][A-Za-z0-9_]*)'
+      captures:
+        1: storage.type.function.starlark
+        2: entity.name.function.starlark
+    - match: '^\s*(load)(?=\s*\()'
+      captures:
+        1: keyword.control.import.starlark
+    - match: '^\s*(?!(?:and|break|continue|def|elif|else|for|if|in|lambda|load|not|or|pass|return)\b)(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()'
+      captures:
+        1: variable.function.starlark
+    - include: expr
+  expr:
+    - match: '#.*$'
+      scope: comment.line.number-sign.starlark
+    - match: '(?:\b[rRbB]{1,2})?"""'
+      scope: string.quoted.double.block.starlark
+      push: triple_double
+    - match: "(?:\\b[rRbB]{1,2})?'''"
+      scope: string.quoted.single.block.starlark
+      push: triple_single
+    - match: '(?:\b[rRbB]{1,2})?"'
+      scope: string.quoted.double.starlark
+      push: double
+    - match: "(?:\\b[rRbB]{1,2})?'"
+      scope: string.quoted.single.starlark
+      push: single
+    - match: '\b(def)\b'
+      scope: storage.type.function.starlark
+    - match: '\b(break|continue|elif|else|for|if|lambda|load|pass|return)\b'
+      scope: keyword.control.starlark
+    - match: '\b(and|in|not|or)\b'
+      scope: keyword.operator.word.starlark
+    - match: '\b(True|False|None)\b'
+      scope: constant.language.starlark
+    - match: '\b(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b'
+      scope: constant.numeric.starlark
+    - match: '[A-Za-z_][A-Za-z0-9_]*'
+      scope: variable.other.starlark
+    - match: '\('
+      scope: punctuation.section.parens.begin.starlark
+      push: parens
+    - match: '\['
+      scope: punctuation.section.brackets.begin.starlark
+      push: brackets
+    - match: '\{'
+      scope: punctuation.section.braces.begin.starlark
+      push: braces
+    - match: '[)\]}]'
+      scope: punctuation.section.end.starlark
+    - match: '[,:;.]'
+      scope: punctuation.separator.starlark
+    - match: '[-+*/%<>=!&|^~]+'
+      scope: keyword.operator.starlark
+  parens:
+    - match: '\)'
+      scope: punctuation.section.parens.end.starlark
+      pop: true
+    - match: '[A-Za-z_][A-Za-z0-9_]*(?=\s*=(?!=))'
+      scope: meta.mapping.key.starlark variable.parameter.starlark
+    - include: expr
+  brackets:
+    - match: '\]'
+      scope: punctuation.section.brackets.end.starlark
+      pop: true
+    - include: expr
+  braces:
+    - match: '\}'
+      scope: punctuation.section.braces.end.starlark
+      pop: true
+    - include: expr
+  triple_double:
+    - meta_scope: string.quoted.double.block.starlark
+    - match: '\\.'
+      scope: constant.character.escape.starlark
+    - match: '"""'
+      pop: true
+  triple_single:
+    - meta_scope: string.quoted.single.block.starlark
+    - match: '\\.'
+      scope: constant.character.escape.starlark
+    - match: "'''"
+      pop: true
+  double:
+    - meta_scope: string.quoted.double.starlark
+    - match: '\\.'
+      scope: constant.character.escape.starlark
+    - match: '"'
+      pop: true
+    # a one-line string ends with its line, closed or not
+    - match: '\n'
+      pop: true
+  single:
+    - meta_scope: string.quoted.single.starlark
+    - match: '\\.'
+      scope: constant.character.escape.starlark
+    - match: "'"
+      pop: true
+    - match: '\n'
+      pop: true

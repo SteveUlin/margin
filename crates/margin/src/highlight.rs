@@ -2,8 +2,8 @@
 //!
 //! The parsing is syntect's, with Sublime Text grammars: its bundled set plus the ones `bat`
 //! ships (the `two-face` crate), on the pure-Rust regex engine, so the build needs no C library.
-//! Jsonnet is in neither set: its grammar is ours, `syntaxes/Jsonnet.sublime-syntax`. Starlark
-//! (Bazel's BUILD and .bzl files) has none either and is read as Python, which it is a subset of.
+//! Jsonnet and Starlark (Bazel's BUILD and .bzl files) are in neither set: their grammars are
+//! ours, `syntaxes/Jsonnet.sublime-syntax` and `syntaxes/Starlark.sublime-syntax`.
 //!
 //! Nothing of syntect's themes is used. A token's scopes map onto a handful of roles
 //! ([`Role`]), and the pane's own palette colors each role ([`color`]): comments dim, strings
@@ -63,6 +63,7 @@ pub fn set_enabled(on: bool) {
 }
 
 const JSONNET: &str = include_str!("../syntaxes/Jsonnet.sublime-syntax");
+const STARLARK: &str = include_str!("../syntaxes/Starlark.sublime-syntax");
 
 struct Sets {
     /// syntect's defaults and bat's extras.
@@ -94,8 +95,10 @@ fn sets() -> &'static Sets {
     SETS.get_or_init(|| {
         let mut b = SyntaxSetBuilder::new();
         // a grammar of ours that fails to load is a bug the tests catch; the pane draws plain
-        if let Ok(def) = SyntaxDefinition::load_from_str(JSONNET, true, Some("Jsonnet")) {
-            b.add(def);
+        for (text, name) in [(JSONNET, "Jsonnet"), (STARLARK, "Starlark")] {
+            if let Ok(def) = SyntaxDefinition::load_from_str(text, true, Some(name)) {
+                b.add(def);
+            }
         }
         let s = |x: &str| Scope::new(x).unwrap_or_default();
         Sets {
@@ -130,9 +133,12 @@ fn syntax_for(label: &str) -> Option<(&'static SyntaxSet, &'static SyntaxReferen
     let lower = file.to_ascii_lowercase();
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     let stem = lower.split('.').next().unwrap_or("");
-    let token = if matches!(lower.as_str(), "starlark" | "bazel" | "bzl" | "build" | "workspace" | "module" | "buck" | "tiltfile") || matches!(ext, "bzl" | "bazel" | "star") || (matches!(stem, "build" | "workspace" | "module") && matches!(ext, "bazel" | "bzlmod")) {
-        // Starlark reads as Python: the same keywords, strings, comments and calls
-        "python"
+    let token = if matches!(lower.as_str(), "starlark" | "bazel" | "bzl" | "build" | "build.bazel" | "workspace" | "workspace.bazel" | "module" | "module.bazel" | "buck" | "tiltfile")
+        || matches!(ext, "bzl" | "bazel" | "star")
+        || (matches!(stem, "build" | "workspace" | "module") && matches!(ext, "bazel" | "bzlmod"))
+    {
+        // Bazel's files by name, whatever their extension says
+        "starlark"
     } else {
         match lower.as_str() {
             "c++" | "cxx" | "hpp" | "hxx" | "hh" | "h++" => "cpp",
@@ -286,10 +292,13 @@ mod tests {
 
     #[test]
     fn the_short_list_of_languages_has_grammars() {
-        for label in ["cpp", "c++", "cc", "h", "python", "py", "json", "jsonnet", "libsonnet", "starlark", "bazel", "bzl", "BUILD", "BUILD.bazel", "WORKSPACE", "defs.bzl", "rust", "rs", "sh", "bash", "toml", "yaml", "yml", "markdown", "md", "diff", "src/main.cc", "lib/x.libsonnet"] {
+        for label in ["cpp", "c++", "cc", "h", "python", "py", "json", "jsonnet", "libsonnet", "starlark", "bazel", "bzl", "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "pkg/BUILD", "defs.bzl", "rust", "rs", "sh", "bash", "toml", "yaml", "yml", "markdown", "md", "diff", "src/main.cc", "lib/x.libsonnet"] {
             assert!(syntax_for(label).is_some(), "{label}");
         }
-        assert_eq!(syntax_for("BUILD").unwrap().1.name, "Python", "Starlark reads as Python");
+        for label in ["BUILD", "WORKSPACE.bazel", "MODULE.bazel", "defs.bzl", "bazel", "starlark"] {
+            assert_eq!(syntax_for(label).unwrap().1.name, "Starlark", "{label}");
+        }
+        assert_eq!(syntax_for("x.py").unwrap().1.name, "Python");
         assert_eq!(syntax_for("x.libsonnet").unwrap().1.name, "Jsonnet");
         for label in ["", "text", "nope", "output"] {
             assert!(lines(label, "x = 1").is_none(), "{label:?} draws plain");
@@ -305,8 +314,8 @@ mod tests {
         // every line comes back whole
         assert_eq!(cpp[1].iter().map(|(s, _)| s.as_str()).collect::<String>(), "static const int kCap = 5;");
 
-        let py = lines("BUILD.bazel", "# a rule\ncc_library(\n    name = \"retry\",\n    deps = [\":clock\"] if True else [],\n)\ndef f(x):\n    return not x").unwrap();
-        assert_eq!((role_of(&py, "a rule"), role_of(&py, "retry"), role_of(&py, "if"), role_of(&py, "def"), role_of(&py, "not")), (Role::Comment, Role::Str, Role::Keyword, Role::Keyword, Role::Keyword));
+        let py = lines("python", "# a note\nclass A:\n    pass").unwrap();
+        assert_eq!((role_of(&py, "a note"), role_of(&py, "class")), (Role::Comment, Role::Keyword));
 
         let js = lines("jsonnet", "local lib = import 'lib.libsonnet';\n// a comment\n{\n  name: \"x\",\n  replicas: 3,\n  on: true,\n  text: |||\n    block\n  |||,\n  f(x):: if x then std.length(x) else self.name,\n}").unwrap();
         assert_eq!((role_of(&js, "local"), role_of(&js, "import"), role_of(&js, "lib.libsonnet"), role_of(&js, "a comment"), role_of(&js, "3"), role_of(&js, "true"), role_of(&js, "block"), role_of(&js, "if"), role_of(&js, "self")), (Role::Keyword, Role::Keyword, Role::Str, Role::Comment, Role::Number, Role::Number, Role::Str, Role::Keyword, Role::Keyword));
@@ -316,6 +325,24 @@ mod tests {
 
         let diff = lines("diff", "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same").unwrap();
         assert_eq!((role_of(&diff, "old"), role_of(&diff, "new"), role_of(&diff, "same")), (Role::Removed, Role::Added, Role::Plain));
+    }
+
+    /// A BUILD file in Starlark's own grammar: the rule a statement calls and a keyword
+    /// argument's name are names, a label is a string like any other, and a word that is a
+    /// keyword only in Python is plain.
+    #[test]
+    fn a_build_file_is_starlark_not_python() {
+        let src = "# the retry library\nload(\"//tools:defs.bzl\", \"cc_test_suite\")\n\ncc_library(\n    name = \"retry\",\n    srcs = glob([\"*.cc\"]),  # every source\n    deps = [\":clock\", \"@abseil//absl/time\"] if True else [],\n    doc = \"\"\"Retries\n    with backoff.\"\"\",\n    linkstatic = 42,\n)\n\nclass_count = 2\n\ndef macro(x):\n    native.py_binary(name = x)\n    return not x\n";
+        let b = lines("BUILD", src).unwrap();
+        assert_eq!(b.iter().map(|l| l.iter().map(|(s, _)| s.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n"), src, "every line comes back whole");
+        // a rule name, a keyword-argument name, a string, a comment
+        assert_eq!((role_of(&b, "cc_library"), role_of(&b, "name"), role_of(&b, "retry\""), role_of(&b, "the retry library")), (Role::Name, Role::Name, Role::Str, Role::Comment));
+        assert_eq!((role_of(&b, "py_binary"), role_of(&b, "srcs"), role_of(&b, "deps"), role_of(&b, "macro")), (Role::Name, Role::Name, Role::Name, Role::Name));
+        // labels, with their // and @ and :, are strings; so is a triple-quoted one across lines
+        assert_eq!((role_of(&b, "//tools:defs.bzl"), role_of(&b, ":clock"), role_of(&b, "@abseil//absl/time"), role_of(&b, "with backoff"), role_of(&b, "every source")), (Role::Str, Role::Str, Role::Str, Role::Str, Role::Comment));
+        assert_eq!((role_of(&b, "load"), role_of(&b[14..], "def"), role_of(&b, "if"), role_of(&b, "return"), role_of(&b, "not"), role_of(&b, "True"), role_of(&b, "42")), (Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Number, Role::Number));
+        // a call that is not the statement, an assignment, and Python's `class`
+        assert_eq!((role_of(&b, "glob"), role_of(&b, "class_count"), role_of(&lines("bzl", "class = 1\nwhile_ = import_").unwrap(), "class")), (Role::Plain, Role::Plain, Role::Plain));
     }
 
     #[test]
