@@ -570,6 +570,13 @@ pub fn check_owner(op: &Op, doc: &Doc, w: &Writer, claims: &[Claim]) -> Result<(
     Ok(())
 }
 
+/// What a whole-document apply says about the owners' rows it left alone (`Store::replace`):
+/// one line, or nothing when no owner holds a row.
+pub fn kept_line(kept: &[(Claim, usize)]) -> Option<String> {
+    let parts: Vec<String> = kept.iter().enumerate().map(|(i, (c, n))| format!("{}{n} row{} owned by {}", if i == 0 { "kept " } else { "" }, if *n == 1 { "" } else { "s" }, c.feed)).collect();
+    (!parts.is_empty()).then(|| format!("{}: a whole-document apply does not replace them", parts.join(", ")))
+}
+
 fn feed_owned_msg(what: &str, c: &Claim, board: &str) -> String {
     let span = if c.owns == "*" { "this whole board".to_string() } else { format!("the ids {0} and {0}-… here", c.owns) };
     let n = &c.feed;
@@ -1157,7 +1164,7 @@ impl Store {
     /// rev differs.
     pub fn put(&self, d: Doc, base_rev: Option<u64>) -> Result<u64, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
-        self.put_locked(d, base_rev)
+        self.put_locked(d, base_rev).map(|(rev, _)| rev)
     }
 
     /// `margin new`: create an artifact, refusing one that exists. Decided under the lock, so
@@ -1171,12 +1178,14 @@ impl Store {
             let rev = self.load(a).map(|o| format!(" (rev {})", o.rev)).unwrap_or_default();
             return Err(format!("{a} already exists{rev}; change it with margin apply/add/set, or remove it with margin rm {a} --yes"));
         }
-        self.put_locked(d, None)
+        self.put_locked(d, None).map(|(rev, _)| rev)
     }
 
-    /// A whole-document `margin apply`: replace the document of an artifact
-    /// that exists. A missing one is an error that names `margin new`, never a create.
-    pub fn replace(&self, d: Doc, base_rev: Option<u64>) -> Result<u64, String> {
+    /// A whole-document `margin apply`: replace the layout of an artifact that exists. A missing
+    /// one is an error that names `margin new`, never a create. The owners' rows are not the
+    /// layout's and stay as they are: returned with the rev is each owner that holds rows, and
+    /// how many (the caller says so: `kept_line`).
+    pub fn replace(&self, d: Doc, base_rev: Option<u64>) -> Result<(u64, Vec<(Claim, usize)>), String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
         if !self.exists(&d.id) {
             return Err(self.missing(&d.id));
@@ -1184,7 +1193,7 @@ impl Store {
         self.put_locked(d, base_rev)
     }
 
-    fn put_locked(&self, mut d: Doc, base_rev: Option<u64>) -> Result<u64, String> {
+    fn put_locked(&self, mut d: Doc, base_rev: Option<u64>) -> Result<(u64, Vec<(Claim, usize)>), String> {
         if !crate::util::valid_id(&d.id) {
             return Err(format!("bad board id {:?}", d.id));
         }
@@ -1204,15 +1213,43 @@ impl Store {
             // a new board that comes with rows under a prefix already claimed: into that
             // owner's file at once
             self.settle_locked(&d.id)?;
-            return Ok(rev);
+            return Ok((rev, Vec::new()));
         }
         let st = self.settle_locked(&d.id)?;
         check_base(Some(&st.layout), base_rev)?;
         // a whole document is a layout write: what it carries under an owner's prefix (it was
         // read composed, and sent back) is not the layout's, and is left out. The owners' files
         // stay exactly as their owners left them
+        let mut kept = Vec::new();
         if !st.claims.is_empty() {
-            extract(&mut d.blocks, None, &|id| st.claims.iter().any(|c| owns(&c.owns, id)).then_some(0), &mut [Vec::new()]);
+            let mut sent = vec![Vec::new(); st.claims.len()];
+            extract(&mut d.blocks, None, &|id| st.claims.iter().position(|c| owns(&c.owns, id)), &mut sent);
+            for ((c, f), sent) in st.claims.iter().zip(&st.files).zip(&sent) {
+                let mut has: HashSet<&str> = HashSet::new();
+                let mut n = 0;
+                for e in f.iter().flat_map(|o| &o.blocks) {
+                    crate::doc::walk(std::slice::from_ref(&e.block), &mut |b, _, _| {
+                        has.insert(b.id.as_str());
+                        n += 1;
+                    });
+                }
+                // a row the owner does not have is a new row in its prefix: refused, as the
+                // same row sent alone is (dropped without a word, the sender would think it landed)
+                let mut new = None;
+                for e in sent {
+                    crate::doc::walk(std::slice::from_ref(&e.block), &mut |b, _, _| {
+                        if new.is_none() && !has.contains(b.id.as_str()) {
+                            new = Some(b.id.clone());
+                        }
+                    });
+                }
+                if let Some(id) = new {
+                    return Err(feed_owned_msg(&format!("{id:?}"), c, &d.id));
+                }
+                if n > 0 {
+                    kept.push((c.clone(), n));
+                }
+            }
             if let Some((c, f)) = st.claims.iter().zip(&st.files).find(|(c, _)| c.owns == "*") {
                 let shown = f.as_ref().and_then(|o| o.title.clone()).unwrap_or_else(|| st.layout.title.clone());
                 if shown != d.title {
@@ -1222,7 +1259,7 @@ impl Store {
             }
         }
         let rev = self.save_doc_locked(&mut d, Some(&st.layout), &self.author)?;
-        Ok(rev)
+        Ok((rev, kept))
     }
 
     /// Who owns part of artifact `a`: one table for every kind of claim. Handlers with a board
@@ -2290,7 +2327,7 @@ pub mod tests {
         assert_eq!(s.handler_commit("scratch", &[vec![set]], &w, &[], None), (None, vec![plain.to_string()]));
         assert!(!s.exists("scratch") && !s.art("scratch").exists(), "a refused write leaves no trace");
         // replace is the update of a whole document
-        assert_eq!(s.replace(Doc { title: "Reviews".into(), ..Doc::empty("reviews") }, None).unwrap(), 2);
+        assert_eq!(s.replace(Doc { title: "Reviews".into(), ..Doc::empty("reviews") }, None).unwrap().0, 2);
         fs::remove_dir_all(&s.home).ok();
     }
 
@@ -2752,6 +2789,34 @@ pub mod tests {
         fs::remove_dir_all(&s.home).ok();
     }
 
+    /// A whole document replaces the layout and nothing else: the owners' rows it carries (it
+    /// was read composed) or leaves out stay as their owners wrote them and are counted back; a
+    /// row it adds under an owner's prefix is refused, and nothing is written.
+    #[test]
+    fn a_whole_document_keeps_the_owners_rows_and_refuses_a_new_one_in_their_prefix() {
+        let s = dash();
+        let tr = |id: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": id}}));
+        s.apply_as("dash", "queue", &[tr("q-1"), tr("q-2")].concat()).unwrap();
+        let file = fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap();
+        // sent back as read, with the layout's own note changed
+        let mut d = s.load("dash").unwrap();
+        d.blocks[1].f.insert("text".into(), json!("edited"));
+        let (rev, kept) = s.replace(d.clone(), None).unwrap();
+        assert_eq!((rev, kept_line(&kept).unwrap().as_str()), (2, "kept 2 rows owned by queue: a whole-document apply does not replace them"));
+        // and with the owner's rows left out
+        d.blocks[2].children.clear();
+        let (_, kept) = s.replace(d.clone(), None).unwrap();
+        assert_eq!(kept.iter().map(|(c, n)| (c.feed.as_str(), *n)).collect::<Vec<_>>(), [("queue", 2)]);
+        assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["q-1", "q-2"]);
+        assert_eq!(fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap(), file, "the owner's file is untouched");
+        // a row the owner does not have
+        d.blocks[2].children.push(serde_json::from_value(json!({"type": "tr", "id": "q-3", "cells": {"name": "mine?"}})).unwrap());
+        let e = s.replace(d, None).unwrap_err();
+        assert!(e.contains("\"q-3\" belongs to owner `queue`"), "{e}");
+        assert_eq!(s.load("dash").unwrap().rev, 3, "nothing was written");
+        fs::remove_dir_all(&s.home).ok();
+    }
+
     /// The composed order: a parent's layout children in their order, then the owners' blocks,
     /// owners in registration order (handlers, then owners), each owner's blocks in its own
     /// order. An owned block written beside a layout sibling keeps that place when the layout
@@ -2960,10 +3025,10 @@ pub mod tests {
         let mut d = s.load("dash").unwrap();
         d.purpose = "the queue".into();
         d.blocks[2].children[0].f.insert("detail".into(), json!("an edit that is not the layout's to make"));
-        assert_eq!(s.replace(d, Some(1)).unwrap(), 2);
+        assert_eq!(s.replace(d, Some(1)).unwrap().0, 2);
         // a layout that names none of them
         let bare: Doc = serde_json::from_value(json!({"id": "dash", "title": "Dash", "blocks": [{"type": "table", "id": "jobs", "columns": [{"key": "name"}]}]})).unwrap();
-        assert_eq!(s.replace(bare, Some(2)).unwrap(), 3);
+        assert_eq!(s.replace(bare, Some(2)).unwrap().0, 3);
         assert_eq!(fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap(), file);
         let d = s.load("dash").unwrap();
         assert_eq!((top(&d), kids(&d, "jobs"), d.find("q-1").unwrap().opt("detail")), (vec!["jobs"], vec!["q-1"], None));

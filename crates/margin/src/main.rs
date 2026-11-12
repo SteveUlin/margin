@@ -691,7 +691,13 @@ fn apply_cmd(st: &Store, art: &str, input: &str, a: &Args, whole: bool, mode: Wh
         // which of the two it is, the store checks under its lock
         let rev = match mode {
             Whole::Create => st.create(d)?,
-            Whole::Replace => st.replace(d, a.rev()?)?,
+            Whole::Replace => {
+                let (rev, kept) = st.replace(d, a.rev()?)?;
+                if let Some(l) = store::kept_line(&kept) {
+                    eprintln!("{l}");
+                }
+                rev
+            }
         };
         report(art, rev, a);
         return Ok(());
@@ -2514,7 +2520,7 @@ fn set_doc_field(st: &Store, art: &str, change: impl Fn(&mut Doc) -> bool) -> Re
             return Ok(base);
         }
         match st.replace(d, Some(base)) {
-            Ok(rev) => return Ok(rev),
+            Ok((rev, _)) => return Ok(rev),
             Err(e) if e.starts_with("stale base") => last = e,
             Err(e) => return Err(e),
         }

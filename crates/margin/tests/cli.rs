@@ -954,6 +954,17 @@ fn an_outside_owner_registers_writes_and_goes_stale() {
     assert!(code == 0 && out.trim() == "runs rev 2", "{out}");
     assert!(!run(&["owner", "ls"], "").1.contains("STALE"));
     assert!(!run(&["render", "runs", "--width", "100"], "").1.contains("stale"));
+    // a whole document is a layout write: the owner's row stays whether the document carries
+    // it or not, and the command says so; a new row in the owner's prefix is refused
+    let whole = r#"{"title":"Runs","blocks":[{"type":"section","id":"run","title":"Running"},{"type":"text","id":"note","text":"rewritten"}]}"#;
+    let (code, out, err) = run(&["apply", "runs"], whole);
+    assert!(code == 0 && out.trim() == "runs rev 3", "{out}{err}");
+    // two: the section `run` is in the owner's prefix too
+    assert_eq!(err.trim(), "kept 2 rows owned by queue: a whole-document apply does not replace them");
+    let v: serde_json::Value = serde_json::from_str(&run(&["show", "runs", "--json"], "").1).unwrap();
+    assert_eq!((v["doc"]["blocks"][0]["children"][0]["text"].as_str(), v["doc"]["blocks"][1]["text"].as_str()), (Some("sim A"), Some("rewritten")));
+    let (code, _, err) = run(&["apply", "runs"], &whole.replace(r#""title":"Running"}"#, r#""title":"Running","children":[{"type":"row","id":"run-9","text":"new"}]}"#));
+    assert!(code == 1 && err.contains("\"run-9\" belongs to owner `queue`"), "{err}");
     let (code, out, _) = run(&["owner", "rm", "queue"], "");
     assert!(code == 0 && out.contains("its rows stay in runs, unowned"), "{out}");
     assert_eq!(run(&["set", "runs", "run-1", "text=mine now"], "").0, 0);
