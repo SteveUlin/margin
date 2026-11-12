@@ -16,17 +16,21 @@ nix build                    # or: result/bin/margin, with difft compiled in and
   `$MARGIN_DIFFT`, else the config key `difft`.
 - Optional: Zellij 0.45 or newer, so `margin open` places the pane beside your tab.
 - Optional: a Nerd Font for the state glyphs and arrowheads.
-- Optional: `bash`, `jq`, `jj` for the shipped provider scripts (`providers/` in the checkout).
+- Optional: `bash`, `jq`, `jj` for the shipped provider scripts.
 
 ## 2. Pin the build and put it on PATH
 
 ```sh
-target/release/margin pin                          # copies this build to <home>/bin/margin-<hash>
+target/release/margin pin                          # copies this build and the provider scripts into <home>
 export PATH="$HOME/.local/state/margin/bin:$PATH"  # in your shell's startup file; <home>/bin
 margin pin --show                                  # the link and the copy it names
 ```
 
-- `<home>/bin/margin` is a link to the pinned copy. Panes and the daemon run the link.
+- `<home>/bin/margin` is a link to the pinned copy (`margin-<hash>` beside it). Panes and the
+  daemon run the link, and while a pin exists margin writes the link wherever it records its
+  own path: the systemd unit, hook entries, the skill, Zellij's copy command, `$MARGIN_BIN`.
+- `<home>/share/margin/providers` is the pinned copy of the provider scripts. `margin help
+  integrate` prints that path, so a handler registered with it outlives the checkout.
 - A rebuild changes nothing that runs. The new build takes over at the next `margin pin`:
   open panes re-exec in place, the daemon follows once its handler runs finish.
 - With no pin, a pane follows the binary that started it.
@@ -61,8 +65,7 @@ margin view services                         # anywhere else: run it in a second
 - A writer that runs somewhere else (cron, CI, a nested repository, another directory) derives
   another project: a board write fails with "no board", and `margin emit` fails with "no
   project" and the names the store has (both exit 3). Name the project once per workspace and
-  use it everywhere:
-
+  use it everywhere.
 - One pane across projects: add a board of another project as a tab (`margin tab --help`).
 
 ```sh
@@ -84,20 +87,19 @@ margin view plan --while-pid 4242    # the same, for a pane you start yourself
   an event while one is registered, starts it; a unit starts it at login:
 
 ```sh
-target/release/margin daemon install    # writes margin-<project>.service, prints the systemctl line
-margin daemon status                    # running? which binary? how it comes back after a reboot
+margin daemon install    # writes margin-<project>.service, prints the systemctl line
+margin daemon status     # running? which binary? how it comes back after a reboot
 ```
 
-- The unit's `ExecStart` names the file the command ran from, and freezes your current PATH for
-  handlers. Run it from the checkout build as above: the daemon it starts moves to the pin by
-  itself. Through `<home>/bin/margin` it names the hashed copy, which a later pin removes.
+- The unit's `ExecStart` names `<home>/bin/margin` when a build is pinned (else the binary the
+  command ran from), so it follows every later pin. It freezes your current PATH for handlers.
 - After a reboot the store is intact and handlers resume from their cursors: `margin help lifecycle`.
 
 ## 7. Selected text (Zellij)
 
 - `margin session [NAME]` starts a Zellij session with `copy_command "margin select"`,
   `copy_on_select true` and `mouse_click_through true`: a double-click on an `mg:` token in a
-  pane acts on it. It runs the binary it was started from, so start it again after a pin.
+  pane acts on it. Its copy command runs the pinned link, so the session follows later pins.
 - In your own Zellij config, set the same three options, with `<home>/bin/margin select`.
 - `margin select` then gets every selection: it applies a token, opens a link, copies the rest.
 - To send non-token text to your own command instead, set the config key `select_command`
@@ -106,22 +108,21 @@ margin daemon status                    # running? which binary? how it comes ba
 ## 8. Claude Code (optional)
 
 ```sh
-margin claude init --bin "$HOME/.local/state/margin/bin/margin" --user-name "NAME" --dry-run
-margin claude init --bin "$HOME/.local/state/margin/bin/margin" --user-name "NAME"
+margin claude init --user-name "NAME" --dry-run    # print the changes
+margin claude init --user-name "NAME"
 ```
 
-- `--bin`: the binary the hooks run. Give the pinned link, so hooks follow the pin.
-- `--claude-dir DIR`: Claude Code's directory (default `~/.claude`). `--dry-run`: print, write nothing.
+- `--bin PATH`: the binary the hooks run (default: the pinned link, else this binary).
+- `--claude-dir DIR`: Claude Code's directory (default `~/.claude`).
 - It writes `user_name` to margin's config file, `<claude-dir>/skills/margin/SKILL.md`, and
   nine hook entries (`<bin> claude hook <kind>`) into `<claude-dir>/settings.json`.
 - It is safe to re-run; `settings.json.bak` keeps the file as it was before the first change.
 - Restart running Claude Code sessions: hooks and skills load at session start.
 - `wake` (config key, default `auto`) lets a finished pane wake an idle session. To start
   without that, put `{"wake": "off"}` in the config file; decisions then arrive at its next prompt or tool call.
-- Undo: `margin claude init --undo` (with `--dry-run` first, and the same `--claude-dir`). It
-  removes margin's hook entries from `settings.json`, keeping every other hook and key and
-  the file as it was in `settings.json.undo.bak`, and removes `<claude-dir>/skills/margin/SKILL.md`.
-  margin's own config, `user_name` included, stays.
+- Undo: `margin claude init --undo` (it takes `--dry-run` and `--claude-dir` too) removes the
+  hook entries and the skill. Every other hook and key stays, `settings.json.undo.bak` keeps
+  the file as it was, and margin's own config (`user_name` included) is left alone.
 
 ## 9. Check and repair
 
