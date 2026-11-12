@@ -14,8 +14,7 @@ needs a state: a plan in a pane stays current, and a question on a card never ta
 
 ## The pane shows what is true now
 
-One shape for every plan pane, top to bottom. Orientation is one `purpose` line (`margin purpose
-plan "…"`) pinned above the content.
+One shape for every plan pane, top to bottom, under one pinned `purpose` line (`margin purpose plan "…"`).
 
 1. **Now** (`section now`): the current thread, at most about seven todos, exactly one `doing`.
 2. **Needs you** (`section ask`): only open questions and claims. Remove it when it is empty.
@@ -136,6 +135,8 @@ margin show plan                           # the pane as text, with {{user}}'s d
 
 ## On demand: `margin help <topic>` before first using a feature; `margin <cmd> --help` for flags
 
+- `setup`: a new machine or workspace: build, `margin pin`, PATH, projects, the daemon, `claude init`.
+- `config`: every key of config.json: type, default, what it changes, its environment override.
 - `dashboards`: standing boards: tables, run strips, tabs, badges, plots fed by `margin data`; step by step.
 - `handlers`: commands margin runs for an event (a key, a refresh): the contract, the line grammar.
 - `integrate`: other programs: cron and systemd recipes, following events, owning rows, JSON queries.

@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 /// Topic name and its text. A topic's first line is `# name: what it covers`.
 pub const TOPICS: &[(&str, &str)] = &[
+    ("setup", include_str!("../../../skill/topics/setup.md")),
+    ("config", include_str!("../../../skill/topics/config.md")),
     ("dashboards", include_str!("../../../skill/topics/dashboards.md")),
     ("handlers", include_str!("../../../skill/topics/handlers.md")),
     ("integrate", include_str!("../../../skill/topics/integrate.md")),

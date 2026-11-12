@@ -198,6 +198,58 @@ pub fn with_key(text: Option<&str>, key: &str, value: &str) -> Result<Option<Str
 mod tests {
     use super::*;
 
+    /// `margin help config` cannot drift from the struct: every key of `Config` has a table row
+    /// that shows its default, and every key of the `dashboard` table is named. The literals
+    /// below spell every field of the theme structs, so a new field fails to compile here first.
+    #[test]
+    fn the_config_topic_documents_every_key_and_its_default() {
+        use crate::theme::{DashConfig, MarkConfig, RunsConfig, WhoConfig};
+        let topic = crate::help::topic("config").expect("the config topic");
+        let serde_json::Value::Object(keys) = serde_json::to_value(Config::default()).unwrap() else { panic!("Config is an object") };
+        for (key, default) in &keys {
+            if default.is_object() {
+                // a table of its own, under a heading that names the key
+                assert!(topic.lines().any(|l| l.starts_with("## ") && l.contains(&format!("`{key}`"))), "margin help config has no section for {key}");
+                continue;
+            }
+            let row =topic.lines().find(|l| l.starts_with(&format!("| `{key}` |")));
+            let row = row.unwrap_or_else(|| panic!("margin help config has no row for the key {key}"));
+            let shown = match default {
+                serde_json::Value::String(s) if s.is_empty() => "\"\"".to_string(),
+                serde_json::Value::String(s) => s.clone(),
+                // through f32, the fields' type: as f64 the default 2.4 prints as 2.4000000953674316
+                serde_json::Value::Number(n) => (n.as_f64().unwrap() as f32).to_string(),
+                v => v.to_string(),
+            };
+            assert!(row.contains(&format!("| `{shown}` |")), "{key}: the row doesn't show the default {shown}: {row}");
+        }
+        let mark = || Some(MarkConfig { glyph: Some("x".into()), color: Some("red".into()) });
+        let full = DashConfig {
+            zebra: Some(true),
+            zebra_color: Some("bg1".into()),
+            rule_glyph: Some("─".into()),
+            rule_color: Some("dim".into()),
+            emphasis: Some("fg".into()),
+            who: WhoConfig { glyphs: Some(vec![]), colors: Some(vec![]), names: [("ada".to_string(), mark().unwrap())].into() },
+            runs: RunsConfig { gap: Some(true), ok: mark(), fail: mark(), skip: mark(), running: mark(), none: mark() },
+        };
+        let serde_json::Value::Object(dash) = serde_json::to_value(full).unwrap() else { panic!("DashConfig is an object") };
+        for (key, v) in &dash {
+            match (key.as_str(), v.as_object()) {
+                ("who" | "runs", Some(sub)) => {
+                    for k in sub.keys() {
+                        assert!(topic.contains(&format!("`{key}.{k}`")), "margin help config doesn't name dashboard.{key}.{k}");
+                    }
+                }
+                _ => assert!(topic.contains(&format!("| `{key}` |")), "margin help config doesn't name dashboard.{key}"),
+            }
+        }
+        assert!(topic.contains("\"glyph\"") && topic.contains("\"color\""), "a mark's two keys");
+        for env in ["MARGIN_CONFIG", "MARGIN_MOTION", "MARGIN_IMAGES", "MARGIN_HOST", "MARGIN_SELECT_COMMAND", "MARGIN_DIFFT"] {
+            assert!(topic.contains(&format!("`{env}`")), "margin help config doesn't name ${env}");
+        }
+    }
+
     #[test]
     fn wake_reads_its_modes_and_the_old_booleans() {
         let w = |t: &str| serde_json::from_str::<Config>(t).map(|c| c.wake);

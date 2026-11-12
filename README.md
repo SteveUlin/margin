@@ -46,7 +46,8 @@ git clone https://github.com/SteveUlin/margin && cd margin
 cargo build --release                           # or: nix build
 ```
 
-That is all the core needs: the binary is `target/release/margin`.
+That is all the core needs: the binary is `target/release/margin`. `margin help setup` has the
+rest: pinning a build, PATH, projects, the daemon, Claude Code.
 
 ## Quick start
 
