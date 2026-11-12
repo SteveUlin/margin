@@ -53,8 +53,6 @@ pub struct Config {
     /// a click on a token acts. Off hands the mouse back to Zellij, so double-click token selection
     /// and plain text selection work instead (design §4); headers then show an `mg:fold` token.
     pub mouse: bool,
-    /// What the status bar looks like: "lipgloss" (the Lip Gloss layout example's colours).
-    pub status_style: String,
     /// Where panes live (host.rs): "zellij", "plain" (no multiplexer: `margin open` prints the
     /// `margin view` command, selection is in-pane keys and mouse), or "auto" (Zellij when
     /// `$ZELLIJ_SESSION_NAME` is set, else plain).
@@ -77,8 +75,8 @@ pub struct Config {
     pub graph_glyphs: String,
     /// Color the code of a `code` block by its language (highlight.rs). false: every block plain.
     pub highlight: bool,
-    /// How a toast shows its time running out: number (8s), dots, pie, edge (the bottom border
-    /// drains) or fade (none, it fades at the end).
+    /// How a toast shows its time running out: bar (default: a bar that drains), number (8s),
+    /// dots, pie, edge (the bottom border drains) or fade (none, it fades at the end).
     pub toast_countdown: String,
     /// A toast's frame: double (default), round, light, heavy or none.
     pub toast_border: String,
@@ -107,7 +105,6 @@ impl Default for Config {
             pulse_breaths: 3.0,
             pulse_period: 2.4,
             mouse: true,
-            status_style: "lipgloss".into(),
             host: "auto".into(),
             difft: String::new(),
             wake: "auto".into(),
@@ -248,6 +245,15 @@ mod tests {
         for env in ["MARGIN_CONFIG", "MARGIN_MOTION", "MARGIN_IMAGES", "MARGIN_HOST", "MARGIN_SELECT_COMMAND", "MARGIN_DIFFT"] {
             assert!(topic.contains(&format!("`{env}`")), "margin help config doesn't name ${env}");
         }
+    }
+
+    /// A key that was removed (`status_style`, read by nothing, gone 2026-11-12) or that margin
+    /// never had still loads: the file's other keys apply and nothing is reported.
+    #[test]
+    fn a_file_with_a_removed_or_unknown_key_still_loads() {
+        let c: Config = serde_json::from_str("{\"status_style\": \"lipgloss\", \"mine\": 1, \"host\": \"plain\"}").unwrap();
+        assert_eq!(c.host, "plain");
+        assert!(serde_json::to_value(Config::default()).unwrap().get("status_style").is_none());
     }
 
     #[test]

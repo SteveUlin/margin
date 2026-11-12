@@ -160,7 +160,8 @@ const GLOBAL_FLAGS: &[&str] = &["--home", "--project", "--by"];
 
 const GLOBAL_HELP: &str = "
 global flags (before or after the command):
-  --home DIR       the store root (default $MARGIN_HOME, else ~/.local/state/margin)
+  --home DIR       the store root (default $MARGIN_HOME, else $XDG_STATE_HOME/margin, else
+                   ~/.local/state/margin)
   --project NAME   the project inside it (default $MARGIN_PROJECT, else from the working directory)
   --by WHO         who a write is logged as: you, or a name (default: you; a consumer's adapter
                    sets its own name for writes made from inside its session)
@@ -217,8 +218,9 @@ const CMDS: &[Cmd] = &[
 
 const PIN_HELP: &str = "margin pin [--show]
   pin the build this is run from: copy this binary to <home>/bin/margin-<hash> and point the link
-  <home>/bin/margin at it (<home>: --home, $MARGIN_HOME, else ~/.local/state/margin). Prints the
-  copy's path. The link is replaced in one rename; the copy pinned before is kept, older ones go
+  <home>/bin/margin at it (<home>: --home, $MARGIN_HOME, $XDG_STATE_HOME/margin, else
+  ~/.local/state/margin). Prints the copy's path. The link is replaced in one rename; the copy
+  pinned before is kept, older ones go
   While a pin exists, panes and the daemon follow it and not the newest build: margin open starts panes with
   <home>/bin/margin, and a running pane re-execs it in place when the pin moves. A rebuild
   (cargo build) restarts no pane until you run margin pin from the new build. With no pin a

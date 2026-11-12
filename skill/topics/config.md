@@ -26,7 +26,6 @@
 | `graph_glyphs` | string | `box` | The dependency graph's glyphs: `box` (box-drawing, any font) or `flog` (Flog symbols; the font must have them). | |
 | `toast_countdown` | string | `bar` | How a toast shows its time running out: `bar`, `number`, `dots`, `pie`, `edge`, `fade`. | |
 | `toast_border` | string | `double` | A toast's frame: `double`, `round`, `light`, `heavy`, `none`. | |
-| `status_style` | string | `lipgloss` | The status bar's look. One value exists, and no code reads the key today. | |
 | `archive_days` | integer | `30` | `margin gc` archives a board untouched this many days (`0`: never). Also `margin doctor`'s default age for stale session and pane files. | |
 
 ## Motion
