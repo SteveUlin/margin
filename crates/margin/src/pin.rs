@@ -8,6 +8,11 @@
 //!
 //! The link is replaced by a rename, so a reader sees the old target or the new one, and the
 //! copy it names is complete before the link moves.
+//!
+//! The files margin ships beside the binary (`SHARED`: the provider scripts) are pinned the same
+//! way: `<home>/share/margin`, a link to a copy of them (`<home>/share/margin-<content hash>/`).
+//! A pinned binary sits in no checkout, so help and handler registrations name that link
+//! (`help::Ctx::here`), and the checkout can move or go.
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +46,106 @@ pub fn stable_bin(home: &Path) -> PathBuf {
         Some(_) => std::path::absolute(link(home)).unwrap_or_else(|_| link(home)),
         None => crate::help::bin_path(),
     }
+}
+
+/// The directory under the store's home for the shipped files. Not a project either.
+pub const SHARE_DIR: &str = "share";
+
+/// What `margin pin` copies from the shipped files, as paths under the checkout (or under a nix
+/// install's `share/margin`): everything help renders a path to.
+pub const SHARED: &[&str] = &["providers"];
+
+/// The link to the pinned copy of the shipped files: `<home>/share/margin`.
+pub fn share(home: &Path) -> PathBuf {
+    home.join(SHARE_DIR).join("margin")
+}
+
+fn has_shared(dir: &Path) -> bool {
+    dir.join("providers/jj").is_file()
+}
+
+/// Where the shipped files are for this build, when they still are anywhere: a nix install's
+/// `share/margin` (compiled in, `MARGIN_SHARE_BUILTIN` in flake.nix), else the checkout this
+/// binary was built in.
+pub fn share_source() -> Option<PathBuf> {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    option_env!("MARGIN_SHARE_BUILTIN").map(PathBuf::from).into_iter().chain([checkout]).find(|d| has_shared(d)).map(|d| d.canonicalize().unwrap_or(d))
+}
+
+/// Every file under `dir`, as (path relative to `root`, bytes, executable?), in name order.
+fn files_under(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>, bool)>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let err = |e: std::io::Error| format!("read {}: {e}", dir.display());
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map_err(err)?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            files_under(root, &p, out)?;
+        } else {
+            let exec = std::fs::metadata(&p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false);
+            let bytes = std::fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?;
+            out.push((p.strip_prefix(root).unwrap_or(&p).to_path_buf(), bytes, exec));
+        }
+    }
+    Ok(())
+}
+
+/// Pin the shipped files of `src` (a checkout, or a nix `share/margin`): copy `SHARED` to
+/// `<home>/share/margin-<hash>/` (unless that copy is there already) and move the link
+/// `<home>/share/margin` onto it in one rename. As with the binary, the copy the link named
+/// before is kept (a handler may be running a script in it) and older ones are removed.
+/// Returns the link.
+pub fn pin_share(home: &Path, src: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut files = Vec::new();
+    for part in SHARED {
+        files_under(src, &src.join(part), &mut files)?;
+    }
+    let mut all = Vec::new();
+    for (rel, bytes, exec) in &files {
+        all.extend_from_slice(rel.to_string_lossy().as_bytes());
+        all.extend_from_slice(&[0, *exec as u8]);
+        all.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        all.extend_from_slice(bytes);
+    }
+    let d = home.join(SHARE_DIR);
+    std::fs::create_dir_all(&d).map_err(|e| format!("create {}: {e}", d.display()))?;
+    let name = format!("margin-{}", short_hash(&all));
+    let (dest, link) = (d.join(&name), share(home));
+    let before = std::fs::read_link(&link).ok().map(|t| d.join(t));
+    let tmp = |what: &str| d.join(format!(".{what}.{}.tmp", std::process::id()));
+    if !dest.is_dir() {
+        let t = tmp("copy");
+        let _ = std::fs::remove_dir_all(&t);
+        let write = || -> std::io::Result<()> {
+            for (rel, bytes, exec) in &files {
+                let to = t.join(rel);
+                std::fs::create_dir_all(to.parent().unwrap_or(&t))?;
+                std::fs::write(&to, bytes)?;
+                std::fs::set_permissions(&to, std::fs::Permissions::from_mode(if *exec { 0o755 } else { 0o644 }))?;
+            }
+            std::fs::rename(&t, &dest)
+        };
+        write().map_err(|e| {
+            let _ = std::fs::remove_dir_all(&t);
+            format!("write {}: {e}", dest.display())
+        })?;
+    }
+    if before.as_deref() != Some(dest.as_path()) {
+        let t = tmp("link");
+        let _ = std::fs::remove_file(&t);
+        std::os::unix::fs::symlink(&name, &t).and_then(|_| std::fs::rename(&t, &link)).map_err(|e| {
+            let _ = std::fs::remove_file(&t);
+            format!("link {}: {e}", link.display())
+        })?;
+    }
+    for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if e.file_name().to_string_lossy().starts_with("margin-") && p != dest && Some(&p) != before.as_ref() {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+    Ok(link)
 }
 
 /// The first 12 hex digits of a 64-bit hash of the binary: enough to tell builds apart.
@@ -178,5 +283,45 @@ mod tests {
         // the directory is not a project
         assert!(!crate::store::projects(&home).contains(&DIR.to_string()));
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// The shipped files are pinned like the binary: a copy named by its content, a link moved
+    /// onto it in one rename, the copy before kept. Help then names the link, not the checkout.
+    #[test]
+    fn pin_share_copies_the_provider_scripts_and_help_names_the_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("margin-pin-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let src = home.join("checkout");
+        std::fs::create_dir_all(src.join("providers/lib")).unwrap();
+        std::fs::write(src.join("providers/jj"), "#!/bin/sh\necho one\n").unwrap();
+        std::fs::set_permissions(src.join("providers/jj"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(src.join("providers/lib/session.sh"), "x=1\n").unwrap();
+        std::fs::write(src.join("README.md"), "not shipped\n").unwrap();
+        let home = home.join("store");
+        assert!(crate::help::providers_for(&home).starts_with('/') || crate::help::providers_for(&home) == crate::help::NO_PROVIDERS, "no pin: the build's own");
+
+        let link = pin_share(&home, &src).unwrap();
+        assert_eq!(link, home.join("share/margin"));
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(link.join("providers/jj")).unwrap(), "#!/bin/sh\necho one\n");
+        assert_eq!(std::fs::metadata(link.join("providers/jj")).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::fs::metadata(link.join("providers/lib/session.sh")).unwrap().permissions().mode() & 0o777, 0o644);
+        assert!(!link.join("README.md").exists(), "only what help names a path to");
+        assert_eq!(crate::help::providers_for(&home), link.join("providers").display().to_string(), "help names the pinned copy");
+
+        let first = std::fs::canonicalize(&link).unwrap();
+        pin_share(&home, &src).unwrap();
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), first, "the same files again: the same copy");
+        std::fs::write(src.join("providers/jj"), "#!/bin/sh\necho two\n").unwrap();
+        pin_share(&home, &src).unwrap();
+        let second = std::fs::canonicalize(&link).unwrap();
+        assert!(second != first && first.is_dir(), "the one before is kept");
+        assert_eq!(std::fs::read_to_string(link.join("providers/jj")).unwrap(), "#!/bin/sh\necho two\n");
+        std::fs::write(src.join("providers/jj"), "#!/bin/sh\necho three\n").unwrap();
+        pin_share(&home, &src).unwrap();
+        assert!(!first.is_dir() && second.is_dir(), "older ones go");
+        assert!(crate::store::projects(&home).is_empty(), "share is not a project");
+        std::fs::remove_dir_all(home.parent().unwrap()).ok();
     }
 }

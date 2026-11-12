@@ -58,6 +58,8 @@
           nativeBuildInputs = [ pkgs.makeWrapper ];
           MARGIN_DIFFT_BUILTIN = "${pkgs.difftastic}/bin/difft";
           MARGIN_ASSETS_BUILTIN = "${placeholder "out"}/share/margin/assets/demo";
+          # `margin pin` copies the provider scripts from here to <home>/share (pin.rs share_source)
+          MARGIN_SHARE_BUILTIN = "${placeholder "out"}/share/margin";
           # the demo finds its assets next to the source tree; point it at the installed copy
           postInstall = ''
             mkdir -p $out/share/margin

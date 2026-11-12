@@ -226,6 +226,11 @@ const PIN_HELP: &str = "margin pin [--show]
   (cargo build) restarts no pane until you run margin pin from the new build. With no pin a
   pane follows the binary it was started from, as before. The daemon moves to the pin after
   the handler runs in flight finish (margin daemon status says which binary it runs)
+  The shipped provider scripts are pinned with it: copied to <home>/share/margin-<hash>/, with
+  the link <home>/share/margin moved onto the copy in one rename. margin help integrate then
+  names <home>/share/margin/providers, so a handler registered with that path survives the
+  checkout. They come from the checkout this binary was built in, or a nix install's share
+  directory; when neither exists the binary is pinned anyway and stderr says what is missing
   --show  print what is pinned (the link and the copy it names), or: nothing pinned
   margin doctor lists the running panes and daemons and whether each runs the pin
 ";
@@ -1151,6 +1156,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 let to = pin::pin(&home, &exe)?;
                 println!("{}", to.display());
+                // the shipped files help names a path to (the provider scripts) are pinned beside it
+                match pin::share_source() {
+                    Some(src) => drop(pin::pin_share(&home, &src)?),
+                    None => eprintln!("margin pin: the provider scripts were not copied: the checkout this binary was built in is gone, and it has no installed share directory. The binary is pinned; run margin pin from a checkout build to add them"),
+                }
             }
         }
         "doctor" => {

@@ -5,8 +5,9 @@
 //! and the topics in `WITH_CLAUDE` are about Claude Code sessions. `skill/SKILL.md`, the
 //! always-loaded part a Claude session reads, belongs to the adapter (`claude::SKILL`); its
 //! consistency with the topics is checked in this file's tests. Both are templates: no one's name or paths are in them, and `render`
-//! fills `{{user}}` (the config's `user_name`), `{{bin}}` (this binary) and `{{providers}}` (the
-//! shipped provider scripts) on the way out, so one source serves any machine and any user.
+//! fills `{{user}}` (the config's `user_name`), `{{bin}}` (the path to run margin by) and
+//! `{{providers}}` (the shipped provider scripts: the pinned copy when there is one) on the way
+//! out, so one source serves any machine and any user.
 
 use std::path::{Path, PathBuf};
 
@@ -40,14 +41,16 @@ pub struct Ctx {
 
 impl Ctx {
     /// For this process: the configured name, the path to run margin by (the pin's link when
-    /// this store has a pin, else the running binary), the provider scripts beside it.
+    /// this store has a pin, else the running binary), and this store's provider scripts.
     pub fn here() -> Ctx {
-        Ctx::new(crate::who::name(), &crate::pin::stable_bin(&crate::store::default_home()))
+        let home = crate::store::default_home();
+        Ctx { providers: providers_for(&home), ..Ctx::new(crate::who::name(), &crate::pin::stable_bin(&home)) }
     }
 
+    /// For a binary named by hand (`claude init --bin`): the provider scripts beside that binary.
     pub fn new(user: &str, bin: &Path) -> Ctx {
         let user = if user.trim().is_empty() { "the user" } else { user.trim() };
-        Ctx { user: user.into(), bin: bin.display().to_string(), providers: providers_dir(bin) }
+        Ctx { user: user.into(), bin: bin.display().to_string(), providers: providers_beside(bin).unwrap_or_else(|| NO_PROVIDERS.into()) }
     }
 }
 
@@ -74,17 +77,27 @@ fn undeleted(exe: PathBuf) -> PathBuf {
     }
 }
 
-/// Where the shipped provider scripts live for a binary: a checkout (`target/<profile>/margin` →
+/// What `{{providers}}` reads as when the provider scripts are nowhere to be found.
+pub const NO_PROVIDERS: &str = "<providers not installed: run margin pin from a checkout>";
+
+/// The shipped provider scripts beside a binary: a checkout (`target/<profile>/margin` →
 /// `providers/`) or a nix install (`bin/margin` → `share/margin/providers`).
-fn providers_dir(bin: &Path) -> String {
+fn providers_beside(bin: &Path) -> Option<String> {
     let dir = bin.parent().unwrap_or(Path::new("."));
-    for rel in ["../../providers", "../share/margin/providers"] {
-        let p = dir.join(rel);
-        if p.join("jj").is_file() {
-            return p.canonicalize().unwrap_or(p).display().to_string();
-        }
+    ["../../providers", "../share/margin/providers"].iter().map(|rel| dir.join(rel)).find(|p| p.join("jj").is_file()).map(|p| p.canonicalize().unwrap_or(p).display().to_string())
+}
+
+/// Where the shipped provider scripts are for the store at `home`, as a path that is safe to
+/// write into a handler registration. In order: the copy `margin pin` made
+/// (`<home>/share/margin/providers`, which outlives the checkout and moves with each pin); a
+/// nix install's share directory or the checkout this binary was built in, while it exists
+/// (`pin::share_source`); beside the running binary; else a note that says how to install them.
+pub fn providers_for(home: &Path) -> String {
+    let pinned = crate::pin::share(home).join("providers");
+    if pinned.join("jj").is_file() {
+        return std::path::absolute(&pinned).unwrap_or(pinned).display().to_string();
     }
-    "<margin checkout>/providers".into()
+    crate::pin::share_source().map(|d| d.join("providers").display().to_string()).or_else(|| providers_beside(&bin_path())).unwrap_or_else(|| NO_PROVIDERS.into())
 }
 
 /// A template with its placeholders filled.
@@ -372,7 +385,7 @@ mod tests {
         // the shipped provider scripts are found beside the binary, in a checkout or an install
         let c = Ctx::here();
         assert!(c.providers.ends_with("/providers"), "{}", c.providers);
-        assert_eq!(render("{{providers}}/jj", &ctx("")), "<margin checkout>/providers/jj");
+        assert_eq!(render("{{providers}}/jj", &ctx("")), format!("{NO_PROVIDERS}/jj"), "a binary with no scripts beside it says how to get them");
     }
 
     /// Datasets are documented where the binary sends a reader: the command's help names the
