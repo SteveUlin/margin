@@ -200,12 +200,9 @@ fn archive_files(st: &Store, files: &[PathBuf]) -> Result<PathBuf, String> {
 pub fn check(st: &Store, days: u32) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut leftover = |what: String, p: PathBuf| out.push(Finding { what, fix: Fix::Remove(p) });
-    // runtime files of sessions that crashed
-    for p in crate::wake::dead_marks() {
-        leftover(format!("rewake mark of a watcher that is gone: {}", p.display()), p);
-    }
-    for p in crate::wake::dead_review_marks(st) {
-        leftover(format!("review mark of a pane that is gone: {}", rel(st, &p)), p);
+    // what the board's consumer left behind: runtime files of sessions that crashed
+    for (what, p) in crate::consumer::leftovers(st) {
+        leftover(format!("{what}: {}", rel(st, &p)), p);
     }
     // per-session and per-pane state nobody has touched for a long time
     for p in st.stale_session_cursors(days) {
@@ -409,22 +406,14 @@ mod tests {
     #[test]
     fn the_doctor_finds_and_removes_only_what_is_left_over() {
         let st = temp_store();
-        let run = crate::wake::tests::temp_runtime();
-        crate::wake::TEST_DIR.with(|d| *d.borrow_mut() = Some(run.clone()));
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [
             {"type": "row", "id": "j1", "text": "build", "target": "https://example.com/1", "actions": [{"key": "e", "name": "retry"}]}]})).unwrap();
         st.put(doc, None).unwrap();
         st.emit("x", "", "", json!(1), "you", "emit").unwrap();
         assert!(run_text(&st, false).contains("nothing handles ci.open") && run_text(&st, false).contains("margin handler add open --on '*.open' -- margin handle open"));
         assert!(run_text(&st, false).contains("nothing handles ci.retry") && run_text(&st, false).contains("margin handler add ci-retry --on ci.retry -- <your command>"));
-        // leftovers: a dead watcher's mark, a dead pane's review mark, an old session's cursor,
-        // activity and view, a pid file with no daemon, a handler said to be running, an old history file
-        let dead = crate::wake::tests::dead_pid();
-        crate::wake::watch_begin("gone", dead, 0.0, 10.0);
-        crate::wake::watch_begin("alive", std::process::id(), 0.0, crate::util::epoch_now() + 600.0);
-        std::fs::create_dir_all(st.dir().join("review")).unwrap();
-        std::fs::write(st.dir().join("review").join(format!("{dead}-tty-ci")), "").unwrap();
-        std::fs::write(st.dir().join("review").join(format!("{}-tty-ci", std::process::id())), "").unwrap();
+        // leftovers: an old session's cursor, activity and view, a pid file with no daemon, a
+        // handler said to be running, an old history file (a consumer's own: its adapter's tests)
         st.set_delivered("old-session", 1);
         st.set_delivered("new-session", 1);
         age(&st.dir().join("delivered/old-session"), 40);
@@ -442,16 +431,14 @@ mod tests {
         std::fs::write(crate::handler::status_path(&st, "open"), r#"{"state":"live","since":"2026-11-10T10:00:00Z","pid":999999,"run_started":"2026-11-10T10:00:00Z"}"#).unwrap();
         std::fs::write(st.art("ci").join("history.jsonl"), "x".repeat(3000)).unwrap();
         let report = run_text(&st, false);
-        for must in ["rewake mark of a watcher that is gone", "review mark of a pane that is gone", "cursor of a session not seen for 30 days: delivered/old-session", "activity of a session not seen for 30 days", "view of a pane not used for 30 days: ci/view/zj-7.json", "pid file of a daemon that is not running", "handler open is recorded as running", "ci/history.jsonl (3 KB) is no longer written or read", "7 stale items: margin doctor --fix removes them"] {
+        for must in ["cursor of a session not seen for 30 days: delivered/old-session", "activity of a session not seen for 30 days", "view of a pane not used for 30 days: ci/view/zj-7.json", "pid file of a daemon that is not running", "handler open is recorded as running", "ci/history.jsonl (3 KB) is no longer written or read", "5 stale items: margin doctor --fix removes them"] {
             assert!(report.contains(must), "{must}:\n{report}");
         }
         assert!(!report.contains("nothing handles ci.open"), "a handler takes *.open now:\n{report}");
-        assert!(run.join("gone.rewake").exists(), "listing removes nothing");
+        assert!(st.dir().join("delivered/old-session").exists(), "listing removes nothing");
         // --fix: the leftovers go, and nothing else
         let report = run_text(&st, true);
-        assert!(report.contains("7 of 7 cleaned up"), "{report}");
-        assert!(!run.join("gone.rewake").exists() && run.join("alive.rewake").exists());
-        assert!(!st.dir().join("review").join(format!("{dead}-tty-ci")).exists() && st.dir().join("review").join(format!("{}-tty-ci", std::process::id())).exists());
+        assert!(report.contains("5 of 5 cleaned up"), "{report}");
         assert!(!st.dir().join("delivered/old-session").exists() && st.dir().join("delivered/new-session").exists());
         assert_eq!(st.cursor("mytool"), Some(1), "a named cursor is never pruned, however old");
         assert!(!st.view_path("ci", "zj-7").exists() && st.view_path("ci", "zj-8").exists());
@@ -462,7 +449,6 @@ mod tests {
         // a second run has only notes left
         let again = run_text(&st, true);
         assert!(!again.contains("stale ") && !again.contains("fixed ") && again.contains("note  "), "{again}");
-        crate::wake::watch_end("alive", std::process::id());
         std::fs::remove_dir_all(&st.home).ok();
     }
 
@@ -472,8 +458,6 @@ mod tests {
     #[test]
     fn old_feeds_are_reported_with_their_replacements_and_archived() {
         let st = temp_store();
-        let run = crate::wake::tests::temp_runtime();
-        crate::wake::TEST_DIR.with(|d| *d.borrow_mut() = Some(run.clone()));
         assert!(!run_text(&st, false).contains("feed"), "a store that never had one");
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "showcase", "title": "S", "blocks": [
             {"type": "section", "id": "jj", "title": "jj", "children": [{"type": "row", "id": "jj-1", "text": "a change"}]}]})).unwrap();

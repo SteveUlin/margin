@@ -4,7 +4,7 @@
 //! consumer is something that keeps a board on someone's behalf and reads what the person does in
 //! the pane: a chat session of an assistant, for one. The core knows no consumer by name. An
 //! adapter implements `Consumer` and installs it once at start-up (`install`); from then on the
-//! core asks two things through this module, and nothing else:
+//! core asks these things through this module, and nothing else:
 //!
 //! - who is working on this board (`on_board`): a display name, what its sessions are doing, its
 //!   workers, a recap. The scene draws that; a board nobody keeps gets `Presence::default()` and
@@ -12,6 +12,8 @@
 //! - what to do as the person acts (`pane`, `review`, `pane_started`): per-pane callbacks the main
 //!   loop runs each frame. With no adapter installed there are none, and with no session keeping
 //!   any of the pane's boards the loop does not call them.
+//! - which sessions keep a board (`sessions_on`), for the person's stop, and what the consumer
+//!   left behind (`leftovers`), for `margin doctor`.
 //!
 //! Manners live on the adapter's side of this line, not here: marking the terminal tab when a
 //! session needs the person, waking an idle session, never ringing the bell and opening a pane
@@ -242,6 +244,11 @@ pub trait Consumer: Sync {
     fn pane_started(&self, st: &Store);
     /// The person turned review mode on or off in `pane` on `board`.
     fn review(&self, st: &Store, pane: &str, board: &str, on: bool);
+    /// The ids of the sessions keeping `board` (the person's stop names them).
+    fn sessions(&self, st: &Store, board: &str) -> Vec<String>;
+    /// Files this consumer left behind that nothing uses any more (a crashed session's runtime
+    /// marks), each with what it is in a few words. `margin doctor` lists them and removes them.
+    fn leftovers(&self, st: &Store) -> Vec<(String, std::path::PathBuf)>;
 }
 
 static INSTALLED: OnceLock<&'static dyn Consumer> = OnceLock::new();
@@ -271,6 +278,16 @@ pub fn review(st: &Store, pane: &str, board: &str, on: bool) {
     if let Some(c) = INSTALLED.get() {
         c.review(st, pane, board, on);
     }
+}
+
+/// The sessions keeping `board`, by id: none when no consumer is installed or none keeps it.
+pub fn sessions_on(st: &Store, board: &str) -> Vec<String> {
+    INSTALLED.get().map(|c| c.sessions(st, board)).unwrap_or_default()
+}
+
+/// What the installed consumer left behind in or beside this store: (what it is, the file).
+pub fn leftovers(st: &Store) -> Vec<(String, std::path::PathBuf)> {
+    INSTALLED.get().map(|c| c.leftovers(st)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -309,33 +326,27 @@ mod tests {
     /// the adapter through this module only; two of its tests link a session to draw one).
     const CORE: &[&str] = &[
         "store", "doc", "handler", "owner", "data", "daemon", "doctor", "tabs", "detail", "components", "scene", "select", "graph", "mdoc", "theme", "toast", "util", "who", "example",
-        "consumer", "host", "zj", "config", "diffblock",
+        "consumer", "host", "zj", "config", "diffblock", "highlight", "pin", "watch",
     ];
 
-    /// Core files that still name the adapter, with why: each is a file this change did not own.
-    /// In an exempt file the word itself is not counted (its comments, messages and fixtures
-    /// are another change's, some of it in flight), but the lines that reach into the adapter's
-    /// code are, against the ceiling given: that number may only go down.
-    const EXEMPT: &[(&str, usize, &str)] = &[
-        // TODO: `Store::stop` collects the board's linked sessions through `link::all`, and three
-        // lines of its tests describe events through `hook::describe` (both by the root aliases
-        // in main.rs); the rest is comments, test names and the `claude` author in fixtures. The
-        // inversion: a `consumer` call that names the sessions keeping a board.
-        ("store", 4, "stop() reads the adapter's links; comments, tests and fixtures say Claude"),
+    /// Core files that still name the adapter, with why. In an exempt file the word itself is
+    /// not counted (its comments, messages and fixtures say it), but a line that reaches into
+    /// the adapter's code is, in every file: none may. `Store::stop` and `margin doctor` once
+    /// did; they ask `sessions_on` and `leftovers` now.
+    const EXEMPT: &[(&str, &str)] = &[
+        ("store", "comments, tests and fixtures say Claude, and the `claude` author is stored"),
         // TODO: the schema's values `claude` (a tone, a todo's owner, a decided row's `by`) and
         // the notes on them are stored-document vocabulary; renaming them is a schema change.
-        ("doc", 0, "schema values and notes: the tone, owner and by named claude"),
-        // TODO: `margin doctor` lists the adapter's dead rewake and review marks by calling
-        // `wake::dead_marks` / `dead_review_marks`; the inversion is a `consumer` leftovers call.
-        ("doctor", 10, "calls the adapter's wake module for its leftover marks"),
+        ("doc", "schema values and notes: the tone, owner and by named claude"),
+        ("doctor", "comments and a fixture"),
         // TODO: comments, and one refusal that says a status is "Claude's to change".
-        ("select", 0, "comments and one message"),
-        ("owner", 0, "a test's expected author, claude"),
-        ("tabs", 0, "a comment"),
-        ("mdoc", 0, "a comment"),
-        ("util", 0, "a comment"),
-        ("diffblock", 0, "the parked diff block's \"Claude reads it next turn\", drawn only on a linked board"),
-        ("vellum/parts", 0, "a comment"),
+        ("select", "comments and one message"),
+        ("owner", "a test's expected author, claude"),
+        ("tabs", "a comment"),
+        ("mdoc", "a comment"),
+        ("util", "a comment"),
+        ("diffblock", "the parked diff block's \"Claude reads it next turn\", drawn only on a linked board"),
+        ("vellum/parts", "a comment"),
     ];
 
     /// A line may carry the adapter's name where a stored document does: it says so with this.
@@ -344,7 +355,7 @@ mod tests {
     /// The lines of a source text that reach into the adapter's code, by its module or by the
     /// root aliases of its modules.
     fn reaching(text: &str) -> Vec<String> {
-        let reach = ["crate::claude", "crate::hook::", "crate::wake::", "crate::rewake::", "crate::link::", "crate::agents::", "crate::init::", "crate::recap::", "crate::attention::"];
+        let reach = ["claude::", "crate::claude", "crate::hook::", "crate::wake::", "crate::rewake::", "crate::link::", "crate::agents::", "crate::init::", "crate::recap::", "crate::attention::"];
         text.lines().filter(|l| reach.iter().any(|r| l.contains(r))).map(|l| l.trim().to_string()).collect()
     }
 
@@ -355,8 +366,9 @@ mod tests {
 
     /// The boundary: no core source file names Claude or imports from the adapter, in code,
     /// comments or tests. A line that must carry the name because stored documents do is marked
-    /// `stored-name:`; a file this change could not clean is exempt above, with its reason and a
-    /// ceiling on the lines that reach into the adapter's code. The scan reads the sources themselves, so this file spells the name in pieces.
+    /// `stored-name:`; a file that still says the word is exempt above, with its reason. No
+    /// file, exempt or not, has a line that reaches into the adapter's code. The scan reads the
+    /// sources themselves, so this file spells the name in pieces.
     #[test]
     fn no_core_file_names_the_adapter() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -380,11 +392,10 @@ mod tests {
             let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             // this file's own test names what it scans for
             let text = if name == "consumer" { text.split("#[cfg(test)]").next().unwrap().to_string() } else { text };
-            let exempt = EXEMPT.iter().find(|(f, _, _)| f == name);
+            let exempt = EXEMPT.iter().find(|(f, _)| f == name);
             let reach = reaching(&text);
-            let allowed = exempt.map(|(_, n, _)| *n).unwrap_or(0);
-            if reach.len() > allowed {
-                bad.push(format!("{name} reaches into the adapter on {} line(s), {allowed} allowed\n    {}", reach.len(), reach.join("\n    ")));
+            if !reach.is_empty() {
+                bad.push(format!("{name} reaches into the adapter on {} line(s): ask through the seam (consumer.rs)\n    {}", reach.len(), reach.join("\n    ")));
             }
             let names = naming(&text);
             if exempt.is_none() && !names.is_empty() {
@@ -392,12 +403,13 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "core files name the adapter:\n{}", bad.join("\n"));
-        for (f, _, why) in EXEMPT {
+        for (f, why) in EXEMPT {
             assert!(files.iter().any(|(n, _)| n == f) && !why.is_empty(), "{f} is exempt but not scanned");
         }
         // the scan sees what it should
         let sample = "let a = 1;\n// Claude reads it\nuse crate::claude::link;\nlet l = crate::link::all(st);\n\"claude\" => blue, // stored-name: a tone\n";
         assert_eq!((naming(sample).len(), reaching(sample).len()), (2, 2));
+        assert_eq!(reaching("let v = wake::dead_marks();\nlet l = claude::link::all(st);\nuse super::claude::wake;").len(), 2, "a path through the adapter's module, however it starts");
     }
 
     /// A board nobody keeps: the default presence, which the scene draws nothing from.

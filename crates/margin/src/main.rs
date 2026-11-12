@@ -38,11 +38,9 @@ mod watch;
 mod who;
 mod zj;
 
-// The adapter's modules under their old top-level names, for the two core files that still reach
-// into it by those paths (store.rs: `link::all` in `stop`, `hook::describe` in its tests;
-// doctor.rs: `wake`'s leftover marks). They go when those calls move behind `consumer`.
-#[allow(unused_imports)]
-use claude::{hook, link, wake};
+// The adapter's modules this file dispatches to. No core file reaches them: the core asks
+// through `consumer` (its test `no_core_file_names_the_adapter` reads the sources).
+use claude::{hook, link};
 use config::Config;
 use doc::{Block, Doc, Op};
 use serde_json::{json, Value};

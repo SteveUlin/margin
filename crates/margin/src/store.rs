@@ -1752,7 +1752,7 @@ impl Store {
         }
         // the sessions linked to this pane (and so their subagents, which share their ids); a
         // pane nobody is linked to stops the project
-        let sessions: Vec<String> = crate::link::all(self).into_iter().filter(|l| l.art == a).map(|l| l.session).collect();
+        let sessions = crate::consumer::sessions_on(self, a);
         write_atomic(&self.dir().join("stop"), serde_json::to_string(&json!({"at": now_rfc3339(), "sessions": sessions})).unwrap().as_bytes()).map_err(|e| e.to_string())
     }
 
@@ -2327,20 +2327,6 @@ pub mod tests {
         assert!(!s.state("plan").decisions.keys().any(|k| k.contains("#note#")), "pruned from state too");
     }
 
-    #[test]
-    fn a_strike_names_the_steps_resting_on_it() {
-        let s = temp_store();
-        let d: Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [
-            {"type": "claim", "id": "A1", "text": "one process"},
-            {"type": "todo", "id": "t1", "text": "rests on it", "rests_on": ["A1"]},
-            {"type": "todo", "id": "t2", "text": "done already", "status": "done", "rests_on": ["A1"]}]})).unwrap();
-        s.put(d, None).unwrap();
-        let ev = s.decide("plan", "A1", "strike", json!(true), "mouse", None).unwrap();
-        let line = crate::hook::describe(&s, &ev);
-        assert!(line.contains("t1 “rests on it”") && line.contains("re-plan"), "{line}");
-        assert!(!line.contains("t2"), "a finished step isn't news: {line}");
-    }
-
     /// `create` makes an artifact once; a second create is refused and says how to change or
     /// remove the one there, and what is there is left exactly as it was.
     #[test]
@@ -2533,18 +2519,6 @@ pub mod tests {
         s.put(plan(), None).unwrap();
         s.patch("plan", &[Op::Set { id: "Q1".into(), field: "applied".into(), value: json!(true) }], None).unwrap();
         assert!(!s.load("plan").unwrap().find("Q1").unwrap().s("applied_at").is_empty());
-    }
-
-    #[test]
-    fn claude_hears_when_sulin_finishes_his_step() {
-        let s = temp_store();
-        let d: Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t4", "text": "try the build", "owner": "you"}]})).unwrap();
-        s.put(d, None).unwrap();
-        let ev = s.decide("plan", "t4", "tick", json!("done"), "mouse", None).unwrap();
-        let line = crate::hook::describe(&s, &ev);
-        assert!(line.contains("finished their step") && line.contains("try the build"), "{line}");
-        let ev = s.decide_own("plan", "t4", false, "key").unwrap();
-        assert!(crate::hook::describe(&s, &ev).contains("handed"));
     }
 
     /// Setting a todo doing stamps its start once; done stamps its finish once; a repeat

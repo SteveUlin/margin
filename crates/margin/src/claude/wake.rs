@@ -32,11 +32,16 @@ thread_local! {
 
 fn dir() -> PathBuf {
     #[cfg(test)]
-    if let Some(d) = TEST_DIR.with(|d| d.borrow().clone()) {
-        return d;
+    {
+        // a test never reads or writes the real runtime directory: its own (`temp_runtime`),
+        // else one of this test thread's, which nothing else fills
+        return TEST_DIR.with(|d| d.borrow().clone()).unwrap_or_else(|| std::env::temp_dir().join(format!("margin-test-run-{}-{:?}", std::process::id(), std::thread::current().id())));
     }
-    let base = std::env::var("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-    base.join("margin")
+    #[cfg(not(test))]
+    {
+        let base = std::env::var("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        base.join("margin")
+    }
 }
 
 fn key(session: &str) -> String {

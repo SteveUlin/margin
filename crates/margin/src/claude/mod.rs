@@ -74,7 +74,7 @@ pub fn install() {
 
 impl Consumer for Adapter {
     fn on_board(&self, st: &Store, board: &str) -> Option<Presence> {
-        let sessions: Vec<String> = link::all(st).into_iter().filter(|l| l.art == board).map(|l| l.session).collect();
+        let sessions = self.sessions(st, board);
         // no session keeps this board: the pane draws nothing of Claude, whatever other sessions
         // in the project are doing
         if sessions.is_empty() {
@@ -106,6 +106,17 @@ impl Consumer for Adapter {
     fn review(&self, st: &Store, pane: &str, board: &str, on: bool) {
         // said in the store, where the rewake watcher reads it (wake.rs)
         wake::review_mark(st, pane, board, on);
+    }
+
+    fn sessions(&self, st: &Store, board: &str) -> Vec<String> {
+        link::all(st).into_iter().filter(|l| l.art == board).map(|l| l.session).collect()
+    }
+
+    /// What a crash leaves (it runs no hook): the rewake marks of watchers that are gone, and
+    /// the review marks of panes that are.
+    fn leftovers(&self, st: &Store) -> Vec<(String, std::path::PathBuf)> {
+        let marks = wake::dead_marks().into_iter().map(|p| ("rewake mark of a watcher that is gone".to_string(), p));
+        marks.chain(wake::dead_review_marks(st).into_iter().map(|p| ("review mark of a pane that is gone".to_string(), p))).collect()
     }
 }
 
@@ -230,6 +241,35 @@ mod tests {
     fn board(st: &Store) {
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [{"type": "row", "id": "j1", "text": "build"}]})).unwrap();
         st.put(doc, None).unwrap();
+    }
+
+    /// What the core asks through the seam and never of the adapter itself: the sessions a
+    /// stop names (`Store::stop`), and the marks a crash left, which `margin doctor` lists and
+    /// `--fix` removes, leaving the live ones.
+    #[test]
+    fn the_seam_names_a_boards_sessions_and_the_marks_a_crash_left() {
+        let st = crate::store::tests::temp_store();
+        let run = wake::tests::temp_runtime();
+        board(&st);
+        install();
+        link::set(&st, "mine", "ci", "explicit");
+        assert_eq!((crate::consumer::sessions_on(&st, "ci"), crate::consumer::sessions_on(&st, "other")), (vec!["mine".to_string()], vec![]));
+        st.stop("ci", "pane").unwrap();
+        assert!(st.stopped_for("mine") && !st.stopped_for("another"), "the stop is for the board's sessions");
+        let (dead, me) = (wake::tests::dead_pid(), std::process::id());
+        wake::watch_begin("gone", dead, 0.0, 10.0);
+        wake::watch_begin("alive", me, 0.0, crate::util::epoch_now() + 600.0);
+        std::fs::create_dir_all(st.dir().join("review")).unwrap();
+        for pid in [dead, me] {
+            std::fs::write(st.dir().join("review").join(format!("{pid}-tty-ci")), "").unwrap();
+        }
+        let found: Vec<String> = crate::doctor::check(&st, 30).into_iter().map(|f| f.what).collect();
+        assert!(found.iter().any(|w| w.starts_with("rewake mark of a watcher that is gone: ")) && found.contains(&format!("review mark of a pane that is gone: review/{dead}-tty-ci")), "{found:?}");
+        assert!(crate::doctor::run(&st, true, 30).contains("cleaned up"));
+        assert!(!run.join("gone.rewake").exists() && run.join("alive.rewake").exists());
+        assert!(!st.dir().join("review").join(format!("{dead}-tty-ci")).exists() && st.dir().join("review").join(format!("{me}-tty-ci")).exists());
+        wake::watch_end("alive", me);
+        std::fs::remove_dir_all(&st.home).ok();
     }
 
     /// What the adapter tells the seam about decisions a session has not been handed: none once

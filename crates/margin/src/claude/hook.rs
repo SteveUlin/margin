@@ -547,4 +547,30 @@ mod tests {
         // a prompt is sulin's go: everything
         assert_eq!(pending(&all, 0, 200.0, 0.0).0.len(), 2);
     }
+
+    #[test]
+    fn a_strike_names_the_steps_resting_on_it() {
+        let s = crate::store::tests::temp_store();
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [
+            {"type": "claim", "id": "A1", "text": "one process"},
+            {"type": "todo", "id": "t1", "text": "rests on it", "rests_on": ["A1"]},
+            {"type": "todo", "id": "t2", "text": "done already", "status": "done", "rests_on": ["A1"]}]})).unwrap();
+        s.put(d, None).unwrap();
+        let ev = s.decide("plan", "A1", "strike", json!(true), "mouse", None).unwrap();
+        let line = describe(&s, &ev);
+        assert!(line.contains("t1 “rests on it”") && line.contains("re-plan"), "{line}");
+        assert!(!line.contains("t2"), "a finished step isn't news: {line}");
+    }
+
+    #[test]
+    fn claude_hears_when_sulin_finishes_his_step() {
+        let s = crate::store::tests::temp_store();
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t4", "text": "try the build", "owner": "you"}]})).unwrap();
+        s.put(d, None).unwrap();
+        let ev = s.decide("plan", "t4", "tick", json!("done"), "mouse", None).unwrap();
+        let line = describe(&s, &ev);
+        assert!(line.contains("finished their step") && line.contains("try the build"), "{line}");
+        let ev = s.decide_own("plan", "t4", false, "key").unwrap();
+        assert!(describe(&s, &ev).contains("handed"));
+    }
 }
