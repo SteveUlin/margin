@@ -142,7 +142,7 @@ pub fn open(st: &Store, art: &str, o: &OpenOpts, cfg: &Config) -> Result<(String
         return Ok((p.handle(), false));
     }
     // the pinned build when there is one (pin.rs), else this binary
-    let exe = crate::pin::launcher(&st.home).map_err(|e| e.to_string())?;
+    let exe = crate::pin::stable_bin(&st.home);
     let exe = exe.to_string_lossy().into_owned();
     let tab_s = tab.to_string();
     let float = o.float.unwrap_or(cfg.pane == "float");

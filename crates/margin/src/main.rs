@@ -211,7 +211,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "data", help: DATA_HELP, flags: &["--cap", "--file", "--owner", "--expect-every", "--as", "--last", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
     Cmd { name: "demo", help: "margin demo [live [--speed X]]\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\nmargin demo live [--speed X]\n  plays a turn into the demo board: steps tick, a card resolves\n  live: not part of the documented set; may be removed\n", flags: &["--speed"], max_pos: Some(1) },
-    Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with this binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks run (default: this one)\n  --dry-run     print the changes, write nothing\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run"], max_pos: Some(0) },
+    Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run"], max_pos: Some(0) },
     Cmd { name: "example", help: "margin example\n  list the bundled example dashboards\nmargin example <name> [--script | --data | --tool]\n  print one: the board (a whole document: margin example reviews | margin new reviews), with\n  the steps to make it live on stderr; --script: the script that fetches its rows (a handler runs it); --data: a sample\n  of the data that script reads. margin help dashboards explains the parts\n", flags: &["--script", "--data", "--tool"], max_pos: Some(1) },
     Cmd { name: "skill", help: "margin claude skill\n  print the skill Claude loads, rendered with the configured user_name and this binary's path\n  (margin claude init installs it; margin help <topic> has the reference it points to)\n", flags: &[], max_pos: Some(0) },
 ];
@@ -276,7 +276,9 @@ margin daemon status [--json]
   arguments; handlers resume from their cursors
 margin daemon install [--unit-dir DIR]
   write a systemd user unit for this project's daemon (restart on failure, started at login) and
-  print the systemctl line that enables it; it runs nothing itself
+  print the systemctl line that enables it; it runs nothing itself. The unit runs
+  <home>/bin/margin when a build is pinned (so it follows every later pin), else the binary
+  this command was run from
   --unit-dir DIR   where the unit goes (default $XDG_CONFIG_HOME/systemd/user)
 margin daemon uninstall [--unit-dir DIR]
   remove that unit file and print the systemctl line that stops it
@@ -1603,7 +1605,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 config: config::config_path(),
                 bin: match a.get("--bin") {
                     Some(b) => abs(b)?,
-                    None => help::bin_path(),
+                    None => pin::stable_bin(&store::default_home()),
                 },
                 user_name: a.get("--user-name").map(String::from),
                 dry_run: a.has("--dry-run"),
@@ -2203,14 +2205,15 @@ fn unit_name(project: &str) -> String {
     format!("margin-{project}.service")
 }
 
-/// The unit `margin daemon install` writes: this binary, this store, this project, restarted
-/// when it fails, started with the user's session.
+/// The unit `margin daemon install` writes: the stable path to margin (the pin's link when a
+/// build is pinned, never the hashed copy a later pin removes; else this binary), this store,
+/// this project, restarted when it fails, started with the user's session.
 fn unit_text(st: &Store) -> String {
     let home = std::path::absolute(&st.home).unwrap_or_else(|_| st.home.clone());
     format!(
         "# written by `margin daemon install`; remove with `margin daemon uninstall`\n[Unit]\nDescription=margin daemon for project {p}: dispatches events to handlers\n\n[Service]\nExecStart={bin} daemon --stay --project {p} --home {home}\nRestart=on-failure\nRestartSec=5\n# what handlers find their tools on when a registration carries no PATH of its own\nEnvironment=PATH={path}\n\n[Install]\nWantedBy=default.target\n",
         p = st.project,
-        bin = help::bin_path().display(),
+        bin = pin::stable_bin(&st.home).display(),
         home = home.display(),
         path = std::env::var("PATH").unwrap_or_default()
     )
@@ -2245,7 +2248,7 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
             } else {
                 println!("systemd is not running here, so nothing will start that unit. Without it the daemon still comes back:");
                 println!("  - on demand: the next margin command that appends an event (emit, act, a key in the pane) starts it,\n    and handlers resume from their cursors, so nothing appended in between is lost");
-                println!("  - or at boot from cron:  @reboot {} daemon --stay --project {} --home {}", help::bin_path().display(), st.project, std::path::absolute(&st.home).unwrap_or_else(|_| st.home.clone()).display());
+                println!("  - or at boot from cron:  @reboot {} daemon --stay --project {} --home {}", pin::stable_bin(&st.home).display(), st.project, std::path::absolute(&st.home).unwrap_or_else(|_| st.home.clone()).display());
             }
             Ok(())
         }
@@ -2595,6 +2598,23 @@ mod tests {
         let mut all: Vec<String> = v.iter().map(|s| s.to_string()).collect();
         all.extend(flags.iter().cloned());
         run(cmd, &Args::parse(&all))
+    }
+
+    /// What `daemon install` records outlives the build it ran from: with a pin the unit names
+    /// the link, never the hashed copy (a later pin removes that file); with none, this binary.
+    #[test]
+    fn the_unit_names_the_pin_link_when_a_build_is_pinned() {
+        let (st, _) = tmp_store("unit-pin");
+        std::fs::create_dir_all(&st.home).unwrap();
+        let exec = |st: &Store| unit_text(st).lines().find(|l| l.starts_with("ExecStart=")).unwrap().to_string();
+        assert!(exec(&st).starts_with(&format!("ExecStart={} daemon --stay --project t --home ", help::bin_path().display())), "{}", exec(&st));
+        let build = st.home.join("build");
+        std::fs::write(&build, "#!/bin/sh\n").unwrap();
+        let copy = pin::pin(&st.home, &build).unwrap();
+        let line = exec(&st);
+        assert_eq!(line, format!("ExecStart={0}/bin/margin daemon --stay --project t --home {0}", st.home.display()));
+        assert!(!line.contains(&*copy.file_name().unwrap().to_string_lossy()), "{line}");
+        std::fs::remove_dir_all(&st.home).ok();
     }
 
     /// `margin new <art>` with no document (unit tests have no stdin to give).

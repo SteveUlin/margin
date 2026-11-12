@@ -39,9 +39,10 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// For this process: the configured name, the running binary, the provider scripts beside it.
+    /// For this process: the configured name, the path to run margin by (the pin's link when
+    /// this store has a pin, else the running binary), the provider scripts beside it.
     pub fn here() -> Ctx {
-        Ctx::new(crate::who::name(), &bin_path())
+        Ctx::new(crate::who::name(), &crate::pin::stable_bin(&crate::store::default_home()))
     }
 
     pub fn new(user: &str, bin: &Path) -> Ctx {

@@ -211,8 +211,8 @@ A write to a dataset is not a write to a board: no revision, no event.
   `margin` is this margin binary.
 - **cwd**: the directory `handler add` was run in.
 - **Environment**: the daemon's, with `PATH` replaced by the registering shell's, and
-  `MARGIN_HANDLER` (its name), `MARGIN_PROJECT`, `MARGIN_HOME`, `MARGIN_BIN` (the margin binary's
-  path); with a board also `MARGIN_BOARD` and `MARGIN_OWNS`. margin passes no secret.
+  `MARGIN_HANDLER` (its name), `MARGIN_PROJECT`, `MARGIN_HOME`, `MARGIN_BIN` (the path to run
+  margin by: the pinned link when a build is pinned, else the daemon's binary); with a board also `MARGIN_BOARD` and `MARGIN_OWNS`. margin passes no secret.
 - **stdin**: the matching events after the handler's cursor, one event object per line (the
   shape above), oldest first, then end of input. A handler may ignore it.
 - **stdout**: JSON lines, one value per line; blank lines and lines starting `#` are skipped. A

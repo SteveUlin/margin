@@ -493,8 +493,10 @@ impl Worker {
     /// environment is the daemon's, with PATH replaced by the registering shell's and the
     /// MARGIN_* variables added.
     fn spawn(&mut self) -> Result<Child, String> {
-        // `margin …` as a handler's command is this binary, wherever the daemon was started from
-        let prog = if self.h.cmd[0] == "margin" { crate::help::bin_path().display().to_string() } else { self.h.cmd[0].clone() };
+        // `margin …` as a handler's command is this store's margin (the pin's link, else this
+        // binary), wherever the daemon was started from
+        let bin = crate::pin::stable_bin(&self.st.home);
+        let prog = if self.h.cmd[0] == "margin" { bin.display().to_string() } else { self.h.cmd[0].clone() };
         let mut c = Command::new(&prog);
         c.args(&self.h.cmd[1..]).current_dir(&self.h.cwd);
         if !self.h.path.is_empty() {
@@ -503,7 +505,7 @@ impl Worker {
         c.env("MARGIN_HANDLER", &self.h.name)
             .env("MARGIN_PROJECT", &self.st.project)
             .env("MARGIN_HOME", &self.st.home)
-            .env("MARGIN_BIN", crate::help::bin_path())
+            .env("MARGIN_BIN", &bin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

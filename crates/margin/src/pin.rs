@@ -30,12 +30,16 @@ pub fn target(home: &Path) -> Option<PathBuf> {
     t.is_file().then_some(t)
 }
 
-/// The binary to start a pane or a daemon with: the pin's link when there is a pin, else the
-/// running executable.
-pub fn launcher(home: &Path) -> std::io::Result<PathBuf> {
+/// The stable path to run margin by: the pin's link when this home has a pin, else the running
+/// binary (`help::bin_path`: a nix build's wrapper, not the file behind it). Everything that
+/// writes a path to margin into something that outlives this process asks here: a pane or a
+/// daemon it starts, a systemd unit, a hook entry, Zellij's copy command, a handler's
+/// `$MARGIN_BIN`, the `{{bin}}` of rendered help. Never the pinned copy itself
+/// (`margin-<hash>`): `pin` removes that file two pins later, and the link is what moves.
+pub fn stable_bin(home: &Path) -> PathBuf {
     match target(home) {
-        Some(_) => Ok(link(home)),
-        None => std::env::current_exe(),
+        Some(_) => std::path::absolute(link(home)).unwrap_or_else(|_| link(home)),
+        None => crate::help::bin_path(),
     }
 }
 
@@ -149,7 +153,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         assert_eq!((target(&home), show(&home).as_str()), (None, "nothing pinned"));
-        assert_eq!(launcher(&home).unwrap(), std::env::current_exe().unwrap(), "no pin: the running binary");
+        assert_eq!(stable_bin(&home), std::env::current_exe().unwrap(), "no pin: the running binary");
         let build = |n: &str| {
             let p = home.join(format!("build-{n}"));
             std::fs::write(&p, format!("#!/bin/sh\necho {n}\n")).unwrap();
@@ -157,10 +161,14 @@ mod tests {
         };
         let a = pin(&home, &build("a")).unwrap();
         assert_eq!(target(&home), Some(a.clone()));
-        assert_eq!(launcher(&home).unwrap(), link(&home));
+        assert_eq!(stable_bin(&home), link(&home), "a pin: the link, never the hashed copy");
         assert!(std::fs::symlink_metadata(link(&home)).unwrap().file_type().is_symlink());
-        let out = std::process::Command::new(link(&home)).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "a\n", "the copy runs");
+        // read through the link and check the mode, without running the copy: another test's
+        // fork can still hold the descriptor the copy was written through, and exec then fails
+        // with "Text file busy" (seen under load)
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::read_to_string(link(&home)).unwrap(), "#!/bin/sh\necho a\n", "the link reads as the copy");
+        assert_eq!(std::fs::metadata(link(&home)).unwrap().permissions().mode() & 0o777, 0o755, "and it can be run");
         assert_eq!(pin(&home, &build("a")).unwrap(), a, "the same build again: the same copy");
         let b = pin(&home, &build("b")).unwrap();
         assert!(a != b && target(&home) == Some(b.clone()) && a.is_file(), "the one before is kept");

@@ -97,7 +97,8 @@ impl Host for ZellijHost {
         Selection::CopyCommand
     }
     fn session(&self, name: &str) -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // the pin's link when there is a pin: the session outlives this build, and a pin after it
+        let exe = crate::pin::stable_bin(&crate::store::default_home());
         let layout = crate::demo::assets().join("../../zellij/margin.kdl");
         let mut c = std::process::Command::new("zellij");
         c.args(["-s", name]);
@@ -149,7 +150,7 @@ impl Host for PlainHost {
         if let Some(pid) = view_pids(st, art).first() {
             return Ok(Opened::Pane { handle: format!("pid {pid}"), created: false });
         }
-        let bin = if crate::pin::target(&st.home).is_some() { crate::pin::link(&st.home).display().to_string() } else { crate::util::self_cmd() };
+        let bin = if crate::pin::target(&st.home).is_some() { crate::pin::stable_bin(&st.home).display().to_string() } else { crate::util::self_cmd() };
         let mut cmd = format!("{bin} view {art}");
         // always named: the terminal it is pasted into may sit in another directory
         cmd += &format!(" --project {}", st.project);

@@ -111,7 +111,7 @@ pub fn ensure(st: &Store) -> Result<Option<u32>, String> {
         return Ok(None);
     }
     // the pinned build when there is one (pin.rs), else this binary
-    let exe = crate::pin::launcher(&st.home).map_err(|e| e.to_string())?;
+    let exe = crate::pin::stable_bin(&st.home);
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path(st)).map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
     c.args(["daemon", "--project", &st.project, "--home"])
