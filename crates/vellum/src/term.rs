@@ -90,9 +90,7 @@ pub fn restore_now() {
         unsafe { libc::tcsetattr(IN, libc::TCSAFLUSH, &t) };
     }
     // modes off, cursor on, leave alt screen; safe to send even if some were never on
-    let _ = io::stdout().write_all(
-        b"\x1b[?1004l\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[<u\x1b[0m\x1b[?25h\x1b[?1049l",
-    );
+    let _ = io::stdout().write_all(b"\x1b[?1004l\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[<u\x1b[0m\x1b[?25h\x1b[?1049l");
     let _ = io::stdout().flush();
 }
 
@@ -148,10 +146,8 @@ impl Terminal {
     /// Wait for stdin, a resize, or one of `extra` fds, up to `timeout_ms` (-1 = forever).
     /// Returns (stdin bytes, resized, indices of ready extra fds).
     pub fn poll(&mut self, extra: &[RawFd], timeout_ms: i32) -> io::Result<(Vec<u8>, bool, Vec<usize>)> {
-        let mut pfds: Vec<libc::pollfd> = vec![
-            libc::pollfd { fd: IN, events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: self.winch_rx, events: libc::POLLIN, revents: 0 },
-        ];
+        let mut pfds: Vec<libc::pollfd> =
+            vec![libc::pollfd { fd: IN, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: self.winch_rx, events: libc::POLLIN, revents: 0 }];
         for &fd in extra {
             pfds.push(libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         }

@@ -662,7 +662,11 @@ mod oracle {
     impl std::fmt::Display for Shown {
         fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
             write!(f, "{:?} ({} wide) {}", self.text, self.width, style_legend(&self.style, &[], &[]))?;
-            if self.link.is_empty() { Ok(()) } else { write!(f, " link={}", self.link) }
+            if self.link.is_empty() {
+                Ok(())
+            } else {
+                write!(f, " link={}", self.link)
+            }
         }
     }
 
@@ -821,7 +825,12 @@ mod oracle {
             let want = shown(g);
             if let Some(i) = (0..want.len()).find(|&i| self.cells[i] != want[i]) {
                 let (x, y) = (i % g.w as usize, i / g.w as usize);
-                panic!("at ({x},{y}) the terminal shows {}, the grid has {}\nbytes: {bytes:?}\ngrid:\n{}", self.cells[i], want[i], g.to_styled_text(&[]));
+                panic!(
+                    "at ({x},{y}) the terminal shows {}, the grid has {}\nbytes: {bytes:?}\ngrid:\n{}",
+                    self.cells[i],
+                    want[i],
+                    g.to_styled_text(&[])
+                );
             }
             assert_eq!((self.pen, self.link.as_str()), (Style::default(), ""), "the terminal is left styled or inside a link: {bytes:?}");
         }

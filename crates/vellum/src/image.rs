@@ -153,11 +153,7 @@ pub fn kitty_place(img: &Image, cols: u16, rows: u16) -> String {
     for (i, ch) in chunks.iter().enumerate() {
         let more = (i + 1 < chunks.len()) as u8;
         if i == 0 {
-            let _ = write!(
-                out,
-                "\x1b_Ga=T,q=2,f=32,t=d,i={},s={},v={},c={},r={},C=1,m={};",
-                img.id, img.w, img.h, cols, rows, more
-            );
+            let _ = write!(out, "\x1b_Ga=T,q=2,f=32,t=d,i={},s={},v={},c={},r={},C=1,m={};", img.id, img.w, img.h, cols, rows, more);
         } else {
             let _ = write!(out, "\x1b_Gm={more};");
         }

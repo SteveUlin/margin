@@ -108,10 +108,19 @@ pub enum Ring {
     Plain(Rgb),
     /// A gradient that flows around the border, one lap per `period` seconds. Stops repeat
     /// cyclically, so the ring has no seam.
-    Flow { stops: Vec<Rgb>, period: f32 },
+    Flow {
+        stops: Vec<Rgb>,
+        period: f32,
+    },
     /// A breath between `base` and `peak`, `period` seconds per breath, for `breaths` breaths
     /// after `since`, then resting on `base`. Calm: a raised cosine, never a blink.
-    Pulse { base: Rgb, peak: Rgb, period: f32, since: f64, breaths: f32 },
+    Pulse {
+        base: Rgb,
+        peak: Rgb,
+        period: f32,
+        since: f64,
+        breaths: f32,
+    },
 }
 
 impl Ring {
@@ -185,7 +194,13 @@ pub fn frame(g: &mut Grid, r: Rect, ring: &Ring, corners: Corners, ground: Rgb, 
     };
     let mut i = 0;
     for k in 0..w {
-        let s = if k == 0 { tl } else if k == w - 1 { tr } else { hz };
+        let s = if k == 0 {
+            tl
+        } else if k == w - 1 {
+            tr
+        } else {
+            hz
+        };
         put(r.x + k as u16, r.y, s, i);
         i += 1;
     }
@@ -194,7 +209,13 @@ pub fn frame(g: &mut Grid, r: Rect, ring: &Ring, corners: Corners, ground: Rgb, 
         i += 1;
     }
     for k in (0..w).rev() {
-        let s = if k == 0 { bl } else if k == w - 1 { br } else { hz };
+        let s = if k == 0 {
+            bl
+        } else if k == w - 1 {
+            br
+        } else {
+            hz
+        };
         put(r.x + k as u16, r.bottom() - 1, s, i);
         i += 1;
     }

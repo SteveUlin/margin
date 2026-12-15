@@ -219,8 +219,17 @@ mod tests {
     #[test]
     #[ignore = "open question: count a flag and a base + spacing vowel as the terminal does (2 cells)"]
     fn widths_of_flags_and_spacing_vowels_match_the_terminal() {
-        let measured = [("flag", "\u{1F1EF}\u{1F1F5}", 2), ("thai + sara am", "\u{E01}\u{E33}", 2), ("devanagari + vowel", "\u{915}\u{93F}", 2), ("devanagari conjunct", "\u{915}\u{94D}\u{937}", 2)];
-        let off: Vec<_> = measured.iter().filter(|(_, g, cells)| grapheme_width(g) != *cells).map(|(what, g, cells)| format!("{what}: vellum {}, terminal {cells}", grapheme_width(g))).collect();
+        let measured = [
+            ("flag", "\u{1F1EF}\u{1F1F5}", 2),
+            ("thai + sara am", "\u{E01}\u{E33}", 2),
+            ("devanagari + vowel", "\u{915}\u{93F}", 2),
+            ("devanagari conjunct", "\u{915}\u{94D}\u{937}", 2),
+        ];
+        let off: Vec<_> = measured
+            .iter()
+            .filter(|(_, g, cells)| grapheme_width(g) != *cells)
+            .map(|(what, g, cells)| format!("{what}: vellum {}, terminal {cells}", grapheme_width(g)))
+            .collect();
         assert!(off.is_empty(), "{off:#?}");
     }
     /// OPEN, sulin's call: a soft hyphen (U+00AD) counts 0 and the grid drops it, so the screen

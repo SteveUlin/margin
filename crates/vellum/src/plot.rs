@@ -164,7 +164,11 @@ impl Default for PlotStyle {
 /// `c` when it is one cell wide, else `fallback`: a configured glyph must not shift a row.
 fn one_cell(c: char, fallback: char) -> char {
     let mut b = [0u8; 4];
-    if width(c.encode_utf8(&mut b)) == 1 { c } else { fallback }
+    if width(c.encode_utf8(&mut b)) == 1 {
+        c
+    } else {
+        fallback
+    }
 }
 
 /// The glyph of a column `eighths` tall in the cell `row` rows above the baseline.
@@ -356,7 +360,11 @@ impl Blocks {
 
     /// Column `x`'s height in eighths; 0 outside the canvas.
     pub fn height(&self, x: i32) -> i32 {
-        if x >= 0 && x < self.w as i32 { self.heights[x as usize] as i32 } else { 0 }
+        if x >= 0 && x < self.w as i32 {
+            self.heights[x as usize] as i32
+        } else {
+            0
+        }
     }
 
     /// The glyph and color of cell (cx, cy), `cy` counted from the top; `None` when blank.
@@ -533,7 +541,11 @@ pub fn ticks_in(lo: f64, hi: f64, step: f64) -> Vec<f64> {
     (0..n)
         .map(|i| {
             let v = (a + i as f64) * step;
-            if v == 0.0 { 0.0 } else { v }
+            if v == 0.0 {
+                0.0
+            } else {
+                v
+            }
         })
         .collect()
 }
@@ -676,7 +688,11 @@ fn frac(v: f64, lo: f64, hi: f64) -> f64 {
         return 0.5;
     }
     let f = (tame(v) - lo) / (hi - lo);
-    if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 }
+    if f.is_finite() {
+        f.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// A range from bounds and data, each end fixed or taken from the data; (0, 0) with neither.
@@ -812,7 +828,11 @@ pub fn bin(samples: &[f64], bins: usize, range: Bounds) -> Bins {
 
 /// Sturges' rule: `ceil(log2 n) + 1` bins for `n` samples.
 pub fn sturges(n: usize) -> usize {
-    if n <= 1 { 1 } else { (usize::BITS - (n - 1).leading_zeros()) as usize + 1 }
+    if n <= 1 {
+        1
+    } else {
+        (usize::BITS - (n - 1).leading_zeros()) as usize + 1
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -914,7 +934,11 @@ impl Gutter {
 
     /// The gutter's width when the plot keeps at least four cells of body, else 0 (no gutter).
     fn fit(&self, on: bool, total: u16) -> u16 {
-        if on && self.w.saturating_add(4) <= total { self.w } else { 0 }
+        if on && self.w.saturating_add(4) <= total {
+            self.w
+        } else {
+            0
+        }
     }
 
     fn draw(&self, pen: &mut Pen, x: i64, y: i64, gw: u16, st: &PlotStyle) {
@@ -1192,7 +1216,13 @@ impl<'a> LinePlot<'a> {
         let n = self.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
         let first = self.series.iter().position(|s| s.values.iter().any(|v| v.is_finite())).unwrap_or(0);
         if r.h == 1 {
-            let spark = Sparkline { values: self.series[first].values, bounds: self.y, bucket: Bucket::Max, color: Some(self.color(first, st)), threshold: self.threshold };
+            let spark = Sparkline {
+                values: self.series[first].values,
+                bounds: self.y,
+                bucket: Bucket::Max,
+                color: Some(self.color(first, st)),
+                threshold: self.threshold,
+            };
             pen.pieces(r.x as i64, r.y as i64, &spark.pieces(r.w, st));
             return;
         }
@@ -1250,7 +1280,11 @@ impl<'a> LinePlot<'a> {
                             canvas.line(q.0 as i32, q.1 as i32, p.0 as i32, p.1 as i32, color);
                             if self.fill {
                                 for x in q.0..=p.0 {
-                                    let y = if p.0 == q.0 { q.1.min(p.1) } else { q.1 + ((p.1 - q.1) as f64 * (x - q.0) as f64 / (p.0 - q.0) as f64).round() as i64 };
+                                    let y = if p.0 == q.0 {
+                                        q.1.min(p.1)
+                                    } else {
+                                        q.1 + ((p.1 - q.1) as f64 * (x - q.0) as f64 / (p.0 - q.0) as f64).round() as i64
+                                    };
                                     canvas.vline(x as i32, y as i32, dh as i32 - 1, color);
                                 }
                             }
@@ -1502,7 +1536,18 @@ impl ColPlan {
 
     /// Draw the gutter, the threshold line and the columns: column `k` is `bw` cells wide,
     /// `gap` cells from the next.
-    fn draw(&self, pen: &mut Pen, r: Rect, gw: u16, vals: &[f64], color: &dyn Fn(usize, f64) -> Rgb, bw: usize, gap: usize, thr: Option<f64>, st: &PlotStyle) {
+    fn draw(
+        &self,
+        pen: &mut Pen,
+        r: Rect,
+        gw: u16,
+        vals: &[f64],
+        color: &dyn Fn(usize, f64) -> Rgb,
+        bw: usize,
+        gap: usize,
+        thr: Option<f64>,
+        st: &PlotStyle,
+    ) {
         let body_w = r.w - gw;
         let bx = r.x as i64 + gw as i64;
         if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && *t <= self.scale.hi) {
@@ -1593,7 +1638,13 @@ impl<'a> ColumnChart<'a> {
             return;
         };
         if r.h == 1 {
-            let spark = Sparkline { values: &vals, bounds: Bounds { min: Some(0.0), max: self.max }, bucket: Bucket::Max, color: None, threshold: self.threshold };
+            let spark = Sparkline {
+                values: &vals,
+                bounds: Bounds { min: Some(0.0), max: self.max },
+                bucket: Bucket::Max,
+                color: None,
+                threshold: self.threshold,
+            };
             pen.pieces(r.x as i64, r.y as i64, &spark.pieces(r.w, st));
             return;
         }
@@ -1614,7 +1665,8 @@ impl<'a> ColumnChart<'a> {
         }
         let shown = n.min((body_w + gap) / (bw + gap));
         let first = n - shown;
-        let color = |k: usize, v: f64| if self.threshold.is_some_and(|t| v > t) { st.over } else { self.bars[first + k].color.unwrap_or(st.series_color(0)) };
+        let color =
+            |k: usize, v: f64| if self.threshold.is_some_and(|t| v > t) { st.over } else { self.bars[first + k].color.unwrap_or(st.series_color(0)) };
         plan.draw(&mut pen, body, gw, &vals[first..], &color, bw, gap, self.threshold, st);
         if x_h > 0 {
             let mut row = LabelRow::new(body_w as i64);
@@ -1839,7 +1891,9 @@ impl<'a> Scatter<'a> {
             return;
         }
         let ok = |p: &&(f64, f64)| p.0.is_finite() && p.1.is_finite();
-        let (Some(xr), Some(yr)) = (finite_range(self.points.iter().filter(ok).map(|p| p.0)), finite_range(self.points.iter().filter(ok).map(|p| p.1))) else {
+        let (Some(xr), Some(yr)) =
+            (finite_range(self.points.iter().filter(ok).map(|p| p.0)), finite_range(self.points.iter().filter(ok).map(|p| p.1)))
+        else {
             no_data(&mut pen, r, st);
             return;
         };
@@ -1871,7 +1925,8 @@ impl<'a> Scatter<'a> {
         }
         gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st);
         if x_h > 0 {
-            let ticks: Vec<(i64, Cow<str>)> = xs.ticks.iter().zip(&xs.labels).map(|(v, l)| ((xdot(*v) / 2).clamp(0, body_w as i64 - 1), Cow::Borrowed(l.as_str()))).collect();
+            let ticks: Vec<(i64, Cow<str>)> =
+                xs.ticks.iter().zip(&xs.labels).map(|(v, l)| ((xdot(*v) / 2).clamp(0, body_w as i64 - 1), Cow::Borrowed(l.as_str()))).collect();
             x_axis(&mut pen, bx, r.y as i64 + body_h as i64, gw > 0, body_w as i64, &ticks, st);
         }
     }
@@ -2041,7 +2096,15 @@ mod tests {
     }
 
     fn days() -> [Bar<'static>; 7] {
-        [Bar::new("Mon", 3.0), Bar::new("Tue", 7.0), Bar::new("Wed", 12.0), Bar::new("Thu", 9.0), Bar::new("Fri", 15.0), Bar::new("Sat", 1.0), Bar::new("Sun", 0.0)]
+        [
+            Bar::new("Mon", 3.0),
+            Bar::new("Tue", 7.0),
+            Bar::new("Wed", 12.0),
+            Bar::new("Thu", 9.0),
+            Bar::new("Fri", 15.0),
+            Bar::new("Sat", 1.0),
+            Bar::new("Sun", 0.0),
+        ]
     }
 
     fn services() -> [Bar<'static>; 4] {
@@ -2058,7 +2121,10 @@ mod tests {
             assert_eq!(width(c.encode_utf8(&mut b)), 1, "{c:?} must be one cell");
         }
         assert_eq!(one_cell('汉', '·'), '·', "a wide glyph from a config falls back");
-        assert_eq!((column_glyph(0, 0), column_glyph(3, 0), column_glyph(11, 1), column_glyph(11, 0), column_glyph(11, 2)), (' ', '▃', '▃', '█', ' '));
+        assert_eq!(
+            (column_glyph(0, 0), column_glyph(3, 0), column_glyph(11, 1), column_glyph(11, 0), column_glyph(11, 2)),
+            (' ', '▃', '▃', '█', ' ')
+        );
         assert_eq!((bar_glyph(0, 0), bar_glyph(5, 0), bar_glyph(13, 1), bar_glyph(13, 0), bar_glyph(13, usize::MAX)), (' ', '▋', '▋', '█', ' '));
     }
 
@@ -2143,7 +2209,8 @@ mod tests {
         assert_eq!(ticks_in(0.0, 1e9, 1.0).len(), 64, "never more than 64");
         assert_eq!((nice_step(3.0, 3.0, 4), nice_step(f64::NAN, 1.0, 4), nice_step(0.0, f64::INFINITY, 4)), (1.0, 1.0, 1.0));
         assert!(nice_step(-f64::MAX, f64::MAX, 4).is_finite() && nice_step(0.0, 5e-324, 4) > 0.0);
-        let nums: Vec<String> = [0.0, 5.0, 12.5, 0.25, 0.0012, 1234.0, 12345.0, 1.5e6, 2.5e9, -97.0, 99.96, 1e20, f64::NAN].iter().map(|v| fmt_num(*v)).collect();
+        let nums: Vec<String> =
+            [0.0, 5.0, 12.5, 0.25, 0.0012, 1234.0, 12345.0, 1.5e6, 2.5e9, -97.0, 99.96, 1e20, f64::NAN].iter().map(|v| fmt_num(*v)).collect();
         assert_eq!(nums, ["0", "5", "12.5", "0.25", "0.001", "1234", "12.3k", "1.5M", "2.5G", "-97", "100", "1.0e20", "–"]);
     }
 
@@ -2196,7 +2263,10 @@ mod tests {
         assert_eq!(gaps(&[Some(1.0), None])[0], 1.0);
         assert!(gaps(&[Some(1.0), None])[1].is_nan());
         assert_eq!((mean(&[1.0, f64::NAN, 3.0]), mean(&[f64::NAN]), mean(&[])), (Some(2.0), None, None));
-        assert_eq!((quantile(&[4.0, 1.0, 3.0, 2.0], 0.5), quantile(&[5.0, f64::NAN, 1.0], 1.0), quantile(&[], 0.5), quantile(&[7.0], f64::NAN)), (Some(2.5), Some(5.0), None, Some(7.0)));
+        assert_eq!(
+            (quantile(&[4.0, 1.0, 3.0, 2.0], 0.5), quantile(&[5.0, f64::NAN, 1.0], 1.0), quantile(&[], 0.5), quantile(&[7.0], f64::NAN)),
+            (Some(2.5), Some(5.0), None, Some(7.0))
+        );
     }
 
     #[test]
@@ -2296,7 +2366,8 @@ mod tests {
         assert_eq!(rows[5..], ["  └┬───────────┬───────────┬───────────┬", "   0           5          10          15"]);
         let hours: Vec<String> = (0..16).map(|h| format!("{h:02}:00")).collect();
         let hours: Vec<&str> = hours.iter().map(String::as_str).collect();
-        let rows = render(40, 6, |g, a| LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Labels(&hours)).y(Bounds::new(0.0, 50.0)).draw(g, a, &s, BG, a));
+        let rows =
+            render(40, 6, |g, a| LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Labels(&hours)).y(Bounds::new(0.0, 50.0)).draw(g, a, &s, BG, a));
         assert_eq!(
             rows,
             [
@@ -2366,7 +2437,9 @@ mod tests {
             ["   │              ⣀⣀⠤⢄⡀", "20k┤       ⣀⠤⠤⠒⠒⠉⠉    ⠈⠑⠢⢄⡀", "   │   ⣀⠤⠒⠉               ⠈⠑⠢⢄", "  0┤⠤⠒⠉"]
         );
         // a value outside a fixed range rides the edge
-        let rows = render(10, 2, |g, a| LinePlot::new(&[Series::new("", &[5.0, 500.0, 500.0])]).y(Bounds::new(0.0, 10.0)).y_labels(false).draw(g, a, &s, BG, a));
+        let rows = render(10, 2, |g, a| {
+            LinePlot::new(&[Series::new("", &[5.0, 500.0, 500.0])]).y(Bounds::new(0.0, 10.0)).y_labels(false).draw(g, a, &s, BG, a)
+        });
         assert!(rows[0].ends_with("⠉⠉⠉⠉⠉"), "{rows:?}");
     }
 
@@ -2398,7 +2471,10 @@ mod tests {
         let bars = services();
         let chart = BarChart::new(&bars).threshold(100.0);
         let draw = |w: u16| render(w, 4, |g, a| assert_eq!(chart.draw(g, a, &s, BG, a), 4));
-        assert_eq!(draw(30), ["checkout █████████████████ 184", "search   █████████          97", "auth     █▏                 12", "cart                         0"]);
+        assert_eq!(
+            draw(30),
+            ["checkout █████████████████ 184", "search   █████████          97", "auth     █▏                 12", "cart                         0"]
+        );
         assert_eq!(draw(16), ["checkout ███ 184", "search   █▋   97", "auth     ▎    12", "cart           0"]);
         // labels shorten, then the values go, then the labels
         assert_eq!(draw(9), ["che… ████", "sea… ██▏", "auth ▎", "cart"]);
@@ -2410,7 +2486,10 @@ mod tests {
         }
         // over the threshold: bar and value in the "over" color
         let rows = chart.rows(30, &s);
-        assert_eq!((rows[0][1].1.fg, rows[0][2].1.fg, rows[1][1].1.fg, rows[1][0].1.fg), (Some(s.over), Some(s.over), Some(s.series[0]), Some(s.text)));
+        assert_eq!(
+            (rows[0][1].1.fg, rows[0][2].1.fg, rows[1][1].1.fg, rows[1][0].1.fg),
+            (Some(s.over), Some(s.over), Some(s.series[0]), Some(s.text))
+        );
         // a fixed scale, eighth by eighth; the smallest positive value still shows
         assert_eq!(text(&bar_pieces(50.0, 100.0, 5, s.axis)), "██▌  ");
         assert_eq!(text(&bar_pieces(0.001, 100.0, 5, s.axis)), "▏    ");
@@ -2554,7 +2633,9 @@ mod tests {
         );
         // a point outside a fixed range, or not finite, is not drawn
         let odd = [(0.0, 0.0), (1.0, 1.0), (50.0, 0.5), (f64::NAN, 0.5), (0.5, f64::INFINITY)];
-        let rows = render(4, 1, |g, a| Scatter::new(&odd).bounds(Bounds::new(0.0, 1.0), Bounds::new(0.0, 1.0)).labels(false, false).draw(g, a, &st(), BG, a));
+        let rows = render(4, 1, |g, a| {
+            Scatter::new(&odd).bounds(Bounds::new(0.0, 1.0), Bounds::new(0.0, 1.0)).labels(false, false).draw(g, a, &st(), BG, a)
+        });
         assert_eq!(rows, ["⡀  ⠈"]);
         assert_eq!(render(9, 1, |g, a| Scatter::new(&[(f64::NAN, 1.0)]).draw(g, a, &st(), BG, a)), [" no data"]);
     }
@@ -2569,7 +2650,10 @@ mod tests {
         assert_eq!((ps[1].1.fg, ps.last().unwrap().1.fg), (Some(s.heat.0), Some(s.heat.1)), "low to high across the blend");
         assert_eq!(text(&heat_pieces(&LAT, 4, Bounds::new(0.0, 40.0), &s)), "▒█▒▓", "longer: bucket means");
         let rows: [(&str, &[f64]); 2] = [("web", &LAT), ("db", &P50)];
-        assert_eq!(render(24, 3, |g, a| assert_eq!(Heatmap::new(&rows).draw(g, a, &s, BG, a), 2)), ["web ░░░▒▒██▒░░░░▓█▓░", "db  ░░░░░░░░░░░░░░░░", ""]);
+        assert_eq!(
+            render(24, 3, |g, a| assert_eq!(Heatmap::new(&rows).draw(g, a, &s, BG, a), 2)),
+            ["web ░░░▒▒██▒░░░░▓█▓░", "db  ░░░░░░░░░░░░░░░░", ""]
+        );
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&rows).bounds(Bounds::new(0.0, 16.0)).draw(g, a, &s, BG, a), 1)), ["w… █████"]);
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 1)), ["no data"]);
         // box rows: one scale for several rows, or each its own
@@ -2611,17 +2695,83 @@ mod tests {
         let rows: Vec<(&str, &[f64])> = vec![(labels[n % 6], a), ("db", b)];
         type Draw<'a> = Box<dyn Fn(&mut Grid) + 'a>;
         let plots: Vec<(&str, Draw)> = vec![
-            ("line", Box::new(|g: &mut Grid| LinePlot { series: &series[..1 + n % 2], y: bounds, x, threshold: thr, fill: n.is_multiple_of(3), y_labels: !n.is_multiple_of(5), legend: true }.draw(g, r, s, BG, clip))),
-            ("bars", Box::new(|g: &mut Grid| {
-                BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip);
-            })),
-            ("columns", Box::new(|g: &mut Grid| ColumnChart { bars: &bars, max: bounds.max, bar_width: ((n % 4) * (n % 7) * 9000).min(65535) as u16, gap: (n % 3) as u16, y_labels: n % 5 != 1, x_labels: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip))),
-            ("hist", Box::new(|g: &mut Grid| Histogram { samples: a, bins: [0, 1, 7, usize::MAX][n % 4], range: bounds, marker: [Marker::None, Marker::Mean, Marker::Median][n % 3], y_labels: n % 5 != 2, x_labels: n.is_multiple_of(2), color: None }.draw(g, r, s, BG, clip))),
-            ("scatter", Box::new(|g: &mut Grid| Scatter { points: &pts, x: bounds, y: Bounds { min: bounds.max, max: bounds.min }, color: None, y_labels: n.is_multiple_of(2), x_labels: !n.is_multiple_of(3) }.draw(g, r, s, BG, clip))),
-            ("heatmap", Box::new(|g: &mut Grid| {
-                Heatmap { rows: &rows, bounds }.draw(g, r, s, BG, clip);
-            })),
-            ("spark", Box::new(|g: &mut Grid| Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(g, r.x, r.y, r.w, s, BG, clip))),
+            (
+                "line",
+                Box::new(|g: &mut Grid| {
+                    LinePlot {
+                        series: &series[..1 + n % 2],
+                        y: bounds,
+                        x,
+                        threshold: thr,
+                        fill: n.is_multiple_of(3),
+                        y_labels: !n.is_multiple_of(5),
+                        legend: true,
+                    }
+                    .draw(g, r, s, BG, clip)
+                }),
+            ),
+            (
+                "bars",
+                Box::new(|g: &mut Grid| {
+                    BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip);
+                }),
+            ),
+            (
+                "columns",
+                Box::new(|g: &mut Grid| {
+                    ColumnChart {
+                        bars: &bars,
+                        max: bounds.max,
+                        bar_width: ((n % 4) * (n % 7) * 9000).min(65535) as u16,
+                        gap: (n % 3) as u16,
+                        y_labels: n % 5 != 1,
+                        x_labels: n.is_multiple_of(2),
+                        threshold: thr,
+                    }
+                    .draw(g, r, s, BG, clip)
+                }),
+            ),
+            (
+                "hist",
+                Box::new(|g: &mut Grid| {
+                    Histogram {
+                        samples: a,
+                        bins: [0, 1, 7, usize::MAX][n % 4],
+                        range: bounds,
+                        marker: [Marker::None, Marker::Mean, Marker::Median][n % 3],
+                        y_labels: n % 5 != 2,
+                        x_labels: n.is_multiple_of(2),
+                        color: None,
+                    }
+                    .draw(g, r, s, BG, clip)
+                }),
+            ),
+            (
+                "scatter",
+                Box::new(|g: &mut Grid| {
+                    Scatter {
+                        points: &pts,
+                        x: bounds,
+                        y: Bounds { min: bounds.max, max: bounds.min },
+                        color: None,
+                        y_labels: n.is_multiple_of(2),
+                        x_labels: !n.is_multiple_of(3),
+                    }
+                    .draw(g, r, s, BG, clip)
+                }),
+            ),
+            (
+                "heatmap",
+                Box::new(|g: &mut Grid| {
+                    Heatmap { rows: &rows, bounds }.draw(g, r, s, BG, clip);
+                }),
+            ),
+            (
+                "spark",
+                Box::new(|g: &mut Grid| {
+                    Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(g, r.x, r.y, r.w, s, BG, clip)
+                }),
+            ),
         ];
         for (name, plot) in &plots {
             let mut g1 = Grid::new(gw, gh);

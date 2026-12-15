@@ -46,7 +46,12 @@ pub enum MouseKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Key(Key, Mods),
-    Mouse { kind: MouseKind, x: u16, y: u16, mods: Mods },
+    Mouse {
+        kind: MouseKind,
+        x: u16,
+        y: u16,
+        mods: Mods,
+    },
     Paste(String),
     Focus(bool),
     /// `ESC _ G <payload> ESC \`: a kitty graphics reply (`i=31;OK`, `ENOTSUPPORTED:…`).
@@ -56,7 +61,11 @@ pub enum Event {
     /// DECRPM: (mode, setting).
     ModeReport(u32, u8),
     /// `CSI 4;h;w t` (window px) or `CSI 6;h;w t` (cell px).
-    PixelSize { kind: u8, h: u16, w: u16 },
+    PixelSize {
+        kind: u8,
+        h: u16,
+        w: u16,
+    },
     /// Anything recognised as a terminal reply but not interesting (OSC/DCS replies).
     Ignored,
 }
@@ -314,7 +323,6 @@ impl Parser {
         }
     }
 
-
     fn plain_at(&self, at: usize) -> Option<(Option<Event>, usize)> {
         let b = &self.buf[at..];
         let c = *b.first()?;
@@ -405,7 +413,11 @@ fn parse_csi(params: &str, fin: u8) -> Option<Event> {
                     _ => return None, // horizontal wheel
                 }
             } else if cb & 32 != 0 {
-                if btn == 3 { MouseKind::Move } else { MouseKind::Drag(btn) }
+                if btn == 3 {
+                    MouseKind::Move
+                } else {
+                    MouseKind::Drag(btn)
+                }
             } else if fin == b'M' {
                 MouseKind::Press(btn)
             } else {
@@ -467,12 +479,7 @@ fn parse_csi(params: &str, fin: u8) -> Option<Event> {
             // kitty keyboard: CSI codepoint[:alt] ; mods[:event] u
             let mut parts = params.split(';');
             let cp: u32 = parts.next().and_then(|s| s.split(':').next()).and_then(|s| s.parse().ok())?;
-            let mods = parts
-                .next()
-                .and_then(|s| s.split(':').next())
-                .and_then(|s| s.parse().ok())
-                .map(mods_from)
-                .unwrap_or(none);
+            let mods = parts.next().and_then(|s| s.split(':').next()).and_then(|s| s.parse().ok()).map(mods_from).unwrap_or(none);
             let k = match cp {
                 13 => Key::Enter,
                 9 => Key::Tab,
@@ -543,11 +550,7 @@ mod tests {
         let ev = p.feed(b"\x1b_Gi=31;OK\x1b\\j\x1b_Gi=2;ENOTSUPPORTED:unicode placeholders are not supported\x1b\\", 0.0);
         assert_eq!(
             ev,
-            vec![
-                Event::KittyReply("i=31;OK".into()),
-                k('j'),
-                Event::KittyReply("i=2;ENOTSUPPORTED:unicode placeholders are not supported".into())
-            ]
+            vec![Event::KittyReply("i=31;OK".into()), k('j'), Event::KittyReply("i=2;ENOTSUPPORTED:unicode placeholders are not supported".into())]
         );
         // split across reads
         assert_eq!(p.feed(b"\x1b_Gi=1;O", 0.0), vec![]);
@@ -559,14 +562,8 @@ mod tests {
         assert_eq!(p.feed(b"\x1b[?62;22c", 0.0), vec![Event::DeviceAttrs("62;22".into())]);
         assert_eq!(p.feed(b"\x1b[?2026;2$y", 0.0), vec![Event::ModeReport(2026, 2)]);
         assert_eq!(p.feed(b"\x1b[6;20;10t", 0.0), vec![Event::PixelSize { kind: 6, h: 20, w: 10 }]);
-        assert_eq!(
-            p.feed(b"\x1b[<0;5;3M", 0.0),
-            vec![Event::Mouse { kind: MouseKind::Press(0), x: 4, y: 2, mods: Mods::default() }]
-        );
-        assert_eq!(
-            p.feed(b"\x1b[<65;1;1M", 0.0),
-            vec![Event::Mouse { kind: MouseKind::WheelDown, x: 0, y: 0, mods: Mods::default() }]
-        );
+        assert_eq!(p.feed(b"\x1b[<0;5;3M", 0.0), vec![Event::Mouse { kind: MouseKind::Press(0), x: 4, y: 2, mods: Mods::default() }]);
+        assert_eq!(p.feed(b"\x1b[<65;1;1M", 0.0), vec![Event::Mouse { kind: MouseKind::WheelDown, x: 0, y: 0, mods: Mods::default() }]);
         assert_eq!(p.feed(b"\x1b[I\x1b[O", 0.0), vec![Event::Focus(true), Event::Focus(false)]);
         assert_eq!(p.feed(b"\x1b[200~hi \x1b[A there\x1b[201~q", 0.0), vec![Event::Paste("hi \x1b[A there".into()), k('q')]);
     }

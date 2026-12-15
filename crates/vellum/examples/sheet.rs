@@ -32,10 +32,40 @@ const SLOT: u16 = 24;
 
 /// The Nerd Font icons margin's components and theme name (grep `\u{f` in crates/margin).
 const ICONS: &[char] = &[
-    '\u{f00c}', '\u{f057}', '\u{f058}', '\u{f059}', '\u{f05a}', '\u{f05e}', '\u{f071}', '\u{f10c}', '\u{f192}',
-    '\u{f017}', '\u{f023}', '\u{f03e}', '\u{f04c}', '\u{f054}', '\u{f062}', '\u{f06c}', '\u{f06e}', '\u{f077}',
-    '\u{f078}', '\u{f08d}', '\u{f0ae}', '\u{f0c1}', '\u{f0eb}', '\u{f0f3}', '\u{f120}', '\u{f15b}', '\u{f186}',
-    '\u{f1d8}', '\u{f252}', '\u{f28d}', '\u{f417}', '\u{f440}', '\u{f007}', '\u{f06a9}',
+    '\u{f00c}',
+    '\u{f057}',
+    '\u{f058}',
+    '\u{f059}',
+    '\u{f05a}',
+    '\u{f05e}',
+    '\u{f071}',
+    '\u{f10c}',
+    '\u{f192}',
+    '\u{f017}',
+    '\u{f023}',
+    '\u{f03e}',
+    '\u{f04c}',
+    '\u{f054}',
+    '\u{f062}',
+    '\u{f06c}',
+    '\u{f06e}',
+    '\u{f077}',
+    '\u{f078}',
+    '\u{f08d}',
+    '\u{f0ae}',
+    '\u{f0c1}',
+    '\u{f0eb}',
+    '\u{f0f3}',
+    '\u{f120}',
+    '\u{f15b}',
+    '\u{f186}',
+    '\u{f1d8}',
+    '\u{f252}',
+    '\u{f28d}',
+    '\u{f417}',
+    '\u{f440}',
+    '\u{f007}',
+    '\u{f06a9}',
 ];
 
 struct Probe {
@@ -201,7 +231,13 @@ impl Sheet {
         row(g, &mut y, "emoji", "😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|", base);
         row(g, &mut y, "  text form", "⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •", base);
         row(g, &mut y, "wide cjk", "日本語のテキスト 中文字符 한국어 텍스트 ｱｲｳ Ａ１ |日|本|語|  12345678 = 日本語字", base);
-        row(g, &mut y, "combining", "e\u{301} a\u{310} n\u{308} e\u{323}\u{302} o\u{304}\u{301} x\u{336} |a\u{310}|e\u{323}\u{302}|  กำ ที่ कि  ñ ü ç (precomposed)", base);
+        row(
+            g,
+            &mut y,
+            "combining",
+            "e\u{301} a\u{310} n\u{308} e\u{323}\u{302} o\u{304}\u{301} x\u{336} |a\u{310}|e\u{323}\u{302}|  กำ ที่ कि  ñ ü ç (precomposed)",
+            base,
+        );
 
         g.put(1, y, "styles", dim);
         let mut sx = LABEL;
@@ -395,7 +431,11 @@ fn widths(term: &mut Terminal) -> std::io::Result<()> {
     }
     let mut out = String::from("\x1b[H\x1b[2J");
     let diffs = WIDTH_SAMPLES.iter().zip(&measured).filter(|((s, _), m)| **m != Some(vellum::text::width(s))).count();
-    out += &format!("cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); {} of {} differ\r\n", diffs, WIDTH_SAMPLES.len());
+    out += &format!(
+        "cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); {} of {} differ\r\n",
+        diffs,
+        WIDTH_SAMPLES.len()
+    );
     let half = WIDTH_SAMPLES.len().div_ceil(2);
     for (i, ((s, what), m)) in WIDTH_SAMPLES.iter().zip(&measured).enumerate() {
         let v = vellum::text::width(s);

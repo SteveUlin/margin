@@ -182,9 +182,6 @@ mod tests {
         assert_eq!(tr(Style::fg(red).bold().dim(), Style::fg(red).dim()), "22;2");
         // two things off: reset is shorter
         assert_eq!(tr(Style::fg(red).bold().italic(), Style::default()), "0");
-        assert_eq!(
-            tr(Style::default(), Style::default().underline(Underline::Dotted, Some(red))),
-            "4:4;58:2::255:0:0"
-        );
+        assert_eq!(tr(Style::default(), Style::default().underline(Underline::Dotted, Some(red))), "4:4;58:2::255:0:0");
     }
 }

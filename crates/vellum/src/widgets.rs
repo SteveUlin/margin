@@ -80,14 +80,8 @@ pub const WHO_GLYPHS: [&str; 12] = ["●", "■", "▲", "▼", "◆", "★", "�
 /// Six hues that fill the gaps between the palette's accents (sky, blue, violet, magenta, lime,
 /// tan), at about the accents' lightness so none shouts on the dark ground. No red and no grey:
 /// those mean failure and inactive.
-pub const WHO_EXTRA_COLORS: [Rgb; 6] = [
-    Rgb::hex("#62b8f0"),
-    Rgb::hex("#8f9df8"),
-    Rgb::hex("#b88cf0"),
-    Rgb::hex("#ee7fd0"),
-    Rgb::hex("#c8dc50"),
-    Rgb::hex("#b89a78"),
-];
+pub const WHO_EXTRA_COLORS: [Rgb; 6] =
+    [Rgb::hex("#62b8f0"), Rgb::hex("#8f9df8"), Rgb::hex("#b88cf0"), Rgb::hex("#ee7fd0"), Rgb::hex("#c8dc50"), Rgb::hex("#b89a78")];
 
 impl Theme {
     /// The default look on palette `p`.
@@ -299,7 +293,11 @@ pub fn runs_width(n: usize, gap: bool) -> u16 {
 
 /// How many runs fit in `w` cells.
 pub fn runs_fit(w: u16, gap: bool) -> usize {
-    if gap { (w as usize).div_ceil(2) } else { w as usize }
+    if gap {
+        (w as usize).div_ceil(2)
+    } else {
+        w as usize
+    }
 }
 
 /// A run strip: oldest left, newest right, each run its outcome's glyph and color. When the
@@ -464,11 +462,13 @@ pub fn table_width(slots: &[Slot]) -> u16 {
 pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: Vec<Piece>, ground: Rgb, clip: Rect) {
     let ps = truncate_pieces(ps, slot.w as usize);
     let pad = slot.w.saturating_sub(pieces_width(&ps) as u16);
-    let x = x0 + slot.x + match align {
-        Align::Left => 0,
-        Align::Right => pad,
-        Align::Center => pad / 2,
-    };
+    let x = x0
+        + slot.x
+        + match align {
+            Align::Left => 0,
+            Align::Right => pad,
+            Align::Center => pad / 2,
+        };
     put_pieces(g, x, y, &ps, ground, clip);
 }
 
@@ -570,7 +570,14 @@ mod tests {
     fn default_glyphs_are_one_cell_and_colors_stand_apart() {
         let t = th();
         assert_eq!((t.who_glyphs.len(), t.who_colors.len()), (12, 12));
-        for g in t.who_glyphs.iter().chain([&t.rule_glyph, &t.runs.ok.glyph, &t.runs.fail.glyph, &t.runs.skip.glyph, &t.runs.running.glyph, &t.runs.none.glyph]) {
+        for g in t.who_glyphs.iter().chain([
+            &t.rule_glyph,
+            &t.runs.ok.glyph,
+            &t.runs.fail.glyph,
+            &t.runs.skip.glyph,
+            &t.runs.running.glyph,
+            &t.runs.none.glyph,
+        ]) {
             assert_eq!(width(g), 1, "{g} must be one cell");
         }
         let uniq: std::collections::HashSet<&String> = t.who_glyphs.iter().collect();
@@ -664,7 +671,11 @@ mod tests {
         }
         // a coordinate or a length: now and then one at the far end of u16
         fn at(seed: &mut u64, max: u16) -> u16 {
-            if below(seed, 9) == 0 { u16::MAX - below(seed, 4) } else { below(seed, max) }
+            if below(seed, 9) == 0 {
+                u16::MAX - below(seed, 4)
+            } else {
+                below(seed, max)
+            }
         }
         let mut s = 0x9e37_79b9_7f4a_7c15u64;
         for case in 0..2000 {
@@ -680,7 +691,12 @@ mod tests {
                 for cx in 0..g.w {
                     let (now, was) = (g.get(cx, cy).unwrap(), before.get(cx, cy).unwrap());
                     if own.contains(cx, cy) {
-                        assert_eq!(now.style.bg, Some(ground), "case {case}: ({cx},{cy}) is the rule's and not on its ground\n{}", g.to_styled_text(&[]));
+                        assert_eq!(
+                            now.style.bg,
+                            Some(ground),
+                            "case {case}: ({cx},{cy}) is the rule's and not on its ground\n{}",
+                            g.to_styled_text(&[])
+                        );
                     } else {
                         assert_eq!(now, was, "case {case}: ({cx},{cy}) is outside the rule's cells\n{}", g.to_styled_text(&[]));
                     }
@@ -702,7 +718,8 @@ mod tests {
         // a title wider than its cells sets the width
         assert_eq!(table_layout(&[col("author", 3)], 40)[0].w, 6);
         // two text columns: the short one keeps its natural width, the long one takes the rest
-        let two = vec![Column { natural: 6, min: 4, flex: true, ..Default::default() }, Column { natural: 50, min: 4, flex: true, ..Default::default() }];
+        let two =
+            vec![Column { natural: 6, min: 4, flex: true, ..Default::default() }, Column { natural: 50, min: 4, flex: true, ..Default::default() }];
         let s = table_layout(&two, 31);
         assert_eq!((s[0].w, s[1].w), (6, 24));
     }
@@ -787,7 +804,11 @@ mod tests {
             .into_iter()
             .filter(|g| {
                 let query = format!(":charset={:x}", g.chars().next().unwrap() as u32);
-                let found = std::process::Command::new("fc-list").env("FONTCONFIG_FILE", &fonts).args([query.as_str(), "family"]).output().expect("fc-list, from the dev shell");
+                let found = std::process::Command::new("fc-list")
+                    .env("FONTCONFIG_FILE", &fonts)
+                    .args([query.as_str(), "family"])
+                    .output()
+                    .expect("fc-list, from the dev shell");
                 found.stdout.is_empty()
             })
             .collect();

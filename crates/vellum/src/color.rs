@@ -90,7 +90,11 @@ impl Rgb {
     pub fn to_oklab(self) -> Oklab {
         let lin = |c: u8| {
             let c = c as f32 / 255.0;
-            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
         };
         let (r, g, b) = (lin(self.0), lin(self.1), lin(self.2));
         let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
@@ -236,7 +240,10 @@ mod tests {
             assert_eq!(Rgb::from_oklab(c.to_oklab()), c);
         }
         let (purple, aqua) = (Rgb::hex("#d699b6"), Rgb::hex("#83c092"));
-        let chroma = |c: Rgb| { let o = c.to_oklab(); o.a.hypot(o.b) };
+        let chroma = |c: Rgb| {
+            let o = c.to_oklab();
+            o.a.hypot(o.b)
+        };
         let mid_lab = purple.mix_lab(aqua, 0.5);
         let mid_lch = purple.mix_lch(aqua, 0.5);
         assert!(chroma(mid_lch) > chroma(mid_lab) * 1.5, "lch {mid_lch:?} lab {mid_lab:?}");

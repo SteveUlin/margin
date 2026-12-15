@@ -1,0 +1,8 @@
+# The style the code was already written in, made checkable: lines to 150 columns, and a call,
+# struct literal or chain stays on one line whenever it fits. Why not rustfmt's defaults
+# (100 columns, short one-liners broken up): measured on vellum on 2026-12-15, the defaults
+# rewrite about 3900 lines in 350 places, this file 460 lines in 54. The tables, snapshots and fuzz
+# cases here read as rows, and the defaults turn each row into a column.
+# `tools/check` enforces it on vellum; crates/margin is not formatted yet.
+max_width = 150
+use_small_heuristics = "Max"
