@@ -117,7 +117,7 @@ impl Grid {
         let s = nfc(s);
         let mut cx = x as i32;
         if y < clip.y || y >= clip.bottom() || y >= self.h {
-            return x + crate::text::width(&s) as u16;
+            return (x as usize + crate::text::width(&s)).min(u16::MAX as usize) as u16;
         }
         for (g, gw) in graphemes(&s) {
             let right = clip.right().min(self.w) as i32;
@@ -148,7 +148,7 @@ impl Grid {
             }
             cx += gw as i32;
         }
-        cx.max(0) as u16
+        cx.clamp(0, u16::MAX as i32) as u16
     }
 
     pub fn put(&mut self, x: u16, y: u16, s: &str, style: Style) -> u16 {
@@ -178,23 +178,19 @@ impl Grid {
         }
     }
 
-    /// Copy `src`'s rows [sy, sy+h) into self at (dx, dy), clipped to `clip`.
+    /// Copy `src`'s rows [sy, sy+h) into self at (dx, dy), clipped to `clip`. A wide glyph of
+    /// self that a copied cell covers half of loses its other half to a blank, as on a terminal.
     pub fn blit(&mut self, src: &Grid, sy: u16, h: u16, dx: u16, dy: i32, clip: Rect) {
         let clip = clip.intersect(self.area());
-        for row in 0..h {
-            let ty = dy + row as i32;
+        // no source row past src.h is copied, so the loop never needs more than that many
+        for row in 0..h.min(src.h.saturating_sub(sy)) {
+            let ty = dy.saturating_add(row as i32);
             if ty < clip.y as i32 || ty >= clip.bottom() as i32 {
                 continue;
             }
             let syy = sy + row;
-            if syy >= src.h {
-                break;
-            }
             for x in 0..src.w {
-                let tx = dx + x;
-                if tx < clip.x || tx >= clip.right() {
-                    continue;
-                }
+                let Some(tx) = dx.checked_add(x).filter(|tx| *tx >= clip.x && *tx < clip.right()) else { continue };
                 let mut c = src.cells[src.idx(x, syy)].clone();
                 if c.style.link != 0 {
                     let url = src.links[c.style.link as usize - 1].clone();
@@ -207,6 +203,7 @@ impl Grid {
                 if c.width == 0 && tx == clip.x {
                     c = Cell { sym: Sym::Char(' '), width: 1, style: c.style };
                 }
+                self.clear_at(tx, ty as u16);
                 let i = self.idx(tx, ty as u16);
                 self.cells[i] = c;
             }
@@ -602,6 +599,35 @@ mod tests {
         dst.blit(&src, 0, 3, 0, -2, dst.area());
         assert_eq!(dst.to_text(), "cccc\n\n\n");
     }
+    #[test]
+    fn blit_over_half_of_a_wide_glyph_blanks_its_other_half() {
+        let mut stamp = Grid::new(1, 1);
+        stamp.put(0, 0, "x", Style::default());
+        let page = || {
+            let mut g = Grid::new(4, 1);
+            g.put(0, 0, "a日b", Style::default());
+            g
+        };
+        // over the right half: the lead goes too, as on a terminal
+        let mut over_right = page();
+        over_right.blit(&stamp, 0, 1, 2, 0, over_right.area());
+        assert_lines(&over_right.to_styled_text(&[]), &["a xb", "", "...."]);
+        // over the lead: the right half becomes a blank cell of its own
+        let mut over_lead = page();
+        over_lead.blit(&stamp, 0, 1, 1, 0, over_lead.area());
+        assert_lines(&over_lead.to_styled_text(&[]), &["ax b", "", "...."]);
+    }
+    #[test]
+    fn blit_takes_a_place_or_a_source_row_past_the_edge() {
+        let mut src = Grid::new(3, 2);
+        src.put(0, 0, "abc", Style::default());
+        let mut dst = Grid::new(4, 2);
+        dst.blit(&src, u16::MAX, u16::MAX, 0, 0, dst.area());
+        dst.blit(&src, 0, u16::MAX, u16::MAX, i32::MAX, dst.area());
+        dst.blit(&src, 0, 2, u16::MAX, i32::MIN, Rect::new(u16::MAX, u16::MAX, u16::MAX, u16::MAX));
+        dst.blit(&src, 0, 2, u16::MAX, 0, dst.area());
+        assert_eq!(dst.to_text(), "\n\n");
+    }
 }
 
 /// The oracle for [`diff`]: a model terminal applies the bytes `diff` emits to the screen `diff`
@@ -883,8 +909,8 @@ mod oracle {
         }
     }
 
-    /// Draw `strokes` random puts, clipped puts, fills and tints: narrow, wide and joined glyphs
-    /// that overwrite each other's halves and straddle the edges.
+    /// Draw `strokes` random puts, clipped puts, blits, fills and tints: narrow, wide and joined
+    /// glyphs that overwrite each other's halves and straddle the edges.
     fn scribble(r: &mut Rng, g: &mut Grid, strokes: u16) {
         const WORDS: [&str; 12] = ["a", "bc", "日", "日本", "👍", "x日y", " ", "é", "wide漢字", "❤\u{fe0f}", "--", "👩\u{200d}💻"];
         for _ in 0..strokes {
@@ -896,6 +922,13 @@ mod oracle {
                 2 => {
                     let clip = Rect::new(r.below(g.w), 0, 1 + r.below(g.w), g.h);
                     g.put_clipped(x, y, r.pick(&WORDS), style, clip);
+                }
+                3 => {
+                    let mut stamp = Grid::new(1 + r.below(4), 1);
+                    let ink = any_style(r, &mut stamp);
+                    stamp.put(0, 0, r.pick(&WORDS), ink);
+                    let clip = Rect::new(r.below(g.w), 0, 1 + r.below(g.w), g.h);
+                    g.blit(&stamp, 0, 1, x, y as i32, clip);
                 }
                 _ => {
                     g.put(x, y, r.pick(&WORDS), style);
@@ -963,6 +996,22 @@ mod oracle {
             g
         };
         assert_diff_reaches(Some(&page("https://a.test")), &page("https://b.test"));
+    }
+
+    /// A blit that lands on one half of a wide glyph: the grid must hold what the terminal shows
+    /// once the other half is orphaned, or the next frame's diff starts from a wrong screen.
+    #[test]
+    fn diff_reaches_a_frame_blitted_over_half_a_wide_glyph() {
+        let mut stamp = Grid::new(1, 1);
+        stamp.put(0, 0, "x", Style::default());
+        for onto in [1, 2] {
+            let mut before = Grid::new(4, 1);
+            before.put(0, 0, "a日b", Style::default());
+            let mut after = before.clone();
+            after.blit(&stamp, 0, 1, onto, 0, after.area());
+            assert_diff_reaches(None, &after);
+            assert_diff_reaches(Some(&before), &after);
+        }
     }
 
     #[test]
