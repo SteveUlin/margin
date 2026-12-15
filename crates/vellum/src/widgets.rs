@@ -241,14 +241,18 @@ pub fn put_pieces(g: &mut Grid, x: u16, y: u16, ps: &[Piece], ground: Rgb, clip:
 }
 
 /// A horizontal rule `w` cells wide, with an optional label inset two cells from the left:
-/// `── Reviews ─────────`.
+/// `── Reviews ─────────`. It owns all `w` cells: each is on `ground`, the blank each side of the
+/// label included, and nothing is drawn outside them (a wide `rule_glyph` cut by the end
+/// becomes a blank).
 #[allow(clippy::too_many_arguments)]
 pub fn rule(g: &mut Grid, x: u16, y: u16, w: u16, label: &str, th: &Theme, ground: Rgb, clip: Rect) {
+    let clip = clip.intersect(Rect::new(x, y, w, 1));
+    g.fill(clip, Style::default().on(ground));
     let line = Style::fg(th.rule_color).on(ground);
     let put_line = |g: &mut Grid, from: u16, to: u16| {
-        let mut cx = from;
+        let (mut cx, to) = (from, to.min(clip.right()));
         while cx < to {
-            cx = g.put_clipped(cx, y, &th.rule_glyph, line, clip).max(cx + 1);
+            cx = g.put_clipped(cx, y, &th.rule_glyph, line, clip).max(cx.saturating_add(1));
         }
     };
     let end = x.saturating_add(w);
@@ -256,10 +260,10 @@ pub fn rule(g: &mut Grid, x: u16, y: u16, w: u16, label: &str, th: &Theme, groun
         put_line(g, x, end);
         return;
     }
-    put_line(g, x, x + 2);
+    put_line(g, x, x.saturating_add(2));
     let room = (w - 5) as usize;
-    let e = g.put_clipped(x + 3, y, &crate::text::truncate(label, room), Style::fg(th.rule_label).on(ground).bold(), clip);
-    put_line(g, e + 1, end);
+    let e = g.put_clipped(x.saturating_add(3), y, &crate::text::truncate(label, room), Style::fg(th.rule_label).on(ground).bold(), clip);
+    put_line(g, e.saturating_add(1), end);
 }
 
 /// One run's outcome. `None` is a slot where nothing ran.
@@ -631,20 +635,61 @@ mod tests {
         let a = g.area();
         rule(&mut g, 1, 0, 20, "Reviews", &t, EVERFOREST.bg0, a);
         rule(&mut g, 1, 1, 20, "", &t, EVERFOREST.bg0, a);
-        // the rule paints its own cells only: the blank each side of the label is the caller's
+        // the rule owns all twenty cells, the blank each side of the label included
         assert_lines(
             &g.to_styled_text(&[("line", t.rule_color), ("label", t.rule_label), ("ground", EVERFOREST.bg0)]),
             &[
                 " ── Reviews ─────────",
                 " ────────────────────",
                 "",
-                ".aa.bbbbbbb.aaaaaaaaa...",
+                ".aabcccccccbaaaaaaaaa...",
                 ".aaaaaaaaaaaaaaaaaaaa...",
                 "",
                 "a = line on ground",
-                "b = label on ground bold",
+                "b = - on ground",
+                "c = label on ground bold",
             ],
         );
+    }
+
+    /// The conventions every component follows (the crate docs) held against `rule` for any
+    /// place, width, label, glyph and clip: no panic, nothing drawn outside the clip or its own
+    /// cells, and every cell of its own inside the clip on the ground it was given.
+    #[test]
+    fn fuzz_rule_stays_in_its_clip_and_owns_its_ground() {
+        const LABELS: [&str; 7] = ["", "Reviews", "日本語のラベル", "a\u{301}\u{200d}", "x", "a long label that cannot fit", "👩\u{200d}💻 pair"];
+        const GLYPHS: [&str; 5] = ["─", "═", "", "汉", "\u{301}"];
+        let ground = EVERFOREST.bg1;
+        // a linear congruential generator: a failing case reproduces from its number
+        fn below(seed: &mut u64, n: u16) -> u16 {
+            *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*seed >> 33) % n as u64) as u16
+        }
+        // a coordinate or a length: now and then one at the far end of u16
+        fn at(seed: &mut u64, max: u16) -> u16 {
+            if below(seed, 9) == 0 { u16::MAX - below(seed, 4) } else { below(seed, max) }
+        }
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for case in 0..2000 {
+            let mut g = Grid::new(1 + below(&mut s, 30), 1 + below(&mut s, 3));
+            let (x, y, w) = (at(&mut s, 34), at(&mut s, 4), at(&mut s, 40));
+            let clip = if below(&mut s, 3) == 0 { Rect::new(at(&mut s, 20), at(&mut s, 3), at(&mut s, 30), at(&mut s, 4)) } else { g.area() };
+            let mut t = th();
+            t.rule_glyph = GLYPHS[below(&mut s, 5) as usize].into();
+            let before = g.clone();
+            rule(&mut g, x, y, w, LABELS[below(&mut s, 7) as usize], &t, ground, clip);
+            let own = Rect::new(x, y, w, 1).intersect(clip);
+            for cy in 0..g.h {
+                for cx in 0..g.w {
+                    let (now, was) = (g.get(cx, cy).unwrap(), before.get(cx, cy).unwrap());
+                    if own.contains(cx, cy) {
+                        assert_eq!(now.style.bg, Some(ground), "case {case}: ({cx},{cy}) is the rule's and not on its ground\n{}", g.to_styled_text(&[]));
+                    } else {
+                        assert_eq!(now, was, "case {case}: ({cx},{cy}) is outside the rule's cells\n{}", g.to_styled_text(&[]));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
