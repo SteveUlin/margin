@@ -1,0 +1,29 @@
+ Zellij (shot)  claude  +                                                           [ 1 running ▾ ] 
+cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); 4 of 41 differ      
+ok   v1 t1 ascii 61                         a     ok   v1 t1 thai + vowel + tone E17+E35+E48  ที่         
+ok   v1 t1 e acute, precomposed E9          é     DIFF v1 t2 devanagari + vowel 915+93F       कि        
+ok   v1 t1 e + combining acute 65+301       é     DIFF v1 t2 devanagari conjunct 915+94D+937  क्ष        
+ok   v1 t1 a + candrabindu 61+310           a̐     ok   v1 t1 nerd icon F00C                            
+ok   v1 t1 x + stroke overlay 78+336        x̶     ok   v1 t1 nerd icon F06A9                  󰚩         
+ok   v2 t2 cjk ideograph 65E5               日    ok   v1 t1 powerline cap E0B6                        
+ok   v1 t1 halfwidth katakana FF71          ｱ     ok   v1 t1 box drawing 2500                 ─         
+ok   v2 t2 fullwidth latin FF21             Ａ    ok   v1 t1 braille 28FF                     ⣿         
+ok   v2 t2 hangul jamo 1112+1161+11AB       한    ok   v1 t1 sextant 1FB00                    🬀         
+ok   v2 t2 emoji 1F600                      😀    ok   v1 t1 octant 1CD00                     𜴀         
+ok   v2 t2 emoji 2705                       ✅    ok   v1 t1 arrow 2192                       →         
+ok   v2 t2 emoji + skin tone 1F44D+1F3FD    👍🏽    ok   v1 t1 ellipsis 2026                    …         
+ok   v2 t2 emoji zwj sequence 1F469+200D+1F 👩‍💻    ok   v1 t1 middle dot B7                    ·         
+DIFF v1 t2 flag 1F1EF+1F1F5                 🇯🇵    ok   v1 t1 black circle 25CF                ●         
+ok   v1 t1 warning sign 26A0                ⚠     ok   v1 t1 black star 2605                  ★         
+ok   v2 t2 warning sign + VS16 26A0+FE0F    ⚠️    ok   v1 t1 black hexagon 2B22               ⬢         
+ok   v2 t2 heart + VS16 2764+FE0F           ❤️    ok   v2 t2 star emoji 2B50                  ⭐        
+ok   v1 t1 heart + VS15 2764+FE0E           ❤︎     ok   v1 t1 no-break space A0                          
+ok   v2 t2 keycap sequence 31+FE0F+20E3     1️⃣    ok   v0 t0 soft hyphen AD                   ­         ok   v2 t2 ballot + VS16 2611+FE0F          ☑️    ok   v0 t0 zero width space 200B                      
+DIFF v1 t2 thai + sara am E01+E33           กำ                                                          
+                                                                                                        
+q quits                                                                                                 
+                                                                                                        
+                                                                                                        
+                                                                                                        
+                                                                                                        
+ Ctrl + g  p  t  n  h  s  o  q                  Alt +  <n> New Pane  <f> Floating  

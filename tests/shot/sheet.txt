@@ -1,0 +1,36 @@
+  vellum glyph & image sheet  grid 100x38 · no multiplexer · TERM=xterm-ghostty                  │
+ terminal    cell 10x27 px (CSI 16t) · kitty graphics: yes (i=31;OK) · last input: none yet        │
+                                                                                                    
+ box drawing ┌─┬─┐ ┏━┳━┓ ╔═╦═╗ ╭─┬─╮ ┍┯┑ ┎┰┒ ╒╤╕ ╓╥╖  ╱╲ ╳  ┄┄┄ ┈┈┈ ╌╌╌ ┅┅┅ ┉┉┉ ╍╍╍                │
+             ├─┼─┤ ┣━╋━┫ ╠═╬═╣ ├─┼─┤ ┝┿┥ ┠╂┨ ╞╪╡ ╟╫╢  ╲╱ ╳  ┆ ┊ ╎ ┇ ┋ ╏ ╴╵╶╷ ╸╹╺╻ ╼╽╾╿             │
+             └─┴─┘ ┗━┻━┛ ╚═╩═╝ ╰─┴─╯ ┕┷┙ ┖┸┚ ╘╧╛ ╙╨╜  ──────━━━━━━══════ (joined runs)             │
+ blocks      ▁▂▃▄▅▆▇█ ▏▎▍▌▋▊▉█ ▀▄▌▐ ░▒▓█ ▖▗▘▙▚▛▜▝▞▟ ▔▕  ████████▓▓▓▓▒▒▒▒░░░░ (joined)              │
+ sextants    🬀🬁🬂🬃🬄🬅🬆🬇🬈🬉🬊🬋🬌🬍🬎🬏🬐🬑🬒🬓🬔🬕🬖🬗🬘🬙🬚🬛🬜🬝🬞🬟🬠🬡🬢🬣🬤🬥🬦🬧🬨🬩🬪🬫🬬🬭🬮🬯🬰🬱🬲🬳🬴🬵🬶🬷🬸🬹🬺🬻                          │
+ wedges      🬼🬽🬾🬿🭀🭁🭂🭃🭄🭅🭆🭇🭈🭉🭊🭋🭌🭍🭎🭏🭐🭑🭒🭓🭔🭕🭖🭗🭘🭙🭚🭛🭜🭝🭞🭟🭠🭡🭢🭣🭤🭥🭦🭧🭨🭩🭪🭫🭬🭭🭮🭯                                  │
+ octants     𜴀𜴁𜴂𜴃𜴄𜴅𜴆𜴇𜴈𜴉𜴊𜴋𜴌𜴍𜴎𜴏𜴐𜴑𜴒𜴓𜴔𜴕𜴖𜴗𜴘𜴙𜴚𜴛𜴜𜴝𜴞𜴟𜴠𜴡𜴢𜴣𜴤𜴥𜴦𜴧𜴨𜴩𜴪𜴫𜴬𜴭𜴮𜴯𜴰𜴱𜴲𜴳𜴴𜴵𜴶𜴷𜴸𜴹𜴺𜴻𜴼𜴽𜴾𜴿𜵀𜵁𜵂𜵃𜵄𜵅𜵆𜵇𜵈𜵉𜵊𜵋𜵌𜵍𜵎𜵏      │
+ braille     ⠀⠁⠃⠇⡇⣇⣧⣷⣿ ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ ⣀⣤⣶⣿⣶⣤⣀ ⡀⡄⡆⡇ (a canvas below: sine, axes, filled box)            │
+              ⢀⡠⠒⠊⠉⠉⠑⠢⢄              ⣀⠔⠒⠉⠉⠉⠒⠤⡀               ⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤⡄                           │
+             ⠔⠁        ⠉⠢⣀        ⢀⠔⠊        ⠈⠑⢄⡀        ⡠   ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇                           │
+                          ⠑⠢⢄⣀⣀⡠⠤⠊⠁             ⠈⠒⠤⣀⣀⣀⠤⠔⠉    ⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠃                           │
+ nerd icons                                   󰚩                   │
+   no gaps   󰚩  xxxx                                           │
+ powerline    cap   cap   cap   cap  thin                                            │
+ emoji       😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|                                  text form ⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •                     │
+ wide cjk    日本語のテキスト 中文字符 한국어 텍스트 ｱｲｳ Ａ１ |日|本|語|  12345678 = 日本語字      │
+ combining   é a̐ n̈ ệ ṓ x̶ |a̐|ệ|  กำ ที่ कि  ñ ü ç (precomposed)                                         styles      bold  italic  bold italic  dim  strike  reverse  plain  hyperlink                     │
+ underlines  single  curly red  dotted aqua  dashed yellow  curly, own colour                      │
+ 24-bit                                                                                            │
+   halves    ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌                      │
+ image       ┌─ kitty graphics ───────┐  ┌─ halfblocks ───────────┐                                │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  one 240x160 card in both:     │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  hue sweep, checker below,     │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  white border, 2 diagonals,    │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  a transparent disc. kitty     │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  must fill its frame.          │
+             │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│                                │
+             └────────────────────────┘  └────────────────────────┘                                │
+ q quits · any key or click shows on line 2                                                        │
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
