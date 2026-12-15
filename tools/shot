@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# shot: render a command in the real Ghostty (optionally under Zellij) on a private headless
+# compositor, and write a PNG (and a text dump) of what it drew. `tools/shot --help` has the
+# flags; CLAUDE.md has the loop. This launcher only finds the tools and caps memory; the
+# harness is tools/shot.py.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+repo=$(dirname "$here")
+
+# The flake's dev shell names the harness's tools (MARGIN_SHOT_PATH and friends, see flake.nix).
+# Outside it, enter it: the machine has no global sway, grim, wtype, Ghostty or python.
+if [ -z "${MARGIN_SHOT_PATH:-}" ]; then
+  command -v nix >/dev/null || { echo "shot: MARGIN_SHOT_PATH is unset and nix is not on PATH; run inside the repo's dev shell" >&2; exit 2; }
+  exec nix develop "$repo" --command "$0" "$@"
+fi
+
+# Dev builds first, as .envrc does, so `margin` and built examples resolve by name.
+export PATH="$repo/target/debug:$repo/target/debug/examples:$PATH"
+
+# Run in a systemd scope of its own: the compositor, Ghostty and llvmpipe then count against
+# this cap, not against the calling session's (the Claude session unit dies at 4 GB), and the
+# scope's cgroup is what teardown sweeps for strays. Without a user manager, run uncapped.
+if [ -z "${MARGIN_SHOT_SCOPED:-}" ] && command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  export MARGIN_SHOT_SCOPED="margin-shot-$$-$RANDOM"
+  exec systemd-run --user --scope --quiet --collect --unit "$MARGIN_SHOT_SCOPED" -p MemoryMax="${MARGIN_SHOT_MEMORY:-3G}" -- python3 "$here/shot.py" "$@"
+fi
+exec python3 "$here/shot.py" "$@"
