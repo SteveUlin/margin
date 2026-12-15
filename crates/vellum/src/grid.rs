@@ -7,7 +7,7 @@
 
 use crate::color::Rgb;
 use crate::layout::Rect;
-use crate::style::{sgr_transition, Style};
+use crate::style::{sgr_transition, Style, Underline};
 use crate::text::{graphemes, nfc};
 use std::fmt::Write;
 
@@ -232,6 +232,80 @@ impl Grid {
         out
     }
 
+    /// Text and style of the grid, for snapshot tests where a wrong ground or colour must show.
+    ///
+    /// Three blocks with a blank line between them:
+    ///
+    /// 1. the rows, as [`Grid::to_text`] prints them;
+    /// 2. the style map, one key for each cell: `.` is the default style, `<` the right half of
+    ///    the wide glyph on its left, and `a`-`z`, `A`-`Z`, `0`-`9` name the styles in the order
+    ///    the rows first use them;
+    /// 3. the legend, one line for each key: `<fg> on <ground>`, then the attributes that are
+    ///    set, in [`Style`]'s field order. A colour prints as its name in `names` (the first
+    ///    match), else as `#rrggbb`; `-` is the terminal's own colour.
+    ///
+    /// ```
+    /// use vellum::{color::EVERFOREST as P, grid::assert_lines, Grid, Rect, Style};
+    ///
+    /// let mut g = Grid::new(8, 2);
+    /// g.fill(Rect::new(0, 0, 8, 1), Style::default().on(P.bg1));
+    /// g.put(1, 0, "日本", Style::fg(P.red).on(P.bg1).bold());
+    /// g.put(1, 1, "ok", Style::fg(P.green));
+    /// let names = [("ground", P.bg1), ("red", P.red)];
+    /// assert_lines(&g.to_styled_text(&names), &[
+    ///     " 日本",
+    ///     " ok",
+    ///     "",
+    ///     "ab<b<aaa",
+    ///     ".cc.....",
+    ///     "",
+    ///     "a = - on ground",
+    ///     "b = red on ground bold",
+    ///     "c = #a7c080 on -",
+    /// ]);
+    /// ```
+    ///
+    /// Panics past 62 styles: a grid with that many is not a spec anyone reads; snapshot a part.
+    pub fn to_styled_text(&self, names: &[(&str, Rgb)]) -> String {
+        let (map, styles) = self.style_map();
+        let mut out = self.to_text();
+        out.push('\n');
+        out.push_str(&map);
+        if !styles.is_empty() {
+            out.push('\n');
+        }
+        for (key, style) in STYLE_KEYS.chars().zip(&styles) {
+            let _ = writeln!(out, "{key} = {}", style_legend(style, names, &self.links));
+        }
+        out
+    }
+
+    /// One key for each cell, a line for each row, and the styles the letter keys stand for.
+    fn style_map(&self) -> (String, Vec<Style>) {
+        let mut map = String::new();
+        let mut styles: Vec<Style> = Vec::new();
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let c = &self.cells[self.idx(x, y)];
+                if c.width == 0 {
+                    map.push('<');
+                } else if c.style == Style::default() {
+                    map.push('.');
+                } else {
+                    let known = styles.iter().position(|s| *s == c.style);
+                    let i = known.unwrap_or_else(|| {
+                        styles.push(c.style);
+                        styles.len() - 1
+                    });
+                    assert!(i < STYLE_KEYS.len(), "to_styled_text: more than {} styles, snapshot a smaller part of the grid", STYLE_KEYS.len());
+                    map.push(STYLE_KEYS.as_bytes()[i] as char);
+                }
+            }
+            map.push('\n');
+        }
+        (map, styles)
+    }
+
     /// The whole grid as ANSI lines, for `margin render --ansi` (no cursor addressing).
     pub fn to_ansi(&self) -> String {
         let mut out = String::new();
@@ -253,6 +327,61 @@ impl Grid {
         }
         out
     }
+}
+
+const STYLE_KEYS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// A style as [`Grid::to_styled_text`]'s legend spells it: `<fg> on <ground>`, then what is set.
+fn style_legend(s: &Style, names: &[(&str, Rgb)], links: &[String]) -> String {
+    let color = |c: Option<Rgb>| match (c, names.iter().find(|(_, named)| Some(*named) == c)) {
+        (None, _) => "-".to_string(),
+        (Some(_), Some((name, _))) => name.to_string(),
+        (Some(c), None) => c.to_hex(),
+    };
+    let mut out = format!("{} on {}", color(s.fg), color(s.bg));
+    for (set, name) in [(s.bold, "bold"), (s.italic, "italic"), (s.dim, "dim"), (s.strike, "strike"), (s.reverse, "reverse")] {
+        if set {
+            let _ = write!(out, " {name}");
+        }
+    }
+    if s.ul != Underline::None {
+        let _ = write!(out, " ul={}", format!("{:?}", s.ul).to_lowercase());
+    }
+    if s.ul_color.is_some() {
+        let _ = write!(out, " ul_color={}", color(s.ul_color));
+    }
+    if s.link != 0 {
+        let _ = write!(out, " link={}", links[s.link as usize - 1]);
+    }
+    out
+}
+
+/// Assert that `got` is exactly the lines of `want`. On a mismatch both print in full, line
+/// under line with the differing ones marked, where `assert_eq!` would print a snapshot as two
+/// long escaped strings. Each line prints as the string literal a spec holds.
+#[track_caller]
+pub fn assert_lines(got: &str, want: &[&str]) {
+    let got: Vec<&str> = got.lines().collect();
+    if got == want {
+        return;
+    }
+    let mut report = String::new();
+    for i in 0..got.len().max(want.len()) {
+        match (want.get(i), got.get(i)) {
+            (Some(w), Some(g)) if w == g => {
+                let _ = writeln!(report, "  {w:?}");
+            }
+            (w, g) => {
+                if let Some(w) = w {
+                    let _ = writeln!(report, "- {w:?}");
+                }
+                if let Some(g) = g {
+                    let _ = writeln!(report, "+ {g:?}");
+                }
+            }
+        }
+    }
+    panic!("lines differ (- want, + got):\n{report}");
 }
 
 fn emit_style(out: &mut String, cur: &mut Style, next: &Style) {
@@ -372,6 +501,68 @@ mod tests {
         let mut g = Grid::new(4, 1);
         g.put(0, 0, "e\u{301}x", Style::default());
         assert_eq!(g.to_text(), "éx\n");
+    }
+    #[test]
+    fn styled_text_keys_each_cell_and_spells_each_style_once() {
+        let (ground, ink, wave) = (Rgb(0x2d, 0x35, 0x3b), Rgb(0xd3, 0xc6, 0xaa), Rgb(0xe6, 0x7e, 0x80));
+        let mut g = Grid::new(7, 3);
+        g.fill(Rect::new(0, 0, 7, 1), Style::default().on(ground));
+        g.put(1, 0, "a日b", Style::fg(ink).on(ground).bold().italic());
+        let link = g.link("https://x.test");
+        g.put(0, 1, "go", Style { link, ..Style::fg(ink) }.underline(Underline::Curly, Some(wave)));
+        g.put(3, 1, "x", Style::default().dim().strike());
+        g.put(5, 1, "y", Style { reverse: true, ..Style::fg(wave).on(ink) });
+        g.put(0, 2, "plain", Style::default());
+        assert_lines(
+            &g.to_styled_text(&[("ground", ground), ("ink", ink)]),
+            &[
+                " a日b",
+                "go x y",
+                "plain",
+                "",
+                "abb<baa",
+                "cc.d.e.",
+                ".......",
+                "",
+                "a = - on ground",
+                "b = ink on ground bold italic",
+                "c = ink on - ul=curly ul_color=#e67e80 link=https://x.test",
+                "d = - on - dim strike",
+                "e = #e67e80 on ink reverse",
+            ],
+        );
+    }
+    #[test]
+    fn styled_text_of_an_unstyled_grid_has_no_legend() {
+        let mut g = Grid::new(3, 2);
+        g.put(0, 1, "日", Style::default());
+        assert_lines(&g.to_styled_text(&[]), &["", "日", "", "...", ".<."]);
+        assert_eq!(Grid::new(0, 0).to_styled_text(&[]), "\n");
+    }
+    #[test]
+    fn styled_text_shows_a_ground_that_differs_under_one_cell() {
+        let ground = Rgb(1, 1, 1);
+        let mut g = Grid::new(4, 1);
+        g.put(0, 0, "tidy", Style::default().on(ground));
+        let tidy = g.to_styled_text(&[("ground", ground)]);
+        g.tint(Rect::new(2, 0, 1, 1), Rgb(1, 1, 2));
+        assert_eq!(g.to_text(), "tidy\n", "the text alone cannot tell");
+        assert_lines(&tidy, &["tidy", "", "aaaa", "", "a = - on ground"]);
+        assert_lines(&g.to_styled_text(&[("ground", ground)]), &["tidy", "", "aaba", "", "a = - on ground", "b = - on #010102"]);
+    }
+    #[test]
+    #[should_panic(expected = "more than 62 styles")]
+    fn styled_text_refuses_more_styles_than_it_has_keys() {
+        let mut g = Grid::new(63, 1);
+        for x in 0..63 {
+            g.put(x, 0, "x", Style::fg(Rgb(x as u8, 0, 0)));
+        }
+        g.to_styled_text(&[]);
+    }
+    #[test]
+    #[should_panic(expected = "lines differ (- want, + got):\n  \"tidy\"\n- \"aaaa\"\n+ \"aaba\"\n+ \"extra\"\n")]
+    fn assert_lines_marks_the_lines_that_differ() {
+        assert_lines("tidy\naaba\nextra\n", &["tidy", "aaaa"]);
     }
     #[test]
     fn diff_emits_only_changes() {

@@ -2011,6 +2011,7 @@ pub fn box_pieces(samples: &[f64], width: u16, bounds: Bounds, st: &PlotStyle) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::assert_lines;
     use crate::widgets::pieces_width;
 
     const BG: Rgb = EVERFOREST.bg0;
@@ -2019,6 +2020,11 @@ mod tests {
 
     fn st() -> PlotStyle {
         PlotStyle::default()
+    }
+
+    /// The colors of a one-series plot by the role they play, for a styled snapshot.
+    fn roles(s: &PlotStyle) -> [(&'static str, Rgb); 6] {
+        [("ground", BG), ("axis", s.axis), ("label", s.label), ("threshold", s.threshold), ("over", s.over), ("series", s.series[0])]
     }
 
     fn blocks() -> PlotStyle {
@@ -2232,24 +2238,35 @@ mod tests {
         let mut g = Grid::new(40, 8);
         let a = g.area();
         LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(&mut g, a, &s, BG, a);
-        let rows: Vec<&str> = [
-            "  │                               ⡜⡄",
-            "40┤           ⢠⠋⠒⢤               ⡸ ⢱",
-            "  │           ⡎   ⢇             ⢠⠃  ⢇",
-            "30┤╌╌╌╌╌╌╌╌╌╌⡜╌╌╌╌⠈⡆╌╌╌╌╌╌╌╌╌╌╌⢀⠇╌╌╌⠘⡄╌╌",
-            "  │         ⡰⠁     ⠸⡀          ⡜     ⠱⡀",
-            "20┤        ⡔⠁       ⠱⡀        ⢠⠃      ⢱",
-            "  │  ⣀⣀ ⢀⠤⠊          ⠈⢆⣀     ⣀⠎        ⢣",
-            "10┤⠒⠉  ⠉⠁               ⠉⠉⠑⠒⠉",
-        ]
-        .to_vec();
-        assert_eq!(g.to_text().lines().collect::<Vec<_>>(), rows);
         // the threshold's label and line share its color; the line shows through blank cells only
-        assert_eq!(g.get(0, 3).unwrap().style.fg, Some(s.threshold));
-        assert_eq!(g.get(3, 3).unwrap().style.fg, Some(s.threshold));
-        assert_eq!(g.get(13, 3).unwrap().style.fg, Some(s.series[0]));
-        assert_eq!(g.get(0, 1).unwrap().style.fg, Some(s.label));
-        assert_eq!(g.get(2, 0).unwrap().style.fg, Some(s.axis));
+        assert_lines(
+            &g.to_styled_text(&roles(&s)),
+            &[
+                "  │                               ⡜⡄",
+                "40┤           ⢠⠋⠒⢤               ⡸ ⢱",
+                "  │           ⡎   ⢇             ⢠⠃  ⢇",
+                "30┤╌╌╌╌╌╌╌╌╌╌⡜╌╌╌╌⠈⡆╌╌╌╌╌╌╌╌╌╌╌⢀⠇╌╌╌⠘⡄╌╌",
+                "  │         ⡰⠁     ⠸⡀          ⡜     ⠱⡀",
+                "20┤        ⡔⠁       ⠱⡀        ⢠⠃      ⢱",
+                "  │  ⣀⣀ ⢀⠤⠊          ⠈⢆⣀     ⣀⠎        ⢣",
+                "10┤⠒⠉  ⠉⠁               ⠉⠉⠑⠒⠉",
+                "",
+                "aabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccaaaa",
+                "ddbaaaaaaaaaaaccccaaaaaaaaaaaaaaacacaaaa",
+                "aabaaaaaaaaaaacaaacaaaaaaaaaaaaaccaacaaa",
+                "eebeeeeeeeeeeceeeecceeeeeeeeeeecceeeccee",
+                "aabaaaaaaaaaccaaaaaccaaaaaaaaaacaaaaacca",
+                "ddbaaaaaaaaccaaaaaaaccaaaaaaaaccaaaaaaca",
+                "aabaaccacccaaaaaaaaaacccaaaaaccaaaaaaaac",
+                "ddbccaaccaaaaaaaaaaaaaaacccccaaaaaaaaaaa",
+                "",
+                "a = - on ground",
+                "b = axis on ground",
+                "c = series on ground",
+                "d = label on ground",
+                "e = threshold on ground",
+            ],
+        );
         // a threshold outside a fixed range cannot show
         let rows = render(20, 4, |g, a| LinePlot::new(&[Series::new("", &LAT)]).y(Bounds::new(0.0, 50.0)).threshold(80.0).draw(g, a, &s, BG, a));
         assert!(!rows.concat().contains('╌'));
@@ -2430,8 +2447,31 @@ mod tests {
         let mut g = Grid::new(32, 6);
         let a = g.area();
         ColumnChart::new(&bars).threshold(10.0).draw(&mut g, a, &s, BG, a);
-        assert_eq!(g.to_text().lines().nth(1), Some("10┤╌╌╌╌╌╌╌╌███╌╌╌╌╌███╌╌╌╌╌╌╌╌╌╌"));
-        assert_eq!((g.get(11, 4).unwrap().style.fg, g.get(15, 4).unwrap().style.fg, g.get(4, 1).unwrap().style.fg), (Some(s.over), Some(s.series[0]), Some(s.threshold)));
+        assert_lines(
+            &g.to_styled_text(&roles(&s)),
+            &[
+                "  │                ███",
+                "10┤╌╌╌╌╌╌╌╌███╌╌╌╌╌███╌╌╌╌╌╌╌╌╌╌",
+                "  │    ▃▃▃ ███ ███ ███",
+                "  │    ███ ███ ███ ███",
+                " 0┤███ ███ ███ ███ ███ ▃▃▃",
+                "   Mon Tue Wed Thu Fri Sat Sun",
+                "",
+                "aabaaaaaaaaaaaaaaaacccaaaaaaaaaa",
+                "ddbeeeeeeeeccceeeeeccceeeeeeeeee",
+                "aabaaaafffacccafffacccaaaaaaaaaa",
+                "aabaaaafffacccafffacccaaaaaaaaaa",
+                "adbfffafffacccafffacccafffaaaaaa",
+                "aaadddadddadddadddadddadddadddaa",
+                "",
+                "a = - on ground",
+                "b = axis on ground",
+                "c = over on ground",
+                "d = label on ground",
+                "e = threshold on ground",
+                "f = series on ground",
+            ],
+        );
         // given widths; labels that would touch are skipped
         assert_eq!(
             render(16, 4, |g, a| ColumnChart::new(&bars).widths(1, 1).labels(false, true).draw(g, a, &s, BG, a)),

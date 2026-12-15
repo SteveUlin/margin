@@ -496,6 +496,7 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
 mod tests {
     use super::*;
     use crate::color::EVERFOREST;
+    use crate::grid::assert_lines;
 
     fn th() -> Theme {
         Theme::new(&EVERFOREST)
@@ -630,12 +631,20 @@ mod tests {
         let a = g.area();
         rule(&mut g, 1, 0, 20, "Reviews", &t, EVERFOREST.bg0, a);
         rule(&mut g, 1, 1, 20, "", &t, EVERFOREST.bg0, a);
-        let s = g.to_text();
-        let rows: Vec<&str> = s.lines().collect();
-        assert_eq!(rows[0].trim_end(), " ── Reviews ─────────");
-        assert_eq!(rows[1].trim_end(), format!(" {}", "─".repeat(20)));
-        assert_eq!(g.get(4, 0).unwrap().style.fg, Some(t.rule_label));
-        assert_eq!(g.get(1, 0).unwrap().style.fg, Some(t.rule_color));
+        // the rule paints its own cells only: the blank each side of the label is the caller's
+        assert_lines(
+            &g.to_styled_text(&[("line", t.rule_color), ("label", t.rule_label), ("ground", EVERFOREST.bg0)]),
+            &[
+                " ── Reviews ─────────",
+                " ────────────────────",
+                "",
+                ".aa.bbbbbbb.aaaaaaaaa...",
+                ".aaaaaaaaaaaaaaaaaaaa...",
+                "",
+                "a = line on ground",
+                "b = label on ground bold",
+            ],
+        );
     }
 
     #[test]
@@ -700,10 +709,22 @@ mod tests {
         assert_eq!(table_header(&mut g, 1, 0, &cols, &slots, &t, bg, a), 2);
         table_cell(&mut g, 1, 2, slots[0], Align::Left, vec![("abcdefghij".into(), Style::default())], bg, a);
         table_cell(&mut g, 1, 2, slots[1], Align::Right, vec![("7".into(), Style::default())], bg, a);
-        let s = g.to_text();
-        let rows: Vec<&str> = s.lines().map(|l| l.trim_end()).collect();
-        assert_eq!(rows, [" name     n", " ──────────", " abcde…   7"]);
-        assert!(g.get(1, 0).unwrap().style.bold);
+        assert_lines(
+            &g.to_styled_text(&[("header", t.header), ("line", t.rule_color), ("ground", bg)]),
+            &[
+                " name     n",
+                " ──────────",
+                " abcde…   7",
+                "",
+                ".aaaa.....a...",
+                ".bbbbbbbbbb...",
+                ".cccccc...c...",
+                "",
+                "a = header on ground bold",
+                "b = line on ground",
+                "c = - on ground",
+            ],
+        );
         // no titles: the rule alone
         let bare = vec![col("", 4)];
         assert_eq!(table_header(&mut Grid::new(8, 2), 0, 0, &bare, &table_layout(&bare, 8), &t, bg, a), 1);

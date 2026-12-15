@@ -243,7 +243,8 @@ pub fn status_bar(g: &mut Grid, r: Rect, sb: &StatusBar, c: &StatusColors, clip:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::{EVERFOREST, LIPGLOSS_STATUS};
+    use crate::color::LIPGLOSS_STATUS;
+    use crate::grid::assert_lines;
 
     #[test]
     fn flow_ring_moves_and_motion_off_freezes_it() {
@@ -270,14 +271,32 @@ mod tests {
 
     #[test]
     fn frame_draws_rounded_box() {
+        let (ring, ground) = (Rgb(1, 1, 1), Rgb(0, 0, 0));
         let mut g = Grid::new(6, 3);
         let a = g.area();
-        frame(&mut g, a, &Ring::Plain(Rgb(1, 1, 1)), Corners::Round, Rgb(0, 0, 0), 0.0, Motion::default(), a);
-        assert_eq!(g.to_text(), "╭────╮\n│    │\n╰────╯\n");
+        frame(&mut g, a, &Ring::Plain(ring), Corners::Round, ground, 0.0, Motion::default(), a);
+        // the border alone: the inside stays as the caller left it
+        assert_lines(
+            &g.to_styled_text(&[("ring", ring), ("ground", ground)]),
+            &["╭────╮", "│    │", "╰────╯", "", "aaaaaa", "a....a", "aaaaaa", "", "a = ring on ground"],
+        );
+    }
+
+    #[test]
+    fn pill_caps_carry_the_label_color_onto_the_ground() {
+        let (label, ink, ground) = (Rgb(9, 9, 9), Rgb(1, 1, 1), Rgb(5, 5, 5));
+        let mut g = Grid::new(6, 1);
+        let a = g.area();
+        assert_eq!(pill(&mut g, 1, 0, "ok", label, ink, ground, a), 5);
+        assert_lines(
+            &g.to_styled_text(&[("label", label), ("ink", ink), ("ground", ground)]),
+            &[" \u{e0b6}ok\u{e0b4}", "", ".abba.", "", "a = label on ground", "b = ink on label bold"],
+        );
     }
 
     #[test]
     fn status_bar_layout() {
+        let c = &LIPGLOSS_STATUS;
         let mut g = Grid::new(40, 1);
         let a = g.area();
         let sb = StatusBar {
@@ -285,20 +304,37 @@ mod tests {
             key_bg: None,
             text: "plan",
             dim_text: "~/project",
-            nuggets: vec![("rev 9".into(), LIPGLOSS_STATUS.nugget_a), ("1 event".into(), LIPGLOSS_STATUS.nugget_b)],
+            nuggets: vec![("rev 9".into(), c.nugget_a), ("1 event".into(), c.nugget_b)],
         };
-        status_bar(&mut g, a, &sb, &LIPGLOSS_STATUS, a);
-        assert_eq!(g.to_text(), " MARGIN  plan ~/project  rev 9  1 event\n");
-        assert_eq!(g.get(0, 0).unwrap().style.bg, Some(LIPGLOSS_STATUS.key_bg));
-        assert_eq!(g.get(39, 0).unwrap().style.bg, Some(LIPGLOSS_STATUS.nugget_b));
-        let _ = EVERFOREST;
+        status_bar(&mut g, a, &sb, c, a);
+        // key_fg and nugget_fg are one cream, #fffdf5; the dim text is bar_fg faded into the bar
+        let names = [("bar_fg", c.bar_fg), ("bar_bg", c.bar_bg), ("key_bg", c.key_bg), ("nugget_a", c.nugget_a), ("nugget_b", c.nugget_b)];
+        assert_lines(
+            &g.to_styled_text(&names),
+            &[
+                " MARGIN  plan ~/project  rev 9  1 event",
+                "",
+                "aaaaaaaabbbbbbcccccccccbdddddddeeeeeeeee",
+                "",
+                "a = #fffdf5 on key_bg bold",
+                "b = bar_fg on bar_bg",
+                "c = #828579 on bar_bg",
+                "d = #fffdf5 on nugget_a",
+                "e = #fffdf5 on nugget_b",
+            ],
+        );
     }
 
     #[test]
     fn progress_edges() {
+        let track = Rgb(5, 5, 5);
         let mut g = Grid::new(4, 1);
         let a = g.area();
-        progress_bar(&mut g, 0, 0, 4, 0.5625, Rgb(0, 0, 0), Rgb(9, 9, 9), Rgb(5, 5, 5), a);
-        assert_eq!(g.to_text(), "██▎\n");
+        progress_bar(&mut g, 0, 0, 4, 0.5625, Rgb(0, 0, 0), Rgb(9, 9, 9), track, a);
+        // the gradient runs over the whole width, and the unfilled cell is bare track
+        assert_lines(
+            &g.to_styled_text(&[("track", track)]),
+            &["██▎", "", "abcd", "", "a = #000000 on track", "b = #030303 on track", "c = #060606 on track", "d = - on track"],
+        );
     }
 }
