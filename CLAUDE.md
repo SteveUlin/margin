@@ -1,7 +1,8 @@
 # margin
 
 A Rust workspace: `crates/vellum` is the terminal UI toolkit, `crates/margin` the pane and CLI
-built on it. `README.md` says what it does; the reference ships in the binary (`margin help`).
+built on it. `README.md` says what it does; the reference ships in the binary (`margin help`);
+`crates/vellum/README.md` maps vellum's modules.
 
 - **Use `jj`, never `git`.** Why: the repo is a Jujutsu repo; git commands fight its working-copy
   commit.
@@ -11,6 +12,124 @@ built on it. `README.md` says what it does; the reference ships in the binary (`
 - **Run cargo and nix builds under a memory cap**, for example
   `systemd-run --user --wait --pipe -q -p MemoryMax=6G -d nix develop -c cargo build -p vellum --example sheet`.
   Why: a Claude session's unit is killed at 4 GB, and a build inside it takes the session down.
+  `tools/check` and `tools/shot` cap themselves.
+- **`tools/check` is the gate: run it before calling any change done** (see "The gate" below).
+  Why: it is the one command whose result means the same thing to every session and to sulin,
+  so "done" stops depending on which checks a session remembered.
+- **vellum's sources never say the word "Claude", in code, comments or tests.** Why: vellum is
+  a toolkit that knows nothing about its consumer, and `consumer::tests::no_core_file_names_the_adapter`
+  (in crates/margin) scans vellum's sources and margin's core files and fails on the word. From
+  vellum, point at "the crate docs" (`crates/vellum/src/lib.rs`), not at this file.
+- **A comment says how its finding is known (ran, read, inferred, with a version or date), never
+  which document said so.** Why: `docs/` was deleted on purpose (the reference ships in
+  `margin help`), and a dozen comments went on citing a `research.md` nobody could open. The old
+  notes are in history: `jj file show -r 'osxqrryxrlwp-' docs/research.md`.
+
+## Changing vellum: the spec comes first
+
+**Intent.** A session changes vellum without sulin looking at the result. That only works when
+every claim about a component is a test a session can run, written before the code. Why before:
+a test written after describes what the code does, not what it should do (2026-12-15: the first
+snapshot of `widgets::rule` pinned the unpainted blanks beside its label as the intended
+behaviour, with a comment explaining why they were the caller's).
+
+### What every component guarantees
+
+A component is anything that draws into a `Grid` or returns pieces for a caller to draw. The
+contract is stated in the crate docs (`crates/vellum/src/lib.rs`, "Conventions every component
+follows") and, for plots, in `plot.rs` ("Conventions every plot follows"); change those and
+this list together. Each rule, and why it exists:
+
+- **It stays inside its clip.** It takes a `clip: Rect` and changes no cell outside it. Why:
+  components draw into scrolled and clipped regions of one shared grid, so a cell written
+  outside the clip lands on a neighbour (the status bar, the row above).
+- **It owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
+  included: fill first, then draw. Why: rows differ in ground (a zebra stripe, a focus tint)
+  and `grid::diff` emits only changed cells, so an unpainted blank shows whatever was there
+  before, in the wrong colour.
+- **Its width is exact.** A drawing component leaves each row it owns exactly its rectangle's
+  width; a pieces component returns exactly the width asked for, measured with `text::width`,
+  never `len()` or `chars().count()`. Why: the caller places the next thing at `x + width`, so
+  one cell off shifts the rest of the row.
+- **It never panics, on any input.** Empty, zero-sized, off the grid, `u16::MAX`, NaN, wide and
+  zero-width glyphs, an image with no pixels: it draws less. Coordinates add with
+  `saturating_add`. Why: boards are written by scripts and models and sizes come from the
+  terminal; a panic takes the pane down in the middle of someone's session.
+- **It takes `now` (and `Motion`) as arguments and never reads a clock.** Why: a frame at a given
+  time is then the same frame every time, so a snapshot and a shot are stable and no test
+  sleeps.
+- **It has snapshots at three sizes: wide, natural and too narrow.** Why: the narrow case is
+  where truncation and dropped parts are decided, and it is the one nobody looks at by hand.
+
+### Which tool checks which claim
+
+Use the cheapest tool that can see the claim. Why three: each one believes something the
+next does not. A snapshot believes vellum's own width table and cannot see a font; the oracle
+believes its model terminal; only a shot sees Ghostty and Zellij.
+
+| The claim | The tool | How |
+|---|---|---|
+| What a component draws: text, colour, attributes, ground | `Grid::to_styled_text` with `grid::assert_lines` | Name the colours (`&[("ground", p.bg0), …]`) so the legend reads as the spec. Model: `rule_runs_the_width_with_its_label_inset` in `widgets.rs`. `to_text` alone cannot tell a wrong ground. |
+| The guarantees above, for any input | a seeded fuzz in the module's tests | Models: `fuzz_no_input_panics_and_widths_are_exact` (`plot.rs`), `fuzz_rule_stays_in_its_clip_and_owns_its_ground` (`widgets.rs`). Print the case number so a failure reproduces. |
+| Anything that changes what a `Grid` can hold or what `grid::diff` emits | the oracle, `grid::oracle` in `grid.rs` | `assert_diff_reaches(prev, next)` feeds the bytes to a model terminal (`Vt`) and requires it to show `next`. A new `Grid` method that writes cells joins `scribble`, so the 4000 random frames use it; a new escape sequence must be taught to `Vt` first, which panics on any it does not know. |
+| What only a real terminal shows: fonts and fallback faces, glyph size, a width the terminal counts differently, images, Zellij | `tools/shot`, with `--compare` and `--bless` goldens | Next section. `sheet --widths` measures the terminal's cell counts against vellum's. |
+
+### Definition of done
+
+1. **Write the spec and watch it fail** for the reason you expect: a styled snapshot, a fuzz
+   property, an oracle case or a shot, per the table. A bug gets the test that would have
+   caught it.
+2. **Make it pass** with the smallest change that does.
+3. **`tools/check` passes.** If the change can alter what is drawn, `tools/check --shots`.
+4. **A golden that moved is a decision, not a failure.** Read the diff image
+   (`target/check-shots/*.diff.png`), `--bless` only a change you meant, and say in the change's
+   description which golden moved and why.
+5. **A taste call stays open.** Width tables, glyph choices, key names, what a tab draws as:
+   write the spec as `#[ignore = "open question: …"]` with a doc comment that starts `OPEN`,
+   states the question and names the options, then report the question. Why: a guessed answer
+   looks like a decision in the history and sulin would have to find it to disagree with it.
+   `cargo test -p vellum -- --ignored` runs the open specs; each fails until its question is
+   answered, and `tools/check` counts them.
+6. **One jj change per concern**, described in the imperative with what changed and why. A
+   mechanical change (a reformat, a rename) is a change of its own with nothing else in it, so
+   it can be dropped alone. Never push.
+
+### Not held to the conventions yet (2026-12-15)
+
+Work a session can pick up without asking; each starts with step 1 above.
+
+- `parts.rs` (pill, tag, token, help_line, progress_bar, sparkline, rule, frame, status_bar)
+  and `widgets::table_cell` and `table_header` have at most one snapshot each and no fuzz:
+  clip, ground, no-panic and the too-narrow size are not verified for them.
+- `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
+- Open questions waiting on sulin, as ignored specs: the width of a flag and of a base with a
+  spacing vowel (`text.rs`), the soft hyphen (`text.rs`), key names `keys` does not know
+  (`keymap.rs`), what a tab draws as (`grid.rs`), the badge glyph `⬢` with no face in the
+  pinned fonts (`widgets.rs`).
+
+## The gate: `tools/check`
+
+```sh
+tools/check            # fmt, clippy, tests: about 20 s with a warm target dir (ran)
+tools/check --shots    # the same, then the sheet against tests/shot's two goldens
+```
+
+It enters the dev shell and a 6 GB memory scope by itself, runs every step even after one
+fails, prints one line for a step that passed and the step's output for one that failed, and
+exits 0 only when all passed.
+
+- **fmt**: `cargo fmt -p vellum --check`, to the style in `rustfmt.toml` (150 columns, one-line
+  calls). Why that style: it is the one the code was already written in; rustfmt's defaults
+  would have rewritten about 3900 lines of vellum, this one 460. Fix with `cargo fmt -p vellum`.
+- **clippy**: `cargo clippy -p vellum --all-targets -- -D warnings`. An `allow` carries its
+  reason beside it (`crates/vellum/Cargo.toml` allows `too_many_arguments` for the crate: a
+  part takes its grid, place, state, ground, `now` and clip as plain arguments).
+- **test**: `cargo test --workspace`, doctests included. Why the whole workspace when fmt and
+  clippy are vellum's only: a vellum change can break what margin draws, and margin's tests
+  are where that shows.
+- **Not gated**: fmt and clippy on `crates/margin` (672 fmt hunks, 61 clippy warnings, ran
+  2026-12-15). Why: a gate that is red before a session starts teaches it to skip the gate.
+  Widen the two commands in `tools/check` once margin is clean.
 
 ## Seeing what vellum draws: `tools/shot`
 

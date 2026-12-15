@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# check: the gate. One command that says whether a change may be called done:
+#
+#   fmt     cargo fmt -p vellum --check                        (style: rustfmt.toml)
+#   clippy  cargo clippy -p vellum --all-targets -- -D warnings
+#   test    cargo test --workspace                             (vellum and margin, doctests too)
+#   shots   with --shots: build the sheet and compare it with tests/shot's two goldens
+#
+# Every step runs even after one fails, so one run shows everything that is wrong. A step that
+# passes prints one line; a step that fails prints its output. Exit 0 when all passed, 1
+# otherwise. CLAUDE.md says when to run it and what each step is for.
+#
+# fmt and clippy cover vellum only: crates/margin is neither formatted nor clippy-clean yet
+# (672 fmt hunks, 61 warnings on 2026-12-15), and a gate that is red before you start
+# teaches everyone to skip it. Its tests do run: a vellum change can break margin's drawing.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+repo=$(dirname "$here")
+
+shots=0
+for arg in "$@"; do
+  case "$arg" in
+    --shots) shots=1 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "check: unknown argument $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+
+# The flake's dev shell has cargo, clippy and rustfmt (MARGIN_SHOT_PATH is a variable only it
+# sets). Outside it, enter it: the machine has no global toolchain.
+if [ -z "${MARGIN_SHOT_PATH:-}" ]; then
+  command -v nix >/dev/null || { echo "check: not in the repo's dev shell and nix is not on PATH" >&2; exit 2; }
+  exec nix develop "$repo" --command "$0" "$@"
+fi
+
+# Run in a systemd scope of its own, as tools/shot does: rustc then counts against this cap,
+# not against the calling session's (a Claude session's unit is killed at 4 GB, and a build
+# inside it takes the session down). Without a user manager, run uncapped.
+if [ -z "${MARGIN_CHECK_SCOPED:-}" ] && command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  export MARGIN_CHECK_SCOPED=1
+  exec systemd-run --user --scope --quiet --collect -p MemoryMax="${MARGIN_CHECK_MEMORY:-6G}" -- "$0" "$@"
+fi
+
+cd "$repo" || exit 2
+out=$(mktemp -d "${TMPDIR:-/tmp}/margin-check.XXXXXX")
+trap 'rm -rf "$out"' EXIT
+failed=()
+
+# step NAME HINT CMD...: run CMD quietly; on failure show what it printed and how to fix it.
+step() {
+  local name=$1 hint=$2 start=$SECONDS
+  shift 2
+  if "$@" >"$out/$name.log" 2>&1; then
+    echo "check: $name ok ($((SECONDS - start))s)$(summary "$name")"
+  else
+    cat "$out/$name.log"
+    echo "check: $name FAILED ($((SECONDS - start))s). $hint"
+    failed+=("$name")
+  fi
+}
+
+# The test step's totals, so "ok" says how much ran and how many specs wait on a question
+# (an `#[ignore = "open question: ..."]` test; `cargo test -p vellum -- --ignored` runs them).
+summary() {
+  [ "$1" = test ] || return 0
+  awk '/^test result:/ { p += $4 } /\.\.\. ignored, open question/ { q++ } END { printf ": %d passed, %d open questions waiting as ignored specs", p, q }' "$out/test.log"
+}
+
+step fmt "Fix: cargo fmt -p vellum" cargo fmt -p vellum --check
+step clippy "Fix what it names; an allow needs its reason beside it" cargo clippy -p vellum --all-targets -- -D warnings
+step test "Rerun one: cargo test -p vellum <name>" cargo test --workspace
+
+if [ "$shots" = 1 ]; then
+  shotdir="$out/shots"
+  mkdir -p "$shotdir"
+  step sheet-build "The shots need the sheet example" cargo build -p vellum --example sheet
+  step shot-ghostty "Read $repo/target/check-shots/sheet.diff.png; bless only a change you meant (CLAUDE.md)" \
+    "$here/shot" -o "$shotdir/sheet.png" --size 100x38 --compare tests/shot/sheet.png -- sheet
+  step shot-zellij "Read $repo/target/check-shots/sheet-zj.diff.png; bless only a change you meant (CLAUDE.md)" \
+    "$here/shot" -o "$shotdir/sheet-zj.png" --size 104x44 --zellij --compare tests/shot/sheet-zellij.png -- sheet
+  # keep the shots where a session can Read them after this script's temp dir is gone
+  rm -rf target/check-shots && mkdir -p target && cp -r "$shotdir" target/check-shots
+fi
+
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "check: FAILED: ${failed[*]}"
+  exit 1
+fi
+echo "check: all passed"

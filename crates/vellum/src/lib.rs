@@ -5,7 +5,27 @@
 //! escape codes; `text` answers width and wrapping; `layout` splits rectangles; `retained` keeps
 //! per-id state across frames and reconciles AI rewrites; `anim` moves values over time; `parts`
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
-//! table) from one `Theme`; `image` places kitty graphics or falls back to halfblocks.
+//! table) from one `Theme`; `plot` draws charts; `image` places kitty graphics or falls back to
+//! halfblocks; `keymap` turns key presses into an app's actions, vim-style.
+//!
+//! # Conventions every component follows
+//!
+//! A component is anything that draws into a [`Grid`] (or returns pieces for a caller to draw).
+//! `plot`'s module docs state the same rules for plots. Two seeded fuzz tests are the model
+//! for holding a component to them: `fuzz_no_input_panics_and_widths_are_exact` in `plot` and
+//! `fuzz_rule_stays_in_its_clip_and_owns_its_ground` in `widgets`.
+//!
+//! - **Inside its clip.** It takes a `clip: Rect` and changes no cell outside it.
+//! - **Owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
+//!   included; it never relies on what the caller drew there before.
+//! - **Exact width.** A drawing component leaves each row it owns exactly its rectangle's width;
+//!   a pieces component returns exactly the width asked for.
+//! - **No panic on any input.** Empty, zero-sized, off-grid, `u16::MAX`, NaN, wide and
+//!   zero-width glyphs: it draws less, never panics.
+//! - **`now` is an argument.** Nothing reads a clock, so a frame at a given time is the same
+//!   frame every time.
+//! - **Snapshots at three sizes.** Wide, natural and too narrow, as [`Grid::to_styled_text`]
+//!   snapshots, so text, colour and ground are all pinned.
 
 pub mod anim;
 pub mod color;
