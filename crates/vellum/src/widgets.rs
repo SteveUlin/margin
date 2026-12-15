@@ -776,4 +776,24 @@ mod tests {
         let cut = truncate_pieces(vec![("ab".into(), Style::default()), ("cdef".into(), Style::default().bold())], 4);
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
     }
+
+    /// OPEN, sulin's call: `⬢` (U+2B22) has no face in the fonts the render harness pins
+    /// (VictorMono Nerd Font, Noto Color Emoji, Noto Sans CJK), so that badge draws as `�` in a
+    /// shot and takes whatever fallback face a desktop finds. Which glyph replaces it, or which
+    /// font joins the pinned set, is a taste call. Run inside the dev shell:
+    /// `cargo test -p vellum -- --ignored default_badge_glyphs`.
+    #[test]
+    #[ignore = "open question: the twelfth badge glyph, or a font that has U+2B22"]
+    fn default_badge_glyphs_have_a_face_in_the_pinned_fonts() {
+        let fonts = std::env::var("MARGIN_SHOT_FONTCONFIG").expect("run inside the dev shell: it names the harness's font set");
+        let faceless: Vec<&str> = WHO_GLYPHS
+            .into_iter()
+            .filter(|g| {
+                let query = format!(":charset={:x}", g.chars().next().unwrap() as u32);
+                let found = std::process::Command::new("fc-list").env("FONTCONFIG_FILE", &fonts).args([query.as_str(), "family"]).output().expect("fc-list, from the dev shell");
+                found.stdout.is_empty()
+            })
+            .collect();
+        assert!(faceless.is_empty(), "no pinned font has {faceless:?}");
+    }
 }

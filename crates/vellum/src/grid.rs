@@ -499,6 +499,18 @@ mod tests {
         g.put(0, 0, "e\u{301}x", Style::default());
         assert_eq!(g.to_text(), "éx\n");
     }
+    /// OPEN, sulin's call: what a tab draws as. Today `put` drops it (a control character is
+    /// zero cells wide), so `a\tb` reads `ab`. This spec holds the smallest answer, one blank
+    /// cell, with `text::width` agreeing; the other is expanding to a tab stop, which needs a
+    /// stop width and makes a string's width depend on where it starts.
+    #[test]
+    #[ignore = "open question: a tab as one blank cell, or expanded to a tab stop"]
+    fn put_keeps_a_tab_as_a_blank_cell() {
+        let mut g = Grid::new(4, 1);
+        let end = g.put(0, 0, "a\tb", Style::default());
+        assert_eq!((g.to_text().as_str(), end), ("a b\n", 3));
+        assert_eq!(crate::text::width("a\tb"), 3);
+    }
     #[test]
     fn styled_text_keys_each_cell_and_spells_each_style_once() {
         let (ground, ink, wave) = (Rgb(0x2d, 0x35, 0x3b), Rgb(0xd3, 0xc6, 0xaa), Rgb(0xe6, 0x7e, 0x80));

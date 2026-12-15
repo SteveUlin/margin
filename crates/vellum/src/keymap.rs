@@ -195,6 +195,20 @@ mod tests {
         assert_eq!(k.feed(Press::ch('j'), 6.2), Fed::Act(A::Down, 1), "and the next key starts fresh");
     }
 
+    /// OPEN, sulin's call: what `keys` does with a `<Name>` it does not know. Today it drops the
+    /// name and keeps the rest, so `<Del>x` binds a bare `x` and `<F5>` binds nothing, both in
+    /// silence. This spec holds one answer: `Key`'s other variants get names, and a spec with an
+    /// unknown name binds nothing at all. The other answer is `keys` returning a `Result`, so
+    /// the app can report a bad binding; it changes `Keymap::new`'s signature.
+    #[test]
+    #[ignore = "open question: names for F-keys, Del, Ins, S-Tab; an unknown name binds nothing or is an error"]
+    fn every_key_has_a_name_and_an_unknown_name_binds_nothing() {
+        assert_eq!(keys("<F5>"), vec![Press::key(Key::F(5))]);
+        assert_eq!(keys("<Del>x"), vec![Press::key(Key::Delete), Press::ch('x')]);
+        assert_eq!(keys("<Ins>"), vec![Press::key(Key::Insert)]);
+        assert_eq!(keys("<S-Tab>"), vec![Press::key(Key::BackTab)]);
+        assert_eq!(keys("<Bogus>x"), vec![], "a misspelt name must not leave a bare x bound");
+    }
     #[test]
     fn specs_parse() {
         assert_eq!(keys("<C-u>"), vec![Press::ctrl('u')]);

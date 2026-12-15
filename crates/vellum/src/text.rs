@@ -209,6 +209,29 @@ mod tests {
         assert_eq!(width("👨\u{200D}👩\u{200D}👧"), 2);
         assert_eq!(width("\u{1b}"), 0);
     }
+    /// OPEN, sulin's call: the width table. `grapheme_width` lets a cluster's first character
+    /// decide, so a flag (two regional indicators) and a base with a spacing vowel count 1,
+    /// where Ghostty 1.4.1-dev and Zellij 0.46.1 both advance 2 (measured with `sheet --widths`,
+    /// tests/shot/widths.txt and widths-zellij.txt, 2026-12-15). A row holding one draws a cell
+    /// wider than vellum counted and pushes the rest of the row right. The question: follow
+    /// the terminal (sum the cluster's spacing characters, capped at 2), or keep the rule and
+    /// keep such text out.
+    #[test]
+    #[ignore = "open question: count a flag and a base + spacing vowel as the terminal does (2 cells)"]
+    fn widths_of_flags_and_spacing_vowels_match_the_terminal() {
+        let measured = [("flag", "\u{1F1EF}\u{1F1F5}", 2), ("thai + sara am", "\u{E01}\u{E33}", 2), ("devanagari + vowel", "\u{915}\u{93F}", 2), ("devanagari conjunct", "\u{915}\u{94D}\u{937}", 2)];
+        let off: Vec<_> = measured.iter().filter(|(_, g, cells)| grapheme_width(g) != *cells).map(|(what, g, cells)| format!("{what}: vellum {}, terminal {cells}", grapheme_width(g))).collect();
+        assert!(off.is_empty(), "{off:#?}");
+    }
+    /// OPEN, sulin's call: a soft hyphen (U+00AD) counts 0 and the grid drops it, so the screen
+    /// agrees with the count today. Bare Ghostty gives a raw one a cell, Zellij none (same two
+    /// files), so drawing it would shift rows in one host or the other. The question: keep
+    /// dropping it, or draw it as a cell.
+    #[test]
+    #[ignore = "open question: a soft hyphen as a cell (bare Ghostty) or dropped (Zellij, vellum today)"]
+    fn a_soft_hyphen_takes_the_cell_ghostty_gives_it() {
+        assert_eq!(grapheme_width("\u{AD}"), 1);
+    }
     #[test]
     fn nfc_composes() {
         assert_eq!(nfc("e\u{301}"), "é");
