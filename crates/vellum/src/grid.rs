@@ -603,3 +603,391 @@ mod tests {
         assert_eq!(dst.to_text(), "cccc\n\n\n");
     }
 }
+
+/// The oracle for [`diff`]: a model terminal applies the bytes `diff` emits to the screen `diff`
+/// was told the terminal shows, and must end up showing the next grid, styles and links included.
+#[cfg(test)]
+mod oracle {
+    use super::*;
+    use crate::text::grapheme_width;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    /// What a terminal holds in one cell. `width` 0 is the right half of a wide glyph, which
+    /// carries its lead's style and link. `link` is the OSC 8 target, empty for none.
+    #[derive(Clone, PartialEq)]
+    struct Shown {
+        text: String,
+        width: u8,
+        style: Style,
+        link: String,
+    }
+
+    /// A cell as a styled snapshot's legend would spell it, for the mismatch report.
+    impl std::fmt::Display for Shown {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "{:?} ({} wide) {}", self.text, self.width, style_legend(&self.style, &[], &[]))?;
+            if self.link.is_empty() { Ok(()) } else { write!(f, " link={}", self.link) }
+        }
+    }
+
+    /// A terminal that knows the sequences `diff` emits and nothing else: CUP, ED 2, SGR, OSC 8
+    /// and text. It panics on any other sequence and on text whose place depends on the terminal
+    /// (after the last column, past the right edge), so a new sequence in `diff` fails here first.
+    struct Vt {
+        w: u16,
+        h: u16,
+        cells: Vec<Shown>,
+        /// `None` after a glyph in the last column: terminals disagree on where the cursor is.
+        at: Option<(u16, u16)>,
+        pen: Style,
+        link: String,
+    }
+
+    impl Vt {
+        /// A terminal with `cells` on screen, its cursor anywhere and its pen as the last writer
+        /// left it: `diff` may assume neither.
+        fn with(w: u16, h: u16, cells: Vec<Shown>) -> Vt {
+            Vt { w, h, cells, at: None, pen: stale(), link: String::new() }
+        }
+
+        fn showing(g: &Grid) -> Vt {
+            Vt::with(g.w, g.h, shown(g))
+        }
+
+        /// A screen `diff` knows nothing about: the first frame, or the terminal after a resize.
+        fn junk(w: u16, h: u16) -> Vt {
+            let leftover = Shown { text: "?".into(), width: 1, style: stale(), link: "stale:".into() };
+            Vt::with(w, h, vec![leftover; w as usize * h as usize])
+        }
+
+        fn feed(&mut self, bytes: &str) {
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                rest = if let Some(csi) = rest.strip_prefix("\x1b[") {
+                    self.csi(csi)
+                } else if let Some(osc) = rest.strip_prefix("\x1b]") {
+                    self.osc(osc)
+                } else {
+                    self.text(rest)
+                };
+            }
+        }
+
+        /// One control sequence, `s` starting after `ESC [`; returns what follows it.
+        fn csi<'a>(&mut self, s: &'a str) -> &'a str {
+            let end = s.find(|c| ('\x40'..='\x7e').contains(&c)).expect("an unfinished control sequence");
+            let (params, rest) = (&s[..end], &s[end + 1..]);
+            match (&s[end..=end], params) {
+                ("H", "") => self.at = Some((0, 0)),
+                ("H", _) => self.move_to(params),
+                ("J", "2") => self.erase_all(),
+                ("m", _) => self.sgr(params),
+                (other, _) => panic!("the model terminal does not know ESC [ {params} {other}"),
+            }
+            rest
+        }
+
+        fn move_to(&mut self, params: &str) {
+            let (row, col) = params.split_once(';').expect("CUP takes row;column");
+            let (y, x) = (row.parse::<u16>().unwrap() - 1, col.parse::<u16>().unwrap() - 1);
+            assert!(x < self.w && y < self.h, "the cursor moved to ({x},{y}), off a {}x{} screen", self.w, self.h);
+            self.at = Some((x, y));
+        }
+
+        /// ED 2: every cell blank, on the pen's background as terminals erase.
+        fn erase_all(&mut self) {
+            let blank = Shown { text: " ".into(), width: 1, style: Style { bg: self.pen.bg, ..Style::default() }, link: String::new() };
+            self.cells.fill(blank);
+        }
+
+        fn sgr(&mut self, params: &str) {
+            let mut codes = params.split(';');
+            while let Some(code) = codes.next() {
+                let pen = &mut self.pen;
+                match code {
+                    "0" => *pen = Style::default(),
+                    "1" => pen.bold = true,
+                    "2" => pen.dim = true,
+                    "22" => (pen.bold, pen.dim) = (false, false),
+                    "3" => pen.italic = true,
+                    "23" => pen.italic = false,
+                    "4" => pen.ul = Underline::Single,
+                    "4:3" => pen.ul = Underline::Curly,
+                    "4:4" => pen.ul = Underline::Dotted,
+                    "4:5" => pen.ul = Underline::Dashed,
+                    "24" => pen.ul = Underline::None,
+                    "7" => pen.reverse = true,
+                    "27" => pen.reverse = false,
+                    "9" => pen.strike = true,
+                    "29" => pen.strike = false,
+                    "38" => pen.fg = Some(truecolor(&mut codes)),
+                    "39" => pen.fg = None,
+                    "48" => pen.bg = Some(truecolor(&mut codes)),
+                    "49" => pen.bg = None,
+                    "59" => pen.ul_color = None,
+                    _ => match code.strip_prefix("58:2::") {
+                        Some(channels) => pen.ul_color = Some(rgb(channels.split(':'))),
+                        None => panic!("the model terminal does not know SGR {code} (in {params})"),
+                    },
+                }
+            }
+        }
+
+        /// One OSC, `s` starting after `ESC ]`: only a hyperlink's open or close.
+        fn osc<'a>(&mut self, s: &'a str) -> &'a str {
+            let Some((url, rest)) = s.strip_prefix("8;;").and_then(|s| s.split_once("\x1b\\")) else {
+                panic!("the model terminal does not know ESC ] {:?}", s.split('\x1b').next().unwrap_or(s));
+            };
+            self.link = url.to_string();
+            rest
+        }
+
+        /// The text up to the next escape, a glyph at a time.
+        fn text<'a>(&mut self, s: &'a str) -> &'a str {
+            let (run, rest) = s.split_at(s.find('\x1b').unwrap_or(s.len()));
+            for glyph in run.graphemes(true) {
+                self.put(glyph, grapheme_width(glyph) as u16);
+            }
+            rest
+        }
+
+        fn put(&mut self, glyph: &str, width: u16) {
+            assert!(width > 0, "{glyph:?} takes no cell: a terminal would act on it or drop it");
+            let (x, y) = self.at.unwrap_or_else(|| panic!("{glyph:?} written where the cursor's place is the terminal's choice"));
+            assert!(x + width <= self.w, "{glyph:?} at ({x},{y}) runs past the right edge");
+            for covered in x..x + width {
+                self.orphan_other_half(covered, y);
+            }
+            let i = y as usize * self.w as usize + x as usize;
+            self.cells[i] = Shown { text: glyph.into(), width: width as u8, style: self.pen, link: self.link.clone() };
+            if width == 2 {
+                self.cells[i + 1] = Shown { text: String::new(), width: 0, ..self.cells[i].clone() };
+            }
+            self.at = (x + width < self.w).then_some((x + width, y));
+        }
+
+        /// Writing over one half of a wide glyph leaves its other half a blank in the same style,
+        /// as xterm, kitty and Ghostty do.
+        fn orphan_other_half(&mut self, x: u16, y: u16) {
+            let i = y as usize * self.w as usize + x as usize;
+            let other = match self.cells[i].width {
+                0 => i - 1,
+                2 => i + 1,
+                _ => return,
+            };
+            self.cells[other].text = " ".into();
+            self.cells[other].width = 1;
+        }
+
+        /// Panic unless the screen is `g`'s and the pen is back to plain with no link open.
+        #[track_caller]
+        fn assert_shows(&self, g: &Grid, bytes: &str) {
+            let want = shown(g);
+            if let Some(i) = (0..want.len()).find(|&i| self.cells[i] != want[i]) {
+                let (x, y) = (i % g.w as usize, i / g.w as usize);
+                panic!("at ({x},{y}) the terminal shows {}, the grid has {}\nbytes: {bytes:?}\ngrid:\n{}", self.cells[i], want[i], g.to_styled_text(&[]));
+            }
+            assert_eq!((self.pen, self.link.as_str()), (Style::default(), ""), "the terminal is left styled or inside a link: {bytes:?}");
+        }
+    }
+
+    /// A style no frame here draws with.
+    fn stale() -> Style {
+        Style::fg(Rgb(255, 0, 255)).on(Rgb(0, 255, 0)).bold().italic()
+    }
+
+    /// The colour after `38` or `48`: a `2` for 24-bit, then the channels.
+    fn truecolor<'a>(codes: &mut impl Iterator<Item = &'a str>) -> Rgb {
+        assert_eq!(codes.next(), Some("2"), "the model terminal knows 24-bit colour only");
+        rgb(codes)
+    }
+
+    fn rgb<'a>(mut channels: impl Iterator<Item = &'a str>) -> Rgb {
+        let mut channel = || channels.next().and_then(|n| n.parse().ok()).expect("a colour channel");
+        Rgb(channel(), channel(), channel())
+    }
+
+    /// The screen a terminal showing `g` holds.
+    fn shown(g: &Grid) -> Vec<Shown> {
+        let mut buf = [0u8; 4];
+        let mut cells: Vec<Shown> = Vec::with_capacity(g.cells.len());
+        for (i, c) in g.cells.iter().enumerate() {
+            let right_half = c.width == 0 && i % g.w as usize > 0 && g.cells[i - 1].width == 2;
+            cells.push(if right_half {
+                Shown { text: String::new(), width: 0, ..cells[i - 1].clone() }
+            } else {
+                let link = link_target(g, i).unwrap_or("").to_string();
+                Shown { text: c.sym.as_str(&mut buf).into(), width: c.width, style: Style { link: 0, ..c.style }, link }
+            });
+        }
+        cells
+    }
+
+    /// Feed `diff(prev, next)` to a terminal showing `prev` (junk when `diff` gets no `prev` or
+    /// one of another size) and require that it then shows `next`.
+    #[track_caller]
+    fn assert_diff_reaches(prev: Option<&Grid>, next: &Grid) {
+        let mut vt = match prev {
+            Some(p) if (p.w, p.h) == (next.w, next.h) => Vt::showing(p),
+            _ => Vt::junk(next.w, next.h),
+        };
+        let mut bytes = String::new();
+        diff(prev, next, &mut bytes);
+        vt.feed(&bytes);
+        vt.assert_shows(next, &bytes);
+    }
+
+    /// SplitMix64, so a failing case reproduces from the seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn bits(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, n: u16) -> u16 {
+            (self.bits() % n as u64) as u16
+        }
+        fn one_in(&mut self, n: u16) -> bool {
+            self.below(n) == 0
+        }
+        fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+            from[self.below(from.len() as u16) as usize]
+        }
+        /// A screen size from 1x1 to 12x4: small, so wide glyphs meet the edges and each other.
+        fn size(&mut self) -> (u16, u16) {
+            (1 + self.below(12), 1 + self.below(4))
+        }
+    }
+
+    /// Any style `diff` can be asked to emit; the default style a third of the time.
+    fn any_style(r: &mut Rng, g: &mut Grid) -> Style {
+        const COLORS: [Option<Rgb>; 4] = [None, None, Some(Rgb(230, 126, 128)), Some(Rgb(45, 53, 59))];
+        const LINES: [Underline; 6] = [Underline::None, Underline::None, Underline::Single, Underline::Curly, Underline::Dotted, Underline::Dashed];
+        if r.one_in(3) {
+            return Style::default();
+        }
+        Style {
+            fg: r.pick(&COLORS),
+            bg: r.pick(&COLORS),
+            bold: r.one_in(3),
+            italic: r.one_in(5),
+            dim: r.one_in(5),
+            strike: r.one_in(7),
+            reverse: r.one_in(7),
+            ul: r.pick(&LINES),
+            ul_color: r.pick(&COLORS),
+            link: if r.one_in(5) { g.link(r.pick(&["https://a.test", "https://b.test/x"])) } else { 0 },
+        }
+    }
+
+    /// Draw `strokes` random puts, clipped puts, fills and tints: narrow, wide and joined glyphs
+    /// that overwrite each other's halves and straddle the edges.
+    fn scribble(r: &mut Rng, g: &mut Grid, strokes: u16) {
+        const WORDS: [&str; 12] = ["a", "bc", "日", "日本", "👍", "x日y", " ", "é", "wide漢字", "❤\u{fe0f}", "--", "👩\u{200d}💻"];
+        for _ in 0..strokes {
+            let (x, y) = (r.below(g.w), r.below(g.h));
+            let style = any_style(r, g);
+            match r.below(8) {
+                0 => g.fill(Rect::new(x, y, 1 + r.below(g.w), 1 + r.below(g.h)), style),
+                1 => g.tint(Rect::new(x, y, 1 + r.below(3), 1), Rgb(9, 9, 9)),
+                2 => {
+                    let clip = Rect::new(r.below(g.w), 0, 1 + r.below(g.w), g.h);
+                    g.put_clipped(x, y, r.pick(&WORDS), style, clip);
+                }
+                _ => {
+                    g.put(x, y, r.pick(&WORDS), style);
+                }
+            }
+        }
+    }
+
+    /// A frame with up to 11 strokes on it, a quarter of the time over a ground on every cell.
+    fn any_frame(r: &mut Rng, (w, h): (u16, u16)) -> Grid {
+        let mut g = Grid::new(w, h);
+        if r.one_in(4) {
+            let ground = any_style(r, &mut g);
+            g.fill(g.area(), ground);
+        }
+        let strokes = r.below(12);
+        scribble(r, &mut g, strokes);
+        g
+    }
+
+    /// The frame after `prev`: an empty one, one of another size (a resize), `prev` with a few
+    /// more strokes (the usual frame), or an unrelated one.
+    fn any_next_frame(r: &mut Rng, prev: &Grid) -> Grid {
+        match r.below(6) {
+            0 => Grid::new(prev.w, prev.h),
+            1 => {
+                let resized = r.size();
+                any_frame(r, resized)
+            }
+            2 | 3 => {
+                let mut edited = prev.clone();
+                let strokes = 1 + r.below(3);
+                scribble(r, &mut edited, strokes);
+                edited
+            }
+            _ => any_frame(r, (prev.w, prev.h)),
+        }
+    }
+
+    #[test]
+    fn diff_moves_a_terminal_from_any_frame_to_any_other() {
+        const SEED: u64 = 0x5eed;
+        let mut r = Rng(SEED);
+        for case in 0..4000 {
+            let size = r.size();
+            let prev = any_frame(&mut r, size);
+            let next = any_next_frame(&mut r, &prev);
+            let reached = std::panic::catch_unwind(|| {
+                assert_diff_reaches(None, &prev);
+                assert_diff_reaches(Some(&prev), &next);
+                assert_eq!(diff(Some(&next), &next, &mut String::new()), 0, "a frame differs from itself");
+            });
+            assert!(reached.is_ok(), "case {case} of seed {SEED:#x}, coming from\n{}", prev.to_styled_text(&[]));
+        }
+    }
+
+    /// The one change the random frames rarely make: the same cell and style under another
+    /// link target, which shows only in the two grids' link tables.
+    #[test]
+    fn diff_rewrites_a_cell_whose_link_target_alone_changed() {
+        let page = |url: &str| {
+            let mut g = Grid::new(4, 1);
+            let link = g.link(url);
+            g.put(0, 0, "docs", Style { link, ..Style::default() });
+            g
+        };
+        assert_diff_reaches(Some(&page("https://a.test")), &page("https://b.test"));
+    }
+
+    #[test]
+    #[should_panic(expected = "at (0,0) the terminal shows")]
+    fn the_oracle_sees_a_cell_diff_did_not_write() {
+        let (mut old, mut new) = (Grid::new(4, 1), Grid::new(4, 1));
+        old.put(0, 0, "old", Style::default());
+        new.put(0, 0, "new", Style::default());
+        // told the terminal already shows `new`, diff writes no cell
+        let mut bytes = String::new();
+        diff(Some(&new), &new, &mut bytes);
+        let mut vt = Vt::showing(&old);
+        vt.feed(&bytes);
+        vt.assert_shows(&new, &bytes);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not know ESC [ 2 K")]
+    fn the_model_terminal_refuses_a_sequence_diff_never_emitted() {
+        Vt::junk(4, 1).feed("\x1b[H\x1b[2K");
+    }
+
+    #[test]
+    #[should_panic(expected = "the terminal's choice")]
+    fn the_model_terminal_refuses_text_after_the_last_column() {
+        Vt::junk(2, 2).feed("\x1b[1;1Habc");
+    }
+}
