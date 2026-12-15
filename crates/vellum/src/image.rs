@@ -1,7 +1,7 @@
 //! Images: kitty graphics placed at the cursor, and a halfblock fallback drawn into cells.
 //!
 //! Zellij 0.45 implements the kitty protocol itself: it stores an image per pane and re-emits it to
-//! the host terminal (research.md §2). It refuses unicode placeholders and shared memory, so the one
+//! the host terminal (ran on 0.45.1). It refuses unicode placeholders and shared memory, so the one
 //! path is direct transmission placed at the cursor with `C=1` (cursor stays put). The image's
 //! content hash is its kitty id, so an unchanged image is never sent twice.
 

@@ -1,7 +1,7 @@
 //! Text: NFC normalisation, grapheme clusters with terminal widths, wrapping and truncation.
 //!
 //! Why NFC: Zellij 0.45 drops combining characters on their way to the host terminal
-//! (research.md: `e` + U+0301 arrived as a bare `e`), so decomposed text would lose its
+//! (ran 2026-11-05: `e` + U+0301 arrived as a bare `e`), so decomposed text would lose its
 //! accents. Composing first keeps `é` one codepoint that survives.
 
 use std::borrow::Cow;

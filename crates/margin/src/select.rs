@@ -1,5 +1,5 @@
 //! `margin select`: the target of Zellij's `copy_command`. Zellij pipes every copied selection to
-//! its stdin (research.md §3), and a double-click selects a whole `mg:` token, so selection becomes
+//! its stdin (ran on 0.45.1), and a double-click selects a whole `mg:` token, so selection becomes
 //! the input that works locally and over ssh alike.
 //!
 //! 1. A line matching the token grammar is applied: state.json + an event.
@@ -432,7 +432,7 @@ pub fn copy(text: &str, cfg: &Config) -> &'static str {
 
 /// The ttys of the Zellij clients attached to `$ZELLIJ_SESSION_NAME`. The session's server listens
 /// on a unix socket named after the session; each attached client holds the peer end, so `ss -xp`
-/// maps socket peers to client pids, and each client's stdin is its tty (research.md §2).
+/// maps socket peers to client pids, and each client's stdin is its tty (ran on 0.45.1).
 pub fn client_ttys() -> Vec<String> {
     let Ok(sess) = std::env::var("ZELLIJ_SESSION_NAME") else { return vec![] };
     let Ok(out) = Command::new("ss").args(["-xpH"]).output() else { return vec![] };

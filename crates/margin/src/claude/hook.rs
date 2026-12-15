@@ -1,8 +1,9 @@
 //! The return channel into Claude: `margin events`, and the hook that hands Claude sulin's unread
 //! actions at the start of its next turn (UserPromptSubmit) or mid-turn after a tool call
-//! (PostToolUse; research.md §7 verified `additionalContext` reaches the model on its next call).
+//! (PostToolUse; ran on Claude Code 2.1.318, 2026-11-05: `additionalContext` reaches the model on its
+//! next call).
 //!
-//! Lines start with `margin:` so they explain themselves: research found the model ignores
+//! Lines start with `margin:` so they explain themselves: in those runs the model ignored
 //! unexplained injected text.
 
 use super::link;

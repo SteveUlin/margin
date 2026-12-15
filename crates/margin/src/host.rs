@@ -105,7 +105,7 @@ impl Host for ZellijHost {
         if layout.exists() {
             c.arg("-n").arg(layout);
         }
-        // session-only options (research §8): the global config.kdl stays untouched
+        // session-only options (ran on 0.45.1): the global config.kdl stays untouched
         c.args(["options", "--copy-command", &format!("{} select", exe.display()), "--copy-on-select", "true", "--mouse-click-through", "true"]);
         use std::os::unix::process::CommandExt;
         Err(format!("exec zellij: {}", c.exec()))

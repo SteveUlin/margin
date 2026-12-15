@@ -3,7 +3,7 @@
 //! Covers legacy keys, the kitty keyboard protocol (`CSI codepoint;mods u`), SGR mouse, focus,
 //! bracketed paste, and the replies a terminal sends to queries (DA1, DECRPM, window sizes).
 //! Kitty graphics replies (`ESC _ G … ESC \`) come back as their own event: Zellij writes them into
-//! the pane's input (research.md), so they must never be read as keystrokes.
+//! the pane's input (ran on 0.45.1), so they must never be read as keystrokes.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Mods {

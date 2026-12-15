@@ -5,7 +5,7 @@
 //! pane titled `margin:<artifact>` in that tab if one exists, and otherwise creates one with
 //! `--tab-id T --no-focus`: a pinned float by default (visible with the floating layer hidden, and
 //! keystrokes still reach the chat), or a split in the biggest free space. Neither steals focus
-//! (research.md §1). Updates never touch Zellij: the renderer watches the files.
+//! (ran on 0.45.1). Updates never touch Zellij: the renderer watches the files.
 
 use crate::config::Config;
 use crate::store::{default_home, write_atomic, Store};

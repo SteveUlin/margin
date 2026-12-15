@@ -17,7 +17,7 @@ pub struct Config {
     /// Multiplies animation durations (2.0 = half speed).
     pub motion_slow: f32,
     /// Frame-rate ceiling while something animates. Zellij re-renders on its own cadence, so
-    /// more than ~30 buys nothing (research.md §4).
+    /// more than ~30 buys nothing (inferred, not measured).
     pub fps: f32,
     /// URL opener: "auto" (opener over ssh, else xdg-open), or a command such as "xdg-open",
     /// "opener", "open". Zellij may run on the laptop or on a server; auto follows `SSH_CONNECTION`.

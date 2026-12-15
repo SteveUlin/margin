@@ -4,7 +4,7 @@ Runs a command (usually a Zellij client) in a pty, answers the queries a real te
 way Ghostty does (kitty graphics, DA1, pixel sizes, DECRQM 2026, colours), records every byte it
 receives, and replays the stream through pyte so tests can read the screen and termshot can draw it.
 
-The test machine has no screen, so this stands in for Ghostty: research.md §2 showed Zellij drops
+The test machine has no screen, so this stands in for Ghostty: Zellij 0.45.1 drops
 images entirely unless the host answers the kitty probe, so the answers matter.
 """
 from __future__ import annotations
