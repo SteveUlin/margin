@@ -100,9 +100,14 @@ impl Image {
         [(r / a) as u8, (g / a) as u8, (b / a) as u8, (a / n) as u8]
     }
 
+    /// The pixel at (x, y), the nearest one when that is past an edge. A pixel the buffer does
+    /// not hold (an empty image, a buffer shorter than `w`×`h`) is transparent.
     fn px(&self, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y.min(self.h - 1) * self.w + x.min(self.w - 1)) * 4) as usize;
-        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
+        let i = (y.min(self.h.saturating_sub(1)) as usize * self.w as usize + x.min(self.w.saturating_sub(1)) as usize) * 4;
+        match self.rgba.get(i..i + 4) {
+            Some(p) if self.w > 0 && self.h > 0 => [p[0], p[1], p[2], p[3]],
+            _ => [0, 0, 0, 0],
+        }
     }
 
     /// Average colour of a pixel rectangle, alpha-blended over `bg`.
@@ -175,14 +180,16 @@ pub fn kitty_probe() -> &'static str {
 
 /// The fallback: each cell shows two pixels stacked, as the upper-half block `▀` with the top colour
 /// as foreground and the bottom as background. A dim `image: blocks` tag says it's a fallback.
+/// Cells of the `cols`×`rows` slot that fall off the grid are skipped; an image with no pixels
+/// draws as `bg`.
 pub fn halfblocks(g: &mut Grid, img: &Image, x: u16, y: u16, cols: u16, rows: u16, bg: Rgb) {
     let sx = img.w as f32 / cols.max(1) as f32;
-    let sy = img.h as f32 / (rows.max(1) * 2) as f32;
-    for r in 0..rows {
-        for c in 0..cols {
-            let x0 = c as f32 * sx;
-            let top = img.area(x0, (r * 2) as f32 * sy, x0 + sx, (r * 2 + 1) as f32 * sy, bg);
-            let bot = img.area(x0, (r * 2 + 1) as f32 * sy, x0 + sx, (r * 2 + 2) as f32 * sy, bg);
+    let sy = img.h as f32 / (rows.max(1) as f32 * 2.0);
+    for r in 0..rows.min(g.h.saturating_sub(y)) {
+        for c in 0..cols.min(g.w.saturating_sub(x)) {
+            let (x0, y0) = (c as f32 * sx, r as f32 * 2.0 * sy);
+            let top = img.area(x0, y0, x0 + sx, y0 + sy, bg);
+            let bot = img.area(x0, y0 + sy, x0 + sx, y0 + 2.0 * sy, bg);
             g.put(x + c, y + r, "▀", Style::fg(top).on(bot));
         }
     }
@@ -221,6 +228,27 @@ mod tests {
         assert_eq!(c.style.fg, Some(Rgb(255, 0, 0)));
         assert_eq!(c.style.bg, Some(Rgb(0, 0, 255)));
         assert_eq!(img.rows_for(10, 10, 20), 10);
+    }
+    #[test]
+    fn halfblocks_of_an_empty_or_short_image_are_the_ground() {
+        let ground = Rgb(9, 9, 9);
+        // no pixels at all, and a size that claims more pixels than the buffer holds
+        for img in [Image::from_rgba(0, 0, vec![]), Image::from_rgba(0, 3, vec![]), Image::from_rgba(4, 4, vec![])] {
+            let mut g = Grid::new(3, 2);
+            halfblocks(&mut g, &img, 1, 0, 2, 1, ground);
+            let c = g.get(1, 0).unwrap();
+            assert_eq!((c.style.fg, c.style.bg), (Some(ground), Some(ground)), "{}x{}", img.w, img.h);
+            let _ = img.fit(1, 1);
+        }
+    }
+    #[test]
+    fn halfblocks_take_any_place_and_size() {
+        let img = Image::from_rgba(1, 1, vec![255; 4]);
+        let mut g = Grid::new(2, 2);
+        halfblocks(&mut g, &img, 0, 0, 0, 0, Rgb(0, 0, 0));
+        halfblocks(&mut g, &img, u16::MAX - 1, u16::MAX - 1, 4, 4, Rgb(0, 0, 0));
+        halfblocks(&mut g, &img, 1, 1, u16::MAX, 40000, Rgb(0, 0, 0));
+        assert_eq!(g.to_text(), "\n ▀\n", "only the cell on the grid is drawn");
     }
     #[test]
     fn fit_downscales_and_keeps_aspect() {

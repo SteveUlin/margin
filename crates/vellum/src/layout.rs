@@ -31,14 +31,14 @@ impl Rect {
     }
     pub fn inset(&self, l: u16, t: u16, r: u16, b: u16) -> Rect {
         Rect::new(
-            self.x + l.min(self.w),
-            self.y + t.min(self.h),
-            self.w.saturating_sub(l + r),
-            self.h.saturating_sub(t + b),
+            self.x.saturating_add(l.min(self.w)),
+            self.y.saturating_add(t.min(self.h)),
+            self.w.saturating_sub(l.saturating_add(r)),
+            self.h.saturating_sub(t.saturating_add(b)),
         )
     }
     pub fn row(&self, i: u16) -> Rect {
-        Rect::new(self.x, self.y + i, self.w, 1)
+        Rect::new(self.x, self.y.saturating_add(i), self.w, 1)
     }
     pub fn contains(&self, x: u16, y: u16) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
@@ -101,7 +101,7 @@ pub fn split_h(r: Rect, cs: &[Constraint]) -> Vec<Rect> {
         .into_iter()
         .map(|w| {
             let o = Rect::new(x, r.y, w, r.h);
-            x += w;
+            x = x.saturating_add(w);
             o
         })
         .collect()
@@ -113,7 +113,7 @@ pub fn split_v(r: Rect, cs: &[Constraint]) -> Vec<Rect> {
         .into_iter()
         .map(|h| {
             let o = Rect::new(r.x, y, r.w, h);
-            y += h;
+            y = y.saturating_add(h);
             o
         })
         .collect()
@@ -136,5 +136,17 @@ mod tests {
     fn intersect_inset() {
         assert_eq!(Rect::new(0, 0, 10, 10).intersect(Rect::new(5, 5, 10, 10)), Rect::new(5, 5, 5, 5));
         assert_eq!(Rect::new(0, 0, 10, 4).inset(1, 1, 1, 1), Rect::new(1, 1, 8, 2));
+    }
+    #[test]
+    fn an_inset_past_the_rect_is_empty_and_nothing_overflows() {
+        let r = Rect::new(2, 3, 10, 4);
+        assert_eq!(r.inset(u16::MAX, u16::MAX, u16::MAX, u16::MAX), Rect::new(12, 7, 0, 0));
+        assert_eq!(r.inset(u16::MAX, 0, 1, 0), Rect::new(12, 3, 0, 4));
+        // a rectangle that hangs past the last coordinate stays put
+        let far = Rect::new(u16::MAX, u16::MAX, 9, 9);
+        assert_eq!(far.inset(1, 1, 1, 1), Rect::new(u16::MAX, u16::MAX, 7, 7));
+        assert_eq!(far.row(3), Rect::new(u16::MAX, u16::MAX, 9, 1));
+        assert_eq!(split_h(Rect::new(u16::MAX - 1, 0, 9, 1), &[Len(3), Len(3)])[1], Rect::new(u16::MAX, 0, 3, 1));
+        assert_eq!(split_v(Rect::new(0, u16::MAX - 1, 1, 9), &[Len(3), Len(3)])[1], Rect::new(0, u16::MAX, 1, 3));
     }
 }
