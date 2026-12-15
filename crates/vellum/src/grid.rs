@@ -472,9 +472,7 @@ mod tests {
     fn link_drops_control_bytes() {
         let mut g = Grid::new(4, 1);
         let id = g.link("https://x\x1b]0;PWNED\x07/");
-        let mut st = crate::style::Style::default();
-        st.link = id;
-        g.put(0, 0, "ab", st);
+        g.put(0, 0, "ab", Style { link: id, ..Style::default() });
         let mut out = String::new();
         diff(None, &g, &mut out);
         assert!(!out.contains("\x1b]0;") && !out.contains('\x07'), "{out:?}");

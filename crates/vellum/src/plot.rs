@@ -377,7 +377,6 @@ impl Blocks {
 }
 
 /// Put a canvas's non-blank cells on the grid, visiting only the cells inside `clip`.
-#[allow(clippy::too_many_arguments)]
 fn draw_cells(g: &mut Grid, x: u16, y: u16, w: u16, h: u16, ground: Rgb, clip: Rect, cell: impl Fn(u16, u16) -> Option<(char, Rgb)>) {
     let clip = clip.intersect(g.area()).intersect(Rect::new(x, y, w, h));
     let mut b = [0u8; 4];
@@ -1064,7 +1063,6 @@ impl<'a> Sparkline<'a> {
     }
 
     /// Draw the strip at (x, y), `width` cells wide, on `ground`.
-    #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, g: &mut Grid, x: u16, y: u16, width: u16, st: &PlotStyle, ground: Rgb, clip: Rect) {
         let mut pen = Pen::new(g, Rect::new(x, y, width, 1), ground, clip);
         pen.pieces(x as i64, y as i64, &self.pieces(width, st));
@@ -1504,7 +1502,6 @@ impl ColPlan {
 
     /// Draw the gutter, the threshold line and the columns: column `k` is `bw` cells wide,
     /// `gap` cells from the next.
-    #[allow(clippy::too_many_arguments)]
     fn draw(&self, pen: &mut Pen, r: Rect, gw: u16, vals: &[f64], color: &dyn Fn(usize, f64) -> Rgb, bw: usize, gap: usize, thr: Option<f64>, st: &PlotStyle) {
         let body_w = r.w - gw;
         let bx = r.x as i64 + gw as i64;
@@ -2604,7 +2601,6 @@ mod tests {
 
     /// Run every drawing plot into `r` of a fresh grid; each must own exactly its rectangle and
     /// draw the same thing twice.
-    #[allow(clippy::too_many_arguments)]
     fn draw_all(gw: u16, gh: u16, r: Rect, clip: Rect, s: &PlotStyle, a: &[f64], b: &[f64], bounds: Bounds, thr: Option<f64>, n: usize) {
         let labels = ["", "a", "checkout", "日本語", "x\ty", "e\u{301}"];
         let series = [Series::new(labels[n % 6], a), Series::new(labels[(n + 2) % 6], b)];
@@ -2613,14 +2609,15 @@ mod tests {
         let xl: Vec<&str> = (0..a.len().min(40)).map(|i| labels[i % 6]).collect();
         let x = [XAxis::None, XAxis::Index, XAxis::Ends("日本", "now"), XAxis::Labels(&xl)][n % 4];
         let rows: Vec<(&str, &[f64])> = vec![(labels[n % 6], a), ("db", b)];
-        let plots: Vec<(&str, Box<dyn Fn(&mut Grid) + '_>)> = vec![
-            ("line", Box::new(|g: &mut Grid| LinePlot { series: &series[..1 + n % 2], y: bounds, x, threshold: thr, fill: n % 3 == 0, y_labels: n % 5 != 0, legend: true }.draw(g, r, s, BG, clip))),
+        type Draw<'a> = Box<dyn Fn(&mut Grid) + 'a>;
+        let plots: Vec<(&str, Draw)> = vec![
+            ("line", Box::new(|g: &mut Grid| LinePlot { series: &series[..1 + n % 2], y: bounds, x, threshold: thr, fill: n.is_multiple_of(3), y_labels: !n.is_multiple_of(5), legend: true }.draw(g, r, s, BG, clip))),
             ("bars", Box::new(|g: &mut Grid| {
-                BarChart { bars: &bars, max: bounds.max, values: n % 2 == 0, threshold: thr }.draw(g, r, s, BG, clip);
+                BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip);
             })),
-            ("columns", Box::new(|g: &mut Grid| ColumnChart { bars: &bars, max: bounds.max, bar_width: ((n % 4) * (n % 7) * 9000).min(65535) as u16, gap: (n % 3) as u16, y_labels: n % 5 != 1, x_labels: n % 2 == 0, threshold: thr }.draw(g, r, s, BG, clip))),
-            ("hist", Box::new(|g: &mut Grid| Histogram { samples: a, bins: [0, 1, 7, usize::MAX][n % 4], range: bounds, marker: [Marker::None, Marker::Mean, Marker::Median][n % 3], y_labels: n % 5 != 2, x_labels: n % 2 == 0, color: None }.draw(g, r, s, BG, clip))),
-            ("scatter", Box::new(|g: &mut Grid| Scatter { points: &pts, x: bounds, y: Bounds { min: bounds.max, max: bounds.min }, color: None, y_labels: n % 2 == 0, x_labels: n % 3 != 0 }.draw(g, r, s, BG, clip))),
+            ("columns", Box::new(|g: &mut Grid| ColumnChart { bars: &bars, max: bounds.max, bar_width: ((n % 4) * (n % 7) * 9000).min(65535) as u16, gap: (n % 3) as u16, y_labels: n % 5 != 1, x_labels: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip))),
+            ("hist", Box::new(|g: &mut Grid| Histogram { samples: a, bins: [0, 1, 7, usize::MAX][n % 4], range: bounds, marker: [Marker::None, Marker::Mean, Marker::Median][n % 3], y_labels: n % 5 != 2, x_labels: n.is_multiple_of(2), color: None }.draw(g, r, s, BG, clip))),
+            ("scatter", Box::new(|g: &mut Grid| Scatter { points: &pts, x: bounds, y: Bounds { min: bounds.max, max: bounds.min }, color: None, y_labels: n.is_multiple_of(2), x_labels: !n.is_multiple_of(3) }.draw(g, r, s, BG, clip))),
             ("heatmap", Box::new(|g: &mut Grid| {
                 Heatmap { rows: &rows, bounds }.draw(g, r, s, BG, clip);
             })),
@@ -2751,11 +2748,11 @@ mod tests {
                 c.line(x0, y0, x1, y1, BG);
                 c.set(x0, y1, BG);
                 c.unset(x1, y0);
-                c.vline(x0, y0.max(-500).min(500), y1.max(-500).min(500), BG);
-                c.hline(y0, x0.max(-500).min(500), x1.max(-500).min(500), BG);
-                c.fill_rect(x0.max(-99).min(99), y0.max(-99).min(99), x1.max(-99).min(99), y1.max(-99).min(99), BG);
+                c.vline(x0, y0.clamp(-500, 500), y1.clamp(-500, 500), BG);
+                c.hline(y0, x0.clamp(-500, 500), x1.clamp(-500, 500), BG);
+                c.fill_rect(x0.clamp(-99, 99), y0.clamp(-99, 99), x1.clamp(-99, 99), y1.clamp(-99, 99), BG);
                 k.set(x0, y0, BG);
-                k.fill(x0.max(-500).min(500), x1.max(-500).min(500), y1, BG);
+                k.fill(x0.clamp(-500, 500), x1.clamp(-500, 500), y1, BG);
                 let _ = (c.get(x1, y1), k.height(x1));
             }
             let mut g = Grid::new(gw, gh);

@@ -67,20 +67,19 @@ pub fn split(total: u16, cs: &[Constraint]) -> Vec<u16> {
     let used: u32 = out.iter().map(|&n| n as u32).sum();
     let left = (total as u32).saturating_sub(used);
     let weights: u32 = cs.iter().map(|c| if let Constraint::Fill(w) = c { *w as u32 } else { 0 }).sum();
-    if weights > 0 {
-        let mut given = 0;
-        let mut last = None;
-        for (i, c) in cs.iter().enumerate() {
-            if let Constraint::Fill(w) = c {
-                let n = left * *w as u32 / weights;
-                out[i] = n as u16;
-                given += n;
-                last = Some(i);
-            }
+    let mut given = 0;
+    let mut last = None;
+    for (i, c) in cs.iter().enumerate() {
+        if let Constraint::Fill(w) = c {
+            // no weight at all (no Fill, or every Fill is Fill(0)): nothing to share out
+            let Some(n) = (left * *w as u32).checked_div(weights) else { break };
+            out[i] = n as u16;
+            given += n;
+            last = Some(i);
         }
-        if let Some(i) = last {
-            out[i] += (left - given) as u16;
-        }
+    }
+    if let Some(i) = last {
+        out[i] += (left - given) as u16;
     }
     // never exceed the total: shrink from the end
     let mut sum: u32 = out.iter().map(|&n| n as u32).sum();

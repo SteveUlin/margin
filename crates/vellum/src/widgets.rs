@@ -244,7 +244,6 @@ pub fn put_pieces(g: &mut Grid, x: u16, y: u16, ps: &[Piece], ground: Rgb, clip:
 /// `── Reviews ─────────`. It owns all `w` cells: each is on `ground`, the blank each side of the
 /// label included, and nothing is drawn outside them (a wide `rule_glyph` cut by the end
 /// becomes a blank).
-#[allow(clippy::too_many_arguments)]
 pub fn rule(g: &mut Grid, x: u16, y: u16, w: u16, label: &str, th: &Theme, ground: Rgb, clip: Rect) {
     let clip = clip.intersect(Rect::new(x, y, w, 1));
     g.fill(clip, Style::default().on(ground));
@@ -300,7 +299,7 @@ pub fn runs_width(n: usize, gap: bool) -> u16 {
 
 /// How many runs fit in `w` cells.
 pub fn runs_fit(w: u16, gap: bool) -> usize {
-    if gap { (w as usize + 1) / 2 } else { w as usize }
+    if gap { (w as usize).div_ceil(2) } else { w as usize }
 }
 
 /// A run strip: oldest left, newest right, each run its outcome's glyph and color. When the
@@ -462,7 +461,6 @@ pub fn table_width(slots: &[Slot]) -> u16 {
 }
 
 /// Draw one cell's pieces in its slot: cut to the slot's width with `…`, then aligned.
-#[allow(clippy::too_many_arguments)]
 pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: Vec<Piece>, ground: Rgb, clip: Rect) {
     let ps = truncate_pieces(ps, slot.w as usize);
     let pad = slot.w.saturating_sub(pieces_width(&ps) as u16);
@@ -476,7 +474,6 @@ pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: V
 
 /// A table's header: the titles in bold on row `y` (when any column has one), and a thin rule
 /// under them. Returns the rows used: 2 with titles, 1 without.
-#[allow(clippy::too_many_arguments)]
 pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slot], th: &Theme, ground: Rgb, clip: Rect) -> u16 {
     let titled = slots.iter().any(|s| !cols[s.col].title.is_empty());
     let mut y = y;

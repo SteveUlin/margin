@@ -384,7 +384,7 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
 }
 
 fn nums(s: &str) -> Vec<u32> {
-    s.split(|c| c == ';' || c == ':').map(|p| p.parse().unwrap_or(0)).collect()
+    s.split([';', ':']).map(|p| p.parse().unwrap_or(0)).collect()
 }
 
 fn parse_csi(params: &str, fin: u8) -> Option<Event> {

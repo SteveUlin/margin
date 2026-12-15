@@ -436,7 +436,7 @@ fn main() -> std::io::Result<()> {
         diff(prev.as_ref(), &g, &mut out);
         // the image goes out after the cells, at its slot's pixel size, and only when the slot
         // moved or the screen was redrawn whole (a full redraw clears kitty placements)
-        let full = prev.as_ref().map_or(true, |p| p.w != g.w || p.h != g.h);
+        let full = prev.as_ref().is_none_or(|p| p.w != g.w || p.h != g.h);
         if full || placed.map(|(_, s)| Some(s)) != Some(slot) {
             if let Some((id, _)) = placed.take() {
                 out.push_str(&kitty_delete(id));
