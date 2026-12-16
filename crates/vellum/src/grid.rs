@@ -991,7 +991,7 @@ pub(crate) mod oracle {
     /// Feed `diff(prev, next)` to a terminal showing `prev` (junk when `diff` gets no `prev` or
     /// one of another size) and require that it then shows `next`.
     #[track_caller]
-    fn assert_diff_reaches(prev: Option<&Grid>, next: &Grid) {
+    pub(crate) fn assert_diff_reaches(prev: Option<&Grid>, next: &Grid) {
         let mut vt = match prev {
             Some(p) if (p.w, p.h) == (next.w, next.h) => Vt::showing(p),
             _ => Vt::junk(next.w, next.h),

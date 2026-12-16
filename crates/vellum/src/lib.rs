@@ -9,7 +9,9 @@
 //! holds a grid, a clip and a ground as the one thing a component writes through; `parts`
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
 //! table) from one `Theme`; `plot` draws charts; `image` places kitty graphics or falls back to
-//! halfblocks; `keymap` turns key presses into an app's actions, vim-style.
+//! halfblocks; `keymap` turns key presses into an app's actions, vim-style; `edit` is the text
+//! editing model (buffer, cursor, readline keys) and `controls` the form controls built on it
+//! (text field and area, toggle, slider, choice, form), each a pure state machine and a drawing.
 //!
 //! # Conventions every component follows
 //!
@@ -33,6 +35,7 @@
 
 pub mod anim;
 pub mod color;
+pub mod controls;
 pub mod edit;
 pub mod grid;
 pub mod image;

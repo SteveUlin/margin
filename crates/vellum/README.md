@@ -29,6 +29,8 @@ Bottom up; each file's `//!` header says more.
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter, on braille or blocks. |
 | `image` | PNG loading, kitty graphics placement, and the halfblock fallback. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
+| `edit` | The text editing model: a buffer that stays NFC and on grapheme boundaries, a cursor, a selection, a kill buffer, the readline key table, and a soft wrap that maps offsets to rows and columns. |
+| `controls` | Form controls, each a pure state machine (`handle(event, now)`) and a drawing: text field, text area, toggle, slider, choice with "other…", and a form with a focus order and validation. |
 
 ## What every component guarantees
 
