@@ -1562,7 +1562,13 @@ impl Scene {
                 for r in d.lead.min(fr)..fr {
                     let yy = sy + r as i32;
                     if yy >= vtop as i32 && yy < vbot as i32 {
-                        g.tint(Rect::new(rx, yy as u16, rw, 1), p.bg1);
+                        // the tint is the row's ground: a cell that brought its own (a pill's
+                        // body, a code block) keeps it, or a pill's caps outlive its body
+                        for x in rx..rx.saturating_add(rw) {
+                            if g.get(x, yy as u16).map(|c| c.style.bg == Some(p.bg0)).unwrap_or(false) {
+                                g.tint(Rect::new(x, yy as u16, 1, 1), p.bg1);
+                            }
+                        }
                         g.put(rx, yy as u16, "▌", Style::fg(p.purple).on(p.bg1));
                     }
                 }
@@ -2841,6 +2847,31 @@ mod tests {
             }
         }
         assert!(ghosts > 0, "the removed rows were seen leaving");
+    }
+
+    /// The focus tints its row's ground and nothing else: a pill on the row keeps its body, so
+    /// its caps (drawn in the body's colour) and its body stay one shape. (The tint replaced
+    /// every ground on the row, the pill's body with it, and left the caps darker than the
+    /// body: seen on a focused section's count, 2026-12-16.)
+    #[test]
+    fn a_pill_on_the_focused_row_keeps_its_body_under_the_tint() {
+        let (cfg, state, view) = (Config::default(), State::default(), View::default());
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "section", "id": "s", "title": "Plain", "children": [{"type": "text", "id": "s1", "text": "one"}, {"type": "text", "id": "s2", "text": "two"}]}]}))
+        .unwrap();
+        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+            cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let mut sc = Scene::new(&cfg);
+        sc.focus = Some("s".into());
+        let g = sc.frame(&inp).grid;
+        let p = &EVERFOREST;
+        let (y, line) = g.to_text().lines().enumerate().find(|(_, l)| l.contains("Plain")).map(|(y, l)| (y as u16, l.to_string())).unwrap();
+        let cap = line.chars().position(|c| c.to_string() == parts::CAP_L).expect("the count's left cap") as u16;
+        let at = |x: u16| g.get(x, y).unwrap().style;
+        assert_eq!(at(1).bg, Some(p.bg1), "the row is tinted");
+        assert_eq!((at(cap).bg, at(cap + 2).bg), (Some(p.bg1), Some(p.bg1)), "the caps sit on the tint");
+        assert_eq!(at(cap + 1).bg, at(cap).fg, "the body is the caps' colour");
+        assert_ne!(at(cap + 1).bg, Some(p.bg1), "and is not the tint");
     }
 
     /// Where a click folds a bordered section: anywhere on its top border (the row is the
