@@ -31,6 +31,9 @@ pub fn describe(st: &Store, e: &Event) -> String {
             let was = if !def.is_empty() && def != v { format!(" (your default was {def}; switch to {v})") } else { String::new() };
             format!("sulin picked {v} for {at} {text}{was}")
         }
+        // a typed answer, whole: the answer is the message, so it is never cut
+        "answer" if e.value.is_object() => format!("sulin filled in {at} {text}: {}", crate::entry::told(&e.value)),
+        "answer" => format!("sulin answered {at} {text}: {}", crate::entry::told(&e.value)),
         "own" => format!("sulin took {at} {text} as their own step: don't do it; work on what doesn't depend on it, and wait for them to finish it"),
         "unown" => format!("sulin handed {at} {text} back to you"),
         "tick" if v == "done" && b.map(|b| crate::components::yours(&st.state(&e.artifact), b)).unwrap_or(false) => {
@@ -450,6 +453,36 @@ mod tests {
         ids(&net)
     }
 
+    /// A typed answer reaches the session whole: the line carries the text (a form's values by
+    /// key), a re-sent answer replaces the one before it, and the same answer again is no news.
+    #[test]
+    fn a_typed_answer_is_handed_over_whole() {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "plan", "blocks": [
+            {"type": "question", "id": "Q7", "text": "What should it be called?"},
+            {"type": "question", "id": "Q8", "text": "Say more", "lines": 4},
+            {"type": "question", "id": "F1", "text": "Deploy", "fields": [{"key": "env"}, {"key": "n", "kind": "slider"}]}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        st.first_seen("A");
+        let long = format!("it is {}", "long ".repeat(40));
+        st.decide("plan", "Q7", "answer", json!("first try"), "key", None).unwrap();
+        st.decide("plan", "Q7", "answer", json!(long.trim()), "key", None).unwrap();
+        st.decide("plan", "Q8", "answer", json!("one\ntwo 日本語"), "key", None).unwrap();
+        st.decide("plan", "F1", "answer", json!({"env": "staging", "n": 3}), "key", None).unwrap();
+        let (net, cur) = pending(&st.events(), st.delivered("A"), crate::util::epoch_now(), 0.0);
+        assert_eq!(ids(&net), ["Q7:answer", "Q8:answer", "F1:answer"], "the corrected answer only");
+        let b = brief(&st, &net);
+        assert!(b.contains(&format!("- sulin answered plan.Q7 “What should it be called?”: “{}”", long.trim())), "{b}");
+        assert!(b.contains("- sulin answered plan.Q8 “Say more”: \n  > one\n  > two 日本語"), "{b}");
+        assert!(b.contains(r#"- sulin filled in plan.F1 “Deploy”: {"env":"staging","n":3}"#), "{b}");
+        st.set_delivered("A", cur.unwrap());
+        // the same answer sent again: nothing new to hear
+        st.decide("plan", "Q8", "answer", json!("one\ntwo 日本語"), "key", None).unwrap();
+        assert!(prompt(&st, "A").is_empty());
+        // an open question set holds the wake back until its last question is answered
+        assert!(!super::super::wake::open_sets(&st.load("plan").unwrap(), &st.state("plan"), &net));
+    }
     /// B prompted with nothing unread, so it had no cursor file; sulin picked; A read the pick.
     /// B's cursor then fell back to the furthest session's (A's, now past the pick) and B never
     /// heard it.

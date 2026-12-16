@@ -309,7 +309,7 @@ pub fn open_sets(doc: &crate::doc::Doc, state: &crate::store::State, net: &[Even
             parent_of.insert(b.id.clone(), p.id.clone());
         }
     });
-    net.iter().filter(|e| e.kind == "pick").filter_map(|e| parent_of.get(&e.id)).any(|sec| {
+    net.iter().filter(|e| e.kind == "pick" || e.kind == "answer").filter_map(|e| parent_of.get(&e.id)).any(|sec| {
         doc.find(sec).map(|s| s.children.iter().any(|c| c.kind == "question" && !c.flag("applied") && !state.decisions.contains_key(&c.id))).unwrap_or(false)
     })
 }
@@ -331,7 +331,7 @@ pub fn done(pending: &[Event], now: f64, reviewing: bool, open_sets: bool) -> bo
 pub fn message(pending: &[Event]) -> String {
     let count = |k: &str| pending.iter().filter(|e| e.kind == k).count();
     let mut parts = Vec::new();
-    for (k, one, many) in [("note", "note", "notes"), ("pick", "pick", "picks"), ("tick", "todo mark", "todo marks"), ("strike", "strike", "strikes"), ("verdict", "verdict", "verdicts")] {
+    for (k, one, many) in [("note", "note", "notes"), ("pick", "pick", "picks"), ("answer", "answer", "answers"), ("tick", "todo mark", "todo marks"), ("strike", "strike", "strikes"), ("verdict", "verdict", "verdicts")] {
         match count(k) {
             0 => {}
             1 => parts.push(format!("1 {one}")),
