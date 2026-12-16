@@ -167,7 +167,7 @@ All commands run from the repo root; the tools enter the flake's dev shell by th
 
 ```sh
 tools/check            # the gate: fmt and clippy on vellum, every test in the workspace
-tools/check --shots    # the same, then the sheet and the plots fixture against the golden shots in tests/shot/
+tools/check --shots    # the same, then the sheet, the plots fixture and the monitor example against the golden shots in tests/shot/
 
 # the glyph and image sheet: every symbol class vellum draws, in a real terminal
 nix develop -c cargo run -p vellum --example sheet

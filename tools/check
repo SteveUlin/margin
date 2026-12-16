@@ -4,9 +4,9 @@
 #   fmt     cargo fmt -p vellum --check                        (style: rustfmt.toml)
 #   clippy  cargo clippy -p vellum --all-targets -- -D warnings
 #   test    cargo test --workspace                             (vellum and margin, doctests too)
-#   shots   with --shots: build the sheet and the plots fixture and compare them with
-#           tests/shot's goldens (the sheet, and plots in pixels and in cells, each in bare
-#           Ghostty and under Zellij)
+#   shots   with --shots: build the sheet, the plots fixture and the monitor example and compare
+#           them with tests/shot's goldens (the sheet, plots in pixels and in cells, and the
+#           monitor, each in bare Ghostty and under Zellij)
 #
 # Every step runs even after one fails, so one run shows everything that is wrong. A step that
 # passes prints one line; a step that fails prints its output. Exit 0 when all passed, 1
@@ -89,6 +89,12 @@ if [ "$shots" = 1 ]; then
     step "plots-$marks-zellij" "Read $repo/target/check-shots/plots-$marks-zj.diff.png; bless only a change you meant (CLAUDE.md)" \
       "$here/shot" -o "$shotdir/plots-$marks-zj.png" --size 104x40 --zellij --compare "tests/shot/plots-$marks-zellij.png" -- plots "$marks"
   done
+  # the timeline and the meters, on sample data at a fixed time
+  step monitor-build "The shots need the monitor example" cargo build -p vellum --example monitor
+  step shot-monitor "Read $repo/target/check-shots/monitor.diff.png; bless only a change you meant (CLAUDE.md)" \
+    "$here/shot" -o "$shotdir/monitor.png" --size 100x36 --compare tests/shot/monitor.png -- monitor --hold
+  step shot-monitor-zellij "Read $repo/target/check-shots/monitor-zj.diff.png; bless only a change you meant (CLAUDE.md)" \
+    "$here/shot" -o "$shotdir/monitor-zj.png" --size 104x42 --zellij --compare tests/shot/monitor-zellij.png -- monitor --hold
   # keep the shots where a session can Read them after this script's temp dir is gone
   rm -rf target/check-shots && mkdir -p target && cp -r "$shotdir" target/check-shots
 fi

@@ -134,7 +134,7 @@ Work a session can pick up without asking; each starts with step 1 above.
 
 ```sh
 tools/check            # fmt, clippy, tests: about 20 s with a warm target dir (ran)
-tools/check --shots    # the same, then the sheet against tests/shot's two goldens
+tools/check --shots    # the same, then the sheet and the monitor example against tests/shot's goldens
 ```
 
 It enters the dev shell and a 6 GB memory scope by itself, runs every step even after one
@@ -231,6 +231,8 @@ match the terminal), and add the case to its spec
 `widths_of_flags_and_spacing_vowels_match_the_terminal`.
 
 `tests/shot/` holds the shots of 2026-12-15: `sheet.png` and `sheet-zellij.png` (goldens),
+`monitor.png` and `monitor-zellij.png` (goldens too: the `monitor` example, which draws the
+timeline and the meters at a fixed time and at four widths),
 the text of `sheet --widths` bare and under Zellij, and `demo-zellij.png`, the demo board in
 `margin view` under Zellij with its image unfolded (a look, not a golden: it shows a clock).
 `input-*.png` are looks too: typed answers in the pane (a line with CJK and an emoji under the
@@ -241,6 +243,8 @@ After changing vellum, compare:
 ```sh
 tools/shot -o /tmp/sheet.png --size 100x38 --compare tests/shot/sheet.png -- sheet
 tools/shot -o /tmp/sheet-zj.png --size 104x44 --zellij --compare tests/shot/sheet-zellij.png -- sheet
+tools/shot -o /tmp/monitor.png --size 100x36 --compare tests/shot/monitor.png -- monitor --hold
+tools/shot -o /tmp/monitor-zj.png --size 104x42 --zellij --compare tests/shot/monitor-zellij.png -- monitor --hold
 ```
 
 A difference is not a failure by itself: Read the diff image, decide whether the change is
