@@ -1044,7 +1044,7 @@ impl Scene {
                     let a = gg.area();
                     let bw = iw.saturating_sub(x + 4).min(20);
                     if bw > 4 {
-                        parts::progress_bar(&mut gg, x + 2, 0, bw, g.done() as f32 / g.agents.len().max(1) as f32, p.green, p.aqua, p.bg2, a);
+                        parts::progress_bar(&mut gg.pen(p.bg2, a), x + 2, 0, bw, g.done() as f32 / g.agents.len().max(1) as f32, parts::Ramp { from: p.green, to: p.aqua });
                     }
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
@@ -1146,7 +1146,7 @@ impl Scene {
                     if !ag.finished && inp.mouse {
                         let a = gg.area();
                         let bx = edge.saturating_sub(8);
-                        let e = parts::tag(&mut gg, bx, 0, " stop ", p.red, p.bg0, a);
+                        let e = parts::tag(&mut gg.pen(p.bg0, a), bx, 0, " stop ", p.red);
                         buttons.insert(0, (bx, 0, e - bx, format!("mg:stopagent/{}", ag.id)));
                         edge = bx;
                     }
@@ -1521,7 +1521,7 @@ impl Scene {
         };
         let ring_m = if focus_on && inp.cfg.ring == "flow" { m } else { Motion::off() };
         let a = g.area();
-        parts::rule(&mut g, boxr.x, boxr.y, boxr.w, &ring, p.bg0, now, ring_m, a);
+        parts::rule(&mut g.pen(p.bg0, a), boxr.x, boxr.y, boxr.w, &ring, now, ring_m);
         ring.wake(now, ring_m, &mut wake);
         // title pill and meta set into the top edge
         let ic = inp.doc.icon.clone().unwrap_or_else(|| icon::PLAN.to_string());
@@ -1537,7 +1537,7 @@ impl Scene {
             self.hits.extend(hits.into_iter().map(|(x, bw, tok)| (x, 0, bw, tok)));
             end
         } else {
-            parts::pill(&mut g, 2, 0, &title, pb, pf, p.bg0, a)
+            parts::pill(&mut g.pen(p.bg0, a), 2, 0, &title, parts::Pill { fill: pb, ink: pf })
         };
         // since-you-looked badge beside the title: how many blocks carry a live change bar, readable
         // from across the tab. The count comes latched from flatten (unseen_n), so a handler writing
@@ -1548,7 +1548,7 @@ impl Scene {
         if inp.activity.iter().find(|x| x.agent.is_empty()).map(|x| x.state == "waiting").unwrap_or(false) {
             let pill = format!(" {} waiting on you ", icon::HOURGLASS);
             if tx + width(&pill) as u16 + 2 < w.saturating_sub(mw + 2) {
-                tx = parts::pill(&mut g, tx + 1, 0, &pill, p.purple, p.bg0, p.bg0, a);
+                tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, &pill, parts::Pill { fill: p.purple, ink: p.bg0 });
             }
         }
         // the stop flag, while it is up: a filled red pill. Stopping itself is a key (`S`), the
@@ -1557,7 +1557,7 @@ impl Scene {
         if self.stopped && self.linked {
             let pill = " ⏹ STOPPED ";
             if tx + width(pill) as u16 + 2 < room0 {
-                tx = parts::pill(&mut g, tx + 1, 0, pill, p.red, p.bg0, p.bg0, a);
+                tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, pill, parts::Pill { fill: p.red, ink: p.bg0 });
             }
         }
         // row notes: review mode says it is on (`c` turns it on and off: a mode with nothing on
@@ -1568,7 +1568,7 @@ impl Scene {
             // the short form where the long one has no room: the marker itself must not go
             for pill in [" ✎ REVIEW ", " ✎ "] {
                 if tx + width(pill) as u16 + 2 < room {
-                    tx = parts::pill(&mut g, tx + 1, 0, pill, p.purple, p.bg0, p.bg0, a);
+                    tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, pill, parts::Pill { fill: p.purple, ink: p.bg0 });
                     break;
                 }
             }
@@ -1576,7 +1576,7 @@ impl Scene {
         if draft > 0 {
             let t = format!(" {draft} note{} ", if draft == 1 { "" } else { "s" });
             if tx + width(&t) as u16 + 2 < room {
-                parts::tag(&mut g, tx + 1, 0, &t, p.purple, p.bg0, a);
+                parts::tag(&mut g.pen(p.bg0, a), tx + 1, 0, &t, p.purple);
             }
         }
         if meta_fits {
@@ -1669,7 +1669,7 @@ impl Scene {
             // review mode: the reactions, then how to leave
             let keys = [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
             g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            parts::help_line(&mut g, 2, help_y, &keys, p, p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1));
+            parts::help_line(&mut g.pen(p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1)), 2, help_y, &keys, p);
         }
         if h >= 12 && self.prompt.is_none() && !self.review && !glance && !ended_show && (live.is_none() || (focus_on && !self.help_open)) {
             let stop_label = format!("stop {}", self.consumer);
@@ -1735,7 +1735,7 @@ impl Scene {
                 self.hits.push((x0, help_y, x.saturating_sub(x0), format!("mg:act/{fid}/{}", a.name)));
                 x = g.put_clipped(x, help_y, " • ", Style::fg(p.bg4).on(p.bg0), clip);
             }
-            parts::help_line(&mut g, x, help_y, &keys, p, p.bg0, clip);
+            parts::help_line(&mut g.pen(p.bg0, clip), x, help_y, &keys, p);
         }
         // the reminders: the author's keys in aqua (the pane's own keys below are grey)
         for (i, row) in hint_rows.iter().enumerate() {
@@ -1858,7 +1858,7 @@ impl Scene {
             let xs = x;
             let label = truncate(subtab_label(c), cap);
             if active {
-                x = parts::pill(&mut g, x, top, &format!(" {label} "), p.bg2, p.fg, p.bg0, clip);
+                x = parts::pill(&mut g.pen(p.bg0, clip), x, top, &format!(" {label} "), parts::Pill { fill: p.bg2, ink: p.fg });
             } else {
                 x = g.put_clipped(x, top, &format!("  {label}"), Style::fg(p.grey1).on(p.bg0), clip);
                 if *n > 0 {
@@ -2215,7 +2215,7 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
     match corners {
         Some(c) => {
             g.fill(Rect::new(x + 1, y + 1, inner, 1), Style::default().on(ground));
-            parts::frame(g, area, &parts::Ring::Plain(col), c, p.bg0, 0.0, Motion::off(), area);
+            parts::frame(&mut g.pen(p.bg0, area), area, &parts::Ring::Plain(col), c, 0.0, Motion::off());
         }
         // no frame: the tinted ground fills the whole box
         None => g.fill(area, Style::default().on(ground)),

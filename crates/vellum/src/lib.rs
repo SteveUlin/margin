@@ -3,7 +3,8 @@
 //! Layers, bottom up: `term` (raw mode, modes, poll) and `input` (bytes to events) talk to the
 //! terminal; `grid` is the double-buffered, damage-tracked cell grid and the only thing that writes
 //! escape codes; `text` answers width and wrapping; `layout` splits rectangles; `retained` keeps
-//! per-id state across frames and reconciles AI rewrites; `anim` moves values over time; `parts`
+//! per-id state across frames and reconciles AI rewrites; `anim` moves values over time; `pen`
+//! holds a grid, a clip and a ground as the one thing a component writes through; `parts`
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
 //! table) from one `Theme`; `plot` draws charts; `image` places kitty graphics or falls back to
 //! halfblocks; `keymap` turns key presses into an app's actions, vim-style.
@@ -15,7 +16,8 @@
 //! for holding a component to them: `fuzz_no_input_panics_and_widths_are_exact` in `plot` and
 //! `fuzz_rule_stays_in_its_clip_and_owns_its_ground` in `widgets`.
 //!
-//! - **Inside its clip.** It takes a `clip: Rect` and changes no cell outside it.
+//! - **Inside its clip.** It takes a `clip: Rect`, or a [`pen::Pen`] that holds one, and changes
+//!   no cell outside it.
 //! - **Owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
 //!   included; it never relies on what the caller drew there before.
 //! - **Exact width.** A drawing component leaves each row it owns exactly its rectangle's width;
@@ -35,6 +37,7 @@ pub mod input;
 pub mod keymap;
 pub mod layout;
 pub mod parts;
+pub mod pen;
 pub mod plot;
 pub mod retained;
 pub mod style;

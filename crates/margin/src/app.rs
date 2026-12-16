@@ -1900,7 +1900,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
             tg.pills.clear();
             for (label, r) in reactions(&kind) {
                 let x0 = x;
-                x = vellum::parts::tag(&mut frame.grid, x, py, &format!(" {label} "), p.purple, p.bg0, area) + 1;
+                x = vellum::parts::tag(&mut frame.grid.pen(p.bg0, area), x, py, &format!(" {label} "), p.purple) + 1;
                 tg.pills.push((x0, py, x - 1 - x0, r));
             }
         }

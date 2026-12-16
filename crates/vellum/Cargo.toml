@@ -5,12 +5,6 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
-# A part takes the grid, its place, its state, the ground, `now` and the clip as plain
-# arguments: nothing it draws with is hidden in a struct or read from a clock. That is eight or
-# nine of them, past clippy's seven, on every part; allowed here once, not on each function.
-[lints.clippy]
-too_many_arguments = "allow"
-
 [dependencies]
 libc = "0.2"
 unicode-width = "0.2"

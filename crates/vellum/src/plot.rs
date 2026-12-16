@@ -72,6 +72,7 @@
 use crate::color::{Palette, Rgb, EVERFOREST};
 use crate::grid::Grid;
 use crate::layout::Rect;
+use crate::pen::Pen;
 use crate::style::Style;
 use crate::text::{truncate, width};
 use crate::widgets::Piece;
@@ -385,6 +386,8 @@ impl Blocks {
 }
 
 /// Put a canvas's non-blank cells on the grid, visiting only the cells inside `clip`.
+// private: the grid, the ground and the clip are one `Pen` once the canvases take one
+#[allow(clippy::too_many_arguments)]
 fn draw_cells(g: &mut Grid, x: u16, y: u16, w: u16, h: u16, ground: Rgb, clip: Rect, cell: impl Fn(u16, u16) -> Option<(char, Rgb)>) {
     let clip = clip.intersect(g.area()).intersect(Rect::new(x, y, w, h));
     let mut b = [0u8; 4];
@@ -842,49 +845,6 @@ fn cap(r: Rect) -> Rect {
     Rect::new(r.x, r.y, r.w.min(MAX_CELLS.0), r.h.min(MAX_CELLS.1))
 }
 
-/// Writes into one plot's rectangle: every write lands on the ground and inside the clip.
-struct Pen<'g> {
-    g: &'g mut Grid,
-    clip: Rect,
-    ground: Rgb,
-}
-
-impl<'g> Pen<'g> {
-    /// Claim `r` (inside `clip`) and fill it with the ground.
-    fn new(g: &'g mut Grid, r: Rect, ground: Rgb, clip: Rect) -> Pen<'g> {
-        let clip = clip.intersect(r).intersect(g.area());
-        g.fill(clip, Style::default().on(ground));
-        Pen { g, clip, ground }
-    }
-
-    fn inside(&self, x: i64, y: i64) -> bool {
-        x >= self.clip.x as i64 && x < self.clip.right() as i64 && y >= self.clip.y as i64 && y < self.clip.bottom() as i64
-    }
-
-    fn ch(&mut self, x: i64, y: i64, c: char, fg: Rgb) {
-        if self.inside(x, y) {
-            let mut b = [0u8; 4];
-            self.g.put_clipped(x as u16, y as u16, c.encode_utf8(&mut b), Style::fg(fg).on(self.ground), self.clip);
-        }
-    }
-
-    /// Text starting at (x, y); the part outside the clip is dropped.
-    fn text(&mut self, x: i64, y: i64, s: &str, st: Style) {
-        if x >= 0 && x < self.clip.right() as i64 && y >= self.clip.y as i64 && y < self.clip.bottom() as i64 {
-            self.g.put_clipped(x as u16, y as u16, s, st.on(self.ground), self.clip);
-        }
-    }
-
-    fn pieces(&mut self, x: i64, y: i64, ps: &[Piece]) {
-        let mut x = x;
-        for (s, st) in ps {
-            self.text(x, y, s, *st);
-            x += width(s) as i64;
-        }
-    }
-}
-
-/// The one line a plot with nothing to show writes, centered.
 fn no_data(pen: &mut Pen, r: Rect, st: &PlotStyle) {
     let msg = truncate("no data", r.w as usize);
     let x = r.x as i64 + (r.w as i64 - width(&msg) as i64) / 2;
@@ -1087,6 +1047,8 @@ impl<'a> Sparkline<'a> {
     }
 
     /// Draw the strip at (x, y), `width` cells wide, on `ground`.
+    // eight with `self`: the grid, the ground and the clip are one `Pen` once the plots take one
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, g: &mut Grid, x: u16, y: u16, width: u16, st: &PlotStyle, ground: Rgb, clip: Rect) {
         let mut pen = Pen::new(g, Rect::new(x, y, width, 1), ground, clip);
         pen.pieces(x as i64, y as i64, &self.pieces(width, st));
@@ -1536,6 +1498,8 @@ impl ColPlan {
 
     /// Draw the gutter, the threshold line and the columns: column `k` is `bw` cells wide,
     /// `gap` cells from the next.
+    // private, called by the bar and the column chart: what they share, passed plainly
+    #[allow(clippy::too_many_arguments)]
     fn draw(
         &self,
         pen: &mut Pen,
@@ -2685,6 +2649,8 @@ mod tests {
 
     /// Run every drawing plot into `r` of a fresh grid; each must own exactly its rectangle and
     /// draw the same thing twice.
+    // a test helper: its arguments are one row of the cases it is run over
+    #[allow(clippy::too_many_arguments)]
     fn draw_all(gw: u16, gh: u16, r: Rect, clip: Rect, s: &PlotStyle, a: &[f64], b: &[f64], bounds: Bounds, thr: Option<f64>, n: usize) {
         let labels = ["", "a", "checkout", "日本語", "x\ty", "e\u{301}"];
         let series = [Series::new(labels[n % 6], a), Series::new(labels[(n + 2) % 6], b)];

@@ -369,7 +369,7 @@ fn right(g: &mut Grid, y: u16, s: &str, st: Style, w: u16) -> u16 {
 
 fn tok(g: &mut Grid, cx: &Ctx, x: u16, y: u16, t: &str, ground: Rgb, flash: f32) -> u16 {
     let a = g.area();
-    parts::token(g, x, y, t, cx.p, ground, flash, a)
+    parts::token(&mut g.pen(ground, a), x, y, t, cx.p, flash)
 }
 
 fn fl(cx: &Ctx, id: &str) -> f32 {
@@ -1129,7 +1129,7 @@ fn proposal_strip(cx: &Ctx, id: &str, pr: &serde_json::Value, g: &Grid, w: u16, 
     let x = put(&mut out, ind + 2, h, icon::ROBOT, Style::fg(p.purple).on(g0).bold());
     // (two cells after the robot: the icon draws wider than its cell, as TX allows for on rows)
     let x = put(&mut out, x + 2, h, "proposes", Style::fg(p.grey1).on(g0));
-    let x = parts::tag(&mut out, x + 1, h, &format!(" {what} "), p.purple, g0, a);
+    let x = parts::tag(&mut out.pen(g0, a), x + 1, h, &format!(" {what} "), p.purple);
     let why = pr["why"].as_str().unwrap_or("");
     if !why.is_empty() {
         let room = w.saturating_sub(x + 2) as usize;
@@ -1140,7 +1140,7 @@ fn proposal_strip(cx: &Ctx, id: &str, pr: &serde_json::Value, g: &Grid, w: u16, 
     for (verb, label, c) in [("accept", " accept ", p.green), ("decline", " decline ", p.grey1)] {
         let t = short(verb, id, None);
         if cx.mouse {
-            let e = parts::tag(&mut out, x, h + 1, label, c, g0, a);
+            let e = parts::tag(&mut out.pen(g0, a), x, h + 1, label, c);
             buttons.push((x, h + 1, e - x, t));
             x = e + 1;
         } else {
@@ -1171,7 +1171,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let n = b.children.len();
             if n > 0 {
                 let a = g.area();
-                x = parts::tag(&mut g, x + 1, y, &format!("{n}"), p.grey2, g0, a);
+                x = parts::tag(&mut g.pen(g0, a), x + 1, y, &format!("{n}"), p.grey2);
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
             let mut edge = w;
@@ -1505,7 +1505,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     break;
                 }
                 let a = g.area();
-                x = parts::tag(&mut g, x + 1, ly, &t, if held { p.purple } else { p.yellow }, g0, a);
+                x = parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, if held { p.purple } else { p.yellow });
             }
             // the claims it rests on: a dim id while they stand, red and crossed once struck
             for (c, struck) in rests_on(cx.state, b) {
@@ -1515,7 +1515,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     break;
                 }
                 let a = g.area();
-                x = if struck { parts::tag(&mut g, x + 1, ly, &t, p.red, g0, a) } else { put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic()) };
+                x = if struck { parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, p.red) } else { put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic()) };
             }
             let edge = w.saturating_sub(right_w);
             let aside = b.s("note");
@@ -1545,7 +1545,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 let mut bx = w.saturating_sub(bw + 1);
                 for (label, token, c) in btns {
                     let x0 = bx;
-                    bx = parts::tag(&mut g, bx, 0, &format!(" {label} "), c, g0, a) + 1;
+                    bx = parts::tag(&mut g.pen(g0, a), bx, 0, &format!(" {label} "), c) + 1;
                     buttons.push((x0, 0, bx - 1 - x0, token));
                 }
             } else if show_tok {
@@ -1584,7 +1584,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let pct = format!("{:>3}%", (target * 100.0).round() as i32);
             let bw = w.saturating_sub(x + width(&tail) as u16 + width(&pct) as u16 + 5);
             let a = g.area();
-            parts::progress_bar(&mut g, x, 0, bw, v, p.green, p.aqua, p.bg2, a);
+            parts::progress_bar(&mut g.pen(p.bg2, a), x, 0, bw, v, parts::Ramp { from: p.green, to: p.aqua });
             let mut tx = x + bw + 2;
             if !tail.is_empty() {
                 tx = put(&mut g, tx, 0, &tail, Style::fg(p.fg).on(g0).bold()) + 1;
@@ -1658,7 +1658,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 let sw = spark.len().min(w.saturating_sub(ex + 3 + tw) as usize);
                 if sw >= 4 {
                     let a = g.area();
-                    ex = parts::sparkline(&mut g, ex + 2, 0, &spark[spark.len() - sw..], p.aqua, p.yellow, g0, a);
+                    ex = parts::sparkline(&mut g.pen(g0, a), ex + 2, 0, &spark[spark.len() - sw..], parts::Ramp { from: p.aqua, to: p.yellow });
                 }
             }
             if let Some(t) = t {
@@ -1906,7 +1906,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     } else {
         Ring::Plain(rest)
     };
-    parts::frame(&mut g, Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, g0, cx.now, cx.m, a);
+    parts::frame(&mut g.pen(g0, a), Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, cx.now, cx.m);
     let mut y = 1;
     let bg = Style::default().on(ground);
     for (i, l) in qlines.iter().enumerate() {
@@ -1956,7 +1956,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     }
     let x = x0 + 2;
     let e = if let Some(pill) = &pill_text {
-        parts::pill(&mut g, x, y, pill, p.purple, p.bg0, ground, a)
+        parts::pill(&mut g.pen(ground, a), x, y, pill, parts::Pill { fill: p.purple, ink: p.bg0 })
     } else {
         let e = put(&mut g, x, y, &lead, bg.with_fg(p.grey1));
         put(&mut g, e, y, &truncate(&lead_name, lim.saturating_sub(e) as usize), bg.with_fg(p.grey2))
@@ -1968,7 +1968,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         let bw = width(label) as u16 + 2;
         let bx = lim.saturating_sub(bw);
         if bx > e + 8 {
-            let x1 = parts::tag(&mut g, bx, y, label, c, ground, a);
+            let x1 = parts::tag(&mut g.pen(ground, a), bx, y, label, c);
             buttons.push((bx, y, x1 - bx, short("talk", &b.id, None)));
             tlim = bx.saturating_sub(1);
         }
@@ -2088,7 +2088,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     put(&mut g, ind, 0, &gl, Style::fg(gc).on(g0).bold());
     let mut x = ind + TX;
     if let Some(t) = b.opt("tag") {
-        x = parts::tag(&mut g, x, 0, &truncate(t, if full { (w / 2) as usize } else { 14 }), tone(p, b.s("tag_tone"), p.grey2), g0, a) + 1;
+        x = parts::tag(&mut g.pen(g0, a), x, 0, &truncate(t, if full { (w / 2) as usize } else { 14 }), tone(p, b.s("tag_tone"), p.grey2)) + 1;
     }
     // whose row it is: the name's badge, before the text
     if let Some(n) = b.opt("who") {
@@ -2653,7 +2653,7 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     } else {
         vellum::image::halfblocks(&mut g, img, ind, 1, cols, rows, g0);
         let a = g.area();
-        x = parts::tag(&mut g, x + 2, 0, "image: blocks", p.grey1, g0, a);
+        x = parts::tag(&mut g.pen(g0, a), x + 2, 0, "image: blocks", p.grey1);
     }
     let _ = x;
     Drawn { grid: Some(g), images, ..Default::default() }

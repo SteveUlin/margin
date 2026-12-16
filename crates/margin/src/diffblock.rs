@@ -343,7 +343,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     x = g.put(x + 2, 0, &adds, Style::fg(p.green).on(g0));
     x = g.put(x + 1, 0, &format!("-{}", b.num("dels").unwrap_or(0.0)), Style::fg(p.red).on(g0));
     if !lang.is_empty() {
-        parts::tag(&mut g, x + 2, 0, lang, p.grey2, g0, a);
+        parts::tag(&mut g.pen(g0, a), x + 2, 0, lang, p.grey2);
     }
     for (i, ln) in lines.iter().enumerate() {
         let y = 1 + i as u16;
@@ -388,7 +388,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 "rejected" => p.red,
                 _ => p.yellow,
             };
-            let e = parts::pill(&mut g, x0, y, &format!(" {} you {v} ", icon::USER), col.mix(g0, f * 0.3), p.bg0, g0, a);
+            let e = parts::pill(&mut g.pen(g0, a), x0, y, &format!(" {} you {v} ", icon::USER), parts::Pill { fill: col.mix(g0, f * 0.3), ink: p.bg0 });
             if cx.mouse {
                 // the verdict pill is the undo, like a todo's glyph: click it to take it back
                 buttons.push((x0, y, e - x0, crate::select::short("ask", &b.id, Some("clear"))));
@@ -402,13 +402,13 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if cx.mouse {
                 // buttons, always shown: the verdict is the whole point of the block
                 for (verb, c) in [("approve", p.green), ("reject", p.red), ("ask", p.yellow)] {
-                    let x1 = parts::tag(&mut g, x, y, &format!(" {verb} "), c, g0, a);
+                    let x1 = parts::tag(&mut g.pen(g0, a), x, y, &format!(" {verb} "), c);
                     buttons.push((x, y, x1 - x, crate::select::short(verb, &b.id, None)));
                     x = x1 + 1;
                 }
             } else {
                 for verb in ["approve", "reject", "ask"] {
-                    x = parts::token(&mut g, x, y, &crate::select::short(verb, &b.id, None), p, g0, 0.0, a) + 2;
+                    x = parts::token(&mut g.pen(g0, a), x, y, &crate::select::short(verb, &b.id, None), p, 0.0) + 2;
                 }
             }
             if let Some(v) = &earlier {

@@ -164,7 +164,8 @@ impl Sheet {
             *y += 1;
         };
 
-        let x = vellum::parts::pill(g, 1, y, " vellum glyph & image sheet ", p.green, p.bg_dim, ground, area);
+        let x =
+            vellum::parts::pill(&mut g.pen(ground, area), 1, y, " vellum glyph & image sheet ", vellum::parts::Pill { fill: p.green, ink: p.bg_dim });
         let sz = term::size();
         let zj = std::env::var("ZELLIJ").map(|_| "inside zellij").unwrap_or("no multiplexer");
         g.put(x + 1, y, &format!("grid {}x{} · {} · TERM={}", g.w, g.h, zj, std::env::var("TERM").unwrap_or_default()), dim);

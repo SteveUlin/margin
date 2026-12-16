@@ -304,7 +304,7 @@ pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: 
                 // the tab on screen: the title's pill, purple while the pane has the keyboard.
                 // It has no badge: its changes are in front of him
                 let (bg, fg) = if focused { (p.purple, p.bg0) } else { (p.bg3, p.fg) };
-                x = vellum::parts::pill(g, x, y, &format!("{head}{proj} "), bg, fg, p.bg0, clip);
+                x = vellum::parts::pill(&mut g.pen(p.bg0, clip), x, y, &format!("{head}{proj} "), vellum::parts::Pill { fill: bg, ink: fg });
                 // the project, dimmer than the title, in the pill's own cells (after its cap)
                 g.put_clipped(xs + 1 + width(&head) as u16, y, &proj, Style::fg(fg.mix(bg, 0.45)).on(bg), clip);
             } else {

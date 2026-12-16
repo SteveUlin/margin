@@ -40,7 +40,8 @@ contract is stated in the crate docs (`crates/vellum/src/lib.rs`, "Conventions e
 follows") and, for plots, in `plot.rs` ("Conventions every plot follows"); change those and
 this list together. Each rule, and why it exists:
 
-- **It stays inside its clip.** It takes a `clip: Rect` and changes no cell outside it. Why:
+- **It stays inside its clip.** It takes a `clip: Rect`, or a `Pen` that holds one (`pen.rs`:
+  the grid, the clip and the ground as one argument), and changes no cell outside it. Why:
   components draw into scrolled and clipped regions of one shared grid, so a cell written
   outside the clip lands on a neighbour (the status bar, the row above).
 - **It owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
@@ -98,9 +99,18 @@ believes its model terminal; only a shot sees Ghostty and Zellij.
 
 Work a session can pick up without asking; each starts with step 1 above.
 
-- `parts.rs` (pill, tag, token, help_line, progress_bar, sparkline, rule, frame, status_bar)
-  and `widgets::table_cell` and `table_header` have at most one snapshot each and no fuzz:
-  clip, ground, no-panic and the too-narrow size are not verified for them.
+- `parts::status_bar` has no too-narrow snapshot: what gives way first when the key, the text
+  and the nuggets cannot all fit is not decided (today the nuggets stay right-aligned and can
+  cover the key). `widgets::table_cell` and `table_header` have one snapshot each and no fuzz.
+  The other parts have snapshots at three sizes and a fuzz since 2026-12-15.
+- The pen migration. `parts` take a `Pen`; margin still makes one for each call
+  (`&mut g.pen(g0, a)`) and writes everything else as `put(&mut g, x, y, s, Style::fg(c).on(g0))`,
+  about 210 `.on(ground)` calls. What it takes: each component in `components.rs`, `scene.rs`,
+  `diffblock.rs` and `tabs.rs` holds one pen for its grid and writes through `pen.put` (the
+  ground leaves every style); `widgets::rule`, `table_cell`, `table_header`, `put_pieces` and
+  `symbol_guard` and the plots' `draw` take the pen in place of `(grid, ground, clip)`; the
+  seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
+  tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
 - `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
 - No open question waits as an ignored spec today (sulin answered the first five on
   2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph).
@@ -120,8 +130,10 @@ exits 0 only when all passed.
   calls). Why that style: it is the one the code was already written in; rustfmt's defaults
   would have rewritten about 3900 lines of vellum, this one 460. Fix with `cargo fmt -p vellum`.
 - **clippy**: `cargo clippy -p vellum --all-targets -- -D warnings`. An `allow` carries its
-  reason beside it (`crates/vellum/Cargo.toml` allows `too_many_arguments` for the crate: a
-  part takes its grid, place, state, ground, `now` and clip as plain arguments).
+  reason beside it. `too_many_arguments` is on for the crate since 2026-12-15 (sulin: a part
+  with 8 or 9 arguments takes a `Pen` and names its colours in a struct, `parts::Pill`,
+  `parts::Ramp`); seven functions in `widgets.rs` and `plot.rs` each carry an allow that says
+  what it waits on.
 - **test**: `cargo test --workspace`, doctests included. Why the whole workspace when fmt and
   clippy are vellum's only: a vellum change can break what margin draws, and margin's tests
   are where that shows.
