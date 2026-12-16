@@ -2159,12 +2159,19 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     }
     let aside = b.s("aside");
     let aw = if aside.is_empty() { 0 } else { (width(aside) as u16).min(w / 3) };
-    let ax = rx.saturating_sub(aw + 2);
-    let text_room = ax.saturating_sub(x + 1) as usize;
+    let mut ax = rx.saturating_sub(aw + 2);
+    let mut text_room = ax.saturating_sub(x + 1) as usize;
     let tcol = tone(p, b.s("text_tone"), p.fg);
     // authored text like a bullet's or a table cell's: `**bold**`, `code` and @[name] render.
     // One line cut with `…`, or wrapped in its column when the row has the focus
     let runs = markup(b.s("text"));
+    // focused, and the text does not fit beside the aside: the aside goes under the text, which
+    // takes its room. Wrapping in what the aside left broke words four cells wide at 44 columns
+    let under = full && aw > 0 && runs.iter().map(|(s, _)| width(s)).sum::<usize>() > text_room;
+    if under {
+        ax = rx;
+        text_room = ax.saturating_sub(x + 1) as usize;
+    }
     let mut text = if full { wrap_runs(&runs, text_room.max(4)) } else { vec![truncate_runs(runs, text_room.max(4))] };
     text.truncate(40);
     // a row with a tone of its own keeps it on its bold (as `rich` does for a toned bullet)
@@ -2180,7 +2187,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
     }
     let acol = tone(p, b.s("aside_tone"), p.grey1);
-    let aside_cut = width(aside) > aw as usize || ax <= tx;
+    let aside_cut = under || width(aside) > aw as usize || ax <= tx;
     if aw > 0 && ax > tx && !(full && aside_cut) {
         put(&mut g, ax, 0, &truncate(aside, aw as usize), Style::fg(acol).on(g0));
     }
@@ -3382,6 +3389,28 @@ mod note_tests {
         let d: Doc = serde_json::from_value(json!({"id": "n", "rev": 1, "blocks": [crate::mdoc::to_section("body", Some("T"), md)]})).unwrap();
         d.blocks.iter().for_each(|b| crate::doc::check_block(b).unwrap());
         d
+    }
+
+    /// A focused row shows its text in full, wrapped in its column. Where the text does not fit
+    /// beside the aside, the aside goes under it and the text takes the aside's room: the row of
+    /// tests/shot/patterns/pr-review.json at 44 cells kept a third of the pane for the aside and
+    /// wrapped its title four cells wide, breaking every word (ran 2026-12-16).
+    #[test]
+    fn a_focused_rows_text_takes_the_asides_room_before_it_breaks_words() {
+        let row = json!({"type": "row", "id": "r", "glyph": "fail", "tag": "#482", "who": "priya", "text": "Cap retry backoff and add a retry budget",
+            "aside": "+212 -38 · 6 files", "meta": "3h"});
+        let d = dash_tests::doc(1, json!([row]));
+        let (text, _) = frame(&d, 44, Some("r"));
+        let text = text.replace('\u{a0}', " ");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("Cap retry backoff and") && lines[0].trim_end().ends_with("3h"), "the text takes the room up to the age:\n{text}");
+        assert!(lines[1].trim() == "add a retry budget", "it wraps at words:\n{text}");
+        assert!(lines.iter().any(|l| l.trim() == "+212 -38 · 6 files"), "the aside is under the text, in full:\n{text}");
+        // with room for both on one line, the aside stays at the right of it
+        let (wide, _) = frame(&d, 100, Some("r"));
+        let wide = wide.replace('\u{a0}', " ");
+        assert_eq!(wide.lines().count(), 1, "{wide}");
+        assert!(wide.contains("retry budget") && wide.contains("+212 -38 · 6 files"), "{wide}");
     }
 
     /// Item 6: italic, strike and link spans, alone and inside bold, drawn with the terminal's
