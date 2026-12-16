@@ -234,6 +234,72 @@ fn hint_flow(hints: &[String], w: usize) -> Vec<Vec<(String, HintRun)>> {
     rows
 }
 
+/// Rows the key hints may take under the reminders: the open help (`?`) at 44 columns needs five.
+const HELP_ROWS: usize = 6;
+
+/// A key as a reminder or a hint names it, for telling two that mean the same key: `enter`,
+/// `Enter`, `return` and `⏎` are one, a word key reads the same in any case, and a single
+/// character is itself (`A` is not `a`).
+fn key_name(k: &str) -> String {
+    let k = k.trim();
+    match k.to_lowercase().as_str() {
+        "enter" | "return" | "ret" | "⏎" | "↵" => "enter".into(),
+        "space" | "spc" | "␣" => "space".into(),
+        "escape" | "esc" => "esc".into(),
+        low if k.chars().count() > 1 => low.to_string(),
+        _ => k.to_string(),
+    }
+}
+
+/// The key a reminder is for (`key  what it does`), as `key_name` has it; none for plain text.
+fn hint_key(h: &str) -> Option<String> {
+    let h = h.trim();
+    h.find("  ").map(|i| key_name(&h[..i])).filter(|k| !k.is_empty())
+}
+
+/// Pairs of the given widths as rows `w` cells wide, three cells between two on a row: which
+/// pairs each row holds. A pair is whole or absent: one that does not fit the rest of a row
+/// starts the next, and when that would take more than `max` rows the pairs before the last
+/// go, from the end (the last is the way to the rest, `? more`, or the way out, `esc done`).
+/// A pair wider than a row has a row to itself.
+fn pair_rows(widths: &[usize], w: usize, max: usize) -> Vec<Vec<usize>> {
+    let mut keep: Vec<usize> = (0..widths.len()).collect();
+    loop {
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut cur = 0usize;
+        for &i in &keep {
+            match rows.last_mut() {
+                Some(r) if cur + 3 + widths[i] <= w => {
+                    r.push(i);
+                    cur += 3 + widths[i];
+                }
+                _ => {
+                    rows.push(vec![i]);
+                    cur = widths[i];
+                }
+            }
+        }
+        if rows.len() <= max.max(1) || keep.len() <= 1 {
+            return rows;
+        }
+        keep.remove(keep.len() - 2);
+    }
+}
+
+/// One pair of the help rows: a key and what it does, and for a focused block's action the
+/// token its button sends.
+struct HelpPair {
+    key: String,
+    text: String,
+    act: Option<String>,
+}
+
+impl HelpPair {
+    fn width(&self) -> usize {
+        width(&self.key) + 1 + width(&self.text)
+    }
+}
+
 /// Rows one line of the pinned head may wrap to before it is cut.
 const HEAD_WRAP: usize = 3;
 
@@ -424,6 +490,9 @@ pub struct Scene {
     /// What became of a selection just copied (`select::plain`'s answer, or `too long`), while
     /// the status bar says so; the app sets and clears it.
     pub copied: Option<&'static str>,
+    /// The last frame asked for another because its help rows were not the ones it had room
+    /// for (the focus moved while it was drawn): it asks once, not every frame.
+    help_refit: bool,
     pub item_pos: HashMap<String, (i32, u16)>,
     /// Buttons on screen this frame: (x, y, width, token).
     pub hits: Vec<(u16, u16, u16, String)>,
@@ -504,6 +573,7 @@ impl Scene {
             images: HashMap::new(),
             plots: Default::default(),
             copied: None,
+            help_refit: false,
             image_src: HashMap::new(),
             anchor: None,
             scroll: 0,
@@ -885,16 +955,34 @@ impl Scene {
         // the artifact's reminders, above the key hints: wrapped to the width, but never more
         // than HINT_ROWS rows nor so many that the list is squeezed out. Glance mode and a short
         // pane have no room for them
-        let mut hint_rows = if glance || h < 14 { Vec::new() } else { hint_flow(&inp.doc.hints, w.saturating_sub(4) as usize) };
+        // the key hints under them, as far as they are known before the items are stacked (the
+        // focus can still move): they say how many rows the help takes. Each key is said once:
+        // a reminder for a key an action's button shows goes, and so does the pane's own hint
+        // for a key the author described (a reviewer, 2026-12-16: `A approve • R rerun CI` stood
+        // on two rows, and `enter open the review` again as `⏎ open`)
+        let help_w = w.saturating_sub(4) as usize;
+        let main_help = self.main_help(inp, glance);
+        let planned = if main_help { self.help_pairs(inp, &[]) } else { Vec::new() };
+        let shown: Vec<String> = planned.iter().filter(|x| x.act.is_some()).map(|x| key_name(&x.key)).collect();
+        let reminders: Vec<String> = inp.doc.hints.iter().filter(|x| !hint_key(x).is_some_and(|k| shown.contains(&k))).cloned().collect();
+        let described: Vec<String> = reminders.iter().filter_map(|x| hint_key(x)).collect();
+        let mut hint_rows = if glance || h < 14 { Vec::new() } else { hint_flow(&reminders, help_w) };
         let hint_cap = HINT_ROWS.min((h as usize).saturating_sub(10) / 2).max(1);
         if hint_rows.len() > hint_cap {
             hint_rows.truncate(hint_cap);
             hint_rows.last_mut().unwrap().push((" …".into(), HintRun::Sep));
         }
         let hints_h = hint_rows.len() as u16;
+        // the pane's hints for keys the reminders shown describe are the author's to word
+        let described = if hints_h == 0 { Vec::new() } else { described };
+        let help_cap = HELP_ROWS.min(((h as usize).saturating_sub(10) / 2).saturating_sub(hints_h as usize)).max(1);
+        let planned: Vec<usize> = self.help_pairs(inp, &described).iter().map(HelpPair::width).collect();
+        let help_h = if main_help { pair_rows(&planned, help_w, help_cap).len().max(1) as u16 } else { 1 };
+        // the first of the help's rows; `help_y` is the last, the one every other strip takes
+        let help_top = help_y.saturating_sub(help_h - 1);
         // the view without a head; the head's height is known only once the items are stacked
         // (it shows when they overflow), so until then last frame's stands in
-        let vbot_full = if h >= 12 { help_y.saturating_sub(1 + hints_h) } else { boxr.bottom().saturating_sub(1) };
+        let vbot_full = if h >= 12 { help_top.saturating_sub(1 + hints_h) } else { boxr.bottom().saturating_sub(1) };
         // the first content row: under the title line and its spacer. A pane's tabs sit on the
         // title line itself, so a pane with tabs gives up no rows for them
         let top: u16 = 2;
@@ -1869,92 +1957,34 @@ impl Scene {
         // a card being typed into has the keys: the help row shows the field's, since none of
         // the pane's own does anything until he leaves it
         let typing_keys = self.entry.keys().filter(|_| h >= 12 && self.prompt.is_none() && !glance);
+        let plain = |keys: &[(&str, &str)]| keys.iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d.to_string(), act: None }).collect::<Vec<_>>();
         if let Some(keys) = &typing_keys {
-            g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            parts::help_line(&mut g.pen(p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1)), 2, help_y, keys, p);
+            self.draw_help(&mut g, &plain(keys), help_y, 1, p);
         }
         // help line: only the keys that do something on the focused component (k9s, gitui)
         if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && self.review && !glance {
             // review mode: the reactions, then how to leave
             let keys = [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
-            g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            parts::help_line(&mut g.pen(p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1)), 2, help_y, &keys, p);
+            self.draw_help(&mut g, &plain(&keys), help_y, 1, p);
         }
         if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && !self.review && !glance && !ended_show && (live.is_none() || (focus_on && !self.help_open)) {
-            let stop_label = format!("stop {}", self.consumer);
-            let mut keys: Vec<(&str, &str)> = vec![("j/k", "move")];
-            match self.focus_kind.as_str() {
-                "section" => keys.push(("za", "fold")),
-                "todo" => keys.push(("space", "cycle")),
-                // a question he types the answer to (no options, or a form) opens its field
-                "question" if self.focus.as_ref().and_then(|f| inp.doc.find(f)).and_then(crate::entry::shape).is_some() => keys.push(("⏎", "type")),
-                "question" => keys.push(("1-9", "pick")),
-                "claim" => keys.push(("x", "strike")),
-                "diff" => keys.extend([("a", "approve"), ("r", "reject")]),
-                "link" => keys.push(("⏎", "open")),
-                // a status, a row, a table's row: whatever has a target opens it
-                _ if self.focus.as_ref().and_then(|f| inp.doc.find(f)).map(|b| b.opt("target").is_some()).unwrap_or(false) => keys.push(("⏎", "open")),
-                _ => {}
+            // this frame's pairs, in the rows the layout kept for the planned ones. They differ
+            // when the focus moved or a panel opened while the frame was drawn: whole pairs
+            // still, and one more frame to give them their rows
+            let pairs = self.help_pairs(inp, &described);
+            let want = pair_rows(&pairs.iter().map(HelpPair::width).collect::<Vec<_>>(), help_w, help_cap).len().max(1) as u16;
+            self.draw_help(&mut g, &pairs, help_top, help_h, p);
+            let refit = want != help_h || !main_help;
+            if refit && !self.help_refit {
+                wake.at(now);
             }
-            // inside a tabs component (or on its strip): the keys that switch its tabs
-            let mut at = self.focus.as_ref().and_then(|f| inp.doc.find(f));
-            while let Some(b) = at {
-                if b.kind == "tabs" {
-                    keys.push(("]t/[t", "switch tab"));
-                    break;
-                }
-                at = inp.doc.parent_of(&b.id);
-            }
-            // the panel's keys while it is open; closed, its key shows where there is detail
-            let has_detail = self.focus.as_ref().and_then(|f| inp.doc.find(f)).map(|b| b.opt("detail").is_some() || b.f.contains_key("cells")).unwrap_or(false);
-            if self.detail_rect.is_some() {
-                if self.detail_max > 0 {
-                    keys.push(("J/K", "scroll detail"));
-                }
-                keys.push(("d", "close detail"));
-            } else if has_detail || self.help_open {
-                keys.push(("d", "detail"));
-            }
-            if self.tabs.len() > 1 && self.help_open {
-                keys.push(("←/→", "tabs"));
-            }
-            if self.help_open {
-                keys.extend([("gg/G", "top/end"), ("zh", "fold head"), ("]]/[[", "sections"), ("]c/[c", "changes"), ("/", "find"), ("c", "review"), ("i", "ids")]);
-                if self.linked {
-                    keys.push(("S", &stop_label));
-                }
-                keys.push(("zM/zR", "fold all"));
-                if inp.mouse {
-                    keys.push(("drag/2×click", "copy"));
-                }
-                keys.extend([("m", if inp.mouse { "mouse off" } else { "mouse on" }), ("q", "quit")]);
-            } else {
-                // while changes wait unseen, the key that walks them
-                if self.unseen_n > 0 {
-                    keys.push(("]c", "next change"));
-                }
-                keys.push(("?", "more"));
-            }
-            // the focused block's own actions lead the row, each a button: `r retry`. A key of
-            // the pane's that one of them takes is the action's here: the pane's hint goes
-            let clip = Rect::new(2, help_y, w.saturating_sub(3), 1);
-            let fid = self.focus.clone().unwrap_or_default();
-            let mut x = 2u16;
-            let acts = inp.doc.actions_for(self.focus.as_deref());
-            let taken: Vec<char> = acts.iter().map(|a| a.key).collect();
-            keys.retain(|(k, _)| !shadowed(k, &taken));
-            for a in acts {
-                let x0 = x;
-                x = g.put_clipped(x, help_y, &a.key.to_string(), Style::fg(p.aqua).on(p.bg0).bold(), clip);
-                x = g.put_clipped(x + 1, help_y, &a.label, Style::fg(p.grey2).on(p.bg0), clip);
-                self.hits.push((x0, help_y, x.saturating_sub(x0), format!("mg:act/{fid}/{}", a.name)));
-                x = g.put_clipped(x, help_y, " • ", Style::fg(p.bg4).on(p.bg0), clip);
-            }
-            parts::help_line(&mut g.pen(p.bg0, clip), x, help_y, &keys, p);
+            self.help_refit = refit;
+        } else {
+            self.help_refit = false;
         }
         // the reminders: the author's keys in aqua (the pane's own keys below are grey)
         for (i, row) in hint_rows.iter().enumerate() {
-            let y = help_y - hints_h + i as u16;
+            let y = help_top - hints_h + i as u16;
             let clip = Rect::new(2, y, w.saturating_sub(4), 1);
             let mut x = 2u16;
             for (s, k) in row {
@@ -2015,6 +2045,123 @@ impl Scene {
         }
         let _ = self.loaded_at;
         Frame { grid: g, images, pictures, wake }
+    }
+
+    /// Will the help rows show the pane's keys (and not a field's keys, the review's, a prompt,
+    /// the consumer's live strip or the line saying its session ended)? Asked before the frame
+    /// is laid out, from what does not change while it is drawn.
+    fn main_help(&self, inp: &Input, glance: bool) -> bool {
+        let live = live_activity(inp.activity, inp.wall).is_some();
+        let ended = self.ended.is_some() && !live && !inp.focused_pane;
+        inp.h >= 12 && self.prompt.is_none() && self.entry.keys().is_none() && !self.review && !glance && !ended && (!live || (inp.focused_pane && !self.help_open))
+    }
+
+    /// The help rows' pairs: the focused block's actions first, each a button (`r retry`), then
+    /// only the keys that do something on the focused component (k9s, gitui). A key of the
+    /// pane's that an action takes is the action's here, and one in `described` (the keys the
+    /// board's reminders describe, as `key_name` has them) is said there: the pane's hint goes.
+    fn help_pairs(&self, inp: &Input, described: &[String]) -> Vec<HelpPair> {
+        let focused = self.focus.as_ref().and_then(|f| inp.doc.find(f));
+        let mut keys: Vec<(&str, String)> = vec![("j/k", "move".into())];
+        let mut push = |k: &'static str, d: &str| keys.push((k, d.to_string()));
+        match focused.map(|b| b.kind.as_str()).unwrap_or("") {
+            "section" => push("za", "fold"),
+            "todo" => push("space", "cycle"),
+            // a question he types the answer to (no options, or a form) opens its field
+            "question" if focused.and_then(crate::entry::shape).is_some() => push("⏎", "type"),
+            "question" => push("1-9", "pick"),
+            "claim" => push("x", "strike"),
+            "diff" => {
+                push("a", "approve");
+                push("r", "reject");
+            }
+            "link" => push("⏎", "open"),
+            // a status, a row, a table's row: whatever has a target opens it
+            _ if focused.map(|b| b.opt("target").is_some()).unwrap_or(false) => push("⏎", "open"),
+            _ => {}
+        }
+        // inside a tabs component (or on its strip): the keys that switch its tabs
+        let mut at = focused;
+        while let Some(b) = at {
+            if b.kind == "tabs" {
+                push("]t/[t", "switch tab");
+                break;
+            }
+            at = inp.doc.parent_of(&b.id);
+        }
+        // the panel's keys while it is open; closed, its key shows where there is detail
+        let has_detail = focused.map(|b| b.opt("detail").is_some() || b.f.contains_key("cells")).unwrap_or(false);
+        if self.detail_rect.is_some() {
+            if self.detail_max > 0 {
+                push("J/K", "scroll detail");
+            }
+            push("d", "close detail");
+        } else if has_detail || self.help_open {
+            push("d", "detail");
+        }
+        if self.tabs.len() > 1 && self.help_open {
+            push("←/→", "tabs");
+        }
+        if self.help_open {
+            for (k, d) in [("gg/G", "top/end"), ("zh", "fold head"), ("]]/[[", "sections"), ("]c/[c", "changes"), ("/", "find"), ("c", "review"), ("i", "ids")] {
+                push(k, d);
+            }
+            if self.linked {
+                push("S", &format!("stop {}", self.consumer));
+            }
+            push("zM/zR", "fold all");
+            if inp.mouse {
+                push("drag/2×click", "copy");
+            }
+            push("m", if inp.mouse { "mouse off" } else { "mouse on" });
+            push("q", "quit");
+        } else {
+            // while changes wait unseen, the key that walks them
+            if self.unseen_n > 0 {
+                push("]c", "next change");
+            }
+            push("?", "more");
+        }
+        let fid = self.focus.clone().unwrap_or_default();
+        let acts = inp.doc.actions_for(self.focus.as_deref());
+        let taken: Vec<char> = acts.iter().map(|a| a.key).collect();
+        keys.retain(|(k, _)| !shadowed(k, &taken) && !described.contains(&key_name(k)));
+        let mut out: Vec<HelpPair> = acts.into_iter().map(|a| HelpPair { key: a.key.to_string(), text: a.label, act: Some(format!("mg:act/{fid}/{}", a.name)) }).collect();
+        out.extend(keys.into_iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d, act: None }));
+        out
+    }
+
+    /// Draw `pairs` in `rows` rows from `top`, across the pane: Bubble Tea's help line, wrapped.
+    /// Whole pairs only (`pair_rows`): one that does not fit a row starts the next, and with no
+    /// row left a pair goes rather than end in half a word. An action's pair is a button: its
+    /// key in aqua, and its cells take the click.
+    fn draw_help(&mut self, g: &mut Grid, pairs: &[HelpPair], top: u16, rows: u16, p: &vellum::color::Palette) {
+        let w = g.w;
+        let room = w.saturating_sub(4);
+        let widths: Vec<usize> = pairs.iter().map(HelpPair::width).collect();
+        for (i, row) in pair_rows(&widths, room as usize, rows as usize).iter().enumerate() {
+            let y = top.saturating_add(i as u16);
+            let clip = Rect::new(2, y, room, 1);
+            g.fill(Rect::new(1, y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
+            let mut x = 2u16;
+            for (n, &k) in row.iter().enumerate() {
+                let pair = &pairs[k];
+                if n > 0 {
+                    x = g.put_clipped(x, y, " • ", Style::fg(p.bg4).on(p.bg0), clip);
+                }
+                // a pair wider than the pane: its text is cut, with the mark that says so
+                let text = truncate(&pair.text, (room as usize).saturating_sub(width(&pair.key) + 1));
+                match &pair.act {
+                    Some(token) => {
+                        let x0 = x;
+                        x = g.put_clipped(x, y, &pair.key, Style::fg(p.aqua).on(p.bg0).bold(), clip);
+                        x = g.put_clipped(x.saturating_add(1), y, &text, Style::fg(p.grey2).on(p.bg0), clip);
+                        self.hits.push((x0, y, x.saturating_sub(x0), token.clone()));
+                    }
+                    None => x = parts::help_line(&mut g.pen(p.bg0, clip), x, y, &[(&pair.key, &text)], p),
+                }
+            }
+        }
     }
 
     fn ctx<'a>(&'a self, inp: &'a Input, p: &'a vellum::color::Palette, flash: &'a HashMap<String, f32>, prog: &'a HashMap<String, f32>) -> Ctx<'a> {
@@ -4299,6 +4446,66 @@ mod tests {
         // glance mode and a short pane drop them
         assert!(!frame(&doc, 30, 24).0.contains("re-request"));
         assert!(!frame(&doc, 60, 13).0.contains("re-request"));
+    }
+
+    /// The help rows say each key once and never cut a pair. An author's reminder for a key an
+    /// action button already shows goes (the button says it and takes the click); the pane's
+    /// own hint for a key the author described goes (`enter  open the review` beats `⏎ open`).
+    /// Pairs that do not fit a row wrap to the next, whole, and the list gives up the rows.
+    #[test]
+    fn the_help_rows_say_each_key_once_and_never_cut_a_pair() {
+        let cfg = Config::default();
+        let (state, view) = (State::default(), View::default());
+        let mut blocks = vec![json!({"type": "table", "id": "prs", "actions": [{"key": "A", "name": "approve", "label": "approve"}, {"key": "R", "name": "rerun", "label": "rerun CI"}],
+            "columns": [{"key": "pr", "title": "PR"}], "children": [
+            {"type": "tr", "id": "r1", "target": "https://example.com/1", "detail": "more", "cells": {"pr": "#1"}}]})];
+        blocks.extend((0..30).map(|i| json!({"type": "text", "id": format!("f{i}"), "text": format!("filler row {i}")})));
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "title": "prs", "rev": 1, "hints": ["enter  open the review", "A  approve", "R  rerun CI"], "blocks": blocks})).unwrap();
+        let frame = |w: u16, help: bool| {
+            let mut sc = Scene::new(&cfg);
+            sc.focus = Some("r1".into());
+            sc.help_open = help;
+            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+                cell: (10, 20), focused_pane: true, mouse: true, project: "p", w, h: 30, activity: &[] };
+            let f = sc.frame(&inp);
+            (f.grid.to_text(), sc.view_top + sc.view_h, sc.hits.iter().filter(|h| h.3.starts_with("mg:act/")).count())
+        };
+        // the rows between the list and the status bar, as text
+        let help = |t: &str, bottom: u16| t.lines().skip(bottom as usize).take_while(|l| !l.contains("MARGIN")).map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let (t, bottom, buttons) = frame(100, false);
+        assert_eq!(help(&t, bottom), ["enter open the review", "A approve • R rerun CI • j/k move • d detail • ? more"], "{t}");
+        assert_eq!(buttons, 2, "the actions are still buttons");
+        // 44 columns: the pairs wrap whole, and the list ends a row higher for it
+        let (t, bottom44, _) = frame(44, false);
+        assert_eq!(help(&t, bottom44), ["enter open the review", "A approve • R rerun CI • j/k move", "d detail • ? more"], "{t}");
+        // every key of the open help, each pair whole, at a width that cannot hold them on a row
+        let (t, bottom, _) = frame(100, true);
+        let rows = help(&t, bottom);
+        assert_eq!(rows.len(), 4, "the reminder and three rows of keys: {t}");
+        let pairs: Vec<&str> = rows[1..].iter().flat_map(|r| r.split(" • ")).collect();
+        assert_eq!(
+            pairs,
+            ["A approve", "R rerun CI", "j/k move", "d detail", "gg/G top/end", "zh fold head", "]]/[[ sections", "]c/[c changes", "/ find", "c review", "i ids", "zM/zR fold all", "drag/2×click copy", "m mouse off", "q quit"],
+            "{t}"
+        );
+        assert!(rows.iter().all(|r| vellum::text::width(r) <= 96), "{t}");
+    }
+
+    /// A row of pairs keeps whole pairs only: what does not fit wraps, and when the rows run out
+    /// the pairs before the last go, never half of one.
+    #[test]
+    fn pair_rows_wrap_whole_pairs_and_drop_before_they_cut() {
+        let w = |s: &[&str]| s.iter().map(|p| width(p)).collect::<Vec<_>>();
+        // "a one • b two" is 13 cells
+        assert_eq!(pair_rows(&w(&["a one", "b two", "c three"]), 13, 4), [vec![0, 1], vec![2]]);
+        assert_eq!(pair_rows(&w(&["a one", "b two", "c three"]), 40, 4), [vec![0, 1, 2]]);
+        // one row only: the last pair (the way to the rest: `? more`) stays, the one before goes
+        assert_eq!(pair_rows(&w(&["a one", "b two", "c three"]), 15, 1), [vec![0, 2]]);
+        assert_eq!(pair_rows(&w(&["a one", "b two", "c three"]), 8, 1), [vec![2]]);
+        // a pair wider than the row has a row to itself (its text is then cut with an ellipsis)
+        assert_eq!(pair_rows(&w(&["a one", "b a very long description"]), 10, 4), [vec![0], vec![1]]);
+        assert_eq!(pair_rows(&[], 10, 4), Vec::<Vec<usize>>::new());
+        assert_eq!(pair_rows(&w(&["a one"]), 0, 0), [vec![0]]);
     }
 
     #[test]
