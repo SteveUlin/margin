@@ -8,10 +8,12 @@
 //! per-id state across frames and reconciles AI rewrites; `anim` moves values over time; `pen`
 //! holds a grid, a clip and a ground as the one thing a component writes through; `parts`
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
-//! table) from one `Theme`; `plot` draws charts; `image` places kitty graphics or falls back to
-//! halfblocks; `keymap` turns key presses into an app's actions, vim-style; `edit` is the text
-//! editing model (buffer, cursor, readline keys) and `controls` the form controls built on it
-//! (text field and area, toggle, slider, choice, form), each a pure state machine and a drawing.
+//! table) from one `Theme`; `plot` draws charts, in cells or with their marks as a picture
+//! that `raster` paints (anti-aliased lines, discs and areas into RGBA); `image` places kitty
+//! graphics, keeps a frame's pictures on the terminal, or falls back to halfblocks; `keymap`
+//! turns key presses into an app's actions, vim-style; `edit` is the text editing model
+//! (buffer, cursor, readline keys) and `controls` the form controls built on it (text field
+//! and area, toggle, slider, choice, form), each a pure state machine and a drawing.
 //!
 //! # Conventions every component follows
 //!
@@ -45,6 +47,7 @@ pub mod layout;
 pub mod parts;
 pub mod pen;
 pub mod plot;
+pub mod raster;
 pub mod retained;
 pub mod run;
 pub mod style;
