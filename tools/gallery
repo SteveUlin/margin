@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# gallery: shoot every component of vellum in the real terminal and build the page sulin
+# reviews: target/gallery/index.html. `tools/gallery --help` has the flags; CLAUDE.md ("The
+# gallery") has the loop. This launcher only finds the tools and caps memory; the work is
+# tools/gallery.py, the list of what is shown is crates/vellum/examples/gallery.rs.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+repo=$(dirname "$here")
+
+# The flake's dev shell has cargo, python with Pillow, and the harness's tools
+# (MARGIN_SHOT_PATH is a variable only it sets). Outside it, enter it.
+if [ -z "${MARGIN_SHOT_PATH:-}" ]; then
+  command -v nix >/dev/null || { echo "gallery: not in the repo's dev shell and nix is not on PATH" >&2; exit 2; }
+  exec nix develop "$repo" --command "$0" "$@"
+fi
+
+# A systemd scope of its own, as tools/check has: the build counts against this cap, not the
+# calling session's (killed at 4 GB). Each shot makes its own scope under tools/shot.
+if [ -z "${MARGIN_GALLERY_SCOPED:-}" ] && command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  export MARGIN_GALLERY_SCOPED=1
+  exec systemd-run --user --scope --quiet --collect -p MemoryMax="${MARGIN_GALLERY_MEMORY:-6G}" -- python3 "$here/gallery.py" "$@"
+fi
+exec python3 "$here/gallery.py" "$@"
