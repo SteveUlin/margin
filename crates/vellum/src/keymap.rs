@@ -27,8 +27,63 @@ impl Press {
     }
 }
 
-/// Parse a binding written vim-style: `gg`, `zc`, `<C-d>`, `<Down>`, `<CR>`, `<Space>`.
-pub fn keys(spec: &str) -> Vec<Press> {
+/// A binding that did not parse: the spec as written, and the `<Name>` in it that names no key.
+/// An app shows it as it prints: `binding "<Dle>x": no key is named <Dle> (the names: ...)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyError {
+    /// The whole binding, as the table or the config wrote it.
+    pub spec: String,
+    /// The name between `<` and `>` that is not a key's.
+    pub name: String,
+}
+
+/// Every name [`keys`] knows, as an error lists them.
+pub const KEY_NAMES: &str =
+    "<CR> <Esc> <Space> <Tab> <S-Tab> <BS> <Del> <Ins> <Up> <Down> <Left> <Right> <Home> <End> <PageUp> <PageDown> <F1>..<F12> <lt>, and <C-x> or <C-Name> for ctrl";
+
+impl std::fmt::Display for KeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "binding {:?}: no key is named <{}> (the names: {KEY_NAMES})", self.spec, self.name)
+    }
+}
+
+impl std::error::Error for KeyError {}
+
+/// The key a name stands for, vim's names, whatever their case: `CR`, `Esc`, `F5`, `S-Tab`.
+fn named(name: &str) -> Option<Press> {
+    let lower = name.to_ascii_lowercase();
+    Some(Press::key(match lower.as_str() {
+        "cr" | "enter" | "return" => Key::Enter,
+        "esc" => Key::Esc,
+        "space" => Key::Char(' '),
+        "lt" => Key::Char('<'),
+        "tab" => Key::Tab,
+        "s-tab" => Key::BackTab,
+        "bs" => Key::Backspace,
+        "del" => Key::Delete,
+        "ins" => Key::Insert,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        f => match f.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+            // no leading zero or sign: `<F05>` and `<F+5>` are not names
+            Some(n @ 1..=12) if f[1..] == n.to_string() => Key::F(n),
+            _ => return None,
+        },
+    }))
+}
+
+/// Parse a binding written vim-style: `gg`, `zc`, `<C-d>`, `<Down>`, `<CR>`, `<Space>`, `<F5>`,
+/// `<S-Tab>`, `<C-Left>`; [`KEY_NAMES`] lists the names. A `<Name>` that names no key is an
+/// error naming it, and the binding binds nothing: dropping the name would leave the rest
+/// bound (`<Dle>x` as a bare `x`). A `<` with no `>` after it is the character `<`; `<lt>` writes
+/// one before a `>`.
+pub fn keys(spec: &str) -> Result<Vec<Press>, KeyError> {
     let mut out = Vec::new();
     let mut rest = spec;
     while let Some(c) = rest.chars().next() {
@@ -36,31 +91,22 @@ pub fn keys(spec: &str) -> Vec<Press> {
             if let Some(end) = rest.find('>') {
                 let name = &rest[1..end];
                 rest = &rest[end + 1..];
-                let p = match name {
-                    "CR" | "Enter" => Press::key(Key::Enter),
-                    "Esc" => Press::key(Key::Esc),
-                    "Space" => Press::ch(' '),
-                    "Tab" => Press::key(Key::Tab),
-                    "BS" => Press::key(Key::Backspace),
-                    "Up" => Press::key(Key::Up),
-                    "Down" => Press::key(Key::Down),
-                    "Left" => Press::key(Key::Left),
-                    "Right" => Press::key(Key::Right),
-                    "Home" => Press::key(Key::Home),
-                    "End" => Press::key(Key::End),
-                    "PageUp" => Press::key(Key::PageUp),
-                    "PageDown" => Press::key(Key::PageDown),
-                    n if n.starts_with("C-") && n.len() == 3 => Press::ctrl(n.chars().nth(2).unwrap()),
-                    _ => continue,
+                let ctrl = name.get(..2).filter(|p| p.eq_ignore_ascii_case("c-")).map(|_| &name[2..]);
+                let mut one = ctrl.unwrap_or("").chars();
+                let press = match (ctrl, one.next(), one.next()) {
+                    // `<C-d>`: ctrl and one character, in the case written
+                    (Some(_), Some(ch), None) => Some(Press::ctrl(ch)),
+                    (Some(key), _, _) => named(key).map(|p| Press { ctrl: true, ..p }),
+                    (None, _, _) => named(name),
                 };
-                out.push(p);
+                out.push(press.ok_or_else(|| KeyError { spec: spec.to_string(), name: name.to_string() })?);
                 continue;
             }
         }
         out.push(Press::ch(c));
         rest = &rest[c.len_utf8()..];
     }
-    out
+    Ok(out)
 }
 
 #[derive(Debug, PartialEq)]
@@ -83,8 +129,11 @@ pub struct Keymap<A: Clone> {
 }
 
 impl<A: Clone> Keymap<A> {
-    pub fn new(binds: &[(&str, A)]) -> Keymap<A> {
-        Keymap { binds: binds.iter().map(|(s, a)| (keys(s), a.clone())).collect(), seq: Vec::new(), count: None, started: 0.0, timeout: 1.0 }
+    /// A keymap of `binds`, or the first binding that does not parse ([`KeyError`] names it and
+    /// the name in it that is no key's): a table with a misspelt binding is no table.
+    pub fn new(binds: &[(&str, A)]) -> Result<Keymap<A>, KeyError> {
+        let binds = binds.iter().map(|(s, a)| Ok((keys(s)?, a.clone()))).collect::<Result<_, KeyError>>()?;
+        Ok(Keymap { binds, seq: Vec::new(), count: None, started: 0.0, timeout: 1.0 })
     }
 
     /// Is a sequence or count half-typed (for a status line)?
@@ -167,7 +216,7 @@ mod tests {
     }
 
     fn km() -> Keymap<A> {
-        Keymap::new(&[("j", A::Down), ("<Down>", A::Down), ("gg", A::Top), ("zc", A::Close), ("<C-d>", A::Half)])
+        Keymap::new(&[("j", A::Down), ("<Down>", A::Down), ("gg", A::Top), ("zc", A::Close), ("<C-d>", A::Half)]).unwrap()
     }
 
     #[test]
@@ -195,24 +244,64 @@ mod tests {
         assert_eq!(k.feed(Press::ch('j'), 6.2), Fed::Act(A::Down, 1), "and the next key starts fresh");
     }
 
-    /// OPEN, sulin's call: what `keys` does with a `<Name>` it does not know. Today it drops the
-    /// name and keeps the rest, so `<Del>x` binds a bare `x` and `<F5>` binds nothing, both in
-    /// silence. This spec holds one answer: `Key`'s other variants get names, and a spec with an
-    /// unknown name binds nothing at all. The other answer is `keys` returning a `Result`, so
-    /// the app can report a bad binding; it changes `Keymap::new`'s signature.
+    /// Every key the parser can report has a name, so every key can be bound.
     #[test]
-    #[ignore = "open question: names for F-keys, Del, Ins, S-Tab; an unknown name binds nothing or is an error"]
-    fn every_key_has_a_name_and_an_unknown_name_binds_nothing() {
-        assert_eq!(keys("<F5>"), vec![Press::key(Key::F(5))]);
-        assert_eq!(keys("<Del>x"), vec![Press::key(Key::Delete), Press::ch('x')]);
-        assert_eq!(keys("<Ins>"), vec![Press::key(Key::Insert)]);
-        assert_eq!(keys("<S-Tab>"), vec![Press::key(Key::BackTab)]);
-        assert_eq!(keys("<Bogus>x"), vec![], "a misspelt name must not leave a bare x bound");
+    fn every_key_has_a_name() {
+        let named = [
+            ("<CR>", Key::Enter),
+            ("<Enter>", Key::Enter),
+            ("<Esc>", Key::Esc),
+            ("<Tab>", Key::Tab),
+            ("<S-Tab>", Key::BackTab),
+            ("<BS>", Key::Backspace),
+            ("<Del>", Key::Delete),
+            ("<Ins>", Key::Insert),
+            ("<Up>", Key::Up),
+            ("<Down>", Key::Down),
+            ("<Left>", Key::Left),
+            ("<Right>", Key::Right),
+            ("<Home>", Key::Home),
+            ("<End>", Key::End),
+            ("<PageUp>", Key::PageUp),
+            ("<PageDown>", Key::PageDown),
+            ("<Space>", Key::Char(' ')),
+            ("<lt>", Key::Char('<')),
+        ];
+        for (spec, key) in named {
+            assert_eq!(keys(spec), Ok(vec![Press::key(key)]), "{spec}");
+            assert_eq!(keys(&spec.to_lowercase()), Ok(vec![Press::key(key)]), "names read in any case, as vim's do: {spec}");
+        }
+        for n in 1..=12 {
+            assert_eq!(keys(&format!("<F{n}>")), Ok(vec![Press::key(Key::F(n))]));
+        }
+        assert_eq!(keys("<C-u>"), Ok(vec![Press::ctrl('u')]));
+        assert_eq!(keys("<C-Left>g"), Ok(vec![Press { key: Key::Left, ctrl: true }, Press::ch('g')]));
+        assert_eq!(keys("<Del>x"), Ok(vec![Press::key(Key::Delete), Press::ch('x')]), "a sequence of two keys, not a bare x");
     }
+
+    /// sulin's decision (2026-12-15): a `<Name>` that names no key is an error, never a silent
+    /// nothing. The error holds the binding and the name, and reads as a line a user can act on.
+    #[test]
+    fn an_unknown_name_is_an_error_that_names_it() {
+        let err = keys("g<Dle>x").unwrap_err();
+        assert_eq!(err, KeyError { spec: "g<Dle>x".into(), name: "Dle".into() });
+        assert_eq!(err.to_string(), format!("binding \"g<Dle>x\": no key is named <Dle> (the names: {KEY_NAMES})"));
+        for bad in ["<Bogus>x", "<>", "<F0>", "<F13>", "<F05>", "<C->", "<C-Bogus>", "<S-Up>", "<Down >"] {
+            assert!(keys(bad).is_err(), "{bad} names no key");
+        }
+        // the first bad binding fails the whole table: nothing of it is bound
+        let table = Keymap::new(&[("j", A::Down), ("<Dwn>", A::Down), ("<Bogus>", A::Top)]);
+        assert_eq!(table.err(), Some(KeyError { spec: "<Dwn>".into(), name: "Dwn".into() }));
+    }
+
     #[test]
     fn specs_parse() {
-        assert_eq!(keys("<C-u>"), vec![Press::ctrl('u')]);
-        assert_eq!(keys("<Space>"), vec![Press::ch(' ')]);
-        assert_eq!(keys("]]"), vec![Press::ch(']'), Press::ch(']')]);
+        assert_eq!(keys("<C-u>"), Ok(vec![Press::ctrl('u')]));
+        assert_eq!(keys("<Space>"), Ok(vec![Press::ch(' ')]));
+        assert_eq!(keys("]]"), Ok(vec![Press::ch(']'), Press::ch(']')]));
+        // a `<` that opens no name is the character
+        assert_eq!(keys("<"), Ok(vec![Press::ch('<')]));
+        assert_eq!(keys("<<"), Ok(vec![Press::ch('<'), Press::ch('<')]));
+        assert_eq!(keys("<lt>>"), Ok(vec![Press::ch('<'), Press::ch('>')]));
     }
 }

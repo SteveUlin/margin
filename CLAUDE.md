@@ -102,9 +102,8 @@ Work a session can pick up without asking; each starts with step 1 above.
   and `widgets::table_cell` and `table_header` have at most one snapshot each and no fuzz:
   clip, ground, no-panic and the too-narrow size are not verified for them.
 - `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
-- Open questions waiting on sulin, as ignored specs: key names `keys` does not know
-  (`keymap.rs`), what a tab draws as (`grid.rs`), the badge glyph `⬢` with no face in the
-  pinned fonts (`widgets.rs`).
+- Open questions waiting on sulin, as ignored specs: what a tab draws as (`grid.rs`), the
+  badge glyph `⬢` with no face in the pinned fonts (`widgets.rs`).
 
 ## The gate: `tools/check`
 

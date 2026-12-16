@@ -24,7 +24,7 @@ Bottom up; each file's `//!` header says more.
 | `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table. |
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter, on braille or blocks. |
 | `image` | PNG loading, kitty graphics placement, and the halfblock fallback. |
-| `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. |
+| `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
 
 ## What every component guarantees
 

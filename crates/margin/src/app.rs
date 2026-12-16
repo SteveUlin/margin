@@ -261,8 +261,13 @@ enum Act {
 
 /// The pane's bindings, vim's names where vim has one. `1-9` on a question picks an option
 /// (handled before the table, since a count would otherwise eat the digit).
+///
+/// The table is compiled in, so a binding that does not parse is a mistake in `bindings()`,
+/// not in anyone's config: `the_pane_bindings_all_parse` fails on it before a build ships, and
+/// the panic names the binding and the bad name (vellum's `KeyError`). A config that lets a
+/// user write bindings shows that same error as a message, never a panic.
 fn keys() -> vellum::keymap::Keymap<Act> {
-    vellum::keymap::Keymap::new(&bindings())
+    vellum::keymap::Keymap::new(&bindings()).unwrap_or_else(|e| panic!("margin's key table: {e}"))
 }
 
 /// The characters a board's own actions can never use as their key (doc.rs `parse_actions`
@@ -2782,6 +2787,17 @@ mod action_tests {
         assert_eq!(st.events().len(), n);
         assert!(lv.scene.sent["job-2"].0.contains("has no target to open") && lv.scene.sent["job-2"].1);
         std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// Every binding in the pane's table parses (`keys()` panics on one that does not, and this
+    /// is where that shows), and a misspelt one is refused with the binding and the name in it.
+    #[test]
+    fn the_pane_bindings_all_parse() {
+        for (spec, act) in bindings() {
+            assert!(vellum::keymap::keys(spec).is_ok(), "{spec} ({act:?}): {}", vellum::keymap::keys(spec).unwrap_err());
+        }
+        let err = vellum::keymap::Keymap::new(&[("j", Act::Down), ("<PgDn>", Act::PageDown)]).err().expect("PgDn is no key's name");
+        assert!(err.to_string().starts_with("binding \"<PgDn>\": no key is named <PgDn>"), "{err}");
     }
 
     /// The keys an action can never take are the few that move the focus, quit, search, ask for
