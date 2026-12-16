@@ -24,6 +24,11 @@ warning: The same shape in yellow, saying "stale". Check it reads as a caution w
 default: At rest. Check the dotted underline is visible and the token reads as something you can act on.
 flash: Just after a double-click, partway through the flash toward an inverted purple block. Check it reads as "received", still legible.
 
+[select::highlight] Selected text: what a drag or a double click in the pane covers, shown on a plum ground until the next click. The text under it is what was copied.
+prose: A drag from the middle of the first row to the start of the third, over plain text, an aqua code span, dim grey text, a red badge and a two-cell character. Check every selected glyph is still readable (the dim grey and the badge turn to plain ink), that the unselected ends keep their own colours, and that the two-cell character is covered whole.
+one-word: A double click on a path with its line number. Check the whole "src/select.rs:42" is covered and nothing beside it.
+striped-rows: A drag across three table rows whose grounds differ (plain, the focused row, a zebra stripe). Check the selection is one even colour across all three, and that the rows outside it keep their stripes.
+
 [parts::help_line] The row of keyboard hints at the bottom of a pane: bold key, grey description, a dim dot between pairs.
 default: A few key and description pairs. Check keys stand out from descriptions, and which pairs survive when the row is too narrow.
 empty: No hints at all. It should draw nothing.

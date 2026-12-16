@@ -16,6 +16,7 @@ Bottom up; each file's `//!` header says more.
 |---|---|
 | `term` | A terminal on any tty (the process's own, or a pty in a test): raw mode, alternate screen, size, SIGWINCH, one `poll` over its input and extra fds; restores the terminal on drop and on panic. |
 | `input` | Bytes to events: keys (legacy and kitty protocol), SGR mouse, paste, focus, terminal replies. |
+| `select` | Selecting what a grid shows: a range of cells and its text, what a double or triple click takes (word, span, field, line), the highlight, and click counting. `term::clipboard` and `run::Screen::copy` put the text on the clipboard (OSC 52). |
 | `run` | The run loop: the `App` trait, `run` on a `Terminal`, and `Loop`, the same turns with the terminal and the clock in the caller's hands. |
 | `style`, `color` | A cell's style and its minimal SGR transition; 24-bit colours, blending, the palettes. |
 | `text` | `clean` (the one normalisation on the way into a grid: NFC, soft hyphens dropped, a tab made one space), grapheme clusters, cell widths as Ghostty counts them, wrap and truncate. Every width comes from here. |

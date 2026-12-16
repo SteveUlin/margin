@@ -45,6 +45,27 @@ impl Modes {
     }
 }
 
+/// The most text one [`clipboard`] sequence carries, in bytes: its base64 is then at most
+/// 100 000 bytes. Why a bound at all: a terminal and a multiplexer each buffer the whole
+/// sequence before acting on it and drop one they find too long, silently (inferred from their
+/// documented limits, 2026-12: none was measured here); a refusal the app can report is better
+/// than a copy that never arrives.
+pub const CLIPBOARD_MAX: usize = 74_994;
+
+/// The sequence that puts `text` on the person's clipboard: OSC 52, to the clipboard selection
+/// `c`. It is the one copy that works wherever the terminal is, since the terminal does the
+/// copying: over ssh, in a multiplexer that passes it on, in a browser's terminal. The payload
+/// is base64, so nothing in the text can end the sequence early, and it goes out in one piece.
+/// `None` for an empty text (an empty payload clears the clipboard) and for one over
+/// [`CLIPBOARD_MAX`]. Whether the terminal accepts it is the terminal's setting; it never
+/// answers, so an app cannot know.
+pub fn clipboard(text: &str) -> Option<String> {
+    if text.is_empty() || text.len() > CLIPBOARD_MAX {
+        return None;
+    }
+    Some(format!("\x1b]52;c;{}\x1b\\", crate::image::base64(text.as_bytes())))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub cols: u16,
@@ -443,6 +464,18 @@ mod tests {
     use super::pty::Pty;
     use super::*;
     use crate::grid::oracle::Vt;
+
+    /// A copy is one OSC 52 to the clipboard `c`, its payload base64 so no byte of the text can
+    /// end the sequence or start another.
+    #[test]
+    fn a_copy_is_one_osc_52_with_the_text_in_base64() {
+        assert_eq!(clipboard("hi").as_deref(), Some("\x1b]52;c;aGk=\x1b\\"));
+        let seq = clipboard("a\x1b\\b\x07 \n漢").unwrap();
+        assert!(seq[7..seq.len() - 2].bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)), "{seq:?}");
+        assert_eq!(clipboard(""), None, "an empty payload would clear the clipboard");
+        assert_eq!(clipboard(&"x".repeat(CLIPBOARD_MAX + 1)), None);
+        assert!(clipboard(&"x".repeat(CLIPBOARD_MAX)).is_some_and(|s| s.len() <= 100_009));
+    }
 
     const ALL: Modes = Modes { mouse: true, kitty_keys: true, focus: true, paste: true };
 

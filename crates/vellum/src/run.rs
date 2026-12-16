@@ -183,6 +183,19 @@ impl Screen {
         self.send(&Modes { mouse: true, ..Modes::default() }.switch(on));
     }
 
+    /// Put `text` on the person's clipboard (`term::clipboard`: OSC 52). False, with nothing
+    /// sent, when the text is empty or over `term::CLIPBOARD_MAX`. True says it was sent, not
+    /// that the terminal took it: a terminal set to refuse clipboard writes says nothing.
+    pub fn copy(&mut self, text: &str) -> bool {
+        match crate::term::clipboard(text) {
+            Some(seq) => {
+                self.send(&seq);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn resize(&mut self, size: Size) {
         self.size = size;
         self.shown = None;
@@ -335,6 +348,7 @@ mod tests {
     use crate::image::{Image, Picture};
     use crate::input::{Key, MouseKind};
     use crate::layout::Rect;
+    use crate::select::{highlight, is_rule, unit_at, Clicks, Look, Selection, Unit};
     use crate::term::pty::Pty;
     use crate::{Rgb, Style};
 
@@ -366,6 +380,11 @@ mod tests {
         image: String,
         /// A picture two cells wide in every frame: its pixels' value, and the row it is on.
         picture: Option<(u8, u16)>,
+        /// The range a drag covers, highlighted; copied when the button comes up.
+        selected: Option<Selection>,
+        /// The count of clicks on one cell, and what the copies carried.
+        clicks: Clicks,
+        copied: Vec<String>,
     }
 
     impl App for Pad {
@@ -381,6 +400,10 @@ mod tests {
             if let Some((x, y)) = self.clicked {
                 grid.put(x, y, "x", Style::fg(GROUND).on(MARK));
             }
+            if let Some(sel) = &self.selected {
+                let area = grid.area();
+                highlight(&mut grid, sel, area, Look { ground: MARK, ink: GROUND });
+            }
             let pictures = self.picture.iter().map(|&(value, row)| picture(value, row, grid.area()).shown("p")).collect();
             Frame { grid, after: self.image.clone(), pictures }
         }
@@ -392,7 +415,7 @@ mod tests {
             Next::Sleep(Wake { at: self.tick.map(|every| now + every) })
         }
 
-        fn input(&mut self, event: Event, _now: f64, screen: &mut Screen) {
+        fn input(&mut self, event: Event, now: f64, screen: &mut Screen) {
             match event {
                 Event::Key(Key::Char('+'), _) => self.count += 1,
                 Event::Key(Key::Esc, _) => self.count = 0,
@@ -405,6 +428,25 @@ mod tests {
                     self.clicked = Some((x, y));
                     let mut buf = [0u8; 4];
                     self.clicked_on = screen.shown().and_then(|g| g.get(x, y)).map(|c| c.sym.as_str(&mut buf).to_string()).unwrap_or_default();
+                }
+                Event::Mouse { kind: MouseKind::Press(2), x, y, .. } => self.selected = Some(Selection::new((x, y), (x, y))),
+                Event::Mouse { kind: MouseKind::Drag(2), x, y, .. } => self.selected = self.selected.map(|s| Selection::new(s.anchor, (x, y))),
+                // the right button comes up: a drag copies its range, a second click on one
+                // cell the word there
+                Event::Mouse { kind: MouseKind::Release(2), x, y, .. } => {
+                    let Some(shown) = screen.shown().cloned() else { return };
+                    if self.selected.is_some_and(|s| s.anchor == s.head) {
+                        self.selected = None;
+                        if self.clicks.click((x, y), now) == 2 {
+                            self.selected = unit_at(&shown, x, y, Unit::Word, shown.area());
+                        }
+                    }
+                    if let Some(sel) = self.selected {
+                        let text = sel.text(&shown, shown.area(), is_rule);
+                        if screen.copy(&text) {
+                            self.copied.push(text);
+                        }
+                    }
                 }
                 Event::Paste(text) => self.pasted = text,
                 _ => {}
@@ -531,6 +573,78 @@ mod tests {
         assert!(stage.turn(&mut pad, Polled::default(), 0.2));
         assert_eq!(stage.sent, "");
         assert_eq!(pad.frames, 3, "the app was still asked for each frame");
+    }
+
+    /// A drag reaches the app as a press, moves and a release, each with its cell; the range
+    /// shows while the button is down and after, and the copy goes out once, when it comes up.
+    #[test]
+    fn a_drag_selects_and_its_text_is_copied_once_when_the_button_comes_up() {
+        let mut pad = Pad::default();
+        let mut stage = Stage::open(&mut pad, 16, 3);
+        // the right button (2) down on the c of count, dragged to the 0 after "rings"
+        stage.turn(&mut pad, typed(b"\x1b[<2;1;1M\x1b[<34;4;1M\x1b[<34;15;1M"), 0.1);
+        assert_eq!(stage.vt.clipboard, [""; 0], "nothing is copied while the button is down");
+        assert_lines(
+            &stage.screen(),
+            &[
+                "count 0 rings 0",
+                "",
+                "",
+                "",
+                "aaaaaaaaaaaaaaab",
+                "bbbbbbbbbbbbbbbb",
+                "bbbbbbbbbbbbbbbb",
+                "",
+                "a = ground on mark bold",
+                "b = ink on ground",
+            ],
+        );
+        stage.turn(&mut pad, typed(b"\x1b[<2;15;1m"), 0.2);
+        assert_eq!(stage.vt.clipboard, ["count 0 rings 0"]);
+        assert_eq!(pad.copied, ["count 0 rings 0"]);
+        // a later frame copies nothing more, and the range is still shown
+        stage.turn(&mut pad, typed(b"+"), 0.3);
+        assert_eq!(stage.vt.clipboard.len(), 1);
+        assert!(stage.screen().contains("ground on mark"), "{}", stage.screen());
+    }
+
+    #[test]
+    fn a_double_click_selects_the_word_under_it_and_copies_it() {
+        let mut pad = Pad::default();
+        let mut stage = Stage::open(&mut pad, 16, 3);
+        stage.turn(&mut pad, typed(b"\x1b[<2;10;1M\x1b[<2;10;1m"), 0.1);
+        assert_eq!(stage.vt.clipboard, [""; 0], "one click copies nothing");
+        stage.turn(&mut pad, typed(b"\x1b[<2;10;1M\x1b[<2;10;1m"), 0.3);
+        assert_eq!(stage.vt.clipboard, ["rings"]);
+        assert_lines(
+            &stage.screen(),
+            &[
+                "count 0 rings 0",
+                "",
+                "",
+                "",
+                "aaaaaaaabbbbbaac",
+                "cccccccccccccccc",
+                "cccccccccccccccc",
+                "",
+                "a = ink on ground bold",
+                "b = ground on mark bold",
+                "c = ink on ground",
+            ],
+        );
+    }
+
+    /// A copy is refused, and nothing is sent, when there is nothing to copy or too much.
+    #[test]
+    fn an_empty_or_oversized_copy_sends_nothing() {
+        let mut ui = Loop::new(Parser::new(), size(4, 1));
+        assert!(!ui.screen.copy(""));
+        assert!(!ui.screen.copy(&"x".repeat(crate::term::CLIPBOARD_MAX + 1)));
+        assert_eq!(ui.take_output(), "");
+        assert!(ui.screen.copy(&"x".repeat(crate::term::CLIPBOARD_MAX)));
+        let mut vt = Vt::junk(4, 1);
+        vt.feed(&ui.take_output());
+        assert_eq!(vt.clipboard[0].len(), crate::term::CLIPBOARD_MAX);
     }
 
     #[test]

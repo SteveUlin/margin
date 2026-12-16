@@ -732,6 +732,8 @@ pub(crate) mod oracle {
         updating: bool,
         /// The kitty graphics commands received, in order.
         pub(crate) graphics: Vec<String>,
+        /// The texts OSC 52 put on the clipboard, in order.
+        pub(crate) clipboard: Vec<String>,
     }
 
     /// The modes an app turns on to be told things: focus, bracketed paste, the mouse.
@@ -754,6 +756,7 @@ pub(crate) mod oracle {
                 key_level: 0,
                 updating: false,
                 graphics: Vec::new(),
+                clipboard: Vec::new(),
             }
         }
 
@@ -889,8 +892,15 @@ pub(crate) mod oracle {
             }
         }
 
-        /// One OSC, `s` starting after `ESC ]`: only a hyperlink's open or close.
+        /// One OSC, `s` starting after `ESC ]`: a hyperlink's open or close, or a copy to the
+        /// clipboard (OSC 52, selection `c`, base64 with nothing else in it).
         fn osc<'a>(&mut self, s: &'a str) -> &'a str {
+            if let Some((payload, rest)) = s.strip_prefix("52;c;").and_then(|s| s.split_once("\x1b\\")) {
+                let text = unbase64(payload).unwrap_or_else(|| panic!("an OSC 52 payload that is not base64: {payload:?}"));
+                assert!(!text.is_empty(), "an empty OSC 52 payload clears the clipboard");
+                self.clipboard.push(String::from_utf8(text).expect("copied text is UTF-8"));
+                return rest;
+            }
             let Some((url, rest)) = s.strip_prefix("8;;").and_then(|s| s.split_once("\x1b\\")) else {
                 panic!("the model terminal does not know ESC ] {:?}", s.split('\x1b').next().unwrap_or(s));
             };
@@ -952,6 +962,25 @@ pub(crate) mod oracle {
             }
             assert_eq!((self.pen, self.link.as_str()), (Style::default(), ""), "the terminal is left styled or inside a link: {bytes:?}");
         }
+    }
+
+    /// Standard base64 with padding, as a terminal decodes OSC 52; `None` for anything else.
+    fn unbase64(s: &str) -> Option<Vec<u8>> {
+        const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        if !s.len().is_multiple_of(4) {
+            return None;
+        }
+        let mut out = Vec::new();
+        for quad in s.as_bytes().chunks(4) {
+            let pad = quad.iter().rev().take_while(|b| **b == b'=').count();
+            let mut n = 0u32;
+            for &b in &quad[..4 - pad] {
+                n = n << 6 | ABC.iter().position(|a| *a == b)? as u32;
+            }
+            n <<= 6 * pad as u32;
+            out.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
+        }
+        Some(out)
     }
 
     /// A style no frame here draws with.

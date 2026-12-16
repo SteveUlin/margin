@@ -11,7 +11,9 @@
 //! table) from one `Theme`; `plot` draws charts, in cells or with their marks as a picture
 //! that `raster` paints (anti-aliased lines, discs and areas into RGBA); `timeline` draws lanes
 //! of spans on a time axis and `meter` budgets against their limits; `image` places kitty
-//! graphics, keeps a frame's pictures on the terminal, or falls back to halfblocks; `keymap`
+//! graphics, keeps a frame's pictures on the terminal, or falls back to halfblocks; `select` is the
+//! selection an app with the mouse on must give back (a range of cells, its text, its highlight;
+//! `term::clipboard` copies it); `keymap`
 //! turns key presses into an app's actions, vim-style; `edit` is the text editing model
 //! (buffer, cursor, readline keys) and `controls` the form controls built on it (text field
 //! and area, toggle, slider, choice, form), each a pure state machine and a drawing.
@@ -52,6 +54,7 @@ pub mod plot;
 pub mod raster;
 pub mod retained;
 pub mod run;
+pub mod select;
 pub mod style;
 pub mod term;
 pub mod text;

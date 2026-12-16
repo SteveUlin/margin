@@ -41,6 +41,7 @@ use vellum::plot::{
     Sparkline, XAxis,
 };
 use vellum::run::{self, App, Frame, Next, Screen};
+use vellum::select::{self, Look, Selection};
 use vellum::style::Style;
 use vellum::term::{Modes, Terminal};
 use vellum::timeline::{Lane, Span, Status, Timeline, TimelineStyle, Window};
@@ -180,6 +181,47 @@ impl Stage {
     fn put_text(&mut self, t: &str) {
         let end = self.g.put_clipped(self.x, self.y, t, Style::fg(P.fg).on(GROUND), self.clip);
         self.owns_row_to(end);
+    }
+
+    /// Three rows of prose for a selection to lie over: plain ink, a code span in aqua, dim
+    /// grey, a filled badge, and a wide glyph at the range's end.
+    fn prose(&mut self) {
+        let (ink, c) = (Style::fg(P.fg).on(GROUND), self.clip);
+        let x = self.g.put_clipped(self.x, self.y, "Run ", ink, c);
+        let x = self.g.put_clipped(x, self.y, "cargo test -p vellum", Style::fg(P.aqua).on(GROUND), c);
+        self.g.put_clipped(x, self.y, " before a change.", ink, c);
+        let x = self.g.put_clipped(self.x, self.y + 1, "src/select.rs:42 ", ink, c);
+        let x = self.g.put_clipped(x, self.y + 1, "3 days ago ", Style::fg(P.grey0).on(GROUND).dim(), c);
+        self.g.put_clipped(x, self.y + 1, " failed ", Style::fg(P.bg0).on(P.red).bold(), c);
+        self.g.put_clipped(self.x, self.y + 2, "漢字 and the rest of it", ink, c);
+    }
+
+    /// Four table rows on alternating grounds, the second focused: the grounds a selection in
+    /// a table crosses.
+    fn stripes(&mut self) {
+        let th = th();
+        for (i, (id, what, age)) in [
+            ("#412", "fix the flaky test", "2 h"),
+            ("#409", "bump the toolchain", "1 d"),
+            ("#398", "drop the old cache", "3 d"),
+            ("#377", "docs", "9 d"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = self.y + i as u16;
+            let ground = if i == 1 {
+                P.bg2
+            } else if i % 2 == 1 {
+                th.zebra_ground
+            } else {
+                GROUND
+            };
+            self.g.fill(Rect::new(self.x, y, self.w, 1).intersect(self.clip), Style::default().on(ground));
+            let x = self.g.put_clipped(self.x + 1, y, id, Style::fg(P.blue).on(ground), self.clip);
+            let x = self.g.put_clipped(x + 2, y, &format!("{what:<20}"), Style::fg(P.fg).on(ground), self.clip);
+            self.g.put_clipped(x + 2, y, age, Style::fg(P.grey1).on(ground), self.clip);
+        }
     }
 
     /// A run strip from the clip's origin: what `symbol_guard` is drawn after.
@@ -960,6 +1002,9 @@ fn entries() -> Vec<Entry> {
         entry!(over, "parts::section", "focused-folded", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &Section { ring: &FOCUS, ..sec("Retry storm in checkout", "3 items", true) }, now(), MOTION)),
         entry!(over, "parts::section", "folded-in-a-taller-room", Fixed(SECTION), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm in checkout", "3 items", true), now(), MOTION)),
         entry!(over, "parts::section", "stacked-folded", Fixed([(48, 6), (32, 6), (12, 6)]), |s| section_stack(s, 6)),
+        entry!(over, "select::highlight", "prose", Fixed([(48, 3), (40, 3), (14, 3)]), |s| { s.prose(); select::highlight(&mut s.g, &Selection::new((s.x + 4, s.y), (s.x + 1, s.y + 2)), s.clip, Look::of(P)) }),
+        entry!(over, "select::highlight", "one-word", Fixed([(48, 3), (40, 3), (14, 3)]), |s| { s.prose(); let word = select::unit_at(&s.g, s.x + 6, s.y + 1, select::Unit::Word, s.clip).unwrap_or(Selection::new((s.x, s.y), (s.x, s.y))); select::highlight(&mut s.g, &word, s.clip, Look::of(P)) }),
+        entry!(over, "select::highlight", "striped-rows", Fixed([(40, 4), (34, 4), (12, 4)]), |s| { s.stripes(); select::highlight(&mut s.g, &Selection::new((s.x + 7, s.y), (s.x + 16, s.y + 2)), s.clip, Look::of(P)) }),
     ]
 }
 
