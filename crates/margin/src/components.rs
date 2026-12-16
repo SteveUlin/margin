@@ -2301,6 +2301,8 @@ enum ColKind {
     State,
     /// Lanes joining each row to the rows its `after` names (graph.rs); it reads no cell.
     Graph,
+    /// A file path with an optional `:line`: `widgets::path_pieces`.
+    Path,
 }
 
 /// The most runs a strip column shows unless its `width` says otherwise, and the fewest it keeps
@@ -2310,6 +2312,8 @@ const RUNS_MIN: usize = 5;
 /// The narrowest a text column gets while an optional column is still showing: under this, the
 /// optional columns go first. (With none left, text shrinks on, to vellum's `FLEX_FLOOR`.)
 const TEXT_MIN: u16 = 20;
+/// The narrowest a path column's minimum gets, whatever its file names: `…/a.rs:1`.
+const PATH_MIN: u16 = 8;
 /// An age column's width: "now", "59s", "23h", "999d".
 const AGE_W: u16 = 4;
 /// The most lanes a graph column shows; a wider graph draws the lanes that fit.
@@ -2363,7 +2367,7 @@ fn cell_time(v: Option<&serde_json::Value>) -> Option<f64> {
 fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16 {
     let w = match kind {
         ColKind::Text => markup(&cell_text(v)).iter().map(|(s, _)| width(s)).sum(),
-        ColKind::Num | ColKind::Id => width(&cell_text(v)),
+        ColKind::Num | ColKind::Id | ColKind::Path => width(&cell_text(v)),
         ColKind::Who => widgets::pieces_width(&widgets::who_pieces(th, &cell_text(v))),
         ColKind::Runs => widgets::runs_width(outcomes(v).len().min(RUNS_MAX), th.runs.gap) as usize,
         ColKind::Age => AGE_W as usize,
@@ -2384,6 +2388,7 @@ fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value
         ColKind::Num => vec![(cell_text(v), Style::fg(p.fg))],
         ColKind::Who => widgets::who_pieces(th, &cell_text(v)),
         ColKind::Id => widgets::id_pieces(th, &cell_text(v)),
+        ColKind::Path => widgets::path_pieces(th, &cell_text(v), w as usize),
         ColKind::Runs => {
             let mut ps = widgets::run_pieces(th, &outcomes(v), w.saturating_sub(sum_w));
             // the count sits in its own slot after the strip, right-aligned, so the strips of
@@ -2491,6 +2496,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
             "age" => ColKind::Age,
             "state" => ColKind::State,
             "graph" => ColKind::Graph,
+            "path" => ColKind::Path,
             _ => ColKind::Text,
         };
         if kind == ColKind::Graph && graph_w.is_none() {
@@ -2521,6 +2527,12 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         let (natural, min, flex) = match (fixed, kind) {
             (Some(n), _) => (n, n, false),
             (None, ColKind::Text) => (natural, TEXT_MIN, true),
+            // a path gives up its directories before any optional column goes: its minimum is
+            // the longest file name and line, within reason
+            (None, ColKind::Path) => {
+                let name = |r: &Block| width(cell_text(r.f.get("cells").and_then(|cs| cs.get(&key))).rsplit('/').next().unwrap_or(""));
+                (natural, (t.children.iter().map(name).max().unwrap_or(0) as u16).clamp(PATH_MIN, TEXT_MIN), true)
+            }
             (None, ColKind::Runs) => (natural + count, widgets::runs_width(RUNS_MIN, th.runs.gap) + count, false),
             (None, ColKind::Graph) => (graph_w.unwrap_or(1), graph_w.unwrap_or(1), false),
             (None, _) => (natural, natural, false),
@@ -2661,8 +2673,11 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             if kind == ColKind::Graph {
                 return vec![graph_pieces(cx, lay.graph.get(&b.id), slot.w, false)];
             }
-            let ps = cell_pieces(cx, &th, kind, cells.and_then(|c| c.get(&lay.keys[slot.col])), slot.w, lay.sum_w[slot.col], &mut tick);
-            if full && kind == ColKind::Text && widgets::pieces_width(&ps) > slot.w as usize {
+            let cell = cells.and_then(|c| c.get(&lay.keys[slot.col]));
+            // a focused path is whole: every directory, wrapped in its column
+            let room = if full && kind == ColKind::Path { u16::MAX } else { slot.w };
+            let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], &mut tick);
+            if full && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
                 wrap_runs(&ps, slot.w.max(1) as usize)
             } else {
                 vec![ps]
@@ -3022,6 +3037,22 @@ mod dash_tests {
         let rows: Vec<(&str, serde_json::Value)> = rows.iter().map(|(id, a)| (id.as_str(), a.clone())).collect();
         let lines = stack(&rows, 60);
         assert!(lines.iter().all(|l| l.chars().nth(17).is_some_and(|c| c == 'r' || c == 'b')), "{lines:#?}");
+    }
+
+    /// A `path` column keeps the file name and the line at any width: the directories go from
+    /// the left, and they go before an optional column does.
+    #[test]
+    fn a_path_column_keeps_the_file_name_and_line_when_it_is_cut() {
+        let d = doc(1, json!([{"type": "table", "id": "hits", "columns": [
+            {"key": "at", "title": "Where", "kind": "path"}, {"key": "code", "title": "Code"}, {"key": "note", "title": "Note", "optional": true}], "children": [
+            {"type": "tr", "id": "h1", "cells": {"at": "crates/margin/src/util.rs:41", "code": "`SystemTime::now().duration_since(UNIX_EPOCH)`", "note": "the wall clock"}},
+            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "code": "`deadline = time.monotonic() + 10`", "note": "harness"}}]}]));
+        let wide = render(&d, 120);
+        assert!(wide.contains("crates/margin/src/util.rs:41 "), "{wide}");
+        let mid = render(&d, 60);
+        assert!(mid.contains(" …/src/util.rs:41 ") && mid.contains("Note") && mid.contains("tools/shot:88"), "the directories go before the optional column:\n{mid}");
+        let narrow = render(&d, 36);
+        assert!(narrow.contains("util.rs:41") && !narrow.contains("Note"), "{narrow}");
     }
 
     #[test]

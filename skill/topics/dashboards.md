@@ -242,6 +242,7 @@ its own id.
 | `runs` | a list of `"ok"` `"fail"` `"skip"` `"running"` or `null` | a run strip, newest at the right (at most the newest 20); with `"summary": true` on the column, then failed/ran such as `1/6` (dim; red when the newest run failed), inside the column's width |
 | `age` | an RFC 3339 time, or unix seconds | a live age (`12s` `4m` `2h` `3d`) the pane keeps ticking |
 | `state` | `spin` `done` `fail` `you` `perm` `idle` `ended` `commit` `wc` `file` `term`, or any one character | a status glyph in its color (`spin` animates) |
+| `path` | a file path, with an optional `:line` or `:line:col` | the directories dim, the file name bright, the line in its own color. Cut, it loses directories from the left (`…/src/util.rs:41`), so the file name and line show at any width; the focused row shows it whole |
 | `graph` | nothing: it reads each row's `after` | a node per row and lanes joining the rows that name each other |
 
 **A graph column** shows how the rows of one table relate: a pull request stacked on its base, a

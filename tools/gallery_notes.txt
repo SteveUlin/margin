@@ -116,6 +116,11 @@ empty: No runs. It should draw nothing.
 [widgets::symbol_guard] A spacer cell after a strip's last mark, so the terminal draws the newest symbol the same size as the others.
 after-a-strip: A run strip followed by the guard. Check the last mark is the same size as the rest.
 
+[widgets::path_pieces] A file path with a line, as a search hit names a place: directories dim, the file name bright, the line in its own colour.
+with-line: A path cut to three widths. Wide shows all of it; narrower drops directories from the left behind "…/"; too narrow cuts the file name's end. The line number must survive at every width.
+wide-glyphs: A path with CJK names and a line and column. No glyph may be cut in half, and the line and column stay.
+no-directory: A bare file name. It is all bright, and too narrow it ends in "…".
+
 [widgets::table_header] A table's header row: bold column titles over a thin rule.
 with-rows: The header above a few rows, striped as every table is unless it says otherwise. Check titles line up with their columns, the stripes are visible at a glance but never fight the text, the header stays on the plain ground, and which columns drop when it is too narrow.
 unstriped: The same table with its stripes turned off. Every row is on the one ground.

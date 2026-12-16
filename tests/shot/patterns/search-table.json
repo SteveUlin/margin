@@ -6,7 +6,7 @@
     {"type": "section", "id": "hits-sec", "title": "Hits", "note": "7 of 31", "children": [
       {"type": "table", "id": "hits",
        "columns": [
-        {"key": "at", "title": "Where"},
+        {"key": "at", "title": "Where", "kind": "path"},
         {"key": "code", "title": "Code"},
         {"key": "note", "title": "Note", "optional": true},
         {"key": "score", "title": "Score", "kind": "num"}

@@ -60,6 +60,12 @@ pub struct Theme {
     /// A selected (focused) row's ground. A step past the stripe, so the selection reads on a
     /// plain row and on a striped one alike.
     pub select_ground: Rgb,
+    /// A path's directories ([`path_pieces`]): dim, so the eye lands on the file name.
+    pub path_dir: Rgb,
+    /// A path's file name.
+    pub path_file: Rgb,
+    /// A path's `:line` (and `:column`).
+    pub path_line: Rgb,
     /// The glyph a rule repeats (one cell wide).
     pub rule_glyph: String,
     pub rule_color: Rgb,
@@ -101,6 +107,9 @@ impl Theme {
             zebra: true,
             zebra_ground: p.bg1,
             select_ground: p.bg2,
+            path_dir: p.grey1,
+            path_file: p.fg,
+            path_line: p.blue,
             rule_glyph: "─".into(),
             rule_color: p.bg4,
             rule_label: p.grey1,
@@ -233,6 +242,49 @@ pub fn truncate_pieces(ps: Vec<Piece>, max: usize) -> Vec<Piece> {
     }
     out.push(("…".into(), last));
     out
+}
+
+/// A file path with an optional `:line` or `:line:column`, as a search hit or a diagnostic
+/// names a place: the directories dim, the file name bright, the line in its own colour, in at
+/// most `max` cells. Too long, it gives up what a reader needs least first: the directories
+/// from the left behind a `…/`, then the `…/`, then the end of the file name; the line stays
+/// while anything of the name does. A path that fits is returned whole.
+pub fn path_pieces(th: &Theme, path: &str, max: usize) -> Vec<Piece> {
+    // the line: one or two trailing groups of `:digits`
+    let mut cut = path.len();
+    for _ in 0..2 {
+        let head = &path[..cut];
+        let digits = head.len() - head.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 || !head[..head.len() - digits].ends_with(':') {
+            break;
+        }
+        cut = head.len() - digits - 1;
+    }
+    let (place, line) = path.split_at(cut);
+    let (dir, file) = place.split_at(place.rfind('/').map_or(0, |i| i + 1));
+    let (dir_st, file_st, line_st) = (Style::fg(th.path_dir), Style::fg(th.path_file), Style::fg(th.path_line));
+    let build = |dir: String, file: &str| -> Vec<Piece> {
+        [(dir, dir_st), (file.to_string(), file_st), (line.to_string(), line_st)].into_iter().filter(|(s, _)| !s.is_empty()).collect()
+    };
+    let rest = width(file) + width(line);
+    if width(dir) + rest <= max {
+        return build(dir.to_string(), file);
+    }
+    // fewer directories, nearest the file kept: `…/margin/src/`, `…/src/`, `…/`
+    for (i, _) in dir.match_indices('/') {
+        let tail = &dir[i + 1..];
+        if 2 + width(tail) + rest <= max {
+            return build(format!("…/{tail}"), file);
+        }
+    }
+    if rest <= max {
+        return build(String::new(), file);
+    }
+    // the file name gives its end, the line stays
+    if !file.is_empty() && width(line) < max {
+        return build(String::new(), &crate::text::truncate(file, max - width(line)));
+    }
+    truncate_pieces(build(String::new(), file), max)
 }
 
 /// Draw pieces from `x` on `ground`; returns the x after the last cell.
@@ -402,12 +454,15 @@ pub const FLEX_FLOOR: u16 = 4;
 /// Fixed columns take their natural width (the wider of title and cells); flexible columns share
 /// what is left, none wider than its natural width, the narrow ones served first. When the
 /// flexible columns would fall under their `min`, optional columns drop from the right instead.
-/// With none left to drop, shrinkable fixed columns give up cells (rightmost first), then the
-/// flexible ones go under `min` down to [`FLEX_FLOOR`]. Anything still too wide runs off the
+/// With none left to drop, shrinkable fixed columns give up cells (rightmost first, and never
+/// under their title unless they are a strip), then the flexible ones go under `min` down to
+/// [`FLEX_FLOOR`]. Anything still too wide runs off the
 /// right edge, where drawing clips it.
 pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
     let nat = |c: &Column| c.natural.max(width(&c.title) as u16).max(1);
-    let min = |c: &Column| c.min.clamp(1, nat(c));
+    // a fixed column keeps its title whole: a cut title (`Sco…`) names nothing. A strip's
+    // title may be longer than the few runs it can be squeezed to, so a strip is exempt
+    let min = |c: &Column| if c.flex || c.strip { c.min } else { c.min.max(width(&c.title) as u16) }.clamp(1, nat(c));
     let mut vis: Vec<usize> = (0..cols.len()).collect();
     let gap = |a: usize, b: usize| if cols[a].strip && cols[b].strip { STRIP_GAP } else { 1 };
     let need = |vis: &[usize]| -> u32 {
@@ -822,6 +877,50 @@ mod tests {
         assert_eq!(table_row_ground(&plain, 1, true, bg), plain.select_ground);
     }
 
+    /// A path cut to a column keeps what a reader opens it by: the file name and the line. The
+    /// directories go first, from the left, behind a `…/`; then the `…/`; then the file name's
+    /// end, never the line.
+    #[test]
+    fn a_path_keeps_its_file_name_and_line_and_gives_up_directories_from_the_left() {
+        let t = th();
+        let show = |max| text(&path_pieces(&t, "crates/margin/src/util.rs:41", max));
+        assert_eq!(show(40), "crates/margin/src/util.rs:41");
+        assert_eq!(show(28), "crates/margin/src/util.rs:41");
+        assert_eq!(show(27), "…/margin/src/util.rs:41");
+        assert_eq!(show(22), "…/src/util.rs:41");
+        assert_eq!(show(15), "…/util.rs:41");
+        assert_eq!(show(11), "util.rs:41");
+        assert_eq!(show(9), "util.…:41");
+        assert_eq!(show(4), "…:41");
+        assert_eq!(show(0), "");
+        // the directory is dim, the file name bright, the line in its own colour
+        let ps = path_pieces(&t, "src/日本語.rs:7:12", 40);
+        assert_eq!(
+            ps,
+            vec![
+                ("src/".to_string(), Style::fg(t.path_dir)),
+                ("日本語.rs".to_string(), Style::fg(t.path_file)),
+                (":7:12".to_string(), Style::fg(t.path_line))
+            ]
+        );
+        assert!(t.path_dir != t.path_file);
+        // no directory, no line, a directory alone, a colon that is not a line
+        assert_eq!(text(&path_pieces(&t, "Makefile", 40)), "Makefile");
+        assert_eq!(path_pieces(&t, "Makefile", 40)[0].1, Style::fg(t.path_file));
+        assert_eq!(path_pieces(&t, "tools/", 40), vec![("tools/".to_string(), Style::fg(t.path_dir))]);
+        assert_eq!(path_pieces(&t, "a/b:c", 40).len(), 2);
+        // any path at any width: never wider than asked, never a panic
+        for p in ["", "/", "//", ":", ":3", "a:3", "/abs/日本語/ファイル.rs:120", "x/👩\u{200d}💻.rs:1", "a/b/c/d/e/f/g/h.rs"] {
+            for max in 0..30 {
+                let ps = path_pieces(&t, p, max);
+                assert!(pieces_width(&ps) <= max, "{p:?} at {max}: {:?}", text(&ps));
+                if pieces_width(&path_pieces(&t, p, usize::MAX)) <= max {
+                    assert_eq!(text(&ps), p, "a path that fits is drawn whole");
+                }
+            }
+        }
+    }
+
     #[test]
     fn table_columns_take_natural_widths_and_text_takes_the_rest() {
         let cols = vec![col("id", 4), Column { title: "title".into(), natural: 30, min: 8, flex: true, ..Default::default() }, col("age", 3)];
@@ -834,6 +933,10 @@ mod tests {
         assert_eq!(table_width(&s), 25);
         // a title wider than its cells sets the width
         assert_eq!(table_layout(&[col("author", 3)], 40)[0].w, 6);
+        // a fixed column is never cut under its title: the text goes under its minimum first
+        let scored = vec![Column { natural: 30, min: 20, flex: true, ..Default::default() }, col("Score", 4)];
+        let s = table_layout(&scored, 22);
+        assert_eq!((s[0].w, s[1].w), (16, 5));
         // two text columns: the short one keeps its natural width, the long one takes the rest
         let two =
             vec![Column { natural: 6, min: 4, flex: true, ..Default::default() }, Column { natural: 50, min: 4, flex: true, ..Default::default() }];
