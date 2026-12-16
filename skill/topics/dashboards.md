@@ -207,7 +207,7 @@ you grey dim fg`.
 its own id.
 
 ```json
-{"type": "table", "id": "pr", "empty": "nothing to review", "zebra": false,
+{"type": "table", "id": "pr", "empty": "nothing to review",
  "columns": [
    {"key": "pr", "title": "PR", "kind": "id"},
    {"key": "by", "title": "Author", "kind": "who"},
@@ -221,8 +221,9 @@ its own id.
               "ci": ["ok", "ok", "fail", "running"], "age": "2026-11-10T16:05:00Z"}}]}
 ```
 
-- Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (stripe alternate
-  rows; default from the config, off).
+- Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (`false` turns off
+  the stripes on alternate rows; they are on by default, from the config). The focused row takes
+  a ground a step past the stripe, so it reads on a striped row and on a plain one.
 - A column is `{key, title?, kind?, align?, width?, optional?, summary?}`. `align`: `left` `right`
   `center` (`num`, `age` and `runs` default to right). `width`: fix it at this many cells.
   `optional: true`: drop this column first when the pane is narrow. `summary: true` (a `runs`
@@ -492,7 +493,7 @@ Change it only when {{user}} asks: it restyles every board.
 
 ```json
 {"dashboard": {
-  "zebra": false, "zebra_color": "bg1",
+  "zebra": true, "zebra_color": "bg1",
   "rule_glyph": "─", "rule_color": "bg4",
   "emphasis": "fg",
   "who": {"glyphs": ["●", "■", "▲", "▼", "◆", "★", "♥", "♣", "♠", "✚", "◗", "▮"],
@@ -505,7 +506,8 @@ Change it only when {{user}} asks: it restyles every board.
            "none": {"glyph": "·", "color": "bg4"}}}}
 ```
 
-- `zebra`: stripe rows in tables that don't say; `zebra_color`: the stripe's ground.
+- `zebra`: stripe rows in tables that don't say (on unless this turns it off); `zebra_color`: the
+  stripe's ground.
 - `rule_glyph`, `rule_color`: the line of a `rule` and under a table's header.
 - `emphasis`: the color of `**bold**` (default: the text color, so bold is only bold).
 - `who.glyphs`, `who.colors`: the lists a name hashes into (ids hash into the colors too).

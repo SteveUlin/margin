@@ -424,7 +424,7 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
             if v.get("dashboard").is_some() {
                 let c: crate::theme::DashConfig = serde_json::from_value(v["dashboard"].clone()).unwrap();
-                assert_eq!(c.zebra, Some(false));
+                assert_eq!(c.zebra, Some(true));
                 continue;
             }
             let b: crate::doc::Block = serde_json::from_value(v).unwrap();

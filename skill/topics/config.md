@@ -8,7 +8,7 @@
 - A command or a pane reads the file when it starts. An environment override wins over the file.
 
 ```json
-{"pane": "float", "motion": "off", "wake": "off", "dashboard": {"zebra": true}}
+{"pane": "float", "motion": "off", "wake": "off", "dashboard": {"zebra": false}}
 ```
 
 ## The pane
@@ -64,7 +64,7 @@ that does not parse, a glyph that is not one cell wide) is skipped and the defau
 
 | key | type | default | what it changes |
 |---|---|---|---|
-| `zebra` | bool | `false` | Stripe alternate table rows when the table does not say. |
+| `zebra` | bool | `true` | Stripe alternate table rows when the table does not say. `false` turns the stripes off everywhere a table does not ask for them. |
 | `zebra_color` | color | the palette's `bg1` | The stripe's ground. |
 | `rule_glyph` | one-cell string | `─` | The glyph a rule repeats. |
 | `rule_color` | color | the theme's | A rule's color. |

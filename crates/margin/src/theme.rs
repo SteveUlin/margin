@@ -17,7 +17,7 @@ use vellum::widgets::{Mark, Theme, WhoOverride};
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DashConfig {
-    /// Stripe alternate table rows when the table doesn't say (default false).
+    /// Stripe alternate table rows when the table doesn't say (default true).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zebra: Option<bool>,
     /// The stripe's ground (default: the palette's bg1).

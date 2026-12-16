@@ -230,20 +230,20 @@ impl Stage {
         widgets::put_pieces(&mut self.g, self.x, self.y, &ps, GROUND, self.clip);
     }
 
-    /// The rows of a table under a header `rows_used` rows high: what the header heads.
-    fn table_rows(&mut self, cols: &[Column], zebra: bool, rows_used: u16) {
+    /// The rows of a table under a header `rows_used` rows high: what the header heads. Each
+    /// row is on `widgets::table_row_ground` for the table's width, `selected` on the selection's.
+    fn table_rows(&mut self, cols: &[Column], th: &Theme, selected: Option<usize>, rows_used: u16) {
         let slots = widgets::table_layout(cols, self.w);
-        let th = th();
         for (i, row) in TABLE.iter().enumerate() {
             let y = self.y + rows_used + i as u16;
-            let ground = if zebra && i % 2 == 1 { th.zebra_ground } else { GROUND };
-            self.g.fill(Rect::new(self.x, y, self.w, 1).intersect(self.clip), Style::default().on(ground));
+            let ground = widgets::table_row_ground(th, i, selected == Some(i), GROUND);
+            self.g.fill(Rect::new(self.x, y, widgets::table_width(&slots), 1).intersect(self.clip), Style::default().on(ground));
             for s in &slots {
                 let ps = match s.col {
-                    0 => widgets::id_pieces(&th, row.0),
+                    0 => widgets::id_pieces(th, row.0),
                     1 => vec![(row.1.to_string(), Style::fg(P.fg))],
-                    2 => widgets::who_pieces(&th, row.2),
-                    _ => widgets::run_pieces(&th, row.3, s.w),
+                    2 => widgets::who_pieces(th, row.2),
+                    _ => widgets::run_pieces(th, row.3, s.w),
                 };
                 widgets::table_cell(&mut self.g, self.x, y, *s, cols[s.col].align, ps, ground, self.clip);
             }
@@ -366,7 +366,7 @@ impl Entry {
 /// · `picture` the same, and it may return its marks as a picture
 /// · `over` nothing, it draws over a ground the caller painted · `owns(r)` nothing, it claims `r`
 /// · `text` a string · `kitty` an escape sequence for the slot · `after_strip` and
-/// `table(cols, zebra)` are `over` with the neighbours the component is seen beside.
+/// `table(cols, theme, selected)` are `over` with the neighbours the component is seen beside.
 macro_rules! entry {
     ($kind:ident $(($($arg:expr),*))?, $name:literal, $state:literal, $sizes:expr, |$s:ident| $call:expr) => {
         Entry { name: $name, state: $state, call: stringify!($call), sizes: $sizes, zellij: false, draw: |$s: &mut Stage| entry!(@$kind $(($($arg),*))? $s, $call) }
@@ -421,10 +421,10 @@ macro_rules! entry {
         $s.strip();
         let _ = $call;
     }};
-    (@table($cols:expr, $zebra:expr) $s:ident, $call:expr) => {{
+    (@table($cols:expr, $th:expr, $selected:expr) $s:ident, $call:expr) => {{
         $s.ground();
         let used: u16 = $call;
-        $s.table_rows(&$cols, $zebra, used);
+        $s.table_rows(&$cols, &$th, $selected, used);
     }};
 }
 
@@ -461,6 +461,11 @@ const TABLE: [(&str, &str, &str, &[Outcome]); 4] = [
 
 fn th() -> Theme {
     Theme::new(P)
+}
+
+/// The theme of a table that turned its stripes off.
+fn unstriped() -> Theme {
+    Theme { zebra: false, ..th() }
 }
 
 /// The theme with a blank between a strip's marks.
@@ -879,9 +884,11 @@ fn entries() -> Vec<Entry> {
         entry!(pieces, "widgets::run_pieces", "gapped", Fixed([(27, 1), (23, 1), (9, 1)]), |s| widgets::run_pieces(&gapped(), &RUNS, s.w)),
         entry!(pieces, "widgets::run_pieces", "empty", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &[], s.w)),
         entry!(after_strip, "widgets::symbol_guard", "after-a-strip", Fixed([(14, 1), (9, 1), (5, 1)]), |s| widgets::symbol_guard(&mut s.g, s.x + 8, s.y, GROUND, s.clip)).zellij(),
-        entry!(table(cols(), false), "widgets::table_header", "with-rows", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)).zellij(),
-        entry!(table(cols(), true), "widgets::table_header", "zebra", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
-        entry!(table(untitled(), false), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(cols(), th(), None), "widgets::table_header", "with-rows", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)).zellij(),
+        entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(cols(), th(), Some(1)), "widgets::table_header", "selected-on-a-stripe", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(cols(), th(), Some(2)), "widgets::table_header", "selected-on-the-ground", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))], GROUND, s.clip)),

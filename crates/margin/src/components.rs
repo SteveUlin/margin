@@ -3162,22 +3162,28 @@ mod dash_tests {
     }
 
     #[test]
-    fn zebra_is_off_by_default_and_on_when_the_table_or_the_config_says() {
+    fn zebra_is_on_by_default_and_off_when_the_table_or_the_config_says() {
         let stripes = |d: &Doc| -> Vec<bool> {
             let (_, dr) = render_at(d, 60, false, 0.0);
             ["pr1", "pr2", "pr3"].iter().map(|id| dr[*id].grid.as_ref().unwrap().get(8, 0).unwrap().style.bg == Some(EVERFOREST.bg1)).collect()
         };
-        assert_eq!(stripes(&reviews(1, json!({}))), [false, false, false], "off unless asked");
-        assert_eq!(stripes(&reviews(2, json!({"zebra": true}))), [false, true, false], "every second row takes the second ground");
-        let (_, dr) = render_at(&reviews(2, json!({"zebra": true})), 60, false, 0.0);
+        assert_eq!(stripes(&reviews(1, json!({}))), [false, true, false], "every second row takes the second ground unless the table says no");
+        assert_eq!(stripes(&reviews(2, json!({"zebra": true}))), [false, true, false]);
+        assert_eq!(stripes(&reviews(3, json!({"zebra": false}))), [false, false, false], "a table may turn its stripes off");
+        let (_, dr) = render_at(&reviews(4, json!({})), 60, false, 0.0);
         let g = dr["pr2"].grid.as_ref().unwrap();
         assert_eq!(g.get(0, 0).unwrap().style.bg, Some(EVERFOREST.bg0), "the gutter (focus caret, change bar) stays clear");
-        // the config default, and a table that turns it off again
+        // every cell of a striped row from the table's left edge to its right is on the stripe:
+        // the blank between two columns and a cell's padding included
+        let line = (0..g.w).map(|x| if g.get(x, 0).unwrap().style.bg == Some(EVERFOREST.bg1) { '#' } else { '.' }).collect::<String>();
+        let stripe = line.trim_matches('.');
+        assert!(stripe.len() > 20 && !stripe.contains('.'), "a stripe with a hole in it: {line}");
+        // the config turns the default off, and a table turns it on again
         let mut th = Theme::new(&EVERFOREST);
-        th.zebra = true;
+        th.zebra = false;
         theme::set(th);
-        assert_eq!(stripes(&reviews(3, json!({}))), [false, true, false]);
-        assert_eq!(stripes(&reviews(4, json!({"zebra": false}))), [false, false, false]);
+        assert_eq!(stripes(&reviews(5, json!({}))), [false, false, false]);
+        assert_eq!(stripes(&reviews(6, json!({"zebra": true}))), [false, true, false]);
         theme::set(Theme::new(&EVERFOREST));
     }
 

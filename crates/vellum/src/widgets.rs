@@ -52,10 +52,14 @@ pub struct RunTheme {
 /// Everything the widgets read to decide how they look.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
-    /// Tables stripe alternate rows unless the table says otherwise.
+    /// Tables stripe alternate rows unless the table says otherwise. On by default: a striped
+    /// table is the look, and a table without stripes the exception ([`table_row_ground`]).
     pub zebra: bool,
     /// The stripe's ground.
     pub zebra_ground: Rgb,
+    /// A selected (focused) row's ground. A step past the stripe, so the selection reads on a
+    /// plain row and on a striped one alike.
+    pub select_ground: Rgb,
     /// The glyph a rule repeats (one cell wide).
     pub rule_glyph: String,
     pub rule_color: Rgb,
@@ -94,8 +98,9 @@ impl Theme {
         let mut who_colors = vec![p.orange, p.yellow, p.green, p.aqua, p.blue, p.purple];
         who_colors.extend(WHO_EXTRA_COLORS);
         Theme {
-            zebra: false,
+            zebra: true,
             zebra_ground: p.bg1,
+            select_ground: p.bg2,
             rule_glyph: "─".into(),
             rule_color: p.bg4,
             rule_label: p.grey1,
@@ -465,6 +470,20 @@ pub fn table_width(slots: &[Slot]) -> u16 {
     slots.last().map(|s| s.x + s.w).unwrap_or(0)
 }
 
+/// The ground of a table's row `row` (0 is the first under the header) on a table drawn on
+/// `ground`: every second row takes the theme's stripe while [`Theme::zebra`] is on, and a
+/// selected row takes [`Theme::select_ground`] whichever it was. Every line of a row that wraps
+/// is one row, so it keeps one ground; draw each cell with [`table_cell`] on it.
+pub fn table_row_ground(th: &Theme, row: usize, selected: bool, ground: Rgb) -> Rgb {
+    if selected {
+        th.select_ground
+    } else if th.zebra && row % 2 == 1 {
+        th.zebra_ground
+    } else {
+        ground
+    }
+}
+
 /// Draw one cell's pieces in its slot: cut to the slot's width with `…`, then aligned. The
 /// cell owns its slot: every cell of it is on `ground`, the padding beside the text included,
 /// so a caller need not paint under a table (and a mark drawn in the slot goes on after it).
@@ -782,6 +801,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Stripes are the default look of a table: every second row is on the stripe, the first row
+    /// and the header stay on the table's ground, and a selected row has a ground of its own that
+    /// differs from both, so the selection reads on either.
+    #[test]
+    fn rows_stripe_by_default_and_a_selected_row_reads_on_either_ground() {
+        let (t, bg) = (th(), EVERFOREST.bg0);
+        assert!(t.zebra, "striped unless a table says otherwise");
+        let grounds: Vec<Rgb> = (0..4).map(|r| table_row_ground(&t, r, false, bg)).collect();
+        assert_eq!(grounds, [bg, t.zebra_ground, bg, t.zebra_ground]);
+        assert_ne!(t.zebra_ground, bg);
+        for r in 0..2 {
+            let sel = table_row_ground(&t, r, true, bg);
+            assert!(sel != bg && sel != t.zebra_ground, "row {r}: the selection must differ from both grounds");
+        }
+        let plain = Theme { zebra: false, ..th() };
+        assert_eq!(table_row_ground(&plain, 1, false, bg), bg, "a table may turn its stripes off");
+        assert_eq!(table_row_ground(&plain, 1, true, bg), plain.select_ground);
     }
 
     #[test]

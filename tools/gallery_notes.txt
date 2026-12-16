@@ -117,8 +117,10 @@ empty: No runs. It should draw nothing.
 after-a-strip: A run strip followed by the guard. Check the last mark is the same size as the rest.
 
 [widgets::table_header] A table's header row: bold column titles over a thin rule.
-with-rows: The header above a few rows. Check titles line up with their columns, and which columns drop when it is too narrow.
-zebra: The same table with alternating row shading. Check the stripes are visible but quiet, and the header stays distinct.
+with-rows: The header above a few rows, striped as every table is unless it says otherwise. Check titles line up with their columns, the stripes are visible at a glance but never fight the text, the header stays on the plain ground, and which columns drop when it is too narrow.
+unstriped: The same table with its stripes turned off. Every row is on the one ground.
+selected-on-a-stripe: The second row, a striped one, is selected. Its ground must stand apart from the stripe below and above it.
+selected-on-the-ground: The third row, a plain one, is selected. It should look the same as the selected stripe does, and differ from the stripes beside it.
 untitled: Columns with no titles. Only the rule should show, with no empty title row.
 alone: A header with no rows under it. It should still look finished.
 

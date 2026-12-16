@@ -1558,18 +1558,24 @@ impl Scene {
             // a card's focus is its ring, and so is a bordered section's
             let is_card = inp.doc.find(&it.id).map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && b.flag("border"))).unwrap_or(false);
             if is_focus && !is_card {
-                let fr = if matches!(inp.doc.find(&it.id).map(|b| b.kind.as_str()), Some("diff")) { 1 } else { *rows };
+                let kind = inp.doc.find(&it.id).map(|b| b.kind.as_str());
+                let fr = if matches!(kind, Some("diff")) { 1 } else { *rows };
+                // a table's rows are striped with the ground every other focus takes, so a
+                // focused row takes the theme's selection ground: it reads on either stripe
+                let fg0 = if matches!(kind, Some("tr")) { crate::theme::current().select_ground } else { p.bg1 };
                 for r in d.lead.min(fr)..fr {
                     let yy = sy + r as i32;
                     if yy >= vtop as i32 && yy < vbot as i32 {
                         // the tint is the row's ground: a cell that brought its own (a pill's
-                        // body, a code block) keeps it, or a pill's caps outlive its body
+                        // body, a code block) keeps it, or a pill's caps outlive its body. A
+                        // table row's ground is the pane's or its stripe
+                        let stripe = matches!(kind, Some("tr")).then(|| crate::theme::current().zebra_ground);
                         for x in rx..rx.saturating_add(rw) {
-                            if g.get(x, yy as u16).map(|c| c.style.bg == Some(p.bg0)).unwrap_or(false) {
-                                g.tint(Rect::new(x, yy as u16, 1, 1), p.bg1);
+                            if g.get(x, yy as u16).map(|c| c.style.bg == Some(p.bg0) || (stripe.is_some() && c.style.bg == stripe)).unwrap_or(false) {
+                                g.tint(Rect::new(x, yy as u16, 1, 1), fg0);
                             }
                         }
-                        g.put(rx, yy as u16, "▌", Style::fg(p.purple).on(p.bg1));
+                        g.put(rx, yy as u16, "▌", Style::fg(p.purple).on(fg0));
                     }
                 }
             }
