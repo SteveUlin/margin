@@ -2728,7 +2728,9 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // a focused path is whole: every directory, wrapped in its column
             let room = if full && kind == ColKind::Path { u16::MAX } else { slot.w };
             let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], lay.pad[slot.col], &mut tick);
-            if full && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
+            // only a cell whose slot is on the grid: text past the edge would grow the row unseen
+            let seen = lay.ind as u32 + slot.x as u32 + slot.w as u32 <= w as u32;
+            if full && seen && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
                 wrap_runs(&ps, slot.w.max(1) as usize)
             } else {
                 vec![ps]
@@ -2983,11 +2985,16 @@ mod dash_tests {
     /// Draw every block of `doc` the way the scene stacks them (each at its depth, top to
     /// bottom), with the clock at `wall`. Returns the text and each block's `Drawn` by id.
     pub(super) fn render_at(doc: &Doc, w: u16, mouse: bool, wall: f64) -> (String, HashMap<String, Drawn>) {
+        render_with(doc, w, mouse, wall, None)
+    }
+
+    /// `render_at` with the focus on the block `focused`: that block draws in full.
+    pub(super) fn render_with(doc: &Doc, w: u16, mouse: bool, wall: f64, focused: Option<&str>) -> (String, HashMap<String, Drawn>) {
         let state = State::default();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: None, pulse: &pulse, pulse_period: 2.4,
+            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused, pulse: &pulse, pulse_period: 2.4,
             pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let (mut text, mut drawn, mut first) = (String::new(), HashMap::new(), true);
@@ -3124,6 +3131,25 @@ mod dash_tests {
             " three 12    100%     +0    -0",
             " four",
         ], "{text}");
+    }
+
+    /// A focused row grows only by the lines its own visible text wraps to. Found at 44
+    /// columns: a 35-cell id pushed the text column past the pane's edge, and the focused row
+    /// wrapped that unseen text into eleven blank rows.
+    #[test]
+    fn a_focused_row_beside_a_long_id_stays_a_few_lines() {
+        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name", "title": "Module", "kind": "id"}, {"key": "what", "title": "Note"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"name": "store::registry::owner_prefix_index", "what": "a long name beside the lanes"}},
+            {"type": "tr", "id": "b", "after": ["a"], "cells": {"name": "util", "what": "names itself and a row that is not here"}}]}]));
+        for w in [120, 60, 44, 30, 16, 8, 3] {
+            let (text, dr) = render_with(&d, w, false, 0.0, Some("b"));
+            let g = dr["b"].grid.as_ref().unwrap();
+            let blank = g.to_text().lines().take(g.h as usize).filter(|l| l.trim().is_empty()).count() + (g.h as usize).saturating_sub(g.to_text().lines().count());
+            assert_eq!(blank, 0, "width {w}: a focused row with blank lines:\n{text}");
+            assert!(g.h <= 12, "width {w}: {} rows\n{text}", g.h);
+        }
+        let (text, dr) = render_with(&d, 44, false, 0.0, Some("b"));
+        assert!(text.contains("Note") && dr["b"].grid.as_ref().unwrap().h <= 3, "at 44 the note is on screen and wraps to a line or two:\n{text}");
     }
 
     #[test]

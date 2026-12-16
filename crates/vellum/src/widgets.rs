@@ -523,9 +523,10 @@ pub const FLEX_FLOOR: u16 = 4;
 /// Fixed columns take their natural width (the wider of title and cells); flexible columns share
 /// what is left, none wider than its natural width, the narrow ones served first. When the
 /// flexible columns would fall under their `min`, optional columns drop from the right instead.
-/// With none left to drop, shrinkable fixed columns give up cells (rightmost first, and never
-/// under their title unless they are a strip), then the flexible ones go under `min` down to
-/// [`FLEX_FLOOR`]. Anything still too wide runs off the
+/// With none left to drop, shrinkable fixed columns give up cells down to their `min`
+/// (rightmost first), then whichever column is widest gives a cell at a time, text and fixed
+/// alike, down to [`FLEX_FLOOR`] or its title; a strip keeps its `min`. Anything still too wide
+/// runs off the
 /// right edge, where drawing clips it.
 pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
     let nat = |c: &Column| c.natural.max(width(&c.title) as u16).max(1);
@@ -549,19 +550,26 @@ pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
     let mut ws: Vec<u16> = vis.iter().map(|&i| if cols[i].flex { min(&cols[i]) } else { nat(&cols[i]) }).collect();
     let over = need(&vis).saturating_sub(avail as u32);
     if over > 0 {
-        // squeeze shrinkable fixed columns, then flexible ones under their minimum; rightmost
-        // first in each pass
+        // squeeze shrinkable fixed columns to their minimum, rightmost first
         let mut over = over.min(u16::MAX as u32) as u16;
-        for flex in [false, true] {
-            for (k, &i) in vis.iter().enumerate().rev() {
-                if cols[i].flex != flex {
-                    continue;
-                }
-                let floor = if flex { FLEX_FLOOR.min(ws[k]) } else { min(&cols[i]) };
-                let give = (ws[k] - floor).min(over);
+        for (k, &i) in vis.iter().enumerate().rev() {
+            if !cols[i].flex {
+                let give = (ws[k] - min(&cols[i])).min(over);
                 ws[k] -= give;
                 over -= give;
             }
+        }
+        // then whichever column is widest gives a cell, the rightmost of equals, until the
+        // table fits or each is at its floor: four cells or its title. A strip keeps its minimum
+        let floor = |k: usize| FLEX_FLOOR.max(width(&cols[vis[k]].title) as u16).min(ws[k]);
+        let floors: Vec<u16> = (0..vis.len()).map(floor).collect();
+        while over > 0 {
+            let Some(k) = (0..vis.len()).filter(|&k| !cols[vis[k]].strip && ws[k] > floors[k]).max_by_key(|&k| (ws[k], k)) else { break };
+            // down to the next widest in one step, so a very wide column costs one pass
+            let next = (0..vis.len()).filter(|&j| j != k && !cols[vis[j]].strip && ws[j] > floors[j]).map(|j| ws[j]).max().unwrap_or(0);
+            let give = (ws[k] - next.max(floors[k]).min(ws[k] - 1)).min(over);
+            ws[k] -= give;
+            over -= give;
         }
     } else {
         // hand the spare cells to the flexible columns: the ones nearest their natural width fill
@@ -1063,6 +1071,58 @@ mod tests {
         assert_eq!((s[0].w, s[1].w), (6, 24));
     }
 
+    /// A fixed column far wider than the room (a long id) gives way too, once the text is at
+    /// its minimum: the widest column gives first, so no column is pushed off the right edge
+    /// while another could still be read shorter. Found at 44 columns: a 35-cell id beside a
+    /// text column put the text past the edge, where the focused row wrapped it out of sight.
+    #[test]
+    fn the_widest_column_gives_first_so_nothing_runs_off_the_edge() {
+        let cols = vec![col("", 5), col("Module", 35), Column { title: "Note".into(), natural: 30, min: 20, flex: true, ..Default::default() }];
+        let s = table_layout(&cols, 39);
+        assert_eq!(s.iter().map(|s| s.w).collect::<Vec<_>>(), [5, 16, 16]);
+        assert_eq!(table_width(&s), 39);
+        // any columns in any room: left to right without overlap, and inside the room whenever
+        // the floors (four cells or the title, a strip's minimum) fit in it
+        let mut seed = 0x51ed_270b_9f3c_66a5u64;
+        let mut below = |n: u16| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as u16
+        };
+        for case in 0..3000 {
+            let cols: Vec<Column> = (0..1 + below(6))
+                .map(|_| {
+                    let natural = 1 + below(40);
+                    Column {
+                        title: ["", "id", "Module", "A long title"][below(4) as usize].into(),
+                        natural,
+                        min: 1 + below(natural),
+                        flex: below(2) == 0,
+                        optional: below(3) == 0,
+                        strip: below(5) == 0,
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            let avail = below(90);
+            let s = table_layout(&cols, avail);
+            for p in s.windows(2) {
+                assert!(p[1].x > p[0].x + p[0].w && p[1].col > p[0].col, "case {case}: {s:?}");
+            }
+            let floor = |sl: &Slot| {
+                let c = &cols[sl.col];
+                let nat = c.natural.max(width(&c.title) as u16);
+                if c.strip {
+                    c.min.min(nat)
+                } else {
+                    FLEX_FLOOR.max(width(&c.title) as u16).min(nat)
+                }
+            };
+            if s.iter().any(|sl| sl.w > floor(sl)) {
+                assert!(table_width(&s) <= avail.max(1), "case {case}: {} cells in {avail}: {s:?} of {cols:?}", table_width(&s));
+            }
+        }
+    }
+
     #[test]
     fn optional_columns_drop_from_the_right_before_text_is_squeezed() {
         let cols = vec![
@@ -1080,7 +1140,8 @@ mod tests {
         let s = table_layout(&cols, 25);
         assert_eq!(s[1].w, 16, "and the text takes what the dropped columns freed");
         // nothing optional left and still too wide: text at its minimum, the strip gives up cells
-        let hard = vec![Column { natural: 30, min: 8, flex: true, ..Default::default() }, Column { natural: 19, min: 9, ..Default::default() }];
+        let hard =
+            vec![Column { natural: 30, min: 8, flex: true, ..Default::default() }, Column { natural: 19, min: 9, strip: true, ..Default::default() }];
         let s = table_layout(&hard, 20);
         assert_eq!((s[0].w, s[1].w), (8, 11));
         // tighter still: the strip at its minimum, then the text under its own, never under the floor
