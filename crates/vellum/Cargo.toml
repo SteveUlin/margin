@@ -11,3 +11,7 @@ unicode-width = "0.2"
 unicode-segmentation = "1"
 unicode-normalization = "0.1"
 png = "0.17"
+# zlib for the pixels of a plot sent to the terminal (image.rs, `deflate`): uncompressed, one
+# 87x6-cell plot is 750 KB of base64 a change. Already in the build as png's own dependency,
+# so naming it adds no crate.
+miniz_oxide = "0.8"

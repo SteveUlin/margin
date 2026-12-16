@@ -74,6 +74,7 @@
 
 use crate::anim::Wake;
 use crate::grid::{diff, synchronized, Grid};
+use crate::image::{Layer, Placed, Shown};
 use crate::input::{Event, Parser};
 use crate::term::{terminated, Modes, Polled, Size, Terminal};
 use std::io;
@@ -113,11 +114,17 @@ pub struct Frame {
     /// Sent after the cells, inside the same update: image placements, which a terminal draws
     /// over the cells and loses to a whole redraw.
     pub after: String,
+    /// The pictures components drew over their own blank cells (a plot's body in pixels). The
+    /// loop keeps them on the terminal as it keeps the cells: it sends what changed since the
+    /// frame on screen (`image::Layer`), everything after a whole redraw, and a delete for a
+    /// picture this frame no longer has. A picture gives way wherever the grid has something
+    /// written over its cells.
+    pub pictures: Vec<Shown>,
 }
 
 impl From<Grid> for Frame {
     fn from(grid: Grid) -> Frame {
-        Frame { grid, after: String::new() }
+        Frame { grid, after: String::new(), pictures: Vec::new() }
     }
 }
 
@@ -143,6 +150,8 @@ pub enum Redraw {
 pub struct Screen {
     size: Size,
     shown: Option<Grid>,
+    /// The pictures of the frame on screen, as the terminal holds them.
+    pictures: Layer,
     outbox: String,
 }
 
@@ -185,10 +194,19 @@ impl Screen {
         let whole = self.shown.as_ref().is_none_or(|shown| (shown.w, shown.h) != (frame.grid.w, frame.grid.h));
         let mut cells = String::new();
         let written = diff(self.shown.as_ref(), &frame.grid, &mut cells);
-        if whole || written > 0 || !frame.after.is_empty() {
-            self.outbox.push_str(&synchronized(&(cells + &frame.after)));
+        let mut after = frame.after;
+        // a terminal draws a picture over its cells, and a whole redraw erased them all
+        let pictures: Vec<Placed> = frame.pictures.iter().filter_map(|p| p.uncovered(&frame.grid)).collect();
+        self.pictures.sync(&pictures, whole, &mut after);
+        if whole || written > 0 || !after.is_empty() {
+            self.outbox.push_str(&synchronized(&(cells + &after)));
         }
         self.shown = Some(frame.grid);
+    }
+
+    /// The loop is over: its pictures come down, since nothing will draw over them again.
+    fn close(&mut self) {
+        self.pictures.clear(&mut self.outbox);
     }
 }
 
@@ -205,7 +223,7 @@ impl Loop {
     /// `parser`: the one that has read this terminal's input so far, when something was read
     /// before the loop (a capability probe); a sequence cut in half there ends here.
     pub fn new(parser: Parser, size: Size) -> Loop {
-        Loop { parser, screen: Screen { size, shown: None, outbox: String::new() }, wake: Wake::default() }
+        Loop { parser, screen: Screen { size, shown: None, pictures: Layer::new(), outbox: String::new() }, wake: Wake::default() }
     }
 
     /// Draw the frame for `now` and ask the app what follows. `Some`: the app ended the loop.
@@ -213,7 +231,10 @@ impl Loop {
         let frame = app.frame(now, &self.screen);
         self.screen.show(frame);
         match app.next(now, &mut self.screen) {
-            Next::End(end) => Some(end),
+            Next::End(end) => {
+                self.screen.close();
+                Some(end)
+            }
             Next::Sleep(wake) => {
                 self.wake = wake;
                 // a half-read escape sequence is given up on, and a lone ESC becomes the Esc
@@ -280,8 +301,13 @@ pub fn run<A: App>(term: &mut Terminal, parser: Parser, app: &mut A, clock: impl
     let mut ui = Loop::new(parser, term.size());
     loop {
         let ended = ui.frame(app, clock());
+        let signalled = terminated();
+        if signalled {
+            // the loop ends without the app's say: its pictures come down all the same
+            ui.screen.close();
+        }
         term.write(&ui.take_output())?;
-        if ended.is_some() || terminated() {
+        if ended.is_some() || signalled {
             return Ok(ended);
         }
         sleep(term, &mut ui, app, &clock)?;
@@ -306,7 +332,9 @@ mod tests {
     use super::*;
     use crate::grid::assert_lines;
     use crate::grid::oracle::Vt;
+    use crate::image::{Image, Picture};
     use crate::input::{Key, MouseKind};
+    use crate::layout::Rect;
     use crate::term::pty::Pty;
     use crate::{Rgb, Style};
 
@@ -336,6 +364,8 @@ mod tests {
         rings: u32,
         /// Sent after the cells of every frame.
         image: String,
+        /// A picture two cells wide in every frame: its pixels' value, and the row it is on.
+        picture: Option<(u8, u16)>,
     }
 
     impl App for Pad {
@@ -351,7 +381,8 @@ mod tests {
             if let Some((x, y)) = self.clicked {
                 grid.put(x, y, "x", Style::fg(GROUND).on(MARK));
             }
-            Frame { grid, after: self.image.clone() }
+            let pictures = self.picture.iter().map(|&(value, row)| picture(value, row, grid.area()).shown("p")).collect();
+            Frame { grid, after: self.image.clone(), pictures }
         }
 
         fn next(&mut self, now: f64, _screen: &mut Screen) -> Next<u32> {
@@ -392,6 +423,11 @@ mod tests {
             self.rings += 1;
             worth
         }
+    }
+
+    /// A picture over cells 4 and 5 of `row`, 4x8 pixels a cell, every byte `value`.
+    fn picture(value: u8, row: u16, clip: Rect) -> Picture {
+        Picture { image: Image::from_rgba(8, 8, vec![value; 8 * 8 * 4]).into(), rect: Rect::new(4, row, 2, 1), clip, ground: GROUND }
     }
 
     fn size(cols: u16, rows: u16) -> Size {
@@ -675,6 +711,45 @@ mod tests {
         let first = stage.sent.clone();
         stage.turn(&mut pad, typed(b"r"), 0.1);
         assert_eq!(stage.sent, first);
+    }
+
+    /// A frame's pictures are the loop's to keep on the terminal, as its cells are. Each step:
+    /// what the app's frame has, and the graphics commands the turn sent.
+    #[test]
+    fn the_loop_keeps_a_frames_pictures_on_the_terminal() {
+        let mut pad = Pad { picture: Some((0, 2)), ..Pad::default() };
+        let mut stage = Stage::open(&mut pad, 12, 5);
+        let mut seen = 0;
+        let mut sent = |stage: &Stage| {
+            let new: Vec<String> = stage.vt.graphics[seen..].iter().map(|c| c.split(',').take(2).collect::<Vec<_>>().join(",")).collect();
+            seen = stage.vt.graphics.len();
+            new
+        };
+        assert_eq!(sent(&stage), ["a=T,q=2"], "the first frame: its pixels, placed");
+        assert!(stage.sent.ends_with("\x1b\\\x1b[?2026l"), "inside the frame's update: {:?}", stage.sent);
+        stage.frame(&mut pad, 0.1);
+        assert_eq!(sent(&stage), [""; 0], "the same frame again: nothing");
+        pad.picture = Some((0, 3));
+        stage.frame(&mut pad, 0.2);
+        assert_eq!(sent(&stage), ["a=p,q=2"], "moved a row: placed again, no pixels");
+        pad.picture = Some((7, 3));
+        stage.frame(&mut pad, 0.3);
+        assert_eq!(sent(&stage), ["a=T,q=2"], "new pixels: sent under the same id");
+        pad.clicked = Some((4, 3));
+        stage.frame(&mut pad, 0.4);
+        assert_eq!(sent(&stage), ["a=p,q=2"], "a mark written on its first cell: it keeps the other");
+        assert!(stage.vt.graphics.last().unwrap().contains(",c=1,r=1"), "{:?}", stage.vt.graphics.last());
+        assert!(stage.turn(&mut pad, Polled { resized: Some(size(14, 5)), ..Polled::default() }, 0.5));
+        assert_eq!(sent(&stage), ["a=T,q=2"], "a whole redraw erased it: sent again");
+        pad.picture = None;
+        stage.frame(&mut pad, 0.6);
+        assert_eq!(sent(&stage), ["a=d,d=I"], "gone from the frame: deleted");
+        pad.picture = Some((7, 3));
+        stage.frame(&mut pad, 0.7);
+        sent(&stage);
+        pad.quit = true;
+        assert!(stage.frame(&mut pad, 0.8).is_some());
+        assert_eq!(sent(&stage), ["a=d,d=I"], "the loop ended: its picture comes down");
     }
 
     #[test]

@@ -544,7 +544,7 @@ impl App for Sheet {
                 self.placed = Some((f.id, (x, y, cols, rows)));
             }
         }
-        Frame { grid, after }
+        Frame { grid, after, pictures: Vec::new() }
     }
 
     fn next(&mut self, _now: f64, _screen: &mut Screen) -> Next<()> {

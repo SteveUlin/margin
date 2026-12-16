@@ -403,13 +403,17 @@ fn emit_link(out: &mut String, cur: &mut u16, next: u16, links: &[String]) {
     *cur = next;
 }
 
+/// Whether [`diff`] erases the screen to get from `prev` to `next`: on the first frame and after
+/// a resize. Erasing takes the terminal's image placements with it, so whoever keeps pictures
+/// on screen ([`crate::image::Layer`]) asks this to know they must be sent again.
+pub fn repaints(prev: Option<&Grid>, next: &Grid) -> bool {
+    prev.is_none_or(|p| p.w != next.w || p.h != next.h)
+}
+
 /// Emit the escape sequences that turn `prev` (what the terminal shows) into `next`.
 /// With `prev = None` (first frame, resize) the whole screen is redrawn.
 pub fn diff(prev: Option<&Grid>, next: &Grid, out: &mut String) -> usize {
-    let full = match prev {
-        Some(p) => p.w != next.w || p.h != next.h,
-        None => true,
-    };
+    let full = repaints(prev, next);
     let mut cur = Style::default();
     let mut link = 0u16;
     let mut written = 0usize;

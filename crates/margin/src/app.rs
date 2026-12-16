@@ -2225,7 +2225,7 @@ impl App for PaneApp {
         let (images, image_due) = self.sync_images(&mut frame, screen.shown().is_none(), size, t);
         self.wake.merge(frame.wake);
         self.wake.merge(image_due);
-        vellum::run::Frame { grid: frame.grid, after: images }
+        vellum::run::Frame { grid: frame.grid, after: images, pictures: Vec::new() }
     }
 
     fn next(&mut self, t: f64, screen: &mut Screen) -> Next<Leave> {

@@ -1,15 +1,27 @@
 //! Images: kitty graphics placed at the cursor, and a halfblock fallback drawn into cells.
 //!
+//! Two ways to the terminal. A picture an app shows once (a PNG in a document) goes with
+//! [`kitty_place`] and comes down with [`kitty_delete`]. Pictures that live across frames
+//! and change, move and get cut by a scrolling window (a plot's body in pixels) go through a
+//! [`Layer`]: it is handed every [`Placed`] picture of the frame, and it sends pixels only
+//! when the terminal lacks them, a 50-byte placement for a move, and a delete for one that
+//! left. The run loop keeps one for the pictures an app returns with its frame
+//! (`run::Frame::pictures`, each a [`Shown`]). [`Reported`] collects what the terminal said
+//! it can do.
+//!
 //! Zellij 0.45 implements the kitty protocol itself: it stores an image per pane and re-emits it to
 //! the host terminal (ran on 0.45.1). It refuses unicode placeholders and shared memory, so the one
 //! path is direct transmission placed at the cursor with `C=1` (cursor stays put). The image's
 //! content hash is its kitty id, so an unchanged image is never sent twice.
 
 use crate::color::Rgb;
-use crate::grid::Grid;
+use crate::grid::{Grid, Sym};
+use crate::input::Event;
+use crate::layout::Rect;
 use crate::style::Style;
 use std::fmt::Write;
 use std::path::Path;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct Image {
@@ -41,13 +53,7 @@ impl Image {
     }
 
     pub fn from_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Image {
-        // FNV-1a over size and pixels
-        let mut hsh: u32 = 0x811c9dc5;
-        for b in w.to_le_bytes().iter().chain(h.to_le_bytes().iter()).chain(rgba.iter()) {
-            hsh ^= *b as u32;
-            hsh = hsh.wrapping_mul(0x01000193);
-        }
-        Image { w, h, rgba, id: (hsh & 0x7fff_ffff).max(1) }
+        Image { w, h, id: content_id(w, h, &rgba), rgba }
     }
 
     /// Rows a `cols`-wide slot needs to keep the aspect ratio, given the cell's pixel size.
@@ -129,6 +135,19 @@ impl Image {
     }
 }
 
+/// A hash of an image's size and pixels, in 1..2^31. It takes the pixels eight bytes a step
+/// (rotate, xor, multiply): a plot's picture is hashed on every draw, and a byte a step took
+/// as long as drawing it (0.5 ms for 870x162 px, ran 2026-12-15).
+fn content_id(w: u32, h: u32, rgba: &[u8]) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mix = |hash: u64, word: u64| (hash.rotate_left(5) ^ word).wrapping_mul(K);
+    let mut hash = mix(mix(0, w as u64), h as u64);
+    let (words, rest) = rgba.as_chunks::<8>();
+    hash = words.iter().fold(hash, |hash, word| mix(hash, u64::from_le_bytes(*word)));
+    hash = rest.iter().fold(hash, |hash, b| mix(hash, *b as u64));
+    (((hash >> 32) ^ hash) as u32 & 0x7fff_ffff).max(1)
+}
+
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn base64(data: &[u8]) -> String {
@@ -189,6 +208,334 @@ pub fn halfblocks(g: &mut Grid, img: &Image, x: u16, y: u16, cols: u16, rows: u1
             g.put(x + c, y + r, "▀", Style::fg(top).on(bot));
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// pictures an app draws itself: stable ids, sent only when they change
+
+/// What the terminal said about itself when asked ([`kitty_probe`] after `CSI 16 t`). The
+/// default is a terminal that said nothing: no graphics, no cell size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reported {
+    /// It answered the kitty graphics query with OK.
+    pub graphics: bool,
+    /// A cell's size in pixels, (width, height); (0, 0) when it did not say.
+    pub cell: (u16, u16),
+}
+
+impl Reported {
+    /// Take in one of the terminal's replies to `CSI 16 t` and [`kitty_probe`]. True once the
+    /// last of them (the device attributes) has come: nothing more will.
+    pub fn hear(&mut self, reply: &Event) -> bool {
+        match reply {
+            Event::KittyReply(s) => self.graphics = s.contains("OK"),
+            Event::PixelSize { kind: 6, h, w } => self.cell = (*w, *h),
+            Event::DeviceAttrs(_) => return true,
+            _ => {}
+        }
+        false
+    }
+}
+
+/// A picture a component drew in place of cells, in the coordinates of the grid it drew into:
+/// the cell rectangle the whole picture fills, and the clip the component was held to (already
+/// cut to the grid), which may hide part of it. [`Layer::sync`] shows the part inside the clip.
+/// `ground` is what the component left under it: blank cells of this color, which is how
+/// [`Placed::uncovered`] tells that something was drawn over the picture since.
+/// Cloning one shares its pixels, so a caller may keep a picture whose inputs did not change.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub image: Rc<Image>,
+    pub rect: Rect,
+    pub clip: Rect,
+    pub ground: Rgb,
+}
+
+impl Picture {
+    /// This picture where it was drawn, under the name `key`.
+    pub fn placed<'a>(&'a self, key: &'a str) -> Placed<'a> {
+        Placed { key, image: &self.image, x: self.rect.x as i32, y: self.rect.y as i32, cols: self.rect.w, rows: self.rect.h, clip: self.clip }
+    }
+
+    /// This picture as a frame shows it when it was drawn straight into the frame's grid.
+    pub fn shown(self, key: impl Into<String>) -> Shown {
+        let window = self.clip;
+        self.shown_through(key, 0, 0, window)
+    }
+
+    /// This picture as a frame shows it when the grid it was drawn into (a block, a page) sits
+    /// `dx`, `dy` cells from the frame's origin and shows through `window`.
+    pub fn shown_through(self, key: impl Into<String>, dx: i32, dy: i32, window: Rect) -> Shown {
+        Shown { key: key.into(), picture: self, dx, dy, window }
+    }
+}
+
+/// A picture in a frame (`run::Frame::pictures`): `key` names it from frame to frame, and the
+/// grid it was drawn into sits `dx`, `dy` cells from the frame's origin (above the screen for
+/// one scrolled half out), showing through `window`. The picture moves with that grid and is
+/// cut where the window cuts it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub key: String,
+    pub picture: Picture,
+    pub dx: i32,
+    pub dy: i32,
+    pub window: Rect,
+}
+
+impl Shown {
+    pub fn placed(&self) -> Placed<'_> {
+        self.picture.placed(&self.key).shifted(self.dx, self.dy, self.window)
+    }
+
+    /// Where `frame` still has this picture's blank cells on its ground ([`Placed::uncovered`]).
+    pub fn uncovered(&self, frame: &Grid) -> Option<Placed<'_>> {
+        self.placed().uncovered(frame, self.picture.ground)
+    }
+}
+
+/// One picture a frame wants on screen: `image` over the `cols` x `rows` cells whose top left
+/// is (x, y), which may lie off the screen (a picture scrolled half out); the part inside
+/// `clip` shows. `clip` must lie on the screen. `key` names the picture from frame to frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed<'a> {
+    pub key: &'a str,
+    pub image: &'a Image,
+    pub x: i32,
+    pub y: i32,
+    pub cols: u16,
+    pub rows: u16,
+    pub clip: Rect,
+}
+
+/// Where a picture is on the terminal: the cells it covers and the pixels of it shown there
+/// (x, y, width, height), `None` for all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    x: u16,
+    y: u16,
+    cols: u16,
+    rows: u16,
+    crop: Option<(u32, u32, u32, u32)>,
+}
+
+impl<'a> Placed<'a> {
+    /// The same picture when the grid it was drawn into is shown `dx`, `dy` cells from the
+    /// screen's origin through `window` (a page scrolled under a header): it moves with its
+    /// grid, and so does its clip, which the window then cuts.
+    pub fn shifted(self, dx: i32, dy: i32, window: Rect) -> Placed<'a> {
+        let cut = |from: u16, to: u16, by: i32, lo: u16, hi: u16| {
+            let (a, b) = ((from as i64 + by as i64).max(lo as i64), (to as i64 + by as i64).min(hi as i64));
+            (a.min(b) as u16, (b - a).max(0) as u16)
+        };
+        let (x, w) = cut(self.clip.x, self.clip.right(), dx, window.x, window.right());
+        let (y, h) = cut(self.clip.y, self.clip.bottom(), dy, window.y, window.bottom());
+        Placed { x: self.x.saturating_add(dx), y: self.y.saturating_add(dy), clip: Rect::new(x, y, w, h), ..self }
+    }
+
+    /// This picture cut to where `grid`, the frame about to be shown, still has the blank
+    /// cells on `ground` that the picture's component left under it. A terminal draws a
+    /// picture over its cells, so whatever a later layer wrote there (a toast, a note, a
+    /// selection's tint) would sit hidden under it: the picture keeps the largest rectangle
+    /// of its cells nothing was written on and gives up the rest. `None` when no cell is left.
+    pub fn uncovered(self, grid: &Grid, ground: Rgb) -> Option<Placed<'a>> {
+        let seen = self.place()?;
+        let free = |x: u16, y: u16| grid.get(x, y).is_some_and(|c| matches!(c.sym, Sym::Char(' ')) && c.style.bg == Some(ground));
+        let clip = largest_rect(Rect::new(seen.x, seen.y, seen.cols, seen.rows), free)?;
+        Some(Placed { clip, ..self })
+    }
+
+    /// The cells this picture shows in and the part of it they show; `None` when the clip
+    /// hides all of it or it has no size.
+    fn place(&self) -> Option<Place> {
+        let (x0, y0) = (self.x as i64, self.y as i64);
+        let (vx0, vy0) = (x0.max(self.clip.x as i64), y0.max(self.clip.y as i64));
+        let (vx1, vy1) = ((x0 + self.cols as i64).min(self.clip.right() as i64), (y0 + self.rows as i64).min(self.clip.bottom() as i64));
+        if vx0 >= vx1 || vy0 >= vy1 || self.image.w == 0 || self.image.h == 0 {
+            return None;
+        }
+        // a cell's share of the picture, in pixels: exact when the picture was drawn for these cells
+        let px = |cell: i64, of: u16, size: u32| (cell * size as i64 / of as i64) as u32;
+        let (sx, sy) = (px(vx0 - x0, self.cols, self.image.w), px(vy0 - y0, self.rows, self.image.h));
+        let (sw, sh) = (px(vx1 - x0, self.cols, self.image.w) - sx, px(vy1 - y0, self.rows, self.image.h) - sy);
+        let (cols, rows) = ((vx1 - vx0) as u16, (vy1 - vy0) as u16);
+        let whole = (cols, rows) == (self.cols, self.rows);
+        (sw > 0 && sh > 0).then_some(Place { x: vx0 as u16, y: vy0 as u16, cols, rows, crop: (!whole).then_some((sx, sy, sw, sh)) })
+    }
+}
+
+/// The largest rectangle inside `within` whose every cell is `free`; the upper, then the left
+/// one of equals. `None` when no cell is. (Row by row: how far up each column is free, then
+/// the widest run of columns at least as tall as each column in turn.)
+fn largest_rect(within: Rect, free: impl Fn(u16, u16) -> bool) -> Option<Rect> {
+    let mut up = vec![0u16; within.w as usize];
+    let mut best: Option<Rect> = None;
+    for y in within.y..within.bottom() {
+        for (i, h) in up.iter_mut().enumerate() {
+            *h = if free(within.x + i as u16, y) { *h + 1 } else { 0 };
+        }
+        for i in 0..up.len() {
+            let tall = |j: &usize| up[*j] >= up[i];
+            let (left, right) = ((0..i).rev().take_while(tall).count(), (i + 1..up.len()).take_while(tall).count());
+            let r = Rect::new(within.x + (i - left) as u16, y + 1 - up[i], (left + 1 + right) as u16, up[i]);
+            if up[i] > 0 && best.is_none_or(|b| r.w as u32 * r.h as u32 > b.w as u32 * b.h as u32) {
+                best = Some(r);
+            }
+        }
+    }
+    best
+}
+
+/// A picture the terminal holds.
+#[derive(Debug)]
+struct Slot {
+    key: String,
+    /// Its kitty image id, the same for as long as the key is on screen.
+    id: u32,
+    /// The [`Image::id`] of the pixels the terminal has under that id; `None` before the first.
+    content: Option<u32>,
+    place: Place,
+}
+
+/// The pictures on the terminal, kept in step with what each frame wants at the least cost in
+/// bytes. Give [`Layer::sync`] every picture a frame shows; it writes what the terminal needs
+/// to get there from the last frame:
+///
+/// - a picture new to the screen, or whose pixels changed, is transmitted and placed in one
+///   command, compressed, under its key's id. The same id replaces the old pixels in place, so
+///   there is no moment without the picture;
+/// - a picture that only moved, or is cut differently by its clip, is placed again by id: about
+///   50 bytes, no pixels;
+/// - a picture the frame no longer shows, or that its clip hides, is deleted from the terminal.
+///
+/// The sequences go after the cells' in the same synchronized frame. A frame that repainted the
+/// screen ([`crate::grid::repaints`]) erased the terminal's placements with it, so `sync` sends
+/// every picture again.
+///
+/// The cells under a picture should not change while it shows (a plot leaves them blank on
+/// its ground): then `diff` never writes there, and no terminal's rule for text over an image
+/// comes into play.
+///
+/// Ids here are 2^31 and up; [`Image::id`], which [`kitty_place`] uses, is below it, so the two
+/// never collide. Checked in Ghostty 1.4.1-dev bare and under Zellij 0.46.1 (ran 2026-12-15):
+/// compressed transmission, replacing an id in place, placing again to move, and a source
+/// rectangle all work in both.
+#[derive(Debug, Default)]
+pub struct Layer {
+    slots: Vec<Slot>,
+    ids: u32,
+}
+
+impl Layer {
+    pub fn new() -> Layer {
+        Layer::default()
+    }
+
+    /// Append to `out` what turns the pictures on the terminal into `frame`'s. `repainted`:
+    /// the cells of this frame were written after erasing the screen.
+    pub fn sync(&mut self, frame: &[Placed], repainted: bool, out: &mut String) {
+        if repainted {
+            // the terminal dropped the placements, and may have dropped the pixels with them:
+            // every picture goes again under the id it had, and one the frame no longer shows
+            // is deleted by that id below, in case the pixels outlived the placement
+            self.slots.iter_mut().for_each(|s| s.content = None);
+        }
+        // a key names one picture: the first of a repeated key is the one shown
+        let first = |i: usize| !frame[..i].iter().any(|q| q.key == frame[i].key);
+        let shown: Vec<(&Placed, Place)> = frame.iter().enumerate().filter(|(i, _)| first(*i)).filter_map(|(_, p)| Some((p, p.place()?))).collect();
+        self.slots.retain(|s| {
+            let stays = shown.iter().any(|(p, _)| p.key == s.key);
+            if !stays {
+                out.push_str(&kitty_delete(s.id));
+            }
+            stays
+        });
+        for (p, place) in shown {
+            self.show(p, place, out);
+        }
+    }
+
+    /// Bring one picture's slot to `place` with `p`'s pixels: all of it for a new picture or
+    /// new pixels, a placement alone for a move, nothing when the terminal already shows it.
+    fn show(&mut self, p: &Placed, place: Place, out: &mut String) {
+        let k = self.slots.iter().position(|s| s.key == p.key).unwrap_or_else(|| {
+            let id = self.next_id();
+            self.slots.push(Slot { key: p.key.to_string(), id, content: None, place });
+            self.slots.len() - 1
+        });
+        let slot = &mut self.slots[k];
+        if slot.content != Some(p.image.id) {
+            out.push_str(&kitty_put(slot.id, Some(p.image), place));
+        } else if slot.place != place {
+            out.push_str(&kitty_put(slot.id, None, place));
+        }
+        (slot.content, slot.place) = (Some(p.image.id), place);
+    }
+
+    /// Append to `out` what removes every picture: for leaving the screen to something else.
+    pub fn clear(&mut self, out: &mut String) {
+        self.sync(&[], false, out);
+    }
+
+    /// How many pictures the terminal holds.
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    fn next_id(&mut self) -> u32 {
+        self.ids = self.ids.wrapping_add(1) & 0x7fff_ffff;
+        0x8000_0000 | self.ids
+    }
+}
+
+/// Move the cursor to `place` and put image `id` there as its placement 1: with `pixels`,
+/// transmitted (replacing what the id held) and placed in one command; without, placed from
+/// what the terminal already holds. Placement 1 again moves it; `C=1` leaves the cursor.
+fn kitty_put(id: u32, pixels: Option<&Image>, place: Place) -> String {
+    let mut keys = match pixels {
+        Some(img) => format!("a=T,q=2,f=32,o=z,i={id},p=1,s={},v={}", img.w, img.h),
+        None => format!("a=p,q=2,i={id},p=1"),
+    };
+    if let Some((x, y, w, h)) = place.crop {
+        let _ = write!(keys, ",x={x},y={y},w={w},h={h}");
+    }
+    let _ = write!(keys, ",c={},r={},C=1", place.cols, place.rows);
+    let mut out = format!("\x1b[{};{}H", place.y + 1, place.x + 1);
+    match pixels {
+        Some(img) => kitty_chunks(&mut out, &keys, &base64(&deflate(&img.rgba))),
+        None => {
+            let _ = write!(out, "\x1b_G{keys}\x1b\\");
+        }
+    }
+    out
+}
+
+/// One graphics command with a payload, in chunks of 4096 base64 bytes as the protocol
+/// requires: the keys go on the first chunk, `m=1` on every chunk but the last.
+fn kitty_chunks(out: &mut String, keys: &str, payload: &str) {
+    let mut rest = payload;
+    let mut first = true;
+    loop {
+        let (chunk, tail) = rest.split_at(rest.len().min(4096));
+        let more = !tail.is_empty() as u8;
+        let _ = if first { write!(out, "\x1b_G{keys},m={more};{chunk}\x1b\\") } else { write!(out, "\x1b_Gm={more};{chunk}\x1b\\") };
+        (rest, first) = (tail, false);
+        if tail.is_empty() {
+            return;
+        }
+    }
+}
+
+/// zlib (RFC 1950), what the protocol's `o=z` takes, at level 1. A plot is mostly its ground:
+/// an 870x162 px one (563,760 bytes of RGBA) came to 41.6 KB in 0.81 ms; level 6 saved a
+/// fifth more (33.6 KB) for five times the time (4.3 ms), and a PNG was no smaller than
+/// that (ran 2026-12-15, release build).
+fn deflate(bytes: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(bytes, 1)
 }
 
 #[cfg(test)]
@@ -253,5 +600,407 @@ mod tests {
         assert_eq!((f.w, f.h), (400, 200));
         assert_eq!(&f.rgba[..4], &[200, 200, 200, 200]);
         assert_eq!(img.fit(2000, 2000).w, 800, "never upscaled");
+    }
+}
+
+/// The oracle for [`Layer`]: a model terminal takes the bytes `sync` emits, frame after frame,
+/// and must end up holding exactly the pictures the frame asked for, having been sent pixels
+/// only when it lacked them.
+#[cfg(test)]
+mod layer_oracle {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// The cells a picture covers and the pixel rectangle of it they show.
+    type Showing = (u16, u16, u16, u16, (u32, u32, u32, u32));
+
+    /// A terminal that knows the sequences [`Layer`] emits and nothing else: CUP, and the kitty
+    /// graphics commands transmit-and-place, place and delete-image, with the keys `kitty_put`
+    /// writes. It follows kitty's rules where terminals differ (sending an id again drops that
+    /// id's placements; erasing the screen frees the pictures), and it panics on a sequence it
+    /// does not know, on a placement of pixels it does not hold, and on a picture that leaves
+    /// the screen, so a change to what `Layer` emits fails here first.
+    struct Kt {
+        w: u16,
+        h: u16,
+        at: Option<(u16, u16)>,
+        images: HashMap<u32, Image>,
+        placed: HashMap<u32, Showing>,
+        /// The command whose payload is still arriving in chunks: its keys and the payload so far.
+        partial: Option<(String, String)>,
+        /// How many times pixels were sent.
+        sent: usize,
+    }
+
+    impl Kt {
+        fn new(w: u16, h: u16) -> Kt {
+            Kt { w, h, at: None, images: HashMap::new(), placed: HashMap::new(), partial: None, sent: 0 }
+        }
+
+        /// ED 2, which `diff` writes on a repaint.
+        fn erase(&mut self) {
+            self.images.clear();
+            self.placed.clear();
+        }
+
+        fn feed(&mut self, bytes: &str) {
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                rest = if let Some(s) = rest.strip_prefix("\x1b[") {
+                    let (params, rest) = s.split_once('H').expect("the only control sequence is CUP");
+                    let (row, col) = params.split_once(';').expect("CUP takes row;column");
+                    self.at = Some((col.parse::<u16>().unwrap() - 1, row.parse::<u16>().unwrap() - 1));
+                    rest
+                } else if let Some(s) = rest.strip_prefix("\x1b_G") {
+                    let (command, rest) = s.split_once("\x1b\\").expect("an unfinished graphics command");
+                    self.chunk(command);
+                    rest
+                } else {
+                    panic!("the model terminal does not know {:?}", &rest[..rest.len().min(20)]);
+                };
+            }
+            assert!(self.partial.is_none(), "a frame ended inside a chunked command");
+        }
+
+        /// One APC: a whole command, or a chunk of one (`m=1` says more follow).
+        fn chunk(&mut self, command: &str) {
+            let (keys, payload) = command.split_once(';').unwrap_or((command, ""));
+            let (keys, more) = match keys.rsplit_once("m=") {
+                Some((head, m)) => (head.trim_end_matches(','), m == "1"),
+                None => (keys, false),
+            };
+            let (mut all_keys, mut all) = self.partial.take().unwrap_or_else(|| (keys.to_string(), String::new()));
+            if all.is_empty() && !keys.is_empty() {
+                all_keys = keys.to_string();
+            } else {
+                assert!(keys.is_empty(), "a later chunk carries only m: {keys:?}");
+            }
+            assert!(payload.len() <= 4096, "a chunk of {} bytes", payload.len());
+            all.push_str(payload);
+            if more {
+                self.partial = Some((all_keys, all));
+            } else {
+                self.command(&all_keys, &all);
+            }
+        }
+
+        fn command(&mut self, keys: &str, payload: &str) {
+            let keys: HashMap<&str, &str> = keys.split(',').map(|kv| kv.split_once('=').expect("key=value")).collect();
+            let num = |k: &str| keys.get(k).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("{k}={v}")));
+            assert_eq!(keys.get("q"), Some(&"2"), "a command that lets the terminal reply");
+            let id = num("i").expect("every command names its image");
+            match keys["a"] {
+                "d" => {
+                    assert_eq!(keys.get("d"), Some(&"I"), "delete frees the pixels too");
+                    self.images.remove(&id);
+                    self.placed.remove(&id);
+                }
+                "p" => {
+                    assert!(payload.is_empty());
+                    let img = self.images.get(&id).unwrap_or_else(|| panic!("image {id} placed, but the terminal does not hold it")).clone();
+                    self.place(id, &img, &keys);
+                }
+                "T" => {
+                    assert_eq!((keys.get("f"), keys.get("o")), (Some(&"32"), Some(&"z")));
+                    let rgba = miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(payload)).expect("the payload is zlib");
+                    let (w, h) = (num("s").unwrap(), num("v").unwrap());
+                    assert_eq!(rgba.len(), w as usize * h as usize * 4, "the payload is the {w}x{h} pixels it claims");
+                    let img = Image::from_rgba(w, h, rgba);
+                    self.sent += 1;
+                    self.placed.remove(&id);
+                    self.place(id, &img, &keys);
+                    self.images.insert(id, img);
+                }
+                other => panic!("the model terminal does not know a={other}"),
+            }
+        }
+
+        fn place(&mut self, id: u32, img: &Image, keys: &HashMap<&str, &str>) {
+            let num = |k: &str| keys.get(k).map(|v| v.parse::<u32>().unwrap());
+            assert_eq!((keys.get("p"), keys.get("C")), (Some(&"1"), Some(&"1")), "one placement an image, and the cursor stays");
+            let (x, y) = self.at.expect("a placement before any cursor move");
+            let (cols, rows) = (num("c").unwrap() as u16, num("r").unwrap() as u16);
+            assert!(
+                cols > 0 && rows > 0 && x + cols <= self.w && y + rows <= self.h,
+                "{cols}x{rows} at ({x},{y}) leaves the {}x{} screen",
+                self.w,
+                self.h
+            );
+            let crop = (num("x").unwrap_or(0), num("y").unwrap_or(0), num("w").unwrap_or(img.w), num("h").unwrap_or(img.h));
+            assert!(
+                crop.2 > 0 && crop.3 > 0 && crop.0 + crop.2 <= img.w && crop.1 + crop.3 <= img.h,
+                "the source {crop:?} leaves the {}x{} image",
+                img.w,
+                img.h
+            );
+            self.placed.insert(id, (x, y, cols, rows, crop));
+        }
+
+        /// What the screen shows, by the pixels shown: which picture, where, which part.
+        fn showing(&self) -> Vec<(u32, Showing)> {
+            let mut v: Vec<(u32, Showing)> = self.placed.iter().map(|(id, s)| (self.images[id].id, *s)).collect();
+            v.sort();
+            v
+        }
+    }
+
+    fn unbase64(s: &str) -> Vec<u8> {
+        let val = |c: u8| B64.iter().position(|b| *b == c).expect("base64") as u32;
+        let mut out = Vec::new();
+        for quad in s.as_bytes().chunks(4) {
+            let pad = quad.iter().filter(|c| **c == b'=').count();
+            let n = quad.iter().fold(0u32, |n, c| n << 6 | if *c == b'=' { 0 } else { val(*c) });
+            out.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
+        }
+        out
+    }
+
+    /// Pixels per cell in these tests.
+    const CELL: (u32, u32) = (3, 5);
+
+    /// A `cols` x `rows` cell picture, every pixel different, in one of several versions.
+    fn picture(cols: u16, rows: u16, version: u8) -> Image {
+        let (w, h) = (cols as u32 * CELL.0, rows as u32 * CELL.1);
+        Image::from_rgba(w, h, (0..w * h * 4).map(|i| (i as u8).wrapping_mul(31).wrapping_add(version)).collect())
+    }
+
+    /// What `p` must show, worked out a cell at a time: the cells of it inside its clip, and
+    /// the pixels those cells hold.
+    fn expected(p: &Placed) -> Option<(u32, Showing)> {
+        let inside = |cx: u16, cy: u16| {
+            let (x, y) = (p.x + cx as i32, p.y + cy as i32);
+            x >= 0 && y >= 0 && p.clip.contains(x as u16, y as u16)
+        };
+        let xs: Vec<u16> = (0..p.cols).filter(|cx| (0..p.rows).any(|cy| inside(*cx, cy))).collect();
+        let ys: Vec<u16> = (0..p.rows).filter(|cy| (0..p.cols).any(|cx| inside(cx, *cy))).collect();
+        let (cx, cy) = (*xs.first()?, *ys.first()?);
+        let crop = (cx as u32 * CELL.0, cy as u32 * CELL.1, xs.len() as u32 * CELL.0, ys.len() as u32 * CELL.1);
+        Some((p.image.id, ((p.x + cx as i32) as u16, (p.y + cy as i32) as u16, xs.len() as u16, ys.len() as u16, crop)))
+    }
+
+    #[test]
+    fn a_picture_is_sent_once_then_moved_replaced_and_deleted_by_id() {
+        let (a, b) = (picture(4, 2, 0), picture(4, 2, 1));
+        let screen = Rect::new(0, 0, 20, 10);
+        let at = |image, x, y| Placed { key: "p99", image, x, y, cols: 4, rows: 2, clip: screen };
+        let mut layer = Layer::new();
+        let mut step = |frame: &[Placed], repainted| {
+            let mut out = String::new();
+            layer.sync(frame, repainted, &mut out);
+            out
+        };
+        // new to the screen: the cursor, then one command that carries the pixels and places them
+        let first = step(&[at(&a, 3, 1)], true);
+        let (head, payload) = first.rsplit_once(';').unwrap();
+        assert_eq!(head, "\x1b[2;4H\x1b_Ga=T,q=2,f=32,o=z,i=2147483649,p=1,s=12,v=10,c=4,r=2,C=1,m=0");
+        assert_eq!(miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(payload.strip_suffix("\x1b\\").unwrap())).unwrap(), a.rgba);
+        // the same frame again: nothing
+        assert_eq!(step(&[at(&a, 3, 1)], false), "");
+        // moved: placed again by id, no pixels
+        assert_eq!(step(&[at(&a, 5, 2)], false), "\x1b[3;6H\x1b_Ga=p,q=2,i=2147483649,p=1,c=4,r=2,C=1\x1b\\");
+        // scrolled half off the top: the lower row of cells shows the lower half of the pixels
+        assert_eq!(step(&[at(&a, 5, -1)], false), "\x1b[1;6H\x1b_Ga=p,q=2,i=2147483649,p=1,x=0,y=5,w=12,h=5,c=4,r=1,C=1\x1b\\");
+        // new pixels: sent under the same id, which replaces the old ones where they are
+        assert!(
+            step(&[at(&b, 5, -1)], false).starts_with("\x1b[1;6H\x1b_Ga=T,q=2,f=32,o=z,i=2147483649,p=1,s=12,v=10,x=0,y=5,w=12,h=5,c=4,r=1,C=1,m=0;")
+        );
+        // off the screen, and out of the frame: deleted, pixels and all, once
+        assert_eq!(step(&[at(&b, 5, -2)], false), "\x1b_Ga=d,d=I,i=2147483649,q=2\x1b\\");
+        assert_eq!(step(&[], false), "");
+        // back: a new id, since the terminal no longer holds the old one
+        assert!(step(&[at(&b, 0, 0)], false).contains("a=T,q=2,f=32,o=z,i=2147483650,"));
+        // a repaint erased it with the screen: sent again, nothing to delete
+        assert!(step(&[at(&b, 0, 0)], true).starts_with("\x1b[1;1H\x1b_Ga=T,"));
+    }
+
+    #[test]
+    fn a_large_picture_goes_in_chunks_and_shrinks() {
+        // 80x8 cells of 10x27 px, one flat colour with a line through it: what a plot is
+        let (w, h) = (800u32, 216u32);
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| if i / w == (i % w) * h / w { [255, 200, 0, 255] } else { [45, 53, 59, 255] }).collect();
+        let img = Image::from_rgba(w, h, rgba);
+        let mut out = String::new();
+        let mut layer = Layer::new();
+        layer.sync(&[Placed { key: "k", image: &img, x: 0, y: 0, cols: 80, rows: 8, clip: Rect::new(0, 0, 80, 8) }], true, &mut out);
+        assert!(out.len() < img.rgba.len() / 20, "{} bytes for {} of pixels", out.len(), img.rgba.len());
+        let mut vt = Kt::new(80, 8);
+        vt.feed(&out);
+        assert_eq!(vt.images.values().next().unwrap().rgba, img.rgba);
+    }
+
+    /// SplitMix64: a failing case reproduces from the seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) % n
+        }
+    }
+
+    /// A picture in a random frame: which key's, which pixels, where.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    struct Want {
+        key: usize,
+        cols: u16,
+        rows: u16,
+        version: u8,
+        x: i32,
+        y: i32,
+    }
+
+    #[test]
+    fn random_frames_reach_the_terminal_and_send_pixels_only_when_it_lacks_them() {
+        const KEYS: [&str; 4] = ["a", "b", "c", "d"];
+        let (w, h) = (40u16, 20u16);
+        let mut rng = Rng(7);
+        let mut layer = Layer::new();
+        let mut vt = Kt::new(w, h);
+        let mut wants: Vec<Want> = Vec::new();
+        // what the terminal held after the last frame: key and pixels
+        let mut held: Vec<(usize, u32)> = Vec::new();
+        let mut clip = Rect::new(0, 0, w, h);
+        for case in 0..3000 {
+            // change the frame a little: a picture arrives, leaves, moves, changes, or the view does
+            match rng.below(8) {
+                0 if wants.len() < KEYS.len() => {
+                    let key = (0..KEYS.len()).find(|k| !wants.iter().any(|w| w.key == *k)).unwrap();
+                    wants.push(Want {
+                        key,
+                        cols: 1 + rng.below(12) as u16,
+                        rows: 1 + rng.below(6) as u16,
+                        version: 0,
+                        x: rng.below(30) as i32,
+                        y: rng.below(15) as i32,
+                    });
+                }
+                1 if !wants.is_empty() => {
+                    wants.remove(rng.below(wants.len() as u64) as usize);
+                }
+                2 | 3 => wants.iter_mut().for_each(|w| w.y += rng.below(7) as i32 - 3),
+                4 => wants.iter_mut().for_each(|w| w.x += rng.below(9) as i32 - 4),
+                5 if !wants.is_empty() => {
+                    let i = rng.below(wants.len() as u64) as usize;
+                    wants[i].version = wants[i].version.wrapping_add(1 + rng.below(2) as u8);
+                }
+                6 => clip = Rect::new(rng.below(4) as u16, rng.below(4) as u16, w - 4 - rng.below(8) as u16, h - 4 - rng.below(6) as u16),
+                _ => {}
+            }
+            let repainted = rng.below(25) == 0;
+            let images: Vec<Image> = wants.iter().map(|w| picture(w.cols, w.rows, w.version)).collect();
+            let frame: Vec<Placed> = wants
+                .iter()
+                .zip(&images)
+                .map(|(w, image)| Placed { key: KEYS[w.key], image, x: w.x, y: w.y, cols: w.cols, rows: w.rows, clip })
+                .collect();
+
+            let mut out = String::new();
+            layer.sync(&frame, repainted, &mut out);
+            if repainted {
+                vt.erase();
+                held.clear();
+            }
+            let sent_before = vt.sent;
+            vt.feed(&out);
+
+            let mut want: Vec<(u32, Showing)> = frame.iter().filter_map(expected).collect();
+            want.sort();
+            assert_eq!(vt.showing(), want, "case {case}: the terminal (left) does not show the frame (right)\nbytes: {out:?}");
+            assert_eq!(vt.images.len(), want.len(), "case {case}: the terminal holds pictures the frame does not show");
+            // pixels went out for exactly the pictures the terminal did not already hold
+            let now: Vec<(usize, u32)> = wants.iter().zip(&frame).filter(|(_, p)| expected(p).is_some()).map(|(w, p)| (w.key, p.image.id)).collect();
+            let lacking = now.iter().filter(|k| !held.contains(k)).count();
+            assert_eq!(
+                vt.sent - sent_before,
+                lacking,
+                "case {case}: pixels sent {} times for {lacking} pictures the terminal lacked",
+                vt.sent - sent_before
+            );
+            if lacking == 0 {
+                assert!(out.len() <= 80 * KEYS.len(), "case {case}: {} bytes to move pictures", out.len());
+            }
+            held = now;
+        }
+        let mut out = String::new();
+        layer.clear(&mut out);
+        vt.feed(&out);
+        assert!(vt.images.is_empty() && layer.is_empty());
+    }
+
+    #[test]
+    fn a_picture_with_no_size_or_no_place_is_not_shown() {
+        let screen = Rect::new(0, 0, 10, 10);
+        let (empty, one) = (Image::from_rgba(0, 0, vec![]), picture(1, 1, 0));
+        let mut layer = Layer::new();
+        let mut out = String::new();
+        let frame = [
+            Placed { key: "empty", image: &empty, x: 0, y: 0, cols: 4, rows: 4, clip: screen },
+            Placed { key: "no cells", image: &one, x: 0, y: 0, cols: 0, rows: 3, clip: screen },
+            Placed { key: "no clip", image: &one, x: 0, y: 0, cols: 1, rows: 1, clip: Rect::new(0, 0, 0, 0) },
+            Placed { key: "far", image: &one, x: i32::MAX, y: i32::MIN, cols: u16::MAX, rows: u16::MAX, clip: screen },
+            Placed { key: "twice", image: &one, x: 1, y: 1, cols: 1, rows: 1, clip: screen },
+            Placed { key: "twice", image: &one, x: 5, y: 5, cols: 1, rows: 1, clip: screen },
+        ];
+        layer.sync(&frame, true, &mut out);
+        assert_eq!(layer.len(), 1, "only the first of the repeated key: {out:?}");
+        let mut vt = Kt::new(10, 10);
+        vt.feed(&out);
+        assert_eq!(vt.showing(), vec![(one.id, (1, 1, 1, 1, (0, 0, 3, 5)))]);
+    }
+
+    /// What a later layer wrote over a picture's cells stays readable: the picture keeps the
+    /// largest rectangle of blank cells on its own ground. Each case: what was written, and
+    /// the cells the picture still shows in (it was drawn over columns 2..10 of rows 1..5).
+    #[test]
+    fn a_picture_gives_up_the_cells_something_was_written_on() {
+        let ground = Rgb(10, 20, 30);
+        let image = picture(8, 4, 0);
+        let on = |write: &dyn Fn(&mut Grid)| {
+            let mut g = Grid::new(12, 6);
+            g.fill(g.area(), Style::default().on(ground));
+            write(&mut g);
+            let placed = Placed { key: "p", image: &image, x: 2, y: 1, cols: 8, rows: 4, clip: g.area() };
+            placed.uncovered(&g, ground).and_then(|p| p.place()).map(|p| (p.x, p.y, p.cols, p.rows))
+        };
+        assert_eq!(on(&|_| {}), Some((2, 1, 8, 4)), "nothing written: all of it");
+        assert_eq!(on(&|g| _ = g.put(0, 0, "a title above and beside", Style::default().on(ground))), Some((2, 1, 8, 4)), "text beside it");
+        assert_eq!(
+            on(&|g| _ = g.put(7, 1, "stale", Style::default().on(ground))),
+            Some((2, 2, 8, 3)),
+            "a note in its top right corner: the rows under it"
+        );
+        assert_eq!(on(&|g| _ = g.put(8, 1, "note", Style::default().on(ground))), Some((2, 1, 6, 4)), "a shorter one: the columns beside it");
+        assert_eq!(on(&|g| g.tint(Rect::new(0, 3, 12, 1), Rgb(90, 20, 30))), Some((2, 1, 8, 2)), "a row tinted: blank cells, not its ground");
+        assert_eq!(
+            on(&|g| g.fill(Rect::new(4, 0, 3, 6), Style::default().on(Rgb(0, 0, 0)))),
+            Some((7, 1, 3, 4)),
+            "a panel through its middle: the wider side"
+        );
+        assert_eq!(on(&|g| g.tint(g.area(), Rgb(0, 0, 0))), None, "all of it covered");
+        // cut to the part its clip shows first, and off the grid nothing is free
+        let g = Grid::new(4, 2);
+        let off = Placed { key: "p", image: &image, x: -3, y: 0, cols: 8, rows: 4, clip: Rect::new(0, 0, 40, 40) };
+        assert!(off.uncovered(&g, ground).is_none(), "cells with no ground set are not the picture's");
+    }
+
+    /// A repaint sends every picture again under the id it had, and deletes the one that left
+    /// with the repaint, whose pixels the terminal may still hold.
+    #[test]
+    fn a_repaint_keeps_ids_and_deletes_what_left() {
+        let screen = Rect::new(0, 0, 20, 10);
+        let (a, b) = (picture(2, 2, 0), picture(2, 2, 1));
+        let at = |key: &'static str, image, x| Placed { key, image, x, y: 1, cols: 2, rows: 2, clip: screen };
+        let mut layer = Layer::new();
+        let mut first = String::new();
+        layer.sync(&[at("a", &a, 0), at("b", &b, 5)], true, &mut first);
+        let mut again = String::new();
+        layer.sync(&[at("a", &a, 0)], true, &mut again);
+        let id = |out: &str, n: usize| out.split("i=").nth(n).and_then(|s| s.split(',').next()).map(String::from);
+        assert_eq!(id(&again, 1), id(&first, 2), "b, deleted by its id: {again:?}");
+        assert!(again.starts_with("\x1b_Ga=d,d=I,"), "{again:?}");
+        assert_eq!(id(&again, 2), id(&first, 1), "a, sent again under its id: {again:?}");
+        assert!(again.contains("a=T"), "with its pixels: {again:?}");
     }
 }
