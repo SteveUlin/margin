@@ -58,6 +58,7 @@ margin new plan --title "Fix the flake"     # create: the only command that make
 margin add plan - section steps title=Steps
 margin add plan steps todo t1 "Reproduce the flaky test"
 margin ask plan Q1 "Seed from the test name?" yes no --suggest yes
+margin ask plan Q2 "What should the tag be called?"     # no options: the answer is typed into the card (enter opens it, enter sends)
 margin open plan        # in Zellij: a split beside the tab you ran it from; elsewhere it prints the `margin view` command to run
 margin set plan t1 status done
 margin events           # what you did in the pane

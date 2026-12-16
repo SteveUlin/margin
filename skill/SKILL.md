@@ -1,6 +1,6 @@
 ---
 name: margin
-description: Keep the state of the work in a margin pane beside the chat (Zellij, or any terminal): a plan ticked as you go, questions {{user}} answers with a click, assumptions they can strike, long-form to review, and standing boards that scripts keep current without you. Invoke when {{user}} asks for margin or for something tracked or kept live beside the chat ("start a margin", "track this", "keep a plan up", "watch the agents"), and whenever a hook line starting `margin:` says a pane is linked to this session or reports what they did in it. On a long task you may offer it once in one line; never start a pane or register a handler unasked.
+description: Keep the state of the work in a margin pane beside the chat (Zellij, or any terminal): a plan ticked as you go, questions {{user}} answers with a click or by typing into the card, assumptions they can strike, long-form to review, and standing boards that scripts keep current without you. Invoke when {{user}} asks for margin or for something tracked or kept live beside the chat ("start a margin", "track this", "keep a plan up", "watch the agents"), and whenever a hook line starting `margin:` says a pane is linked to this session or reports what they did in it. On a long task you may offer it once in one line; never start a pane or register a handler unasked.
 ---
 
 # margin: the state beside the chat
@@ -97,13 +97,13 @@ margin show plan                           # the pane as text, with {{user}}'s d
 - **You own content; {{user}} owns decisions.** You write text, steps and options; you can't set
   their picks, strikes or ticks. To change one, `margin claude propose` it (see topics) or say so in
   chat. **Why:** a decision that silently changes is worse than none.
-- **Ask only when blocked, and ask in the pane**, with `margin ask`, not the `AskUserQuestion`
-  tool. A question has no default: `--suggest` marks the answer you recommend and nothing is
-  highlighted until {{user}} picks. Blocked means the work that needs the answer waits; everything
-  else carries on. The pick arrives as a `margin:` line (and wakes you if idle): fold it into the
-  content it affects and remove the card. Everything else you decide yourself; a decision that
-  keeps governing the work becomes a bullet in Rules in force. **Why:** a dialog takes over the
-  chat; a card waits until they're ready (2026-11-08).
+- **Ask only when blocked, and ask in the pane**, with `margin ask`, not the `AskUserQuestion` tool.
+  Options make a pick, with no default: `--suggest` marks your recommendation and nothing is highlighted
+  until {{user}} picks. No options: they type the answer into the card (a form too: `margin ask --help`),
+  as in `margin ask plan Q2 "What should the tag be called?"`. Blocked: only the work that needs the
+  answer waits. The answer arrives as a `margin:` line: fold it into the content it affects and remove
+  the card. You decide everything else; a decision that keeps governing the work becomes a bullet in
+  Rules in force. **Why:** a dialog takes over the chat; a card waits until they're ready (2026-11-08).
 - **"Talk about this" means talk.** It reaches you as "{{user}} wants to talk about Q1 …": raise
   the question in chat (the tradeoff, what would change your suggestion) and leave the card open.
 - **State an assumption as a `claim` when being wrong would change your plan.** Clicking a claim
