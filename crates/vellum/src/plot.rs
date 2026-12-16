@@ -1602,7 +1602,8 @@ impl<'a> BarChart<'a> {
             .collect()
     }
 
-    /// Draw one bar a row into `r`, as many as fit; returns the rows used.
+    /// Draw one bar a row into `r`, as many as fit; returns the rows used. With no bars it says
+    /// `no data` in the middle of `r`, as every plot does, and has used all of it.
     pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> u16 {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
@@ -1610,8 +1611,8 @@ impl<'a> BarChart<'a> {
             return 0;
         }
         if self.bars.is_empty() {
-            no_data(&mut pen, Rect::new(r.x, r.y, r.w, 1), st);
-            return 1;
+            no_data(&mut pen, r, st);
+            return r.h;
         }
         let rows = self.rows_n(r.w, st, r.h as usize);
         for (i, row) in rows.iter().enumerate() {
@@ -2160,7 +2161,8 @@ impl<'a> Heatmap<'a> {
         self
     }
 
-    /// Draw one strip a row into `r`, as many as fit; returns the rows used.
+    /// Draw one strip a row into `r`, as many as fit; returns the rows used. With no finite
+    /// value it says `no data` in the middle of `r`, as every plot does, and has used all of it.
     pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> u16 {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
@@ -2168,8 +2170,8 @@ impl<'a> Heatmap<'a> {
             return 0;
         }
         let Some(range) = finite_range(self.rows.iter().flat_map(|(_, v)| v.iter().copied())) else {
-            no_data(&mut pen, Rect::new(r.x, r.y, r.w, 1), st);
-            return 1;
+            no_data(&mut pen, r, st);
+            return r.h;
         };
         let (lo, hi) = resolve(self.bounds, Some(range));
         let w = r.w as usize;
@@ -2677,7 +2679,11 @@ mod tests {
         assert_eq!(text(&bar_pieces(5.0, f64::NAN, 3, s.axis)), "   ");
         // more bars than rows: the first ones; none at all says so
         assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&bars).values(false).draw(g, a, &s, BG, a), 2)), ["checkout ███", "search   █▋"]);
-        assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 1)), ["  no data", ""]);
+        // no bars: `no data` in the middle of the rectangle, which is then all used, as the
+        // line plot's is (it sat on the first row of a taller one)
+        assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 2)), ["  no data", ""]);
+        assert_eq!(render(12, 4, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 4)), ["", "  no data", "", ""]);
+        assert_eq!(render(12, 4, |g, a| _ = LinePlot::new(&[]).draw(g, a, &s, BG, a)), ["", "  no data", "", ""]);
         assert_eq!(text(&BarChart::new(&[Bar::new("a", 5.0), Bar::new("b", f64::NAN)]).max(10.0).rows(10, &s)[1]), "b        –");
     }
 
@@ -2833,6 +2839,7 @@ mod tests {
         );
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&rows).bounds(Bounds::new(0.0, 16.0)).draw(g, a, &s, BG, a), 1)), ["w… █████"]);
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 1)), ["no data"]);
+        assert_eq!(render(8, 3, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 3)), ["", "no data", ""]);
         // box rows: one scale for several rows, or each its own
         assert_eq!(text(&box_pieces(&LAT, 30, Bounds::new(0.0, 50.0), &s)), "       ├▒▒█▒▒▒▒▒▒▒────────┤   ");
         let samples = [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 9.0, f64::NAN];
