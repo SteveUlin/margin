@@ -224,17 +224,20 @@ its own id.
 - Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (`false` turns off
   the stripes on alternate rows; they are on by default, from the config). The focused row takes
   a ground a step past the stripe, so it reads on a striped row and on a plain one.
-- **Narrow panes: rows become cards.** When the pane is too narrow for the columns a table must
-  keep (every column not marked `optional`, text at 20 cells), each row draws as a card of a few
-  lines instead of a cut-down line: the columns before the first text column lead the first line
-  (a state mark, an id), that text column is the title, the short cells (author, age, runs, a
-  number with its column title) share the second line, and every further long text column gets
-  a line of its own. Nothing is dropped, optional columns included, and each card is one stripe.
-  So put the column a row is known by first among the text columns. `"cards": true` draws cards
-  at any width, `"cards": false` never does. A table with a `graph` column stays a table.
+- **Narrow panes: rows become cards.** When the pane is too narrow to show every column (text at
+  20 cells), each row draws as a card of a few lines instead of a table that hides columns: the
+  columns before the first text column lead the first line (a state mark, an id), that text
+  column is the title, the short cells (author, age, runs, a number with its column title)
+  share the second line, and every further long text column gets a line of its own. Nothing is
+  dropped, optional columns included, and each card is one stripe. So put the column a row is
+  known by first among the text columns. `"cards": true` draws cards at any width.
+  `"cards": false` never does: the table stays one line a row, its `optional` columns drop
+  from the right as the pane narrows, and then text is cut. A table with a `graph` column
+  stays a table.
 - A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?}`. `align`: `left` `right`
   `center` (`num`, `age` and `runs` default to right). `width`: fix it at this many cells.
-  `optional: true`: drop this column first when the pane is narrow. `wrap: true`: wrap this
+  `optional: true`: a column the table can do without; it drops first in a narrow pane, in a
+  table that says `"cards": false` (otherwise the rows become cards first). `wrap: true`: wrap this
   column's text inside the column over up to 3 lines, then cut it (a number sets the lines); use
   it for the one column worth reading in place, a note or a snippet. Without it text is one line
   cut with `…`, and the focused row shows all of it either way (a path breaks after a `/`). `summary: true` (a `runs`
@@ -281,7 +284,8 @@ graphs`). The rows stay in the order written, and a named row may be above or be
 - The glyphs follow the config's `graph_glyphs`, like the lanes between todos (`margin help graphs`).
 
 - Width: every kind but `text` takes its natural width; `text` columns share the rest and are cut
-  with `…`. Below 20 cells of text, `optional` columns drop, rightmost first. The focused row
+  with `…`. Below 20 cells of text the rows become cards (with `"cards": false`, `optional`
+  columns drop instead, rightmost first). The focused row
   shows its cut cells in full.
 - Refused on write: a `tr` outside a table, any other block inside one, a cell whose key names
   no column, a `runs` value outside the five, an unknown `kind` or column field, a repeated key,

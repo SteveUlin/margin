@@ -2311,6 +2311,16 @@ enum ColKind {
 /// when a narrow pane squeezes it.
 const RUNS_MAX: usize = 20;
 const RUNS_MIN: usize = 5;
+/// When does a table too wide for the pane turn into cards? True: as soon as an `optional`
+/// column would be dropped, so a narrow pane never hides a column (a reviewer, 2026-12-16: at 44
+/// columns the pull-request table kept id, title and age and lost its CI runs and its lines
+/// changed, "the status a PR table exists for", while the cards showed everything). False: the
+/// behaviour before that day, optional columns drop from the right and cards come only when
+/// the columns the table must keep no longer fit at their minimums (`widgets::table_fits`).
+/// A table says `"cards": false` to get the second for itself, `"cards": true` for cards at
+/// any width. Which of the two is the default goes on sulin's question list.
+const CARDS_BEFORE_DROPPING: bool = true;
+
 /// The narrowest a text column gets while an optional column is still showing: under this, the
 /// optional columns go first. (With none left, text shrinks on, to vellum's `FLEX_FLOOR`.)
 const TEXT_MIN: u16 = 20;
@@ -2614,11 +2624,13 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
     let avail = w.saturating_sub(ind + 1).saturating_sub(if mark { MARK_W } else { 0 });
     let slots = widgets::table_layout(&cols, avail);
     let zebra = t.f.get("zebra").and_then(|z| z.as_bool()).unwrap_or(th.zebra);
-    // cards when the columns the table must keep cannot have their minimums (a graph's lanes
-    // need their rows one line apart, so a table with one stays a table), or when it asks
+    // cards when the table would have to hide a column (`CARDS_BEFORE_DROPPING`), or when the
+    // columns it must keep cannot have their minimums, or when it asks. A graph's lanes need
+    // their rows one line apart, so a table with one stays a table
+    let hides = CARDS_BEFORE_DROPPING && slots.len() < cols.len();
     let as_cards = match t.f.get("cards").and_then(|c| c.as_bool()) {
         Some(asked) => asked,
-        None => graph_w.is_none() && !t.children.is_empty() && !widgets::table_fits(&cols, avail),
+        None => graph_w.is_none() && !t.children.is_empty() && (hides || !widgets::table_fits(&cols, avail)),
     };
     let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
     TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph }
@@ -3270,26 +3282,37 @@ mod dash_tests {
         assert!(text.contains("Note") && dr["b"].grid.as_ref().unwrap().h <= 3, "at 44 the note is on screen and wraps to a line or two:\n{text}");
     }
 
+    /// A table that would have to hide a column draws cards instead, which show every column
+    /// (`CARDS_BEFORE_DROPPING`). `"cards": false` keeps the table and lets the optional columns
+    /// go, rightmost first; `"cards": true` draws cards at any width.
     #[test]
-    fn a_narrow_table_drops_optional_columns_then_cuts_text() {
+    fn a_narrow_table_becomes_cards_before_it_hides_a_column() {
         let d = reviews(1, json!({}));
-        // a grid 48 wide holds every column with the title at its 20 cells and the open mark's two; one fewer and CI goes
-        let head = |w| render(&d, w).lines().next().unwrap().to_string();
-        assert!(head(48).contains("Author") && head(48).contains("CI"), "{}", render(&d, 48));
+        // a grid 48 wide holds every column with the title at its 20 cells and the open mark's two
+        let head = |d: &Doc, w| render(d, w).lines().next().unwrap().to_string();
+        assert!(head(&d, 48).contains("Author") && head(&d, 48).contains("CI"), "{}", render(&d, 48));
         assert!(render(&d, 48).contains("A much longer title… "), "text is cut with an ellipsis, never wrapped:\n{}", render(&d, 48));
-        let text = render(&d, 47);
-        assert!(head(47).contains("Author") && !head(47).contains("CI"), "the rightmost optional column goes first:\n{text}");
+        // one fewer and CI would go: cards, with every column on them
+        for w in [47, 42, 30] {
+            let text = render(&d, w);
+            assert!(!text.contains("Title") && text.contains("grace") && text.contains("▪▪✗▪") && text.contains("1500"), "width {w}:\n{text}");
+            assert!(text.lines().count() > 5, "width {w}:\n{text}");
+        }
+        // asked not to: the table stays, and the optional columns go from the right
+        let t = reviews(1, json!({"cards": false}));
+        let text = render(&t, 47);
+        assert!(head(&t, 47).contains("Author") && !head(&t, 47).contains("CI"), "the rightmost optional column goes first:\n{text}");
         assert!(text.contains("A much longer title tha… 1500"), "and the title takes the cells it freed:\n{text}");
-        let text = render(&d, 42);
-        assert!(!head(42).contains("Author") && !head(42).contains("CI") && head(42).contains("PR") && head(42).contains("+/-"), "{text}");
-        assert_eq!(text.lines().count(), 5, "one line per row while the columns fit");
-        // at 30 the kept columns no longer fit at their minimums: the rows become cards, with
-        // every column back, the optional ones included
-        let text = render(&d, 30);
-        assert!(!text.contains("Title") && text.contains("grace") && text.contains("▪▪✗▪"), "{text}");
-        assert!(text.lines().count() > 5, "{text}");
+        let text = render(&t, 42);
+        assert!(!head(&t, 42).contains("Author") && !head(&t, 42).contains("CI") && head(&t, 42).contains("PR") && head(&t, 42).contains("+/-"), "{text}");
+        assert_eq!(text.lines().count(), 5, "one line per row");
+        assert_eq!(render(&t, 30).lines().count(), 5, "and still a table where the kept columns are cut:\n{}", render(&t, 30));
+        // asked for: cards at a width that holds the whole table
+        let c = render(&reviews(1, json!({"cards": true})), 100);
+        assert!(!c.contains("Title") && c.contains("grace") && c.contains("▪▪✗▪"), "cards carry no column titles: {c}");
         for w in 0..60 {
             render(&d, w);
+            render(&t, w);
         }
     }
 
