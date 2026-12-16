@@ -1482,7 +1482,9 @@ pub enum XAxis<'a> {
 /// - Gaps: a missing value breaks the line; a point between two gaps is a single dot.
 /// - Layout, top to bottom: the body with y labels on its left, the x axis (two rows), the
 ///   legend (one row, with two or more labeled series). The legend needs five rows and the x
-///   axis four; one row draws the first series as a [`Sparkline`].
+///   axis four, and room for two of its labels: one label alone says nothing about how far
+///   the axis runs, so its rows go to the body. One row draws the first series as a
+///   [`Sparkline`].
 /// - [`Marks::Blocks`] draws the first series as eighth-block columns instead, from zero when
 ///   the data is non-negative, with the columns over the threshold in the "over" color.
 #[derive(Clone, Debug, PartialEq)]
@@ -1592,26 +1594,23 @@ impl<'a> LinePlot<'a> {
         let blocks = st.marks == Marks::Blocks;
         let labeled = self.labeled() && !blocks;
         let legend_h = (labeled && r.h >= 5) as u16;
-        let x_h = if self.x != XAxis::None && r.h - legend_h >= 4 { 2 } else { 0 };
-        let body_h = r.h - legend_h - x_h;
+        let mut x_h = if self.x != XAxis::None && r.h - legend_h >= 4 { 2 } else { 0 };
         let zero = ((self.fill || blocks) && range.0 >= 0.0).then_some(0.0);
         // a column fills rows from the bottom; a dot can sit on a row's centre line
         let anchor = if blocks { Anchor::Edge } else { Anchor::Centre };
         let extra = [self.threshold, zero];
-        let fitted = Rows::fit(Some(range), self.y, &extra, self.threshold, body_h, anchor);
         let shown = |rows: &Rows| self.threshold.filter(|t| t.is_finite() && rows.holds(*t));
-        // beside columns a label names its row's top edge, so the threshold's value is in the
-        // gutter only where it cannot read as a step of the scale: on an edge, or clear of the
-        // ticks' labels (50, 30, 25 on consecutive rows read as an axis)
-        let on_edge = shown(&fitted).is_some_and(|t| fitted.on_edge(t));
-        let thr_label = shown(&fitted).map(|t| (fitted.row_of(t), fmt_num(t))).filter(|(row, _)| {
-            let ticks = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), None);
-            let beside = (row.saturating_sub(1)..=row + 1).any(|i| ticks.labels.get(i).is_some_and(|l| !l.is_empty()));
-            !blocks || on_edge || !beside
-        });
-        let mut gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), thr_label);
-        gut.thr_tick = !blocks || on_edge;
-        let gw = gut.fit(self.y_labels, r.w);
+        // the gutter's width depends on the body's height, and whether the x axis has room
+        // for two labels on the gutter's width: an axis that has not gives its rows to the body
+        let (body_h, fitted, gut, gw) = loop {
+            let body_h = r.h - legend_h - x_h;
+            let (fitted, gut) = self.gutter(range, &extra, body_h, anchor, &shown);
+            let gw = gut.fit(self.y_labels, r.w);
+            if x_h == 0 || self.x_labels_fit(n, r.w - gw) {
+                break (body_h, fitted, gut, gw);
+            }
+            x_h = 0;
+        };
         let rows = if gw > 0 { fitted } else { Rows::plain(Some(range), self.y, &extra, body_h, anchor) };
         let dh = body_h as i64 * 4;
         let ydot = |v: f64| rows.dot(v);
@@ -1684,11 +1683,7 @@ impl<'a> LinePlot<'a> {
         gut.draw(&mut pen, r.x as i64, by, gw, st, Some(anchor));
 
         if x_h > 0 {
-            let col = |i: usize| (xdot(i) / 2).clamp(0, body_w as i64 - 1);
-            let ticks: Vec<(i64, Cow<str>)> = match self.x {
-                XAxis::Ends(a, b) => vec![(0, Cow::Borrowed(a)), (body_w as i64 - 1, Cow::Borrowed(b))],
-                _ => self.x_ticks(n, body_w).into_iter().map(|(i, label)| (col(i), label)).collect(),
-            };
+            let ticks: Vec<(i64, Cow<str>)> = self.x_cols(n, body_w);
             x_axis(&mut pen, bx, by + body_h as i64, gw > 0, body_w as i64, &ticks, st);
         }
         if legend_h > 0 {
@@ -1697,8 +1692,50 @@ impl<'a> LinePlot<'a> {
         None
     }
 
+    /// The y scale fitted to a body `body_h` rows high, and its gutter.
+    fn gutter(&self, range: (f64, f64), extra: &[Option<f64>], body_h: u16, anchor: Anchor, shown: &dyn Fn(&Rows) -> Option<f64>) -> (Rows, Gutter) {
+        let fitted = Rows::fit(Some(range), self.y, extra, self.threshold, body_h, anchor);
+        let blocks = anchor == Anchor::Edge;
+        // beside columns a label names its row's top edge, so the threshold's value is in the
+        // gutter only where it cannot read as a step of the scale: on an edge, or clear of the
+        // ticks' labels (50, 30, 25 on consecutive rows read as an axis)
+        let on_edge = shown(&fitted).is_some_and(|t| fitted.on_edge(t));
+        let thr_label = shown(&fitted).map(|t| (fitted.row_of(t), fmt_num(t))).filter(|(row, _)| {
+            let ticks = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), None);
+            let beside = (row.saturating_sub(1)..=row + 1).any(|i| ticks.labels.get(i).is_some_and(|l| !l.is_empty()));
+            !blocks || on_edge || !beside
+        });
+        let mut gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), thr_label);
+        gut.thr_tick = !blocks || on_edge;
+        (fitted, gut)
+    }
+
+    /// The x axis's labels for a body `body_w` cells wide, each with the column it sits under.
+    fn x_cols(&self, n: usize, body_w: u16) -> Vec<(i64, Cow<'a, str>)> {
+        let last = (body_w as i64 - 1).max(0);
+        let col = |i: usize| if n <= 1 { 0 } else { ((i as f64 * (body_w as f64 * 2.0 - 1.0) / (n - 1) as f64).round() as i64 / 2).clamp(0, last) };
+        match self.x {
+            XAxis::Ends(a, b) => vec![(0, Cow::Borrowed(a)), (last, Cow::Borrowed(b))],
+            _ => self.x_ticks(n, body_w).into_iter().map(|(i, label)| (col(i), label)).collect(),
+        }
+    }
+
+    /// Whether the x axis shows two labels on a body `body_w` cells wide (or the one it has).
+    /// One label of several says where a point is and not how far the axis runs.
+    fn x_labels_fit(&self, n: usize, body_w: u16) -> bool {
+        let ticks = self.x_cols(n, body_w);
+        let mut row = LabelRow::new(body_w as i64);
+        let mut placed = 0;
+        for (col, label) in &ticks {
+            let lw = width(&truncate(label, body_w as usize)) as i64;
+            placed += row.place(*col, lw, lw / 2).is_some() as usize;
+        }
+        ticks.len() < 2 || placed >= 2
+    }
+
     /// The points an [`XAxis::Index`] or [`XAxis::Labels`] axis labels on a body `body_w` cells
-    /// wide, with their labels: a few round indices, as many as would fit.
+    /// wide, with their labels: a few round indices, as many as would fit, and never fewer
+    /// than the first and the last.
     fn x_ticks(&self, n: usize, body_w: u16) -> Vec<(usize, Cow<'a, str>)> {
         let labels = match self.x {
             XAxis::Labels(ls) => Some(ls),
@@ -1714,8 +1751,11 @@ impl<'a> LinePlot<'a> {
             None => (count - 1).to_string().len(),
         };
         let target = (body_w as usize / (widest + 2)).clamp(2, 6);
+        let step = int_step(count - 1, target);
+        // a round step longer than the axis leaves the first point alone: the two ends then
+        let step = if step > count - 1 { (count - 1).max(1) } else { step };
         (0..count)
-            .step_by(int_step(count - 1, target))
+            .step_by(step)
             .map(|i| (i, labels.map_or_else(|| Cow::Owned(i.to_string()), |ls| Cow::Borrowed(ls[i]))))
             .collect()
     }
@@ -3409,6 +3449,43 @@ mod tests {
                 ticks.len()
             );
         }
+    }
+
+    /// The same for the axis a line plot draws, whose labels are indices or the caller's
+    /// strings: two labels or more, or no axis at all and its rows the body's (24 points on
+    /// eleven cells had `00` alone: a step of 50 over 23 leaves only the first).
+    #[test]
+    fn fuzz_a_line_plots_x_axis_has_two_labels_or_is_not_drawn() {
+        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Index).draw(g, a, &st(), BG, a));
+        assert_eq!(rows[2..], ["  └┬─────────┬", "   0        15"], "the first and the last when a round step leaves one");
+        let names = ["checkout", "search", "auth", "thumbnails", "x", "日本語", ""];
+        let mut rng = Rng(0x0a16);
+        let mut seen = [0usize; 2];
+        for case in 0..4000 {
+            let (w, h) = (1 + rng.below(40) as u16, 2 + rng.below(8) as u16);
+            let n = 2 + rng.below(60) as usize;
+            let values: Vec<f64> = (0..n).map(|_| rng.below(100) as f64).collect();
+            let labels: Vec<&str> = (0..n).map(|_| names[rng.below(7) as usize]).collect();
+            let x = match rng.below(3) {
+                0 => XAxis::Index,
+                1 => XAxis::Labels(&labels),
+                _ => XAxis::Ends(names[rng.below(7) as usize], names[rng.below(7) as usize]),
+            };
+            let marks = [Marks::Braille, Marks::Blocks][rng.below(2) as usize];
+            let series = [Series::new("s", &values)];
+            let plot = LinePlot::new(&series).x(x).y_labels(rng.below(4) > 0);
+            let rows = render(w, h, |g, a| _ = plot.draw(g, a, &st().marks(marks), BG, a));
+            let what = format!("case {case}: {x:?} over {n} points at {w}x{h} drew\n{}", rows.join("\n"));
+            match rows.iter().position(|l| l.contains('─')) {
+                Some(rule) => {
+                    seen[0] += 1;
+                    assert!(rows[rule].matches('┬').count() >= 2, "{what}\nan axis with fewer than two labels");
+                    assert_eq!(rule + 2, h as usize, "{what}\nthe axis is the last two rows");
+                }
+                None => seen[1] += 1,
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 300), "axes drawn and dropped often enough to count: {seen:?}");
     }
 
     #[test]
