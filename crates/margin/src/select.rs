@@ -398,9 +398,10 @@ pub fn hand_over(text: &str, cmd: &str) {
     });
 }
 
-/// Put text on the clipboard. Returns which path it took.
-pub fn copy(text: &str, cfg: &Config) -> &'static str {
-    let mode = match cfg.clipboard.as_str() {
+/// Where a copy goes, of `wl-copy`, `osc52` and `none`: the config's `clipboard`, with `auto`
+/// settled (wl-copy on a reachable Wayland display and not over ssh, else OSC 52).
+pub fn clipboard_mode(cfg: &Config) -> &'static str {
+    match cfg.clipboard.as_str() {
         "auto" => {
             if !over_ssh() && std::env::var("WAYLAND_DISPLAY").is_ok() && on_path("wl-copy") {
                 "wl-copy"
@@ -411,7 +412,12 @@ pub fn copy(text: &str, cfg: &Config) -> &'static str {
         "wl-copy" => "wl-copy",
         "none" => "none",
         _ => "osc52",
-    };
+    }
+}
+
+/// Put text on the clipboard. Returns which path it took.
+pub fn copy(text: &str, cfg: &Config) -> &'static str {
+    let mode = clipboard_mode(cfg);
     match mode {
         "wl-copy" => {
             if let Ok(mut c) = Command::new("wl-copy").stdin(Stdio::piped()).spawn() {
@@ -447,11 +453,18 @@ pub fn client_ttys() -> Vec<String> {
     // columns: Netid State Recv-Q Send-Q Local-Address Port Peer-Address Port Process
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
     let suffix = format!("/{sess}");
-    let peers: Vec<&str> = rows
-        .iter()
-        .filter(|r| r.len() >= 8 && r[4].ends_with(&suffix) && r[4].contains("zellij"))
-        .map(|r| r[7])
-        .collect();
+    // the server's socket is named after the session, under a directory Zellij names after
+    // itself or the one it was told. 0.46.1 names it by a hash when the path would be too long
+    // (ran 2026-12-16, a session `shot` under a long ZELLIJ_SOCKET_DIR): a told directory that
+    // holds one session's socket and none by this name is then this session's
+    let dir = std::env::var("ZELLIJ_SOCKET_DIR").ok().filter(|d| !d.is_empty());
+    let mut peers: Vec<&str> = rows.iter().filter(|r| r.len() >= 8 && r[4].ends_with(&suffix) && r[4].contains("zellij")).map(|r| r[7]).collect();
+    if let (true, Some(dir)) = (peers.is_empty(), dir.as_deref()) {
+        let told: Vec<&Vec<&str>> = rows.iter().filter(|r| r.len() >= 8 && r[4].starts_with(dir)).collect();
+        if told.iter().all(|r| r[4] == told[0][4]) {
+            peers = told.iter().map(|r| r[7]).collect();
+        }
+    }
     let mut ttys = Vec::new();
     for r in rows.iter().filter(|r| r.len() >= 9 && peers.contains(&r[5])) {
         let procs = r[8..].join(" ");

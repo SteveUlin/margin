@@ -21,7 +21,7 @@
 | `float_y` | string | `2` | A float's top edge. | |
 | `float_width` | string | `37%` | A float's width. | |
 | `float_height` | string | `60%` | A float's height. | |
-| `mouse` | bool | `true` | Start with mouse reporting on: the wheel scrolls, a click folds a header or acts on a token. `false` hands the mouse to Zellij (double-click selection); headers then show a fold token. | |
+| `mouse` | bool | `true` | Start with mouse reporting on: the wheel scrolls, a click folds a header or acts on a token, and a drag or a double click selects text and copies it (a word, a table cell, a code span; a third click takes the line; esc or a click lets go). `false` hands the mouse to Zellij (its own selection, and double-click on a token); headers then show a fold token. | |
 | `images` | string | `auto` | How a picture is drawn: `auto` (probe for kitty graphics), `kitty`, `blocks` (half blocks). | `MARGIN_IMAGES` |
 | `plots` | string | `auto` | What a plot's lines, columns and points are drawn with: `auto` (a picture at the screen's own resolution when the terminal reported kitty graphics and the pixel size of a cell, else braille cells), `pixels` (a picture whenever the cell size is known), `cells`. Labels and legends are text in all three. The pane's view log says which it came to and why. | `MARGIN_PLOTS` |
 | `graph_glyphs` | string | `box` | The dependency graph's glyphs: `box` (box-drawing, any font) or `flog` (Flog symbols; the font must have them). | |
@@ -46,7 +46,7 @@
 | key | type | default | what it changes | env |
 |---|---|---|---|---|
 | `opener` | string | `auto` | The command that opens a URL: `auto` (`opener` over ssh when it is on PATH, else `xdg-open`), or a command name such as `xdg-open` or `open`. | |
-| `clipboard` | string | `auto` | Where selected text that is not a token is copied: `auto` (`wl-copy` on a reachable Wayland display and not over ssh, else OSC 52), `wl-copy`, `osc52`, `none`. | |
+| `clipboard` | string | `auto` | Where selected text that is not a token is copied, from a drag or double click in the pane and from Zellij's selection alike: `auto` (`wl-copy` on a reachable Wayland display and not over ssh, else OSC 52: written to the Zellij clients' terminals, or through the pane's own terminal outside Zellij), `wl-copy`, `osc52`, `none`. | |
 | `select_command` | string | `""` | A shell command (`sh -c`, the text on stdin) that takes selected non-token text in place of margin's link opening and copying. Empty: margin does both. | `MARGIN_SELECT_COMMAND` |
 
 ## Diffs and code

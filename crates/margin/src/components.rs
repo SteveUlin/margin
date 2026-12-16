@@ -2556,6 +2556,16 @@ thread_local! {
     static LAYOUTS: Cell<usize> = const { Cell::new(0) };
 }
 
+/// The slot of row `id`'s table that holds column `x` of the row's grid, as (first column,
+/// width), from the layout the row was last drawn with: what a double click on a cell selects.
+pub fn table_slot_at(id: &str, x: u16) -> Option<(u16, u16)> {
+    TABLES.with(|c| {
+        let c = c.borrow();
+        let (lay, _) = c.rows.get(id)?;
+        lay.slots.iter().map(|s| (lay.ind + s.x, s.w)).find(|&(sx, sw)| x >= sx && x < sx + sw)
+    })
+}
+
 /// Run `f` on the table cache, rebuilt first if the doc, the width or the theme changed.
 fn with_tables<R>(cx: &Ctx, w: u16, f: impl FnOnce(&TableCache) -> R) -> R {
     // a table bound to a dataset gets new rows without a new revision (data.rs `expand`)
@@ -2689,6 +2699,15 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     }
     let mut buttons = Vec::new();
     if cx.mouse && b.opt("target").is_some() {
+        // the open mark: one click on it opens the row's target, since a double click on a row
+        // selects and copies. It sits one cell after the table's last column, when the pane
+        // has that room (the table's layout has no slot for it yet); it comes first, so it wins
+        // over the row's own button under it
+        let mx = lay.ind + widgets::table_width(&lay.slots) + 1;
+        if mx + 1 < w {
+            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(g0));
+            buttons.push((mx - 1, 0, 3, format!("mg:openmark/{}", b.id)));
+        }
         buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
     }
     Drawn { grid: Some(g), tick, buttons, ..Default::default() }
@@ -3173,10 +3192,10 @@ mod dash_tests {
         let (text, dr) = render_at(&d, 40, true, 1000.0);
         let rows: Vec<&str> = text.lines().collect();
         assert!(rows[0].ends_with("Job            Age"), "{text}");
-        assert!(rows[2].ends_with("backup         16m") && rows[3].ends_with("ada   5s"), "ages count from the clock, right-aligned:\n{text}");
+        assert!(rows[2].contains("backup         16m") && rows[3].ends_with("ada   5s"), "ages count from the clock, right-aligned:\n{text}");
         assert!(!text.contains("kept, not drawn") && !text.contains("nothing running"));
-        assert_eq!(dr["j1"].buttons.len(), 1);
-        assert_eq!(dr["j1"].buttons[0].3, "mg:open/j1", "the row is the button");
+        assert!(rows[2].ends_with("backup         16m ›"), "a row with a target ends in its open mark:\n{text}");
+        assert_eq!(dr["j1"].buttons.iter().map(|b| b.3.as_str()).collect::<Vec<_>>(), ["mg:openmark/j1", "mg:open/j1"], "the open mark, then the row as the button");
         assert!(dr["j2"].buttons.is_empty(), "no target, nothing to open");
         assert_eq!((dr["j1"].tick, dr["j2"].tick, dr["j3"].tick), (Some(30.0), Some(0.1), None), "an old age ticks slowly, a spinner fast, a still row not at all");
         assert!(rows[3].contains(&format!("sync by {}\u{a0}ada", theme::current().badge("ada").glyph)), "a mention in a text cell: {text}");

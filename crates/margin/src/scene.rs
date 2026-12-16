@@ -1902,7 +1902,11 @@ impl Scene {
                 if self.linked {
                     keys.push(("S", &stop_label));
                 }
-                keys.extend([("zM/zR", "fold all"), ("m", if inp.mouse { "mouse off" } else { "mouse on" }), ("q", "quit")]);
+                keys.push(("zM/zR", "fold all"));
+                if inp.mouse {
+                    keys.push(("drag/2×click", "copy"));
+                }
+                keys.extend([("m", if inp.mouse { "mouse off" } else { "mouse on" }), ("q", "quit")]);
             } else {
                 // while changes wait unseen, the key that walks them
                 if self.unseen_n > 0 {

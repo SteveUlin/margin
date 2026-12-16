@@ -101,6 +101,37 @@ struct Live {
     row_click: Option<(String, f64)>,
     /// More was asked for and a handler is registered to answer: what the panel says meanwhile.
     asked: Option<Asked>,
+    /// The text selected in the pane and copied: it stays lit until Esc, the next press, or a
+    /// frame that no longer shows that text there.
+    picked: Option<Picked>,
+    /// Which click of a run on one cell the last one was: the second selects, the third the line.
+    clicks: vellum::select::Clicks,
+    /// The section the last single click folded or unfolded: a double click takes that back,
+    /// since its first click could not know a second was coming.
+    fold_click: Option<String>,
+}
+
+/// A selection that was copied: its cells, the text they held then, when, and where it went
+/// (`select::plain`'s answer, or `too long`).
+struct Picked {
+    range: vellum::select::Selection,
+    text: String,
+    at: f64,
+    how: &'static str,
+}
+
+/// How long the note beside a fresh selection says what became of the copy (seconds).
+const COPIED_SECS: f64 = 1.5;
+
+/// Does a double click on a table row or a timeline span with a target open it? False (sulin,
+/// 2026-12-16: "as a default a double click should highlight and copy the text"): it copies the
+/// cell like any other, and the row opens with Enter or a click on its open mark. True brings
+/// back the double click that opens, and such rows then copy only by dragging.
+const DOUBLE_CLICK_OPENS_ROWS: bool = false;
+
+/// The cells a selection may cover: all but the gutter and the right margin, which are not text.
+fn text_clip(g: &Grid) -> vellum::layout::Rect {
+    vellum::layout::Rect::new(1, 0, g.w.saturating_sub(2), g.h)
 }
 
 /// A `<board>.detail` some handler will be run for: the block, when (epoch seconds), and what
@@ -403,6 +434,9 @@ impl Live {
             detail_at: None,
             detail_sent: None,
             row_click: None,
+            picked: None,
+            clicks: Default::default(),
+            fold_click: None,
             asked: None,
         }
     }
@@ -1138,6 +1172,67 @@ impl Live {
         }
     }
 
+    /// Select `range` of the frame on screen and copy its text: to `select_command` or the
+    /// clipboard as `select::plain` has it, except that an OSC 52 with no Zellij client tty to
+    /// write to goes out through the pane's own terminal (a bare terminal, ssh, a web client),
+    /// where it used to go nowhere. An empty range selects nothing.
+    fn pick(&mut self, range: vellum::select::Selection, g: &Grid, now: f64, screen: &mut Screen) {
+        let text = range.text(g, text_clip(g), vellum::select::is_rule);
+        self.picked = None;
+        if text.is_empty() {
+            return;
+        }
+        // a test never writes to the ttys of the Zellij session it happens to run in
+        let through_pane = self.cfg.select_command.trim().is_empty() && select::clipboard_mode(&self.cfg) == "osc52" && (cfg!(test) || select::client_ttys().is_empty());
+        let how = match through_pane {
+            true if screen.copy(&text) => "osc52",
+            true => "too long",
+            false => select::plain(&text, &self.cfg),
+        };
+        select::log_line(&format!("pane copy {} chars via {how}", text.chars().count()));
+        self.picked = Some(Picked { range, text, at: now, how });
+    }
+
+    /// The second or third click on one cell: select what is under it and copy it. A word; in a
+    /// table row the cell's whole value; text in the code and link colour as one span; with a
+    /// third click the line. And the fold the first click made is taken back.
+    fn pick_unit(&mut self, g: &Grid, x: u16, y: u16, nth: u8, now: f64, screen: &mut Screen) {
+        use vellum::select::Unit;
+        if let Some(sec) = self.fold_click.take() {
+            self.toggle_fold(&sec, None, true);
+        }
+        let in_table = self.scene.row_at(x, y).and_then(|id| self.doc.find(id)).is_some_and(|b| b.kind == "tr");
+        let marked = g.get(x, y).is_some_and(|c| c.style.fg == Some(vellum::color::EVERFOREST.aqua));
+        let unit = match nth {
+            3.. => Unit::Line,
+            _ if in_table => Unit::Field,
+            _ if marked => Unit::Span,
+            _ => Unit::Word,
+        };
+        // a table cell is its column's slot, whatever the gap to the next (rows are drawn
+        // from column 1, the scene's item origin)
+        let slot = self.scene.row_at(x, y).filter(|_| unit == Unit::Field).and_then(|id| crate::components::table_slot_at(id, x.saturating_sub(1)));
+        let range = match slot {
+            Some((sx, sw)) => vellum::select::unit_at(g, x, y, Unit::Line, vellum::layout::Rect::new(sx + 1, y, sw, 1).intersect(text_clip(g))),
+            None => vellum::select::unit_at(g, x, y, unit, text_clip(g)),
+        };
+        match range {
+            Some(range) => self.pick(range, g, now, screen),
+            None => self.picked = None,
+        }
+    }
+
+    /// Does the element at (x, y) give a double click its own meaning? None does by default:
+    /// a double click selects and copies. With `DOUBLE_CLICK_OPENS_ROWS` a table row or a
+    /// timeline span with a target opens (`click` counts the two).
+    fn double_click_acts(&self, g: &Grid, x: u16, y: u16) -> bool {
+        if !DOUBLE_CLICK_OPENS_ROWS || self.scene.in_detail(x, y) {
+            return false;
+        }
+        let tok = self.scene.hit_at(x, y).map(String::from).or_else(|| token_at(g, x, y)).as_deref().and_then(select::parse_token);
+        tok.filter(|t| t.verb == "open").and_then(|t| self.doc.find(&t.id)).is_some_and(|b| (b.kind == "tr" || b.kind == "span") && b.opt("target").is_some())
+    }
+
     /// A click (mouse mode on): a token under the pointer acts as if selected; anywhere else on a
     /// section header folds that section, so a group closes with one click.
     fn click(&mut self, grid: &Grid, x: u16, y: u16, now: f64) {
@@ -1220,6 +1315,12 @@ impl Live {
             self.fire(&id, &name, "mouse", now);
             return;
         }
+        // a table row's open mark: the row takes the focus, then opens
+        if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:openmark/")).map(String::from) {
+            self.scene.focus = Some(id.clone());
+            self.fire(&id, "open", "mouse", now);
+            return;
+        }
         if let Some(t) = button.or_else(|| token_at(grid, x, y)).as_deref().and_then(select::parse_token) {
             // a click that opens a block's target is the open action: the same event as enter
             if t.verb == "open" && t.artifact.as_deref().map(|a| a == self.art).unwrap_or(true) && self.doc.find(&t.id).is_some() {
@@ -1230,7 +1331,7 @@ impl Live {
                 if let Some(has_target) = row.filter(|_| !self.scene.in_detail(x, y)) {
                     let double = self.row_click.take().map(|(id, at)| id == t.id && now - at <= DOUBLE_CLICK).unwrap_or(false);
                     self.scene.focus = Some(t.id.clone());
-                    if !double || !has_target {
+                    if !DOUBLE_CLICK_OPENS_ROWS || !double || !has_target {
                         self.row_click = Some((t.id.clone(), now));
                         return;
                     }
@@ -1257,6 +1358,28 @@ impl Live {
             None => {}
         }
     }
+}
+
+/// The note beside a fresh selection: what became of the copy. It sits after the range's last
+/// cell, before its first when there is no room there, else on the row under it.
+fn copied_note(g: &mut Grid, spans: &[(u16, u16, u16)], how: &str) {
+    let p = &vellum::color::EVERFOREST;
+    let (label, ink) = match how {
+        "none" => (" not copied ", p.red),
+        "too long" => (" too long to copy ", p.red),
+        _ => (" copied ", p.green),
+    };
+    let (Some(&(y0, xs, _)), Some(&(y1, _, xe))) = (spans.first(), spans.last()) else { return };
+    let (w, right) = (vellum::text::width(label) as u16, g.w.saturating_sub(1));
+    let (x, y) = if xe + 2 + w <= right {
+        (xe + 2, y1)
+    } else if xs >= w + 2 {
+        (xs - w - 1, y0)
+    } else {
+        (right.saturating_sub(w), if y1 + 1 < g.h { y1 + 1 } else { y0.saturating_sub(1) })
+    };
+    let area = g.area();
+    vellum::parts::tag(&mut g.pen(p.bg0, area), x, y, label, ink);
 }
 
 /// A selection as a quote: whitespace runs (indent, wrapped lines, right-aligned padding) become
@@ -2022,12 +2145,21 @@ impl PaneApp {
 
     /// What the pointer left on the frame: the selection being dragged, and in review mode the
     /// target with its reaction pills.
-    fn draw_pointer_marks(&mut self, grid: &mut Grid, size: Size) {
+    fn draw_pointer_marks(&mut self, grid: &mut Grid, size: Size, t: f64) -> Wake {
         let lv = self.pn.lv();
-        // the selection highlight, Everforest's visual-mode ground
+        let mut wake = Wake::default();
+        // the selection highlight, Everforest's visual-mode ground: the range being dragged,
+        // else the one that was copied, for as long as its text is still what is there
+        let (clip, look) = (text_clip(grid), vellum::select::Look::of(&vellum::color::EVERFOREST));
         if let Some((a, b, true)) = lv.drag {
-            for (y, xs, xe) in sel_rows(a, b, size.cols) {
-                grid.tint(vellum::layout::Rect::new(xs, y, xe - xs + 1, 1), vellum::color::Rgb::hex("#543a48"));
+            vellum::select::highlight(grid, &vellum::select::Selection::new(a, b), clip, look);
+        } else if lv.picked.as_ref().is_some_and(|p| p.range.text(grid, clip, vellum::select::is_rule) != p.text) {
+            lv.picked = None;
+        } else if let Some(p) = &lv.picked {
+            vellum::select::highlight(grid, &p.range, clip, look);
+            if t < p.at + COPIED_SECS {
+                copied_note(grid, &p.range.spans(grid, clip), p.how);
+                wake.at(p.at + COPIED_SECS);
             }
         }
         // review mode: the target stays tinted, and its reaction pills sit under it (above it
@@ -2051,6 +2183,7 @@ impl PaneApp {
                 tg.pills.push((x0, py, x - 1 - x0, r));
             }
         }
+        wake
     }
 
     /// Bring the kitty placements in step with the frame (see ImgSync for when a placement is
@@ -2189,14 +2322,18 @@ impl PaneApp {
             screen.repaint();
         } else if let (Some((a, b, moved)), Some(g)) = (lv.drag.take(), screen.shown().cloned()) {
             if moved {
-                let text = sel_text(&g, &sel_rows(a, b, cols));
-                if !text.is_empty() {
-                    let how = select::plain(&text, &lv.cfg);
-                    select::log_line(&format!("pane copy {} chars via {how}", text.chars().count()));
-                }
-                screen.repaint(); // without the highlight
+                // the range stays lit: it is what was copied
+                lv.clicks.reset();
+                lv.pick(vellum::select::Selection::new(a, b), &g, t, screen);
             } else {
-                lv.click(&g, x, y, t);
+                let nth = lv.clicks.click((x, y), t);
+                if nth >= 2 && !lv.double_click_acts(&g, x, y) {
+                    lv.pick_unit(&g, x, y, nth, t, screen);
+                } else {
+                    let folds = lv.view.folds.clone();
+                    lv.click(&g, x, y, t);
+                    lv.fold_click = lv.view.folds.iter().find(|(id, f)| folds.get(*id) != Some(*f)).map(|(id, _)| id.clone());
+                }
             }
         }
     }
@@ -2237,7 +2374,8 @@ impl App for PaneApp {
         self.wake = self.step_tab(size.cols, t, wall);
         self.step_toasts(t, wall);
         let mut frame = self.draw_scene(size, t, wall);
-        self.draw_pointer_marks(&mut frame.grid, size);
+        let marks_due = self.draw_pointer_marks(&mut frame.grid, size, t);
+        self.wake.merge(marks_due);
         let (images, image_due) = self.sync_images(&mut frame, screen.shown().is_none(), size, t);
         self.wake.merge(frame.wake);
         self.wake.merge(image_due);
@@ -2301,6 +2439,8 @@ impl App for PaneApp {
         match event {
             // a card being typed into takes every key and paste, with their modifiers
             Event::Key(..) | Event::Paste(_) if lv.typed(&event, t) => {}
+            // Esc lets go of the selection, and is spent on that
+            Event::Key(Key::Esc, _) if lv.picked.take().is_some() => {}
             Event::Key(k, mods) => lv.key(k, mods.ctrl, t, screen),
             Event::Focus(f) => {
                 lv.focused = f;
@@ -2315,7 +2455,11 @@ impl App for PaneApp {
             Event::Mouse { kind: MouseKind::WheelUp, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(-3),
             Event::Mouse { kind: MouseKind::WheelDown, .. } => lv.scene.scroll_by(3),
             Event::Mouse { kind: MouseKind::WheelUp, .. } => lv.scene.scroll_by(-3),
-            Event::Mouse { kind: MouseKind::Press(0), x, y, .. } => lv.drag = Some(((x, y), (x, y), false)),
+            Event::Mouse { kind: MouseKind::Press(0), x, y, .. } => {
+                // a press anywhere lets go of the selection
+                lv.picked = None;
+                lv.drag = Some(((x, y), (x, y), false));
+            }
             Event::Mouse { kind: MouseKind::Drag(0), x, y, .. } => {
                 if let Some(d) = &mut lv.drag {
                     d.1 = (x, y);
@@ -3248,11 +3392,13 @@ mod action_tests {
         let on_row = !lv.scene.in_detail(x, y);
         lv.click(&g, x, y, 7.0);
         if on_row {
-            // the row itself: one click selects, a slow second click selects again, a double opens
+            // the row itself: a click selects, and so does a second (a double click copies:
+            // copy_tests); its open mark opens
             assert!(!st.events().iter().any(|e| e.kind == "ci.open"), "one click only selects");
-            lv.click(&g, x, y, 9.0);
-            assert!(!st.events().iter().any(|e| e.kind == "ci.open"), "two slow clicks are not a double click");
-            lv.click(&g, x, y, 9.2);
+            lv.click(&g, x, y, 7.2);
+            assert!(!st.events().iter().any(|e| e.kind == "ci.open"), "nor does a second click open");
+            let (x, y) = lv.scene.hits.iter().find(|h| h.3 == "mg:openmark/job-1").map(|h| (h.0, h.1)).expect("the row's open mark");
+            lv.click(&g, x + 1, y, 9.0);
         }
         assert!(st.events().iter().any(|e| e.kind == "ci.open" && e.id == "job-1" && e.via == "mouse"));
         std::fs::remove_dir_all(&st.home).ok();
@@ -3589,5 +3735,202 @@ mod typing_tests {
         s.send(&format!("\x1b[<0;12;{}M\x1b[<0;12;{}m", row + 1, row + 1));
         assert_eq!(s.typing(), None, "the focus left the card");
         assert!(s.screen().contains("typed") && s.screen().contains("draft kept"), "{}", s.screen());
+    }
+}
+
+/// Selecting and copying in the pane, through the whole loop: SGR mouse bytes go in, the frame
+/// on screen and the bytes for the terminal come out. The clipboard is the OSC 52 in those bytes.
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use vellum::run::Loop;
+    use vellum::term::{Polled, Size};
+
+    struct Stage {
+        st: Store,
+        app: PaneApp,
+        lp: Loop,
+        t: f64,
+        /// Every byte sent to the terminal since the last `copies`.
+        out: String,
+    }
+
+    fn stage() -> Stage {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "b", "title": "b", "blocks": [
+            {"type": "text", "id": "p", "text": "See src/run.rs:42, then run `cargo test -p vellum` twice."},
+            {"type": "todo", "id": "t1", "text": "ship it"},
+            {"type": "section", "id": "sec", "title": "Jobs", "children": [
+                {"type": "table", "id": "job", "columns": [{"key": "name", "title": "Job"}, {"key": "note", "title": "Note"}], "children": [
+                    {"type": "tr", "id": "job-1", "target": "https://example.com/job/1", "cells": {"name": "build", "note": "exit code 2"}},
+                    {"type": "tr", "id": "job-2", "cells": {"name": "test", "note": "all 40 green"}}]}]}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        let cfg = Config { motion: "off".into(), clipboard: "osc52".into(), ..Config::default() };
+        let pn = Pane::open(&st, "b", &[], &cfg, "tty", true, true).unwrap();
+        let app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, Reported::default(), 70);
+        let mut s = Stage { st, app, lp: Loop::new(Parser::new(), Size { cols: 70, rows: 30, px_w: 0, px_h: 0 }), t: 1.0, out: String::new() };
+        assert!(s.lp.frame(&mut s.app, s.t).is_none());
+        s
+    }
+
+    impl Stage {
+        /// The terminal sends `bytes` `dt` seconds after the last; the pane takes them and draws.
+        fn send(&mut self, bytes: &str, dt: f64) {
+            self.t += dt;
+            self.lp.woke(&mut self.app, Polled { input: bytes.as_bytes().to_vec(), resized: None, ready: vec![] }, self.t);
+            assert!(self.lp.frame(&mut self.app, self.t).is_none());
+            self.out += &self.lp.take_output();
+        }
+        fn grid(&self) -> &Grid {
+            self.lp.screen().shown().unwrap()
+        }
+        /// The cell where `needle` starts on screen (the fixture has no wide glyph before any).
+        fn find(&self, needle: &str) -> (u16, u16) {
+            let text = self.grid().to_text();
+            let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not on screen:\n{text}"));
+            (line[..line.find(needle).unwrap()].chars().count() as u16, y as u16)
+        }
+        fn press(&mut self, (x, y): (u16, u16), dt: f64) {
+            self.send(&format!("\x1b[<0;{};{}M", x + 1, y + 1), dt);
+        }
+        fn release(&mut self, (x, y): (u16, u16)) {
+            self.send(&format!("\x1b[<0;{};{}m", x + 1, y + 1), 0.02);
+        }
+        /// A click, `dt` after whatever came before.
+        fn click(&mut self, at: (u16, u16), dt: f64) {
+            self.press(at, dt);
+            self.release(at);
+        }
+        fn dclick(&mut self, at: (u16, u16)) {
+            self.click(at, 1.0);
+            self.click(at, 0.15);
+        }
+        /// The texts copied since the last call: one for each OSC 52 sent.
+        fn copies(&mut self) -> Vec<String> {
+            let out = std::mem::take(&mut self.out);
+            out.split("\x1b]52;c;").skip(1).map(|s| String::from_utf8(unbase64(s.split('\x1b').next().unwrap())).unwrap()).collect()
+        }
+        /// The text on the selection's ground, row by row.
+        fn lit(&self) -> String {
+            let g = self.grid();
+            let mut buf = [0u8; 4];
+            let row = |y: u16| (0..g.w).filter_map(|x| g.get(x, y).filter(|c| c.style.bg == Some(vellum::color::EVERFOREST.bg_visual) && c.width > 0)).map(|c| c.sym.as_str(&mut buf).to_string()).collect::<String>();
+            (0..g.h).map(row).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n")
+        }
+        fn events(&self, kind: &str) -> Vec<String> {
+            self.st.events().into_iter().filter(|e| e.kind == kind).map(|e| e.id).collect()
+        }
+    }
+
+    fn unbase64(s: &str) -> Vec<u8> {
+        const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = Vec::new();
+        for quad in s.as_bytes().chunks(4) {
+            let pad = quad.iter().filter(|b| **b == b'=').count();
+            let n = quad[..4 - pad].iter().fold(0u32, |n, b| n << 6 | ABC.iter().position(|a| a == b).unwrap() as u32) << (6 * pad as u32);
+            out.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_drag_highlights_and_copies_once_when_the_button_comes_up() {
+        let mut s = stage();
+        let (x, y) = s.find("See src");
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", x + 17, y + 1), 0.1);
+        assert_eq!(s.lit(), "See src/run.rs:42", "the range shows while the button is down");
+        assert_eq!(s.copies(), [""; 0], "and nothing is copied yet");
+        s.release((x + 16, y));
+        assert_eq!(s.copies(), ["See src/run.rs:42"]);
+        assert!(s.grid().to_text().contains(" copied "), "the pane says so:\n{}", s.grid().to_text());
+        // later frames: the range stays, nothing is copied again, and the note goes
+        s.send("", 5.0);
+        assert_eq!((s.lit().as_str(), s.copies().len()), ("See src/run.rs:42", 0));
+        assert!(!s.grid().to_text().contains(" copied "));
+        // Esc lets go of it, and does nothing else
+        s.send("\x1b[27u", 0.5);
+        assert_eq!(s.lit(), "");
+        // a click elsewhere does too
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", x + 3, y + 1), 0.1);
+        s.release((x + 2, y));
+        assert_eq!((s.lit().as_str(), s.copies()), ("See", vec!["See".to_string()]));
+        let blank = (60, y);
+        s.click(blank, 2.0);
+        assert_eq!((s.lit().as_str(), s.copies().len()), ("", 0));
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    #[test]
+    fn a_double_click_copies_the_word_a_code_span_or_with_a_third_click_the_line() {
+        let mut s = stage();
+        let (x, y) = s.find("run.rs");
+        s.click((x, y), 1.0);
+        assert_eq!((s.lit().as_str(), s.copies().len()), ("", 0), "one click selects nothing");
+        s.click((x, y), 0.15);
+        assert_eq!((s.lit().as_str(), s.copies()), ("src/run.rs:42", vec!["src/run.rs:42".to_string()]), "the path with its line, without the comma");
+        s.click((x, y), 0.15);
+        let line = "See src/run.rs:42, then run cargo test -p vellum twice.";
+        assert_eq!((s.lit().as_str(), s.copies()), (line, vec![line.to_string()]), "a third click takes the line");
+        let code = s.find("test -p");
+        s.dclick(code);
+        assert_eq!(s.copies(), ["cargo test -p vellum"], "a code span is one unit");
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    #[test]
+    fn a_double_click_in_a_table_copies_the_cell_and_the_open_mark_opens_the_row() {
+        let mut s = stage();
+        let cell = s.find("40 green");
+        s.dclick(cell);
+        assert_eq!((s.lit().as_str(), s.copies()), ("all 40 green", vec!["all 40 green".to_string()]));
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("job-2"), "the first click still selected the row");
+        // a row with a target is no different: a double click copies its cell and opens nothing
+        let cell = s.find("exit code");
+        s.dclick(cell);
+        assert_eq!((s.events("b.open"), s.copies(), s.lit().as_str()), (vec![], vec!["exit code 2".to_string()], "exit code 2"));
+        // its open mark opens it with one click, and the row takes the focus
+        s.click((60, cell.1 + 1), 1.0);
+        let (x, y, ..) = s.app.pn.lv().scene.hits.iter().find(|h| h.3 == "mg:openmark/job-1").cloned().expect("a row with a target has an open mark");
+        assert_eq!(s.grid().to_text().lines().nth(y as usize).unwrap().trim_end().chars().last(), Some('›'));
+        s.click((x + 1, y), 1.0);
+        assert_eq!((s.events("b.open"), s.copies().len()), (vec!["job-1".to_string()], 0));
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("job-1"));
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    #[test]
+    fn a_single_click_acts_and_copies_nothing() {
+        let mut s = stage();
+        let (x, y, ..) = s.app.pn.lv().scene.hits.iter().find(|h| h.3.starts_with("mg:todo/t1")).cloned().expect("the todo's box is a button");
+        s.click((x, y), 1.0);
+        assert_eq!(s.events("tick"), ["t1"]);
+        let head = s.find("Jobs");
+        s.click(head, 1.0);
+        assert!(!s.grid().to_text().contains("all 40 green"), "the section folded");
+        assert_eq!((s.copies().len(), s.lit().as_str()), (0, ""));
+        // a double click on the header: the word is copied and the fold is as it was
+        s.click(head, 1.0);
+        assert!(s.grid().to_text().contains("all 40 green"));
+        s.dclick(head);
+        assert_eq!(s.copies(), ["Jobs"]);
+        assert!(s.grid().to_text().contains("all 40 green"), "the second click took the fold back");
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    #[test]
+    fn the_selection_goes_when_what_is_under_it_changes() {
+        let mut s = stage();
+        let cell = s.find("40 green");
+        s.dclick(cell);
+        assert_eq!(s.lit(), "all 40 green");
+        s.send("zM", 1.0);
+        assert!(!s.grid().to_text().contains("all 40 green"), "every section folded");
+        assert_eq!(s.lit(), "");
+        s.send("zR", 1.0);
+        assert_eq!(s.lit(), "", "and it does not come back with the text");
+        std::fs::remove_dir_all(&s.st.home).ok();
     }
 }

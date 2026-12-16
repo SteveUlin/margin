@@ -228,7 +228,7 @@ its own id.
   `optional: true`: drop this column first when the pane is narrow. `summary: true` (a `runs`
   column only): each strip ends with its failure count.
 - Row fields: `cells` (an object keyed by column key; a missing key is a blank cell), `target` (a
-  URL or `mg:` token: enter or a double click appends `<board>.open` for the `open` handler), `detail`
+  URL or `mg:` token: enter or a click on the row's `›` appends `<board>.open` for the `open` handler), `detail`
   (shown in the detail panel), `after` (the rows it sits on, for a `graph` column), `actions`
   (keys on this row; on the table: on every row).
 
