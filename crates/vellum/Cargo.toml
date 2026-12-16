@@ -15,3 +15,9 @@ png = "0.17"
 # 87x6-cell plot is 750 KB of base64 a change. Already in the build as png's own dependency,
 # so naming it adds no crate.
 miniz_oxide = "0.8"
+
+# The gallery's tests hold it to the code (a public component with no entry fails), so
+# `cargo test` must build and run them: an example's tests are skipped by default.
+[[example]]
+name = "gallery"
+test = true
