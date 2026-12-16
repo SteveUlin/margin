@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Who ran when in one Claude Code session, and what it has used: a timeline with a lane for the
+# session's own turns and a lane for each subagent, and under it two meters (tokens, split by
+# who used them, and the context the session holds). A script margin runs as a handler.
+#
+# Run it as the handler of a refresh event (TIMELINE_ONCE=1: print once and exit), and let
+# whatever owns the schedule emit that event (margin help handlers, margin help integrate):
+#   margin new live
+#   margin handler add timeline-refresh --on live.refresh --board live --owns tl -- env TIMELINE_ONCE=1 /path/to/margin/providers/timeline [SESSION]
+#   crontab -e:   * * * * *  /path/to/margin emit live.refresh --project <project>
+# Without TIMELINE_ONCE it loops and prints on change: the output of an outside owner's pipe
+# (margin owner add, then `… | while read -r line; do margin apply live --as timeline <<<"$line"; done`).
+#
+# What it reads, and nothing else:
+# - the session's transcript: a turn is a span in the lane `main`, from its prompt to the
+#   assistant's `end_turn` (providers/lib/transcript.jq); a turn with no end is running, and
+#   one with no end that has been quiet for 10 minutes was stopped (drawn as cancelled).
+# - `<session>/subagents/agent-*.jsonl` beside it, with each one's `.meta.json`: a subagent is
+#   a span from its first entry to its last, in a lane named by its `description`; `finished`
+#   in the meta file ends it, and without that it is running until it has been quiet for 10
+#   minutes.
+# - `message.usage` on assistant entries, once per `message.id`: the tokens. TIMELINE_FIELDS
+#   names the usage fields that count (default: input_tokens output_tokens
+#   cache_creation_input_tokens, so a cached read does not count; add cache_read_input_tokens
+#   if your budget counts it). The context meter is the newest main-thread entry's input,
+#   cached or not.
+#
+# What no transcript holds, so it comes from the environment or is left out:
+# - the budget: TIMELINE_LIMIT (tokens). Without it the tokens meter shows the amount and each
+#   contributor's share, with no limit, no percentage and no "full in".
+# - when the budget resets: TIMELINE_RESET (RFC 3339). Without it, no "resets in".
+# - from when tokens count toward it: TIMELINE_SINCE (RFC 3339; default: the whole session).
+# - soft thresholds: TIMELINE_THRESHOLDS (amounts, space-separated).
+# - the context window: TIMELINE_CONTEXT (tokens). Without it the context meter is an amount.
+# - cost: a transcript has token counts, not prices. Nothing here shows money.
+# - waiting on a permission: a transcript does not say that a tool call is waiting for an
+#   answer, so no span is ever `waiting`.
+#
+# Privacy: a turn's label is its number and the first line of its prompt cut to TIMELINE_CHARS
+# (default 18; 0: the number alone). A subagent's lane is the description it was spawned with.
+# Nothing else of a message is read out.
+#
+# SESSION: a session id or transcript path; default the newest transcript for this directory
+# (providers/lib/session.sh). Env: TIMELINE_EVERY (s, default 5), TIMELINE_WINDOW (the chart's
+# width in time, default 1h; spans that ended before it are left out), TIMELINE_PREFIX (default
+# tl), TIMELINE_CACHE (a directory for the totals of subagents that are done; default
+# $XDG_CACHE_HOME/margin/timeline), TIMELINE_ONCE=1 prints once and exits.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$HERE/lib/session.sh"
+EVERY=${TIMELINE_EVERY:-5}
+P=${TIMELINE_PREFIX:-tl}
+WINDOW=${TIMELINE_WINDOW:-1h}
+CHARS=${TIMELINE_CHARS:-18}
+FIELDS=${TIMELINE_FIELDS:-input_tokens output_tokens cache_creation_input_tokens}
+SINCE=${TIMELINE_SINCE:-}
+CACHE=${TIMELINE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/margin/timeline}
+QUIET=600    # seconds without an entry after which an unfinished turn or subagent counts as stopped
+RECENT=900   # the rate is the tokens of the newest quarter hour
+prev="" last_sig=""
+
+# TIMELINE_WINDOW in seconds: 90s, 30m, 2h, 1d
+window_secs() {
+  local n=${WINDOW%[smhd]} u=${WINDOW: -1}
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo 3600; return; }
+  case "$u" in s) echo "$n" ;; m) echo $((n * 60)) ;; h) echo $((n * 3600)) ;; d) echo $((n * 86400)) ;; *) echo 3600 ;; esac
+}
+
+# jq shared by both readers: the tokens of a list of assistant entries, each message once
+TOK='def tok($fields): . as $u | reduce $fields[] as $f (0; . + ($u[$f] // 0));
+     def spent($fields): group_by(.message.id // .uuid) | map(.[-1].message.usage | tok($fields)) | add // 0;'
+
+# the main thread: {turns: [{n, at, end, last, tools, prompt}], tokens, recent, context}
+main_facts() {
+  jq -cRn -L "$HERE/lib" --argjson chars "$CHARS" --arg fields "$FIELDS" --arg since "$SINCE" --arg recent "$1" 'include "transcript";'"$TOK"'
+    ($fields | split(" ") | map(select(. != ""))) as $f
+    | entries as $e
+    | (reduce $e[] as $x ({t: []};
+        (if (.t | length) > 0 and $x.timestamp then .t[-1].last = $x.timestamp else . end)
+        | if ($x | starts_turn) then
+            .t += [{n: ((.t | length) + 1), at: $x.timestamp, end: null, tools: 0,
+                    prompt: (if $chars > 0 then ($x.message.content | if type == "string" then . else (map(select(.type == "text") | .text) | join(" ")) end | short($chars)) else "" end)}]
+          elif (.t | length) == 0 then .
+          elif $x.type == "assistant" then
+            .t[-1].tools += ([$x.message.content | arrays | .[] | select(.type == "tool_use")] | length)
+            | if ($x | ends_turn) then .t[-1].end = $x.timestamp else . end
+          else . end)).t as $turns
+    | [$e[] | select(.type == "assistant" and .message.usage and .timestamp)] as $a
+    | {turns: $turns,
+       tokens: ($a | map(select(.timestamp >= $since)) | spent($f)),
+       recent: ($a | map(select(.timestamp >= $recent)) | spent($f)),
+       context: ($a | last | .message.usage | if . then (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0) else null end)}'
+}
+
+# one subagent's transcript: {first, last, tools, tokens, recent}. A file that has been quiet
+# for longer than the rate's window cannot change the rate, and a finished one never changes:
+# its line is kept under its size and mtime and read back, so a session with hundreds of
+# subagents is read once
+agent_facts() {
+  local f=$1 recent=$2 now=$3 key mtime out
+  mtime=$(stat -c %Y "$f" 2>/dev/null || echo "$now")
+  key="$CACHE/$(basename "$f" .jsonl).$(sig "$f").$(printf '%s' "$FIELDS$SINCE" | cksum | cut -d' ' -f1)"
+  if (( now - mtime > RECENT )) && [[ -s "$key" ]]; then cat "$key"; return; fi
+  out=$(jq -cRn --arg fields "$FIELDS" --arg since "$SINCE" --arg recent "$recent" "$TOK"'
+    ($fields | split(" ") | map(select(. != ""))) as $f
+    | [inputs | fromjson? // empty | select(type == "object" and .timestamp)] as $e
+    | [$e[] | select(.type == "assistant" and .message.usage)] as $a
+    | {first: ($e | first | .timestamp), last: ($e | last | .timestamp),
+       tools: ([$e[] | select(.type == "assistant") | .message.content | arrays | .[] | select(.type == "tool_use")] | length),
+       tokens: ($a | map(select(.timestamp >= $since)) | spent($f)),
+       recent: ($a | map(select(.timestamp >= $recent)) | spent($f))}' < "$f") || return 0
+  if (( now - mtime > RECENT )) && mkdir -p "$CACHE" 2>/dev/null; then printf '%s\n' "$out" > "$key"; fi
+  printf '%s\n' "$out"
+}
+
+render() {
+  local f=$1 now recent main agents="" dir a meta
+  now=$(date +%s)
+  recent=$(date -u -d "@$((now - RECENT))" +%FT%TZ)
+  main=$(main_facts "$recent" < "$f") || return 1
+  dir="${f%.jsonl}/subagents"
+  if [[ -d "$dir" ]]; then
+    for a in "$dir"/agent-*.jsonl; do
+      [[ -f "$a" ]] || continue
+      meta="${a%.jsonl}.meta.json"
+      agents+=$(agent_facts "$a" "$recent" "$now" | jq -c --arg id "$(basename "$a" .jsonl)" --slurpfile m <([[ -f "$meta" ]] && cat "$meta" || echo '{}') \
+        '. + {id: $id, name: ($m[0].description // $m[0].agentType // $id), kind: ($m[0].agentType // ""), finished: ($m[0].finished == true)}')$'\n'
+    done
+  fi
+  jq -cn --argjson main "$main" --slurpfile agents <(printf '%s' "$agents") --arg p "$P" --arg sid "$(basename "$f" .jsonl)" \
+    --argjson now "$now" --argjson window "$(window_secs)" --arg win "$WINDOW" --argjson quiet "$QUIET" --argjson recent "$RECENT" \
+    --arg limit "${TIMELINE_LIMIT:-}" --arg reset "${TIMELINE_RESET:-}" --arg thresholds "${TIMELINE_THRESHOLDS:-}" --arg context "${TIMELINE_CONTEXT:-}" '
+    def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0;
+    def num: if . == "" then null else (tonumber? // null) end;
+    def plural($n; $w): "\($n) \($w)\(if $n == 1 then "" else "s" end)";
+    def clean: with_entries(select(.value != null));
+    ($now - $window) as $from
+    # a turn or a subagent with no end that has been quiet too long was stopped
+    | [ $main.turns[] | . as $t
+        | (if .end then {end: .end, status: "ok"}
+           elif ($now - ((.last // .at) | epoch)) > $quiet then {end: (.last // .at), status: "cancelled"}
+           else {end: null, status: "running"} end) as $s
+        | select(($s.end // "9") | (. == "9" or epoch >= $from))
+        | {type: "span", id: "\($p)-t\(.n)", lane: "main", text: (["#\(.n)", (select(.prompt != "") | .prompt)] | join(" ")),
+           start: .at, end: $s.end, status: $s.status,
+           detail: ([(select(.tools > 0) | plural(.tools; "tool call")), (select($s.status == "cancelled") | "no end of turn, and quiet since")] | join(" · ") | select(. != ""))} | clean ] as $turns
+    | [ $agents[] | select(.first and .last) | . as $a
+        | (if .finished then {end: .last, status: "ok"}
+           elif ($now - (.last | epoch)) > $quiet then {end: .last, status: "cancelled"}
+           else {end: null, status: "running"} end) as $s
+        | select(($s.end // "9") | (. == "9" or epoch >= $from))
+        | {type: "span", id: "\($p)-\(.id)", lane: .name, text: .kind, start: .first, end: $s.end, status: $s.status,
+           detail: ([plural(.tools; "tool call"), "\(.tokens) tok", (select($s.status == "cancelled") | "not marked finished, and quiet since")] | join(" · "))} | clean ] as $subs
+    | ($turns + $subs) as $spans
+    | ([$spans[] | select(.status == "running")] | length) as $live
+    # the tokens by who used them: the session itself, its five largest subagents, the rest
+    | ([$agents[] | select(.tokens > 0)] | sort_by(-.tokens)) as $by
+    | ([{label: "main", value: $main.tokens}] + ($by[:5] | map({label: .name, value: .tokens}))
+       + (if ($by | length) > 5 then [{label: "\(($by | length) - 5) more", value: ($by[5:] | map(.tokens) | add)}] else [] end)
+       | map(select(.value > 0))) as $segments
+    | (($main.recent + ([$agents[].recent] | add // 0)) / ($recent / 60)) as $rate
+    | {type: "section", id: $p, title: "session · \($sid[0:8])",
+       note: (if ($spans | length) == 0 then "nothing in the last \($win)" else "\($live) running" end),
+       children: [
+         {type: "timeline", id: "\($p)-chart", window: $win, children: $spans},
+         ({type: "meter", id: "\($p)-tokens", label: "tokens", unit: "tok", segments: $segments,
+           limit: ($limit | num), reset: (if $reset == "" then null else $reset end),
+           thresholds: ($thresholds | split(" ") | map(num | values) | if length == 0 then null else . end),
+           rate: (if $rate > 0 then ($rate | round) else null end)} | clean),
+         ($main.context | values | {type: "meter", id: "\($p)-context", label: "context", unit: "tok", used: ., limit: ($context | num)} | clean)
+       ]}'
+}
+
+while :; do
+  f=$(session_file "${1:-${TIMELINE_SESSION:-}}")
+  if [[ -z "$f" ]]; then
+    out=$(jq -cn --arg p "$P" '{type: "section", id: $p, title: "session", note: "no transcript for this directory", children: []}')
+  else
+    # the transcript, its subagents' directory, and the minute: a quiet span turns into a
+    # stopped one with no new entry
+    s="$f:$(sig "$f"):$(sig "${f%.jsonl}/subagents"):$(( $(date +%s) / 60 ))"
+    if [[ "$s" != "$last_sig" ]]; then
+      last_sig=$s
+      out=$(render "$f") || out=""
+    fi
+  fi
+  if [[ -n "$out" && "$out" != "$prev" ]]; then
+    printf '%s\n' "$out"
+    prev=$out
+  fi
+  [[ -n "${TIMELINE_ONCE:-}" ]] && exit 0
+  sleep "$EVERY"
+done

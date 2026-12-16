@@ -194,3 +194,90 @@ fn a_meter_reads_its_amount_and_its_rate_from_a_dataset() {
     let text = t.ok(&["render", "budget", "--width", "80", "--height", "12"], "");
     assert!(row(&text, "tokens").contains("900 / 1000 tok  90%"), "a record more and the meter follows, with no write to the board:\n{text}");
 }
+
+fn has(cmd: &str) -> bool {
+    Command::new(cmd).arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+/// The shipped `providers/timeline` on a synthetic session: one finished turn that spawned a
+/// subagent, and a turn that never ended. Its one line goes into a board as it is; the spans,
+/// their lanes and the tokens are what the transcript holds, and what no transcript holds (a
+/// limit, a reset) is there only when the environment gives it.
+#[test]
+fn the_timeline_provider_turns_a_session_into_spans_and_token_meters() {
+    if !has("bash") || !has("jq") {
+        eprintln!("skipped: bash or jq is not on PATH");
+        return;
+    }
+    let t = Tmp::new("provider");
+    let dir = t.root.join("projects/-work-demo");
+    std::fs::create_dir_all(dir.join("sess1/subagents")).unwrap();
+    std::fs::write(
+        dir.join("sess1.jsonl"),
+        r#"{"type":"user","isSidechain":false,"cwd":"/work/demo","timestamp":"2026-11-11T10:00:00.000Z","message":{"role":"user","content":"build the parser\nand keep it small"}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-11-11T10:00:10.000Z","message":{"id":"m1","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":1000,"cache_read_input_tokens":9000},"content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"/work/demo/src/parse.rs"}}]}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-11-11T10:00:11.000Z","message":{"id":"m1","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":60,"cache_creation_input_tokens":1000,"cache_read_input_tokens":9000},"content":[{"type":"tool_use","id":"toolu_2","name":"Task","input":{}}]}}
+{"type":"user","isSidechain":false,"timestamp":"2026-11-11T10:00:20.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-11-11T10:10:00.000Z","message":{"id":"m2","stop_reason":"end_turn","usage":{"input_tokens":200,"output_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":11000},"content":[{"type":"text","text":"done"}]}}
+{"type":"user","isSidechain":false,"timestamp":"2026-11-11T10:35:00.000Z","message":{"role":"user","content":"now the tests"}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-11-11T10:38:00.000Z","message":{"id":"m3","stop_reason":"tool_use","usage":{"input_tokens":300,"output_tokens":700,"cache_creation_input_tokens":2000,"cache_read_input_tokens":12000},"content":[{"type":"tool_use","id":"toolu_3","name":"Bash","input":{}}]}}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("sess1/subagents/agent-a1.jsonl"),
+        r#"{"type":"user","isSidechain":true,"agentId":"a1","timestamp":"2026-11-11T10:00:15.000Z","message":{"role":"user","content":"survey the code"}}
+{"type":"assistant","isSidechain":true,"agentId":"a1","timestamp":"2026-11-11T10:06:00.000Z","message":{"id":"s1","stop_reason":"tool_use","usage":{"input_tokens":5000,"output_tokens":900,"cache_creation_input_tokens":100},"content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]}}
+{"type":"assistant","isSidechain":true,"agentId":"a1","timestamp":"2026-11-11T10:08:00.000Z","message":{"id":"s2","stop_reason":"end_turn","usage":{"input_tokens":6000,"output_tokens":300},"content":[{"type":"text","text":"the report"}]}}
+"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("sess1/subagents/agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Survey the parser","finished":true}"#).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/timeline");
+    let line = |env: &[(&str, &str)]| -> Value {
+        let out = Command::new("bash")
+            .arg(&script)
+            .arg("sess1")
+            .env("CLAUDE_PROJECTS", t.root.join("projects"))
+            .env("TIMELINE_CACHE", t.root.join("cache"))
+            .env("TIMELINE_ONCE", "1")
+            // the session is long over: a window wide enough to hold it
+            .env("TIMELINE_WINDOW", "36500d")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
+    };
+    let section = line(&[]);
+    let spans: Vec<(&str, &str, &str, &str)> =
+        section["children"][0]["children"].as_array().unwrap().iter().map(|s| (s["id"].as_str().unwrap(), s["lane"].as_str().unwrap(), s["text"].as_str().unwrap(), s["status"].as_str().unwrap())).collect();
+    assert_eq!(
+        spans,
+        [
+            ("tl-t1", "main", "#1 build the parser", "ok"),
+            // no end of turn and nothing since: stopped, not still running
+            ("tl-t2", "main", "#2 now the tests", "cancelled"),
+            ("tl-agent-a1", "Survey the parser", "Explore", "ok"),
+        ]
+    );
+    let first = &section["children"][0]["children"][0];
+    assert_eq!((first["start"].as_str(), first["end"].as_str()), (Some("2026-11-11T10:00:00.000Z"), Some("2026-11-11T10:10:00.000Z")));
+    // each message counts once (m1 is two entries), and a cached read does not count
+    let tokens = &section["children"][1];
+    assert_eq!(tokens["segments"], serde_json::json!([{"label": "main", "value": 4400}, {"label": "Survey the parser", "value": 12300}]));
+    assert!(tokens.get("limit").is_none() && tokens.get("reset").is_none() && tokens.get("rate").is_none(), "no transcript holds a budget: {tokens}");
+    let context = &section["children"][2];
+    assert_eq!((context["used"].as_u64(), context.get("limit")), (Some(14300), None), "the newest entry's input, cached or not");
+    // the line is a board's block as it is, and the budget comes from the environment
+    t.ok(&["new", "live"], r#"{"title": "Live", "blocks": []}"#);
+    t.ok(&["apply", "live"], &section.to_string());
+    let with = line(&[("TIMELINE_LIMIT", "40000"), ("TIMELINE_THRESHOLDS", "30000 36000"), ("TIMELINE_RESET", "2099-01-01T00:00:00Z"), ("TIMELINE_CONTEXT", "200000"), ("TIMELINE_CHARS", "0")]);
+    assert_eq!(with["children"][1]["limit"].as_u64(), Some(40000));
+    assert_eq!(with["children"][1]["thresholds"], serde_json::json!([30000, 36000]));
+    assert_eq!(with["children"][0]["children"][0]["text"].as_str(), Some("#1"), "TIMELINE_CHARS=0 keeps the prompt out");
+    t.ok(&["apply", "live"], &with.to_string());
+    let text = t.ok(&["render", "live", "--width", "92", "--height", "16"], "");
+    assert!(row(&text, "tokens").contains("16.7k / 40k tok  42%") && row(&text, "context").contains("14.3k / 200k tok"), "{text}");
+    assert!(row(&text, "Survey the pars").contains("Explore"), "{text}");
+}

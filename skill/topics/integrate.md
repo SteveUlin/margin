@@ -115,7 +115,7 @@ margin then runs nothing, and `--expect-every` shows the rows stale if the cron 
 
 ## The shipped providers
 
-Four scripts (bash + jq) come with margin, in `{{providers}}`. Each one's header has its
+Five scripts (bash + jq) come with margin, in `{{providers}}`. Each one's header has its
 registration; none is on a schedule until you give it one.
 
 ```sh
@@ -123,13 +123,17 @@ registration; none is on a schedule until you give it one.
 margin handler add jj-refresh    --on changes.refresh --board changes --owns jj -- {{providers}}/jj
 margin handler add queue-refresh --on live.refresh    --board live    --owns q  -- env QUEUE_ONCE=1 {{providers}}/queue
 margin handler add turns-refresh --on live.refresh    --board live    --owns tn -- env TURNS_ONCE=1 {{providers}}/turns
+margin handler add timeline-refresh --on live.refresh --board live    --owns tl -- env TIMELINE_ONCE=1 {{providers}}/timeline
 # a loop of its own: an outside owner, one write per line it prints
 margin owner add agents --board agents --owns ag --expect-every 5m
 {{providers}}/agents | while read -r line; do margin apply agents --as agents <<<"$line"; done
 ```
 
-`jj` is the current repository's recent changes, `queue` and `turns` read one Claude Code
-session's transcript, `agents` watches every session on the machine. All four only read.
+`jj` is the current repository's recent changes, `queue`, `turns` and `timeline` read one
+Claude Code session's transcript, `agents` watches every session on the machine. All five only
+read. `timeline` draws the session's turns and its subagents as a timeline with the tokens they
+used under it; a budget to hold those against is in no transcript, so it shows a limit only when
+`TIMELINE_LIMIT` gives it one (its header lists what else comes from the environment).
 
 ## Publish numbers for a board to draw
 

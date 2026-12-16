@@ -36,7 +36,8 @@ handler, a script following the log, or a session's hooks can act on.
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints
   three complete ones (board, fetch script, sample data); `margin help dashboards` covers the pieces.
 - **Shipped scripts** (`providers/`): a jj change ledger, a monitor of Claude Code sessions, a board
-  of queued messages, a turn ledger. Each one's header gives the handler (or owner) registration
+  of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
+  tokens they used. Each one's header gives the handler (or owner) registration
   and the cron line that run it.
 - Also: long-form notes (`margin doc`), and toasts.
 
