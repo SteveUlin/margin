@@ -281,6 +281,63 @@ for a failure. `summary: true` ends it with a count such as `2/12 failed`.
  "values": ["ok", "ok", "fail", "skip", null, "running"], "summary": true}
 ```
 
+**timeline** and **span**: who ran when. A lane a name, a bar a span, all on one time axis with
+a line at now. Each span is a child block of type `span`, so it has an id: a script ends one
+with a `set`, {{user}} moves the focus onto it, and a key on it carries its id.
+
+```json
+{"type": "timeline", "id": "tl", "window": "45m",
+ "actions": [{"key": "S", "name": "stop", "label": "stop the agent"}], "children": [
+  {"type": "span", "id": "plan-1", "lane": "lead", "text": "plan", "start": "2026-12-15T18:03:00Z",
+   "end": "2026-12-15T18:09:00Z"},
+  {"type": "span", "id": "build-1", "lane": "builder", "text": "build", "start": "2026-12-15T18:10:00Z",
+   "end": "2026-12-15T18:26:00Z", "status": "failed", "detail": "cargo test: 2 failed"},
+  {"type": "span", "id": "build-2", "lane": "builder", "text": "permission",
+   "start": "2026-12-15T18:44:00Z", "status": "waiting"},
+  {"type": "span", "id": "review-1", "lane": "lead", "text": "review", "start": "2026-12-15T18:10:00Z"}]}
+```
+
+- `start` and `end` are times (RFC 3339 or unix seconds). A span without an `end` is still
+  going: its bar grows to the now line and its lane ends with how long it has run. Write the
+  times, never a duration: the pane ticks.
+- `status`: `running` `ok` `failed` `waiting` `cancelled` (default: `running` without an end,
+  `ok` with one). Each has a colour and a shape: a failed bar ends in a cross, a waiting one is
+  hatched in the colour of what needs {{user}}, a cancelled one is a thin line.
+- `window` is how much time the chart shows, ending now (`90s`, `30m`, `2h`, `1h30m`); without
+  one it fits every span. The ticks count back from now (`-10m`).
+- A label goes inside its bar when it fits, beside it when not. With the focus on a span, its
+  label, status, duration, times and `detail` show in full under the chart.
+- `lanes` orders the lanes (default: the order their first spans appear). `rows` caps the
+  lanes drawn (default 12); lanes with a span still going keep their rows and a last row counts
+  the rest. In a column too narrow for a chart each lane is one line: its state and its time.
+- The timeline's `actions` apply to each span; `target` on a span makes enter open it. From the
+  shell: `margin add <board> tl span build-3 "build" lane=builder start=$(date -u +%FT%TZ)`, later
+  `margin set <board> build-3 status=ok end=$(date -u +%FT%TZ)`.
+- `now` pins the moment the chart is drawn at (a record of a finished run).
+
+**meter**: a budget: what is used of a limit, as a bar, with what is ahead. Meters that follow
+one another share their columns.
+
+```json
+{"type": "meter", "id": "m-tok", "label": "tokens", "used": 1550000, "limit": 2000000, "unit": "tok",
+ "thresholds": [1500000, 1800000], "rate": 31000, "reset": "2026-12-15T20:00:00Z"}
+```
+
+- `thresholds` are soft limits in the unit of `used`. The unfilled bar is tinted from each one
+  on; the fill is quiet under the first, takes yellow then orange as it passes them, and red at
+  the limit. The percentage takes the same colour.
+- `rate` is units a minute: with it the meter says `full in 14m`. `reset` is a time: `resets in
+  1h13`. With both, a limit the rate will not reach before the reset is not projected. `history`
+  (a list of `[time, amount]`) gives the rate in place of `rate`.
+- `segments` (`[{"label": "lead", "value": 412000}, …]`) split the bar by contributor, with a
+  legend under it; `used` then defaults to their sum.
+- `unit` follows the amounts (`tok`, `GB`); a currency sign leads them (`"unit": "$"`).
+- Bound to a dataset (`"data": "tokens"`, with `y` the record field holding the amount, default
+  `used`, and `x` its time, default `t`), the amount is the newest record and the rate is the
+  slope of the records: a script appends a number and the board is not written.
+- As the column narrows the projection moves under the bar, then the amounts go, and at last a
+  meter is its name and its percentage.
+
 **row**: one line about one thing, when a table is too rigid: a glyph, a tag, a badge, text, and
 on the right an aside and a live age. `detail` wraps under the row (three lines until focused).
 

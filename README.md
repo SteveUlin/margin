@@ -17,7 +17,8 @@ handler, a script following the log, or a session's hooks can act on.
 
 - **Boards.** `margin new` creates one, `margin add/set/rm/move` and `margin apply` change it,
   and every write is checked against a schema (`margin schema`). Plan steps, questions with
-  options, claims you can strike, sections, text, tables, run strips, name badges, plots.
+  options, claims you can strike, sections, text, tables, run strips, name badges, plots,
+  timelines, budget meters.
 - **A pane that only reads.** `margin view` watches the store and redraws; tabs show several
   boards (`margin view plan reviews`, `margin tab`); a detail panel shows the focused row in
   full. It runs nothing and opens nothing by itself.
@@ -63,6 +64,23 @@ margin open plan        # in Zellij: a split beside the tab you ran it from; els
 margin set plan t1 status done
 margin events           # what you did in the pane
 ```
+
+A timeline of who ran when, and a budget meter under it:
+
+```sh
+margin new agents --title "Agents"
+margin add agents - timeline tl window=30m
+margin add agents tl span r1 "survey" lane=researcher start=$(date -u -d '-12 min' +%FT%TZ)
+margin add agents tl span b1 "build" lane=builder start=$(date -u -d '-7 min' +%FT%TZ) status=waiting
+margin set agents r1 status=ok end=$(date -u +%FT%TZ)       # a span without an end is still running
+margin add agents - meter tok label=tokens used=412000 limit=1000000 unit=tok \
+  thresholds='[800000]' rate=14700                          # rate: units a minute -> "full in 40m"
+margin render agents --width 90                             # or: margin open agents
+```
+
+`margin schema timeline|span|meter` lists the fields; `margin help dashboards` has both under
+"Components", and `tests/shot/agents.json` is a whole board of them (`margin new agents <
+tests/shot/agents.json`).
 
 Creating and changing are different commands: `margin new` creates a board and refuses one
 that exists; every other write refuses a name with no board (and suggests the nearest), so a

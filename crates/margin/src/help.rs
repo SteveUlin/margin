@@ -229,7 +229,7 @@ mod tests {
             assert!(flat.contains(must), "the skill doesn't say {must:?}");
         }
         let d = topic("dashboards").unwrap();
-        for kind in ["rule", "table", "tr", "runs", "row", "status", "link", "tabs", "section", "text", "bullet", "todo", "decided", "question", "claim"] {
+        for kind in ["rule", "table", "tr", "runs", "timeline", "span", "meter", "row", "status", "link", "tabs", "section", "text", "bullet", "todo", "decided", "question", "claim"] {
             assert!(d.contains(&format!("**{kind}**")), "dashboards doesn't describe {kind}");
             assert!(crate::doc::SCHEMA.iter().any(|k| k.name == kind), "{kind} is not a component type");
         }

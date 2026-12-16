@@ -238,6 +238,9 @@ the text of `sheet --widths` bare and under Zellij, and `demo-zellij.png`, the d
 `input-*.png` are looks too: typed answers in the pane (a line with CJK and an emoji under the
 cursor, a box of several rows, a form, the cards once sent), which `tests/shot/input.sh`
 reshoots from the board in `input.json`. Read them after changing the controls or `entry.rs`.
+`agents.png` and `agents-zellij.png` are looks as well: the timeline and the budget meters in
+the pane, which `tests/shot/agents.sh` reshoots from the board in `agents.json`. Read them
+after changing margin's `timeline.rs` or `meter.rs`.
 After changing vellum, compare:
 
 ```sh

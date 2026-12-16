@@ -1,0 +1,42 @@
+{
+  "title": "Agents",
+  "purpose": "Who is running, for how long, and what it has cost",
+  "hints": ["S  stop the agent", "L  its log"],
+  "blocks": [
+    {"type": "section", "id": "run", "title": "Running", "note": "4 running · 1 waiting", "children": [
+      {"type": "timeline", "id": "tl", "window": "45m", "now": "2026-12-15T18:47:00Z",
+       "actions": [{"key": "S", "name": "stop", "label": "stop"}, {"key": "L", "name": "log", "label": "log"}],
+       "children": [
+        {"type": "span", "id": "lead-1", "lane": "lead", "text": "plan the split", "start": "2026-12-15T18:00:10Z", "end": "2026-12-15T18:06:00Z", "status": "ok"},
+        {"type": "span", "id": "lead-2", "lane": "lead", "text": "brief", "start": "2026-12-15T18:06:20Z", "end": "2026-12-15T18:09:30Z", "status": "ok"},
+        {"type": "span", "id": "parts-1", "lane": "parts-api", "text": "options structs", "start": "2026-12-15T18:09:40Z", "end": "2026-12-15T18:28:10Z", "status": "ok"},
+        {"type": "span", "id": "loop-1", "lane": "runloop", "text": "read term.rs", "start": "2026-12-15T18:09:45Z", "end": "2026-12-15T18:14:00Z", "status": "ok"},
+        {"type": "span", "id": "plots-1", "lane": "pixel-plots", "text": "survey", "start": "2026-12-15T18:10:00Z", "end": "2026-12-15T18:16:00Z", "status": "ok"},
+        {"type": "span", "id": "tl-1", "lane": "timeline", "text": "read conventions", "start": "2026-12-15T18:10:10Z", "end": "2026-12-15T18:19:00Z", "status": "ok"},
+        {"type": "span", "id": "loop-2", "lane": "runloop", "text": "run loop", "start": "2026-12-15T18:14:10Z", "end": "2026-12-15T18:26:30Z", "status": "failed",
+         "detail": "cargo test: 2 failed in term::tests (the poll timeout). Restarted with the failing cases as the brief."},
+        {"type": "span", "id": "plots-2", "lane": "pixel-plots", "text": "kitty canvas", "start": "2026-12-15T18:16:10Z", "end": "2026-12-15T18:33:00Z", "status": "ok"},
+        {"type": "span", "id": "tl-2", "lane": "timeline", "text": "vellum timeline", "start": "2026-12-15T18:19:10Z"},
+        {"type": "span", "id": "loop-3", "lane": "runloop", "text": "fix poll", "start": "2026-12-15T18:27:00Z", "end": "2026-12-15T18:41:00Z", "status": "ok"},
+        {"type": "span", "id": "parts-2", "lane": "parts-api", "text": "call sites", "start": "2026-12-15T18:28:20Z", "end": "2026-12-15T18:39:00Z", "status": "ok"},
+        {"type": "span", "id": "lead-3", "lane": "lead", "text": "review parts", "start": "2026-12-15T18:31:00Z", "end": "2026-12-15T18:36:00Z", "status": "ok"},
+        {"type": "span", "id": "plots-3", "lane": "pixel-plots", "text": "goldens", "start": "2026-12-15T18:33:10Z", "end": "2026-12-15T18:34:40Z", "status": "cancelled"},
+        {"type": "span", "id": "plots-4", "lane": "pixel-plots", "text": "goldens", "start": "2026-12-15T18:36:00Z"},
+        {"type": "span", "id": "parts-3", "lane": "parts-api", "text": "keys, widths", "start": "2026-12-15T18:39:10Z"},
+        {"type": "span", "id": "lead-4", "lane": "lead", "text": "integrate", "start": "2026-12-15T18:40:30Z"},
+        {"type": "span", "id": "loop-4", "lane": "runloop", "text": "permission", "start": "2026-12-15T18:43:30Z", "status": "waiting",
+         "detail": "Bash: tools/shot --bless. Waiting on a permission prompt in its session."}
+      ]}
+    ]},
+    {"type": "section", "id": "budget", "title": "Budget", "children": [
+      {"type": "meter", "id": "m-tok", "label": "tokens", "unit": "tok", "limit": 2000000, "thresholds": [1500000, 1800000], "rate": 31000,
+       "reset": "2026-12-15T20:00:00Z", "now": "2026-12-15T18:47:00Z",
+       "segments": [
+        {"label": "lead", "value": 412000}, {"label": "parts-api", "value": 388000}, {"label": "runloop", "value": 251000},
+        {"label": "pixel-plots", "value": 304000}, {"label": "timeline", "value": 196000}]},
+      {"type": "meter", "id": "m-ctx", "label": "lead context", "unit": "tok", "used": 148000, "limit": 200000, "thresholds": [160000]},
+      {"type": "meter", "id": "m-week", "label": "week", "unit": "$", "used": 61.4, "limit": 200, "thresholds": [150],
+       "reset": "2026-12-21T08:00:00Z", "now": "2026-12-15T18:47:00Z"}
+    ]}
+  ]
+}

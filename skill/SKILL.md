@@ -137,7 +137,7 @@ margin show plan                           # the pane as text, with {{user}}'s d
 
 - `setup`: a new machine or workspace: build, `margin pin`, PATH, projects, the daemon, `claude init`.
 - `config`: every key of config.json: type, default, what it changes, its environment override.
-- `dashboards`: standing boards: tables, run strips, tabs, badges, plots fed by `margin data`; step by step.
+- `dashboards`: standing boards: tables, run strips, tabs, badges, timelines, budget meters, plots fed by `margin data`; step by step.
 - `handlers`: commands margin runs for an event (a key, a refresh): the contract, the line grammar.
 - `integrate`: other programs: cron and systemd recipes, following events, owning rows, JSON queries.
 - `contract`: what an outside tool may rely on: the JSON shapes, the environment, the exit codes.
