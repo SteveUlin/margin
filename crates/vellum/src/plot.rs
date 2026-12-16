@@ -335,13 +335,23 @@ pub fn gaps(values: &[Option<f64>]) -> Vec<f64> {
 const BRAILLE_BITS: [u8; 8] = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
 
 /// A braille dot canvas: `w` x `h` cells addressed as `2w` x `4h` dots, (0, 0) at the top left.
-/// Each cell keeps one color, the last one set in it; dots outside the canvas are ignored.
+/// A cell draws in one color: the last one set in it, so marks drawn later lie over a
+/// reference line drawn first. With [`Braille::majority`] it is the color that lit most of the
+/// cell's dots, and of two that lit as many the one the canvas saw first: what several series
+/// want, where neither is over the other. Dots outside the canvas are ignored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Braille {
     w: u16,
     h: u16,
     bits: Vec<u8>,
-    colors: Vec<Rgb>,
+    /// For each dot of a cell (in the order of [`BRAILLE_BITS`]' bits), the index in
+    /// `palette` of the color that lit it last.
+    owner: Vec<[u8; 8]>,
+    /// The colors set so far, in the order they first came; past 256 the last is reused.
+    palette: Vec<Rgb>,
+    /// For each cell, the index of the color set in it last.
+    last: Vec<u8>,
+    majority: bool,
 }
 
 impl Braille {
@@ -349,7 +359,13 @@ impl Braille {
     pub fn new(w: u16, h: u16) -> Braille {
         let (w, h) = (w.min(MAX_CELLS.0), h.min(MAX_CELLS.1));
         let n = w as usize * h as usize;
-        Braille { w, h, bits: vec![0; n], colors: vec![Rgb::default(); n] }
+        Braille { w, h, bits: vec![0; n], owner: vec![[0; 8]; n], palette: Vec::new(), last: vec![0; n], majority: false }
+    }
+
+    /// The same canvas with each shared cell going to the color with the most dots in it.
+    pub fn majority(mut self) -> Braille {
+        self.majority = true;
+        self
     }
 
     /// Dots across.
@@ -373,7 +389,15 @@ impl Braille {
     pub fn set(&mut self, x: i32, y: i32, color: Rgb) {
         if let Some((i, bit)) = self.at(x, y) {
             self.bits[i] |= bit;
-            self.colors[i] = color;
+            let known = self.palette.iter().position(|c| *c == color);
+            let index = known.unwrap_or_else(|| {
+                if self.palette.len() < 256 {
+                    self.palette.push(color);
+                }
+                self.palette.len() - 1
+            });
+            self.owner[i][bit.trailing_zeros() as usize] = index as u8;
+            self.last[i] = index as u8;
         }
     }
 
@@ -449,10 +473,17 @@ impl Braille {
             return None;
         }
         let i = cy as usize * self.w as usize + cx as usize;
-        match self.bits[i] {
-            0 => None,
-            b => Some((char::from_u32(0x2800 + b as u32).unwrap_or(' '), self.colors[i])),
+        let bits = self.bits[i];
+        if bits == 0 {
+            return None;
         }
+        // the color with the most lit dots; of equals, the earliest in the palette
+        let lit = || (0..8).filter(|d| bits & (1 << d) != 0).map(|d| self.owner[i][d]);
+        let most = match self.majority {
+            true => lit().map(|o| (lit().filter(|p| *p == o).count(), std::cmp::Reverse(o))).max()?.1 .0,
+            false => self.last[i],
+        };
+        Some((char::from_u32(0x2800 + bits as u32).unwrap_or(' '), self.palette.get(most as usize).copied().unwrap_or_default()))
     }
 
     /// Draw the lit cells with their top left at (x, y) on `ground`; blank cells are left alone.
@@ -1644,7 +1675,7 @@ impl<'a> LinePlot<'a> {
                 edge_threshold(&mut pen, &canvas, bx, by, (rows.frac(t) * canvas.levels() as f64).round() as i32, st);
             }
         } else {
-            let mut canvas = Braille::new(body_w, body_h);
+            let mut canvas = Braille::new(body_w, body_h).majority();
             for (si, s) in self.series.iter().enumerate() {
                 let color = self.color(si, st);
                 let mut prev: Option<(i64, i64)> = None;
@@ -2639,6 +2670,24 @@ mod tests {
             assert_eq!(one.cell(0, 0), Some((glyph, c0)));
         }
         assert_eq!(Braille::new(2, 2).cell(0, 0), None, "a blank cell draws nothing");
+        // by majority, a cell two colors share goes to the one with more dots in it, whichever came last,
+        // and to the one that came first when they have as many: where two lines cross, the
+        // line that only clips a cell does not take it
+        let (first, second) = (st().series[0], st().series[1]);
+        let mut last = Braille::new(1, 1);
+        last.hline(0, 0, 1, first);
+        last.set(0, 3, second);
+        assert_eq!(last.cell(0, 0).map(|c| c.1), Some(second), "unless asked, the last color set: marks lie over a reference line");
+        let mut two = Braille::new(1, 1).majority();
+        two.hline(0, 0, 1, first);
+        two.set(0, 1, first);
+        two.set(1, 3, second);
+        assert_eq!(two.cell(0, 0).map(|c| c.1), Some(first), "three dots to one");
+        two.set(0, 3, second);
+        two.set(0, 1, second);
+        assert_eq!(two.cell(0, 0).map(|c| c.1), Some(second), "a dot set again is the last color's: two to three");
+        two.unset(0, 1);
+        assert_eq!(two.cell(0, 0).map(|c| c.1), Some(first), "two each: the first");
         // blank cells leave what is under them
         let rows = render(4, 1, |g, a| {
             g.put(0, 0, "abcd", Style::default());
