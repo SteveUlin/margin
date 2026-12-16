@@ -102,8 +102,8 @@ Work a session can pick up without asking; each starts with step 1 above.
   and `widgets::table_cell` and `table_header` have at most one snapshot each and no fuzz:
   clip, ground, no-panic and the too-narrow size are not verified for them.
 - `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
-- Open question waiting on sulin, as an ignored spec: the badge glyph `⬢` with no face in the
-  pinned fonts (`widgets.rs`).
+- No open question waits as an ignored spec today (sulin answered the first five on
+  2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph).
 
 ## The gate: `tools/check`
 
@@ -224,7 +224,7 @@ the one you meant, and `--bless` when it is.
   visible when this was built. Zellij is luna's (0.46.1), which is the one his sessions use.
 - **Fallback fonts are pinned** to the config's family (VictorMono Nerd Font), Noto Color
   Emoji and Noto Sans CJK, plus Ghostty's built-ins. A codepoint with no face in those draws
-  as `�` here (2026-12-15: ✘, ⬢, Thai, Devanagari, a few combining sequences), and may draw
+  as `�` here (2026-12-15: ✘, Thai, Devanagari, a few combining sequences), and may draw
   on a desktop with more fonts. `--system-fonts` adds luna's; the summary line
   `fallback fonts:` names every face Ghostty had to go and find.
 - **Software rendering** (llvmpipe). Glyph shapes and layout are Ghostty's own; only the GPU

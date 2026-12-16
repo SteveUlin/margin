@@ -419,7 +419,7 @@ Change it only when {{user}} asks: it restyles every board.
   "zebra": false, "zebra_color": "bg1",
   "rule_glyph": "─", "rule_color": "bg4",
   "emphasis": "fg",
-  "who": {"glyphs": ["●", "■", "▲", "▼", "◆", "★", "♥", "♣", "♠", "✚", "◗", "⬢"],
+  "who": {"glyphs": ["●", "■", "▲", "▼", "◆", "★", "♥", "♣", "♠", "✚", "◗", "▮"],
           "colors": ["orange", "yellow", "green", "aqua", "blue", "purple",
                      "#62b8f0", "#8f9df8", "#b88cf0", "#ee7fd0", "#c8dc50", "#b89a78"],
           "names": {"ada": {"glyph": "★", "color": "purple"}}},

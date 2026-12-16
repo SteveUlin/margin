@@ -229,7 +229,12 @@ impl Sheet {
         y += 1;
 
         row(g, &mut y, "emoji", "😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|", base);
-        row(g, &mut y, "  text form", "⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •", base);
+        row(g, &mut y, "  text form", "⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ▮ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •", base);
+        // the default badge glyphs as a badge draws them: the glyph, a no-break space (so the
+        // terminal keeps the glyph in its one cell), a name. A `�` here is a glyph with no face
+        // in the pinned fonts; `default_badge_glyphs_have_a_face_in_the_pinned_fonts` holds that.
+        let badges: String = vellum::widgets::WHO_GLYPHS.iter().map(|b| format!("{b}{}ana ", vellum::widgets::SYMBOL_SPACE)).collect();
+        row(g, &mut y, "  badges", &badges, Style::fg(p.aqua).on(ground));
         row(g, &mut y, "wide cjk", "日本語のテキスト 中文字符 한국어 텍스트 ｱｲｳ Ａ１ |日|本|語|  12345678 = 日本語字", base);
         row(
             g,
@@ -407,7 +412,7 @@ const WIDTH_SAMPLES: &[(&str, &str)] = &[
     ("\u{b7}", "middle dot"),
     ("\u{25cf}", "black circle"),
     ("\u{2605}", "black star"),
-    ("\u{2b22}", "black hexagon"),
+    ("\u{25ae}", "black vertical rectangle"),
     ("\u{2b50}", "star emoji"),
     ("\u{a0}", "no-break space"),
     ("\u{ad}", "soft hyphen"),

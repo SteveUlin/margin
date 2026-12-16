@@ -17,7 +17,8 @@
    no gaps   󰚩  xxxx                                               │
  powerline    cap   cap   cap   cap  thin                                                │
  emoji       😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|                                  │
-   text form ⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •                         │
+   text form ⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ▮ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •                         │
+   badges    ● ana ■ ana ▲ ana ▼ ana ◆ ana ★ ana ♥ ana ♣ ana ♠ ana ✚ ana ◗ ana ▮ ana                   │
  wide cjk    日本語のテキスト 中文字符 한국어 텍스트 ｱｲｳ Ａ１ |日|本|語|  12345678 = 日本語字          │
  combining   é a̐ n̈ ệ ṓ x̶ |a̐|ệ|  กำ ที่ कि  ñ ü ç (precomposed)                                           │
  clusters    กำ น้ำ ກຳ कि की कः क्ष কি கொ കി កា ကြ ؀1 |กำ|कि|क्ष|🇯🇵|🇺🇸|  coop (soft hyphen stripped)      │
@@ -34,7 +35,6 @@
              │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│                                    │
              └────────────────────────┘  └────────────────────────┘                                    │
  q quits · any key or click shows on line 2                                                            │
-                                                                                                        
                                                                                                         
                                                                                                         
                                                                                                         

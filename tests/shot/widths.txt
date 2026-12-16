@@ -35,7 +35,7 @@ ok   v1 t1 ellipsis 2026                    …     ok   v1 t1 arabic + fatha 62
 ok   v1 t1 middle dot B7                    ·     ok   v2 t2 arabic number sign + digit 600+3 ؀1
 ok   v1 t1 black circle 25CF                ●     ok   v1 t1 hebrew + points 5E9+5B8+5C1      שָׁ
 ok   v1 t1 black star 2605                  ★     ok   v2 t2 halfwidth ka + dakuten FF76+FF9E ｶﾞ
-ok   v1 t1 black hexagon 2B22               ⬢     ok   v2 t2 hiragana + dakuten 304B+3099     が
+ok   v1 t1 black vertical rectangle 25AE    ▮     ok   v2 t2 hiragana + dakuten 304B+3099     が
 ok   v2 t2 star emoji 2B50                  ⭐    ok   v2 t2 cjk + VS1 65E5+FE00              日︀
 ok   v1 t1 no-break space A0                      ok   v2 t2 hangul lv + t AC00+11A8          각
 ok   v0 t0 soft hyphen AD                         ok   v1 t1 a + 3 marks 61+300+301+302       à́̂

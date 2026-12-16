@@ -74,8 +74,13 @@ pub struct Theme {
     pub runs: RunTheme,
 }
 
-/// Twelve one-cell glyphs that stay distinct at a glance.
-pub const WHO_GLYPHS: [&str; 12] = ["●", "■", "▲", "▼", "◆", "★", "♥", "♣", "♠", "✚", "◗", "⬢"];
+/// Twelve one-cell glyphs that stay distinct at a glance, each with a face in the fonts the
+/// render harness pins (shot 2026-12-15, the sheet's `badges` row). The twelfth was `⬢`
+/// (U+2B22), which none of those fonts has and Ghostty drew as `�`; `▮` (U+25AE) is in the
+/// terminal's own font, solid like its siblings and the only tall one, so it is not taken for
+/// `■`. Four fall back to Noto Sans CJK and draw a little smaller, legibly: `★ ♣ ♠ ✚`. `♥` is
+/// the terminal font's own, an outline heart in VictorMono.
+pub const WHO_GLYPHS: [&str; 12] = ["●", "■", "▲", "▼", "◆", "★", "♥", "♣", "♠", "✚", "◗", "▮"];
 
 /// Six hues that fill the gaps between the palette's accents (sky, blue, violet, magenta, lime,
 /// tan), at about the accents' lightness so none shouts on the dark ground. No red and no grey:
@@ -791,15 +796,20 @@ mod tests {
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
     }
 
-    /// OPEN, sulin's call: `⬢` (U+2B22) has no face in the fonts the render harness pins
-    /// (VictorMono Nerd Font, Noto Color Emoji, Noto Sans CJK), so that badge draws as `�` in a
-    /// shot and takes whatever fallback face a desktop finds. Which glyph replaces it, or which
-    /// font joins the pinned set, is a taste call. Run inside the dev shell:
-    /// `cargo test -p vellum -- --ignored default_badge_glyphs`.
+    /// Every default badge glyph has a face in the fonts the render harness pins (VictorMono
+    /// Nerd Font, Noto Color Emoji, Noto Sans CJK): one with none draws as `�` in a shot and as
+    /// whatever fallback a desktop finds. sulin's decision (2026-12-15): `⬢` (U+2B22), which had
+    /// none, gave way to a glyph those fonts draw, and no font joined the set. The sheet's
+    /// `badges` row is the same claim as Ghostty draws it (the golden holds it).
+    ///
+    /// The font set is the dev shell's (`MARGIN_SHOT_FONTCONFIG`). Where it is not named (the
+    /// nix build's sandbox) there is nothing to ask, and the test says so and passes.
     #[test]
-    #[ignore = "open question: the twelfth badge glyph, or a font that has U+2B22"]
     fn default_badge_glyphs_have_a_face_in_the_pinned_fonts() {
-        let fonts = std::env::var("MARGIN_SHOT_FONTCONFIG").expect("run inside the dev shell: it names the harness's font set");
+        let Ok(fonts) = std::env::var("MARGIN_SHOT_FONTCONFIG") else {
+            eprintln!("skipped: MARGIN_SHOT_FONTCONFIG is not set (run inside the dev shell)");
+            return;
+        };
         let faceless: Vec<&str> = WHO_GLYPHS
             .into_iter()
             .filter(|g| {
@@ -813,5 +823,16 @@ mod tests {
             })
             .collect();
         assert!(faceless.is_empty(), "no pinned font has {faceless:?}");
+    }
+
+    /// A badge glyph is one cell and one character, so a badge is the same width for every
+    /// name and `who_pieces` never needs to measure.
+    #[test]
+    fn default_badge_glyphs_are_one_cell_each_and_all_different() {
+        for g in WHO_GLYPHS {
+            assert_eq!((width(g), g.chars().count()), (1, 1), "{g}");
+        }
+        let distinct: std::collections::HashSet<&str> = WHO_GLYPHS.into_iter().collect();
+        assert_eq!(distinct.len(), WHO_GLYPHS.len());
     }
 }
