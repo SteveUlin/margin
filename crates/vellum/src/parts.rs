@@ -142,16 +142,23 @@ pub fn clock_text(secs: i64) -> String {
 }
 
 /// Eight-level sparkline, one cell a value; height and colour both carry the value (`ramp.from`
-/// the lowest, `ramp.to` the highest). A flat series sits at mid height; a NaN draws as the
-/// lowest. Returns the x after the last value.
+/// the lowest, `ramp.to` the highest). A flat series sits at mid height. A value that is no
+/// number (NaN, an infinity) is a gap: a blank on the ground, as a missing sample is in
+/// `plot::Sparkline`, and the scale is the other values'. Returns the x after the last value.
 pub fn sparkline(pen: &mut Pen, x: u16, y: u16, vals: &[f32], ramp: Ramp) -> u16 {
     const CH: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-    let lo = vals.iter().cloned().fold(f32::MAX, f32::min);
-    let hi = vals.iter().cloned().fold(f32::MIN, f32::max);
+    let known = || vals.iter().copied().filter(|v| v.is_finite());
+    let lo = known().fold(f32::MAX, f32::min);
+    let hi = known().fold(f32::MIN, f32::max);
     let n = vals.len().min(u16::MAX as usize) as u16;
     for k in visible(x, n, pen.clip.x, pen.clip.right()) {
         let v = vals[k as usize];
-        let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+        if !v.is_finite() {
+            pen.put(x + k, y, " ", Style::default());
+            continue;
+        }
+        // the halves keep a span wider than f32 (MIN to MAX) from overflowing to infinity
+        let t = if hi > lo { (v / 2.0 - lo / 2.0) / (hi / 2.0 - lo / 2.0) } else { 0.5 };
         pen.put(x + k, y, CH[((t * 7.0).round() as usize).min(7)], Style::fg(ramp.at(t)));
     }
     x.saturating_add(n)
@@ -480,8 +487,22 @@ mod tests {
         assert_eq!(end, 5);
         let text = |vals: &[f32]| row(8, 7, &names, |pen| _ = sparkline(pen, 1, 0, vals, RAMP)).lines().next().unwrap().to_string();
         assert_eq!(text(&[2.0, 2.0]), " ▅▅");
-        assert_eq!(text(&[1.0, f32::NAN, 3.0]), " ▁▁█");
         assert_eq!(text(&[]), "");
+    }
+
+    /// A value that is no number is a gap, not a bar: a blank on the ground (it drew `▁` in
+    /// black, the colour `Ramp::at` gives for NaN), and the others keep their own scale.
+    #[test]
+    fn sparkline_draws_a_gap_for_a_value_that_is_no_number() {
+        let names = [("ground", GROUND)];
+        let got = row(8, 7, &names, |pen| _ = sparkline(pen, 1, 0, &[1.0, f32::NAN, 3.0, f32::INFINITY, 1.5], RAMP));
+        assert_lines(
+            &got,
+            &[" ▁ █ ▃", "", ".abcbd..", "", "a = #000000 on ground", "b = - on ground", "c = #090909 on ground", "d = #020202 on ground"],
+        );
+        let text = |vals: &[f32]| row(8, 7, &names, |pen| _ = sparkline(pen, 1, 0, vals, RAMP)).lines().next().unwrap().to_string();
+        assert_eq!(text(&[f32::NAN, f32::NAN]), "", "nothing known: all gaps");
+        assert_eq!(text(&[f32::MIN, f32::MAX]), " ▁█", "the widest span there is");
     }
 
     /// A progress bar: the gradient runs over the whole width, the leading edge is an eighth
