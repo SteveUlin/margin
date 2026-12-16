@@ -233,11 +233,19 @@ impl ColumnChart<'_> {
     /// their tops to the pixel. `top`: the largest value. `None`, with nothing drawn, when
     /// the body cannot be a picture.
     pub(super) fn draw_pixels(&self, pen: &mut Pen, r: Rect, st: &PlotStyle, cell: CellPx, top: f64) -> Option<Picture> {
-        let x_h = self.label_row(r.h) as u16;
+        let plan = |x_h: u16| {
+            let rows = Rows::new(Some((0.0, top.max(0.0))), Bounds { min: Some(0.0), max: self.max }, &[self.threshold], None, r.h - x_h);
+            let gut = Gutter::new(&rows.scale, r.h - x_h, &|v| rows.row_of(v), None);
+            let gw = gut.fit(self.y_labels, r.w);
+            (rows, gut, gw)
+        };
+        // as in cells: without room for two labels their row goes to the columns
+        let mut x_h = self.label_row(r.h) as u16;
+        if x_h > 0 && !self.labels_fit((r.w - plan(x_h).2) as usize) {
+            x_h = 0;
+        }
         let body_h = r.h - x_h;
-        let rows = Rows::new(Some((0.0, top.max(0.0))), Bounds { min: Some(0.0), max: self.max }, &[self.threshold], None, body_h);
-        let gut = Gutter::new(&rows.scale, body_h, &|v| rows.row_of(v), None);
-        let gw = gut.fit(self.y_labels, r.w);
+        let (rows, gut, gw) = plan(x_h);
         let mut body = Body::new(pen, Rect::new(r.x.saturating_add(gw), r.y, r.w - gw, body_h), cell)?;
         let (h, body_w) = (body.h(), body.rect.w as usize);
         let (bw, gap, first) = self.columns(body_w);

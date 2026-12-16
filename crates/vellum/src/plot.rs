@@ -1785,10 +1785,7 @@ impl<'a> LinePlot<'a> {
         let step = int_step(count - 1, target);
         // a round step longer than the axis leaves the first point alone: the two ends then
         let step = if step > count - 1 { (count - 1).max(1) } else { step };
-        (0..count)
-            .step_by(step)
-            .map(|i| (i, labels.map_or_else(|| Cow::Owned(i.to_string()), |ls| Cow::Borrowed(ls[i]))))
-            .collect()
+        (0..count).step_by(step).map(|i| (i, labels.map_or_else(|| Cow::Owned(i.to_string()), |ls| Cow::Borrowed(ls[i])))).collect()
     }
 }
 
@@ -2040,7 +2037,8 @@ impl ColPlan {
 ///   8). When the columns do not fit, they narrow to one cell, then lose the gap, and then
 ///   only the newest (rightmost) are shown.
 /// - Labels: one row under the columns, each centered under its column; a label that would
-///   touch its neighbor is skipped.
+///   touch its neighbor is skipped, and when fewer than two of several find room the row
+///   goes to the columns.
 /// - A positive value shows at least `▁`; zero, negative and missing values show nothing.
 /// - One row high, it becomes a [`Sparkline`].
 #[derive(Clone, Debug, PartialEq)]
@@ -2119,17 +2117,35 @@ impl<'a> ColumnChart<'a> {
         }
     }
 
-    /// The labels on row `y`, each centered under its column; the body starts at column `bx`.
-    fn draw_labels(&self, pen: &mut Pen, bx: i64, y: i64, body_w: usize, (bw, gap, first): (usize, usize, usize), st: &PlotStyle) {
+    /// The labels that find room under a body `body_w` cells wide, each with the column it
+    /// starts on: centered under its column, and skipped when it would touch one placed.
+    fn label_places(&self, body_w: usize, (bw, gap, first): (usize, usize, usize)) -> Vec<(i64, Cow<'a, str>)> {
         let mut row = LabelRow::new(body_w as i64);
+        let mut places = Vec::new();
         for (k, b) in self.bars[first..].iter().enumerate() {
             let label = truncate(b.label, body_w);
             let lw = width(&label) as i64;
             // centered under the column, leaning left when the widths differ in parity
             let center = (k * (bw + gap)) as i64 + (bw as i64 - 1) / 2;
             if let Some(start) = row.place(center, lw, (lw - 1) / 2) {
-                pen.text(bx + start, y, &label, Style::fg(st.label));
+                places.push((start, label));
             }
+        }
+        places
+    }
+
+    /// Whether the row of labels is worth its row under a body `body_w` cells wide: two
+    /// labels find room, or there is only one to show. One label of several reads as a
+    /// caption for the whole chart.
+    pub(super) fn labels_fit(&self, body_w: usize) -> bool {
+        let cols = self.columns(body_w);
+        self.bars[cols.2..].iter().filter(|b| !b.label.is_empty()).count() < 2 || self.label_places(body_w, cols).len() >= 2
+    }
+
+    /// The labels on row `y`, each centered under its column; the body starts at column `bx`.
+    fn draw_labels(&self, pen: &mut Pen, bx: i64, y: i64, body_w: usize, cols: (usize, usize, usize), st: &PlotStyle) {
+        for (start, label) in self.label_places(body_w, cols) {
+            pen.text(bx + start, y, &label, Style::fg(st.label));
         }
     }
 
@@ -2162,9 +2178,13 @@ impl<'a> ColumnChart<'a> {
                 return Some(picture);
             }
         }
-        let x_h = self.label_row(r.h) as u16;
+        let plan = |x_h: u16| ColPlan::new(range.1, self.max, self.threshold, r.h - x_h);
+        let mut x_h = self.label_row(r.h) as u16;
+        if x_h > 0 && !self.labels_fit((r.w - plan(x_h).gut.fit(self.y_labels, r.w)) as usize) {
+            x_h = 0;
+        }
         let body = Rect::new(r.x, r.y, r.w, r.h - x_h);
-        let plan = ColPlan::new(range.1, self.max, self.threshold, body.h);
+        let plan = plan(x_h);
         let gw = plan.gut.fit(self.y_labels, r.w);
         let body_w = (r.w - gw) as usize;
         let (bw, gap, first) = self.columns(body_w);
@@ -2528,7 +2548,12 @@ impl<'a> Heatmap<'a> {
             }
             let x0 = r.x as i64 + (w - sw) as i64;
             for c in 0..sw.min(n) {
-                let v = if n <= sw { vals.get(c).copied() } else { Some(column_value(vals, n, sw, c)) };
+                // past the row's last value there is nothing, resampled or not: a bucket that
+                // starts there is blank, where one with no finite value is the missing mark
+                let v = match n <= sw {
+                    true => vals.get(c).copied(),
+                    false => (bucket_start(c, n, sw) < vals.len()).then(|| column_value(vals, n, sw, c)),
+                };
                 if let Some(v) = v {
                     let (ch, color) = heat_cell(v, lo, hi, st);
                     pen.ch(x0 + c as i64, y, ch, color);
@@ -2633,7 +2658,8 @@ mod tests {
     fn every_glyph_is_one_cell() {
         let s = st();
         let mut b = [0u8; 4];
-        let other = [s.missing_glyph, s.threshold_glyph, s.marker_glyph, s.legend_glyph, '┤', '│', '└', '─', '┬', '├', '•', '–', EDGE_TICK, EDGE_SPINE];
+        let other =
+            [s.missing_glyph, s.threshold_glyph, s.marker_glyph, s.legend_glyph, '┤', '│', '└', '─', '┬', '├', '•', '–', EDGE_TICK, EDGE_SPINE];
         let fixed = EIGHTHS_UP.iter().chain(&EIGHTHS_RIGHT).chain(&SHADES).chain(&EIGHTH_LINES).chain(&other);
         for c in fixed.copied().chain((0..=255u32).map(|i| char::from_u32(0x2800 + i).unwrap())) {
             assert_eq!(width(c.encode_utf8(&mut b)), 1, "{c:?} must be one cell");
@@ -2966,7 +2992,8 @@ mod tests {
         assert_eq!(style(0, 3), (Some(s.threshold), Some(BG)), "its label, level with it");
         // a threshold between two rows' edges sits at its own height: 35 of 60 on six rows is
         // 28 of 48 eighths, the fourth eighth from the bottom of the row whose top is 40
-        let rows = render(40, 6, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).y(Bounds::new(0.0, 60.0)).threshold(35.0).draw(g, a, &s, BG, a));
+        let rows =
+            render(40, 6, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).y(Bounds::new(0.0, 60.0)).threshold(35.0).draw(g, a, &s, BG, a));
         assert!(rows.iter().any(|l| l.contains('\u{1FB79}')) && !rows.concat().contains('╌'), "{rows:?}");
         // a fit that puts the threshold on an edge may cost a quarter of the height, no more:
         // 0..44 on eight rows stays at 6.25 a row (to 50), where 10 a row ran to 80
@@ -3077,7 +3104,7 @@ mod tests {
         let bars = days();
         assert_eq!(
             render(32, 6, |g, a| ColumnChart::new(&bars).draw(g, a, &s, BG, a)),
-["  ▕", "20🭾", "  ▕        ▃▃▃     ███", "10🭾    ▃▃▃ ███ ▆▆▆ ███", "  ▕▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
+            ["  ▕", "20🭾", "  ▕        ▃▃▃     ███", "10🭾    ▃▃▃ ███ ▆▆▆ ███", "  ▕▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
         );
         // a threshold: a line behind the columns, and the columns over it change color
         let mut g = Grid::new(32, 6);
@@ -3106,6 +3133,10 @@ mod tests {
             render(16, 4, |g, a| ColumnChart::new(&bars).widths(1, 1).labels(false, true).draw(g, a, &s, BG, a)),
             ["    ▃   █", "  ▃ █ ▆ █", "▅ █ █ █ █ ▂", "Mon  Thu Sat"]
         );
+        // one label of several reads as the chart's caption (`check…` under four columns):
+        // without room for two, the row goes to the columns
+        let named = services();
+        assert_eq!(render(10, 4, |g, a| ColumnChart::new(&named).draw(g, a, &s, BG, a)), ["200🭾▅", "150🭾█", "100🭾██", " 50🭾██▂"]);
         // more columns than cells: one cell each, no gap, the newest kept
         let many: Vec<Bar> = (0..30).map(|i| Bar::new("", (i % 7) as f64)).collect();
         assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["6🭾 ▄█     ▄█", "4🭾███   ▄███", "2🭾███ ▄█████ ▄"]);
@@ -3208,6 +3239,9 @@ mod tests {
             ["web ░░░▒▒██▒░░░░▓█▓░", "db  ░░░░░░░░░░░░░░░░", ""]
         );
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&rows).bounds(Bounds::new(0.0, 16.0)).draw(g, a, &s, BG, a), 1)), ["w… █████"]);
+        // resampled, a shorter row ends where its values end: blank, not the missing mark
+        let uneven: [(&str, &[f64]); 2] = [("", &LAT), ("", &LAT[..8])];
+        assert_eq!(render(8, 2, |g, a| _ = Heatmap::new(&uneven).draw(g, a, &s, BG, a)), ["░░▓▓░░█▒", "░░▓▓"]);
         assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 1)), ["no data"]);
         assert_eq!(render(8, 3, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 3)), ["", "no data", ""]);
         // box rows: one scale for several rows, or each its own
@@ -3454,7 +3488,8 @@ mod tests {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, l)| {
-                    l.split_once(['┤', EDGE_TICK]).map(|(label, _)| (i, number(label.trim()).unwrap_or_else(|| panic!("{what}\na label that is no number"))))
+                    l.split_once(['┤', EDGE_TICK])
+                        .map(|(label, _)| (i, number(label.trim()).unwrap_or_else(|| panic!("{what}\na label that is no number"))))
                 })
                 .collect();
             if spine == 0 {
