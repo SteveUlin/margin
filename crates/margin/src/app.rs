@@ -1219,10 +1219,12 @@ impl Live {
             if t.verb == "open" && t.artifact.as_deref().map(|a| a == self.art).unwrap_or(true) && self.doc.find(&t.id).is_some() {
                 // a click selects a table row (its keys and detail then apply to it); only a
                 // double click opens it. The detail panel's open line is a button: one click
-                if self.doc.find(&t.id).map(|b| b.kind == "tr").unwrap_or(false) && !self.scene.in_detail(x, y) {
+                // (a timeline's span the same; one with no target has nothing to open)
+                let row = self.doc.find(&t.id).filter(|b| b.kind == "tr" || b.kind == "span").map(|b| b.opt("target").is_some());
+                if let Some(has_target) = row.filter(|_| !self.scene.in_detail(x, y)) {
                     let double = self.row_click.take().map(|(id, at)| id == t.id && now - at <= DOUBLE_CLICK).unwrap_or(false);
                     self.scene.focus = Some(t.id.clone());
-                    if !double {
+                    if !double || !has_target {
                         self.row_click = Some((t.id.clone(), now));
                         return;
                     }

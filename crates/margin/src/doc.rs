@@ -154,6 +154,12 @@ pub const SCHEMA: &[Kind] = &[
         fields: &[("label", Ty::Text, "text at the left: what ran"), ("values", Ty::Any, "list of ok fail skip running, or null for no run"), ("summary", Ty::Bool, "end with a count such as 2/20 failed"), ("data", Ty::Text, "a dataset's name (margin data add): the outcomes are read from its newest records instead of values"), ("y", Ty::Text, "with data: the record field holding ok fail skip running (default outcome)"), ("last", Ty::Num, "with data: how many of the newest records to read (default: as many as fit)")] },
     Kind { name: "plot", about: "a plot drawn in the pane: lines, an area, bars, columns, a histogram, sparklines or heat strips", children: false, action: "",
         fields: &[("kind", Ty::Enum(&["line", "area", "bars", "columns", "hist", "spark", "heat"]), "which plot (default line)"), ("series", Ty::Any, "list of {label, values, color?}: values are numbers, null for a gap; color is a palette name. With data: {label?, color?} for the fields of y, by position"), ("data", Ty::Text, "a dataset's name (margin data add): the values are read from its newest records when the pane draws, so new numbers need no write to the board"), ("y", Ty::Any, "with data: the record field to draw, or a list of fields, one series each, labeled by the field name (default: bare-number records as one series, else every numeric field)"), ("last", Ty::Num, "with data: how many of the newest records to draw (default: the plot's width in cells for line, area, spark and heat; 12 for bars and columns; 512 for hist)"), ("labels", Ty::List, "bars and columns: one label per value of the first series"), ("height", Ty::Num, "rows for line, area, columns and hist (default 8)"), ("threshold", Ty::Num, "a reference line at this value"), ("x", Ty::Any, "line and area: the labels at the left and right ends of the x axis, as a list of two texts. With data: a record field holding a time (RFC 3339 or epoch seconds), and the ends are labeled with ages (-5m, now); on bars and columns that field labels each bar"), ("legend", Ty::Bool, "line: name each series under the plot")] },
+    Kind { name: "timeline", about: "who ran when: a lane a name, a bar a span, on one time axis with a line at now; its children are span blocks", children: true, action: "",
+        fields: &[("window", Ty::Text, "how much time the chart shows, ending now: a length such as 90s, 30m, 2h, 1d or 1h30m (default fit: from the first start to the last end, or to now while a span is still going)"), ("lanes", Ty::List, "lane names, in the order drawn; a lane not listed follows in the order its first span appears, so this is only for an order of your own or a lane with no span yet"), ("rows", Ty::Num, "the most lanes drawn (default 12): lanes with a span still going keep their rows, and a last row counts the rest"), ("now", Ty::Any, "RFC 3339 or unix seconds: draw the chart as of this moment and not the clock (a finished run kept as a record); nothing in it then moves"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+    Kind { name: "span", about: "one stretch of time in a timeline's lane, only inside a timeline; give it a stable id so a rewrite reconciles", children: false, action: "open (enter or a double click, when it has a target)",
+        fields: &[("text", Ty::Text, "the span's label: inside its bar when it fits, beside it when not, in full while the span has the focus"), ("lane", Ty::Text, "the lane it is drawn in: an agent, a job, a machine (spans without one share an unnamed lane)"), ("start", Ty::Any, "when it began: RFC 3339 or unix seconds"), ("end", Ty::Any, "when it ended; without one it is still going and its bar grows to now"), ("status", Ty::Enum(crate::timeline::SPAN_STATUSES), "running: a bar up to now with its elapsed time; ok: a bar; failed: a bar that ends in a cross; waiting: a hatched bar, in the color of what needs you; cancelled: a thin line (default: running without an end, ok with one)"), ("detail", Ty::Text, "longer text about the span: under the chart while the span has the focus, and in the detail panel (d)"), ("target", Ty::Text, "URL or mg: token, opened on enter or a double click"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+    Kind { name: "meter", about: "a budget: what is used of a limit as a bar with its soft thresholds marked, and when it runs out; meters that follow one another line up", children: false, action: "",
+        fields: &[("label", Ty::Text, "text at the left: what is metered"), ("used", Ty::Num, "the amount used (default: the sum of segments, or the dataset's newest record)"), ("limit", Ty::Num, "the budget; without one the meter shows the amount alone"), ("unit", Ty::Text, "after the amounts (tok, GB, h); a currency sign goes before each ($)"), ("thresholds", Ty::Nums, "soft limits, in the unit of used: the unfilled bar is tinted from each one on, and the fill takes the next color (yellow, then orange) at each one reached, red at the limit"), ("rate", Ty::Num, "units used a minute, lately: with a limit the meter says when it is full (full in 40m)"), ("history", Ty::Any, "instead of rate: a list of [time, amount] pairs (time: RFC 3339 or unix seconds); the rate is the rise over their newest quarter hour"), ("reset", Ty::Any, "RFC 3339 or unix seconds: when the budget resets (resets in 1h20); a limit that will not be reached before then is not projected"), ("segments", Ty::Any, "list of {label, value, color?}: the bar split by contributor, in this order, with a legend under it; color is a palette name or #rrggbb"), ("data", Ty::Text, "a dataset's name (margin data add): the amount is its newest record and the rate comes from its records' times, read when the pane draws, so a new number needs no write to the board"), ("y", Ty::Text, "with data: the record field holding the amount (default used; a bare-number record is the amount)"), ("x", Ty::Text, "with data: the record field holding its time, RFC 3339 or unix seconds (default t)"), ("now", Ty::Any, "RFC 3339 or unix seconds: count the time to the reset from this moment and not the clock (a record of a finished run)")] },
 ];
 
 /// The fields of the document itself: the envelope a whole-document `margin apply` takes
@@ -467,6 +473,8 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
             check_runs(v, &format!("{}: runs values", b.id))?;
         }
     }
+    crate::timeline::check(b, parent)?;
+    crate::meter::check(b)?;
     check_binding(b)?;
     b.children.iter().try_for_each(|c| check_under(c, Some(b)))
 }
@@ -476,7 +484,7 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
 fn check_binding(b: &Block) -> Result<(), String> {
     let id = &b.id;
     let field = match b.kind.as_str() {
-        "plot" | "runs" => "data",
+        "plot" | "runs" | "meter" => "data",
         "table" => "rows",
         _ => return Ok(()),
     };
@@ -516,6 +524,10 @@ fn check_binding(b: &Block) -> Result<(), String> {
             }
         }
         "runs" => needs("y")?,
+        "meter" => {
+            needs("y")?;
+            needs("x")?;
+        }
         _ => {
             needs("key")?;
             if bound.is_some() && !b.children.is_empty() {
@@ -770,7 +782,8 @@ impl Doc {
         };
         if let Some(b) = id.filter(|i| !i.is_empty()).and_then(|i| self.find(i)) {
             take(b.f.get("actions"));
-            if b.kind == "tr" {
+            // (a span is to its timeline what a row is to its table)
+            if b.kind == "tr" || b.kind == "span" {
                 take(self.parent_of(&b.id).and_then(|t| t.f.get("actions")));
             }
         }
@@ -944,7 +957,7 @@ impl Doc {
                 // fields whose value is checked against the block's surroundings (a row's cells
                 // against its table's columns, a table's columns against its rows): check the
                 // block as it would be, before it changes
-                if matches!((b.kind.as_str(), field.as_str()), ("tr", "cells") | ("table", "columns") | ("runs", "values")) {
+                if matches!((b.kind.as_str(), field.as_str()), ("tr", "cells") | ("table", "columns") | ("runs", "values") | ("timeline" | "span" | "meter", _)) {
                     let mut next = b.clone();
                     next.f.insert(field.clone(), value.clone());
                     check_under(&next, self.parent_of(id))?;

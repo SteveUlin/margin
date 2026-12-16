@@ -664,6 +664,7 @@ fn binding(b: &Block, cols: u16) -> Option<(String, usize)> {
         "plot" => b.opt("data").map(|d| (d.to_string(), plot_last(b, cols))),
         "runs" => b.opt("data").map(|d| (d.to_string(), b.num("last").filter(|n| *n >= 1.0).map(|n| n as usize).unwrap_or(cols.max(1) as usize))),
         "table" => b.opt("rows").map(|d| (d.to_string(), TABLE_ROWS)),
+        "meter" => b.opt("data").map(|d| (d.to_string(), crate::meter::RECORDS)),
         _ => None,
     }
 }

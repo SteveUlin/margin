@@ -1779,6 +1779,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "tr" => draw_tr(cx, b, w),
         "runs" => draw_runs(cx, b, w, ind),
         "plot" => draw_plot(cx, b, w, ind),
+        "timeline" => crate::timeline::draw(cx, b, w, ind),
+        "span" => crate::timeline::draw_span(),
+        "meter" => crate::meter::draw(cx, b, w, ind),
         "diff" => crate::diffblock::draw(cx, b, w, ind),
         k => {
             let mut g = new_grid(w, 1, g0);
