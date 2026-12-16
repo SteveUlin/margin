@@ -64,15 +64,20 @@ this list together. Each rule, and why it exists:
 
 ### Which tool checks which claim
 
-Use the cheapest tool that can see the claim. Why three: each one believes something the
+Use the cheapest tool that can see the claim. Why several: each one believes something the
 next does not. A snapshot believes vellum's own width table and cannot see a font; the oracle
-believes its model terminal; only a shot sees Ghostty and Zellij.
+believes its model terminal; `run::Loop` believes the input bytes the test wrote are the ones
+a terminal sends; a pty believes the kernel but has no emulator on it; only a shot sees
+Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it are in
+`crates/vellum/README.md` ("The run loop", "Testing an app, and the terminal").
 
 | The claim | The tool | How |
 |---|---|---|
 | What a component draws: text, colour, attributes, ground | `Grid::to_styled_text` with `grid::assert_lines` | Name the colours (`&[("ground", p.bg0), …]`) so the legend reads as the spec. Model: `rule_runs_the_width_with_its_label_inset` in `widgets.rs`. `to_text` alone cannot tell a wrong ground. |
 | The guarantees above, for any input | a seeded fuzz in the module's tests | Models: `fuzz_no_input_panics_and_widths_are_exact` (`plot.rs`), `fuzz_rule_stays_in_its_clip_and_owns_its_ground` (`widgets.rs`). Print the case number so a failure reproduces. |
 | Anything that changes what a `Grid` can hold or what `grid::diff` emits | the oracle, `grid::oracle` in `grid.rs` | `assert_diff_reaches(prev, next)` feeds the bytes to a model terminal (`Vt`) and requires it to show `next`. A new `Grid` method that writes cells joins `scribble`, so the 4000 random frames use it; a new escape sequence must be taught to `Vt` first, which panics on any it does not know. |
+| What an app does over a session: a key, a click, a paste, a resize, a timer, a watched file | `run::Loop`, the run loop with the terminal and the clock in the test's hands | Feed it `Polled` values and a `now`; snapshot `screen().shown()`, and give `take_output()` to the oracle's `Vt`. Model: `Stage` and `a_click_reaches_the_app_with_its_cell_and_the_frame_under_it` in `run.rs`. No test sleeps: time is the argument. |
+| What the terminal is sent on entering, on leaving and on a panic, and what `poll` reports | a pty, `term::pty::Pty` | A real `Terminal` on the pty's slave; `Vt::modes()` reads the modes back. Models: `dropping_puts_the_terminal_back_as_it_was` in `term.rs`, `a_session_on_a_pty_from_entering_to_leaving` in `run.rs`. `Pty` holds a lock, because a resize signals the whole process. |
 | What only a real terminal shows: fonts and fallback faces, glyph size, a width the terminal counts differently, images, Zellij | `tools/shot`, with `--compare` and `--bless` goldens | Next section. `sheet --widths` measures the terminal's cell counts against vellum's. |
 
 ### Definition of done
