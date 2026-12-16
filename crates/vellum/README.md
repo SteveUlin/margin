@@ -24,7 +24,7 @@ Bottom up; each file's `//!` header says more.
 | `anim` | Tweens, closed-form springs and a wake clock; time is an argument, never read. |
 | `retained` | Per-id state that survives a rewrite of the document: reconcile, insert and remove animations. |
 | `pen` | `Pen`: a grid, a clip and a ground as the one thing a component writes through (`g.pen(ground, clip)`). |
-| `parts` | Drawing primitives: pill, tag, token, help line, progress bar, sparkline, rule, frame, status bar. Each takes a `Pen`; a pill names its colours in `Pill { fill, ink }`, a gradient in `Ramp { from, to }`. |
+| `parts` | Drawing primitives: pill, tag, token, help line, progress bar, sparkline, rule, frame, section (a titled box that folds to its two borders), status bar. Each takes a `Pen`; a pill names its colours in `Pill { fill, ink }`, a gradient in `Ramp { from, to }`. |
 | `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table. |
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter: on braille or blocks, or with the marks as a picture. |
 | `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |

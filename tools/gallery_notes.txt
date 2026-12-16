@@ -61,6 +61,21 @@ focused-flow: The focused panel: a gradient travelling around the border, caught
 pulse: A border that breathes between two colours, caught partway. Check the colour is even all the way round.
 cut-by-its-clip: A frame bigger than the room it is given. Only the part inside should be drawn, cut cleanly, with nothing painted outside.
 
+[parts::section] A box around a group that folds: the title and a fold mark sit in the top border, and folded it is just its two borders, a closed loop two rows high. Used for a board's bordered sections, such as one finding of a review.
+open: The whole box with two lines inside. Check the title reads as part of the border (one border cell, a blank, the mark, the title), the corners meet the sides, and what is left of the title when the box is too narrow.
+folded: The same section folded: the top border with its title and the bottom border directly under it. Check the two rows join into one closed loop with no gap between them, and the mark now points right.
+folded-summary: Folded, with a count at the right end of the top border. Check it reads as a quiet aside, and that the too-narrow box drops it before it cuts the title.
+open-summary: Open, with a note at the right end of the top border. Check it does not crowd the title.
+no-title: A section with no title, open: the mark stands alone in the border.
+no-title-folded: No title, folded, with a summary: a two-row loop that still says what is inside.
+no-mark: A box that does not fold: the title starts where the mark would have been.
+long-title: A title longer than the box, folded. It should be cut with an ellipsis and the loop stay closed, with one border cell before the right corner; the summary gives way first.
+wide-glyphs: A Japanese title and an emoji, two cells each. Check the cut never leaves half a character and the right corner stays in line with the bottom one.
+focused: The section that has the focus, open: the whole border turns purple.
+focused-folded: The focused section folded: both rows purple.
+folded-in-a-taller-room: A folded section given four rows. It should use two and leave the rows under it untouched.
+stacked-folded: Three findings folded, one under the other, the middle one focused: the review board's look. Check each loop is closed and they read as three separate things, not one table.
+
 [parts::status_bar] The bar along the top of a pane: a coloured key block, a title, dim detail text, and small "nuggets" on the right.
 default: Everything present. Too narrow shows the order parts give way: dim text first, then the title shortens, then nuggets, the key last.
 no-nuggets: Without the right-hand nuggets. The title and dim text should use the room.

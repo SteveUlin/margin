@@ -35,7 +35,7 @@ use vellum::image::{self, kitty_probe, Image, Picture, Reported, Shown};
 use vellum::input::{Event, Key, Parser};
 use vellum::layout::Rect;
 use vellum::meter::{self, Meter, MeterStyle, Segment};
-use vellum::parts::{self, Corners, Pill, Ramp, Ring, StatusBar};
+use vellum::parts::{self, Boxed, Corners, Pill, Ramp, Ring, Section, StatusBar};
 use vellum::plot::{
     self, Bar, BarChart, Blocks, Bounds, Braille, ColumnChart, Heatmap, Histogram, LinePlot, Marker, Marks, PlotStyle, Render, Scatter, Series,
     Sparkline, XAxis,
@@ -89,7 +89,8 @@ const NOMINAL: Reported = Reported { graphics: true, cell: NOMINAL_CELL };
 const WIDTHS: [&str; 3] = ["wide", "natural", "too-narrow"];
 
 /// Public functions the scan finds that have no entry, each with the reason.
-const NOT_SHOWN: &[(&str, &str)] = &[];
+const NOT_SHOWN: &[(&str, &str)] =
+    &[("parts::section_row", "one row of a section's box: parts::section is drawn from it, row by row, and shows every row it draws")];
 
 // ---------------------------------------------------------------------------------------------
 // the stage
@@ -453,6 +454,61 @@ fn pulse() -> Ring {
     Ring::Pulse { base: P.bg4, peak: P.yellow, period: 2.0, since: NOW - 0.5, breaths: 3.0 }
 }
 
+/// A section's border at rest and with the focus.
+static REST: Ring = Ring::Plain(EVERFOREST.bg4);
+static FOCUS: Ring = Ring::Plain(EVERFOREST.purple);
+
+/// A bordered section as a board draws one: a green title, a purple mark while open and a grey
+/// one folded, a grey summary.
+fn sec(title: &'static str, summary: &'static str, folded: bool) -> Section<'static> {
+    let mark_ink = if folded { P.grey1 } else { P.purple };
+    Section {
+        title,
+        summary,
+        folded,
+        marks: Some(parts::FOLD_MARKS),
+        ring: &REST,
+        corners: Corners::Round,
+        title_ink: P.green,
+        mark_ink,
+        summary_ink: P.grey1,
+    }
+}
+
+/// What a caller puts inside an open section: two lines at `inner`, a blank cell in from the border.
+fn body(b: Boxed, s: &mut Stage) {
+    let inside = b.inner.intersect(s.clip);
+    for (i, line) in ["The retry loop has no backoff.", "+ sleep(base << attempt)"].iter().enumerate() {
+        s.g.put_clipped(
+            b.inner.x + 1,
+            b.inner.y + i as u16,
+            line,
+            Style::fg(if i == 0 { P.fg } else { P.green }).on(GROUND),
+            inside.inset(0, 0, 1, 0),
+        );
+    }
+}
+
+/// Three findings folded, one under the other: `rows` of the clip's rows, two rows a box.
+fn section_stack(s: &mut Stage, rows: u16) {
+    for (i, (title, summary)) in
+        [("Retry storm in checkout", "3 items"), ("Pager rotation skips Sunday", "1 item"), ("Thumbnails leak a handle", "5 items")]
+            .into_iter()
+            .enumerate()
+    {
+        let r = Rect::new(s.x, s.y + 2 * i as u16, s.w, 2);
+        if r.bottom() <= s.y + rows {
+            parts::section(
+                &mut s.g.pen(GROUND, s.clip),
+                r,
+                &Section { ring: if i == 1 { &FOCUS } else { &REST }, ..sec(title, summary, true) },
+                now(),
+                MOTION,
+            );
+        }
+    }
+}
+
 fn bar() -> StatusBar<'static> {
     let c = &LIPGLOSS_STATUS;
     StatusBar {
@@ -708,6 +764,8 @@ fn card() -> Image {
 const BAR: [(u16, u16); 3] = [(40, 1), (20, 1), (6, 1)];
 const LINE: [(u16, u16); 3] = [(56, 10), (36, 8), (14, 4)];
 const BOX: [(u16, u16); 3] = [(32, 5), (16, 4), (3, 2)];
+const SECTION: [(u16, u16); 3] = [(48, 4), (32, 4), (12, 4)];
+const FOLDED: [(u16, u16); 3] = [(48, 2), (32, 2), (12, 2)];
 const STATUS: [(u16, u16); 3] = [(64, 1), (40, 1), (18, 1)];
 const STRIP: [(u16, u16); 3] = [(32, 1), (24, 1), (8, 1)];
 const CHART: [(u16, u16); 3] = [(48, 8), (30, 7), (10, 4)];
@@ -886,6 +944,22 @@ fn entries() -> Vec<Entry> {
         entry!(rect, "image::halfblocks", "no-pixels", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &Image::from_rgba(0, 0, Vec::new()), s.clip, GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, 24, 6)), "image::halfblocks", "cut-by-its-clip", Fixed([(28, 6), (24, 6), (10, 3)]), |s| image::halfblocks(&mut s.g, &card(), Rect::new(s.x, s.y, 24, 6), GROUND, s.clip)),
         entry!(kitty, "image::kitty_place", "test-card", Fixed(PICTURE), |s| image::kitty_place(&card().fit(s.w as u32 * s.cell.0 as u32, s.h as u32 * s.cell.1 as u32), s.w, s.h)).zellij(),
+        // parts::section comes last on purpose: an entry added in the middle moves every later
+        // picture on its page, and a kitty placement is not pixel-identical at another row (ran
+        // 2026-12-16: three blessed image.kitty_place pictures changed when it stood after frame)
+        entry!(over, "parts::section", "open", Fixed(SECTION), |s| body(parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm in checkout", "", false), now(), MOTION), s)),
+        entry!(over, "parts::section", "folded", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm in checkout", "", true), now(), MOTION)),
+        entry!(over, "parts::section", "folded-summary", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm", "3 items", true), now(), MOTION)),
+        entry!(over, "parts::section", "open-summary", Fixed(SECTION), |s| body(parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm", "checkout.rs", false), now(), MOTION), s)),
+        entry!(over, "parts::section", "no-title", Fixed(SECTION), |s| body(parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("", "", false), now(), MOTION), s)),
+        entry!(over, "parts::section", "no-title-folded", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("", "2 lines", true), now(), MOTION)),
+        entry!(over, "parts::section", "no-mark", Fixed(SECTION), |s| body(parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &Section { marks: None, ..sec("Retry storm", "", false) }, now(), MOTION), s)),
+        entry!(over, "parts::section", "long-title", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("The retry loop in checkout has no backoff and takes the payment provider down with it", "3 items", true), now(), MOTION)),
+        entry!(over, "parts::section", "wide-glyphs", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("日本語のタイトルも切れる 🎉", "3 件", true), now(), MOTION)),
+        entry!(over, "parts::section", "focused", Fixed(SECTION), |s| body(parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &Section { ring: &FOCUS, ..sec("Retry storm in checkout", "", false) }, now(), MOTION), s)),
+        entry!(over, "parts::section", "focused-folded", Fixed(FOLDED), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &Section { ring: &FOCUS, ..sec("Retry storm in checkout", "3 items", true) }, now(), MOTION)),
+        entry!(over, "parts::section", "folded-in-a-taller-room", Fixed(SECTION), |s| parts::section(&mut s.g.pen(GROUND, s.clip), s.clip, &sec("Retry storm in checkout", "3 items", true), now(), MOTION)),
+        entry!(over, "parts::section", "stacked-folded", Fixed([(48, 6), (32, 6), (12, 6)]), |s| section_stack(s, 6)),
     ]
 }
 

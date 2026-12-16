@@ -9,6 +9,8 @@
 //!
 //! A part is cut at its clip, never squeezed: it does not shorten its text to fit. The caller
 //! fits the text (`text::truncate`), and the part returns the x where it would have ended.
+//! The one part that fits text is [`section`]: a title set into a border has the box's width
+//! for its room, so the box cuts it (to the box, never to the clip).
 
 use crate::anim::{ambient, Motion, Wake};
 use crate::color::{cyclic, Palette, Rgb, StatusColors};
@@ -299,6 +301,176 @@ pub fn frame(pen: &mut Pen, r: Rect, ring: &Ring, corners: Corners, now: f64, m:
             put(rx, r.y + k, vt, w + k32 - 1);
         }
         put(r.x, r.y + k, vt, 2 * w + (h - 2) + (h - 2 - k32));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// sections (boxes that fold)
+
+/// The fold marks a section draws when the caller has none of its own: open, then folded.
+pub const FOLD_MARKS: (&str, &str) = ("▾", "▸");
+
+/// A bordered section: a box whose top border carries a fold mark, a title and a summary, and
+/// which folds to its two borders. The colours of the text set into the border are named here;
+/// the border's own are the ring's.
+#[derive(Clone, Debug)]
+pub struct Section<'a> {
+    /// Set into the top border after the mark, bold; empty for none.
+    pub title: &'a str,
+    /// Set into the top border at its right end (a count, one line of what is inside); empty
+    /// for none.
+    pub summary: &'a str,
+    /// Folded: the top border and the bottom border under it, two rows and nothing between.
+    pub folded: bool,
+    /// The fold mark's glyph while open and while folded ([`FOLD_MARKS`]); `None` draws none.
+    pub marks: Option<(&'a str, &'a str)>,
+    pub ring: &'a Ring,
+    pub corners: Corners,
+    pub title_ink: Rgb,
+    pub mark_ink: Rgb,
+    pub summary_ink: Rgb,
+}
+
+/// Where a section drew, each rectangle as it would be with no clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Boxed {
+    /// The rows the box took: two when folded, else the rectangle it was given.
+    pub outer: Rect,
+    /// Inside the border, for the caller's content; no rows when folded.
+    pub inner: Rect,
+    /// The top border, the row a click folds and unfolds.
+    pub head: Rect,
+    /// The fold mark's cells; empty when it was not drawn.
+    pub mark: Rect,
+}
+
+/// What a section's top border carries, in the box's own columns: each part's first column
+/// and its text, fitted to a box `w` cells wide.
+struct Head<'a> {
+    mark: Option<(u16, &'a str)>,
+    title: Option<(u16, std::borrow::Cow<'a, str>)>,
+    summary: Option<(u16, std::borrow::Cow<'a, str>)>,
+}
+
+/// Fit the mark, the title and the summary into the top border of a box `w` cells wide. The
+/// corner and one border cell at each end are the border's (so the loop reads as closed), and
+/// what is left gives way in this order: the summary is cut to what the title leaves and goes
+/// whole under five cells; the title is cut and goes under two; then the mark goes.
+fn section_head<'a>(w: u16, s: &Section<'a>) -> Head<'a> {
+    use crate::text::truncate;
+    let avail = w.saturating_sub(4) as usize;
+    let glyph = s.marks.map(|(open, shut)| if s.folded { shut } else { open }).filter(|g| width(g) > 0 && width(g) + 2 <= avail);
+    // the mark with a blank either side; the title's blank before it is the mark's after
+    let lead = glyph.map(|g| width(g) + 2).unwrap_or(0);
+    let before = lead.max(1);
+    let room = avail.saturating_sub(before + 1);
+    let tw = width(s.title);
+    let title = match (tw, room) {
+        (0, _) => None,
+        (tw, room) if tw <= room => Some(std::borrow::Cow::Borrowed(s.title)),
+        (_, room) if room >= 2 => Some(truncate(s.title, room)),
+        _ => None,
+    };
+    let left = title.as_ref().map(|t| before + width(t) + 1).unwrap_or(lead);
+    // a border cell between the title and the summary, and a blank either side of the summary
+    let room = avail.saturating_sub(left + (left > 0) as usize + 2);
+    let summary = match (width(s.summary), room) {
+        (0, _) => None,
+        (sw, room) if sw <= room => Some(std::borrow::Cow::Borrowed(s.summary)),
+        (_, room) if room >= 5 => Some(truncate(s.summary, room)),
+        _ => None,
+    };
+    Head {
+        mark: glyph.map(|g| (3, g)),
+        title: title.map(|t| (2 + before as u16, t)),
+        summary: summary.map(|t| ((2 + avail - width(&t) - 1) as u16, t)),
+    }
+}
+
+/// A bordered section in `r`: the box, with the fold mark, the title and the summary set into
+/// its top border ([`Section`]). Open, the box is `r` and its inside stays as the caller left
+/// it, to be drawn into at `inner`. Folded, it is two rows whatever `r`'s height: the top
+/// border and the bottom border under it, a closed loop with the title kept, and the rows
+/// below are not touched. A rectangle under 2 by 2 has no box, and the answer is empty.
+///
+/// The title is fitted to the box (never to the clip, which cuts): see `section_head` for
+/// what gives way as the box narrows. Nothing here moves with time but the ring.
+pub fn section(pen: &mut Pen, r: Rect, s: &Section, now: f64, m: Motion) -> Boxed {
+    if r.w < 2 || r.h < 2 {
+        return Boxed::default();
+    }
+    let h = if s.folded { 2 } else { r.h };
+    for k in visible(r.y, h, pen.clip.y, pen.clip.bottom()) {
+        section_row(pen, r.x, r.y + k, r.w, s, k as u32, h as u32, now, m);
+    }
+    let mark = section_head(r.w, s).mark.map(|(mx, g)| Rect::new(r.x.saturating_add(mx), r.y, width(g) as u16, 1)).unwrap_or_default();
+    Boxed {
+        outer: Rect::new(r.x, r.y, r.w, h),
+        inner: Rect::new(r.x.saturating_add(1), r.y.saturating_add(1), r.w - 2, h - 2),
+        head: Rect::new(r.x, r.y, r.w, 1),
+        mark,
+    }
+}
+
+/// Row `row` of a section's box `w` cells wide and `h` rows tall, drawn at (x, y): row 0 is the
+/// top border with what it carries, row `h - 1` the bottom border, and a row between is the two
+/// sides, with the cells inside left alone. For a caller whose box is not one rectangle on the
+/// grid: a list that draws a row at a time and scrolls, where the box's rows are other rows'
+/// neighbours. [`section`] is these rows in order. The ring is sampled as [`frame`] samples it.
+// nine arguments: a place, the look, which row of how many, and the two every moving part takes
+#[allow(clippy::too_many_arguments)]
+pub fn section_row(pen: &mut Pen, x: u16, y: u16, w: u16, s: &Section, row: u32, h: u32, now: f64, m: Motion) {
+    if w < 2 || h < 2 || row >= h {
+        return;
+    }
+    let (tl, tr, bl, br, hz, vt) = match s.corners {
+        Corners::Round => ("╭", "╮", "╰", "╯", "─", "│"),
+        Corners::Light => ("┌", "┐", "└", "┘", "─", "│"),
+        Corners::Heavy => ("┏", "┓", "┗", "┛", "━", "┃"),
+        Corners::Double => ("╔", "╗", "╚", "╝", "═", "║"),
+    };
+    // a cell's place on the perimeter, clockwise from the top-left corner, as `frame` counts it
+    let (wf, hf, rf) = (w as f64, h as f64, row as f64);
+    let per = 2.0 * (wf + hf) - 4.0;
+    let ink = |i: f64| Style::fg(s.ring.color((i / per) as f32, now, m));
+    if row > 0 && row < h - 1 {
+        pen.put(x, y, vt, ink(2.0 * wf + (hf - 2.0) + (hf - 2.0 - rf)));
+        if let Some(rx) = x.checked_add(w - 1) {
+            pen.put(rx, y, vt, ink(wf + rf - 1.0));
+        }
+        return;
+    }
+    let top = row == 0;
+    for k in visible(x, w, pen.clip.x, pen.clip.right()) {
+        let kf = k as f64;
+        let glyph = match (k == 0, k == w - 1, top) {
+            (true, _, true) => tl,
+            (true, _, false) => bl,
+            (_, true, true) => tr,
+            (_, true, false) => br,
+            _ => hz,
+        };
+        pen.put(x + k, y, glyph, ink(if top { kf } else { wf + (hf - 2.0) + (wf - 1.0 - kf) }));
+    }
+    if !top {
+        return;
+    }
+    // what the border carries, each run with a blank either side
+    let head = section_head(w, s);
+    let mut set = |col: u16, text: &str, st: Style| {
+        let Some(at) = x.checked_add(col) else { return };
+        pen.put(at - 1, y, " ", Style::default());
+        let end = pen.put(at, y, text, st);
+        pen.put(end, y, " ", Style::default());
+    };
+    if let Some((col, glyph)) = head.mark {
+        set(col, glyph, Style::fg(s.mark_ink));
+    }
+    if let Some((col, t)) = &head.title {
+        set(*col, t, Style::fg(s.title_ink).bold());
+    }
+    if let Some((col, t)) = &head.summary {
+        set(*col, t, Style::fg(s.summary_ink));
     }
 }
 
@@ -631,6 +803,320 @@ mod tests {
         for (i, (x, y)) in clockwise.into_iter().enumerate() {
             assert_eq!(g.get(x, y).unwrap().style.fg, Some(ring.color(i as f32 / 10.0, 0.0, m)), "cell {i} at ({x},{y})");
         }
+    }
+
+    const MARK: Rgb = Rgb(3, 3, 3);
+    const DIM: Rgb = Rgb(7, 7, 7);
+    const SECTION_NAMES: [(&str, Rgb); 5] = [("ring", INK), ("title", FILL), ("mark", MARK), ("summary", DIM), ("ground", GROUND)];
+
+    fn sec<'a>(title: &'a str, summary: &'a str, folded: bool) -> Section<'a> {
+        const RING: Ring = Ring::Plain(INK);
+        Section {
+            title,
+            summary,
+            folded,
+            marks: Some(FOLD_MARKS),
+            ring: &RING,
+            corners: Corners::Round,
+            title_ink: FILL,
+            mark_ink: MARK,
+            summary_ink: DIM,
+        }
+    }
+
+    /// A section drawn in `r` through `clip` on a grid `gw` by `gh`: the styled snapshot and
+    /// what the section says it drew.
+    fn boxed(gw: u16, gh: u16, r: Rect, clip: Rect, s: &Section) -> (String, Boxed) {
+        let mut g = Grid::new(gw, gh);
+        let b = section(&mut g.pen(GROUND, clip), r, s, 0.0, Motion::default());
+        (g.to_styled_text(&SECTION_NAMES), b)
+    }
+
+    /// The top row alone, `w` cells wide, as text.
+    fn head_row(w: u16, s: &Section) -> String {
+        let mut g = Grid::new(w.max(1), 1);
+        let a = g.area();
+        section_row(&mut g.pen(GROUND, a), 0, 0, w, s, 0, if s.folded { 2 } else { 4 }, 0.0, Motion::default());
+        g.to_text().trim_end().to_string()
+    }
+
+    /// An open section: the full box, its top border carrying the mark and the bold title, one
+    /// border cell and a blank before them. The inside is the caller's: untouched. In a wider
+    /// clip it is the same box; `inner` is where the content goes.
+    #[test]
+    fn section_open_is_the_full_box_with_its_title_in_the_top_border() {
+        let r = Rect::new(0, 0, 24, 4);
+        let whole = [
+            "╭─ ▾ Finding ──────────╮",
+            "│                      │",
+            "│                      │",
+            "╰──────────────────────╯",
+            "",
+            "aabcbdddddddbaaaaaaaaaaa",
+            "a......................a",
+            "a......................a",
+            "aaaaaaaaaaaaaaaaaaaaaaaa",
+            "",
+            "a = ring on ground",
+            "b = - on ground",
+            "c = mark on ground",
+            "d = title on ground bold",
+        ];
+        let (t, b) = boxed(24, 4, r, r, &sec("Finding", "", false));
+        assert_lines(&t, &whole);
+        assert_eq!(b, Boxed { outer: r, inner: Rect::new(1, 1, 22, 2), head: Rect::new(0, 0, 24, 1), mark: Rect::new(3, 0, 1, 1) });
+        // wide: a clip and a grid larger than the box change nothing of it
+        let (t, _) = boxed(30, 5, r, Rect::new(0, 0, 30, 5), &sec("Finding", "", false));
+        assert!(t.starts_with("╭─ ▾ Finding ──────────╮\n│                      │\n│                      │\n╰──────────────────────╯\n\n"), "{t}");
+        assert!(t.contains("\naabcbdddddddbaaaaaaaaaaa......\n") && t.contains("\naaaaaaaaaaaaaaaaaaaaaaaa......\n......"), "{t}");
+    }
+
+    /// Folded, it is two rows whatever room it was given: the top border with the folded mark
+    /// and the title, and the bottom border directly under it, corners joined. The rows below
+    /// stay the caller's, and `outer` says two rows were used.
+    #[test]
+    fn section_folded_is_two_rows_a_closed_loop_with_its_title() {
+        let r = Rect::new(0, 0, 24, 4);
+        let (t, b) = boxed(24, 4, r, r, &sec("Finding", "", true));
+        assert_lines(
+            &t,
+            &[
+                "╭─ ▸ Finding ──────────╮",
+                "╰──────────────────────╯",
+                "",
+                "",
+                "",
+                "aabcbdddddddbaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaaaaaaaaaa",
+                "........................",
+                "........................",
+                "",
+                "a = ring on ground",
+                "b = - on ground",
+                "c = mark on ground",
+                "d = title on ground bold",
+            ],
+        );
+        assert_eq!(b.outer, Rect::new(0, 0, 24, 2), "two rows exactly");
+        assert_eq!((b.inner.h, b.head, b.mark), (0, Rect::new(0, 0, 24, 1), Rect::new(3, 0, 1, 1)));
+    }
+
+    /// The summary sits at the right end of the top border, a blank either side and one border
+    /// cell before the corner, in its own colour; folded or open alike.
+    #[test]
+    fn section_summary_sits_at_the_right_of_the_top_border() {
+        let r = Rect::new(0, 0, 26, 2);
+        let (t, _) = boxed(26, 2, r, r, &sec("Finding", "3 items", true));
+        assert_lines(
+            &t,
+            &[
+                "╭─ ▸ Finding ── 3 items ─╮",
+                "╰────────────────────────╯",
+                "",
+                "aabcbdddddddbaabeeeeeeebaa",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "",
+                "a = ring on ground",
+                "b = - on ground",
+                "c = mark on ground",
+                "d = title on ground bold",
+                "e = summary on ground",
+            ],
+        );
+        assert_eq!(head_row(26, &sec("Finding", "3 items", false)), "╭─ ▾ Finding ── 3 items ─╮");
+    }
+
+    /// What the top border gives up as the box narrows, in order: the summary is cut with an
+    /// ellipsis and under five cells goes whole; then the title is cut; under two cells it
+    /// goes; then the mark; a box two cells wide is its corners. One border cell stays beside
+    /// each corner for as long as anything is set into the border, so the loop reads as closed.
+    #[test]
+    fn section_head_gives_way_summary_then_title_then_mark() {
+        let s = sec("Finding", "3 items of note", true);
+        let want = [
+            (36, "╭─ ▸ Finding ──── 3 items of note ─╮"),
+            (30, "╭─ ▸ Finding ─ 3 items of … ─╮"),
+            (25, "╭─ ▸ Finding ─ 3 item… ─╮"),
+            (23, "╭─ ▸ Finding ─ 3 it… ─╮"),
+            (22, "╭─ ▸ Finding ────────╮"),
+            (15, "╭─ ▸ Finding ─╮"),
+            (14, "╭─ ▸ Findi… ─╮"),
+            (10, "╭─ ▸ F… ─╮"),
+            (9, "╭─ ▸ ───╮"),
+            (8, "╭─ ▸ ──╮"),
+            (7, "╭─ ▸ ─╮"),
+            (6, "╭────╮"),
+            (3, "╭─╮"),
+            (2, "╭╮"),
+        ];
+        for (w, want) in want {
+            assert_eq!(width(want), w as usize, "the spec's own row at {w} cells");
+            assert_eq!(head_row(w, &s), want, "at {w} cells");
+        }
+        // too narrow for two corners, or for two rows: nothing, and it says so
+        let (t, b) = boxed(4, 2, Rect::new(0, 0, 1, 2), Rect::new(0, 0, 4, 2), &s);
+        assert_lines(&t, &["", "", "", "....", "...."]);
+        assert_eq!(b, Boxed::default());
+        let (t, b) = boxed(4, 2, Rect::new(0, 0, 4, 1), Rect::new(0, 0, 4, 2), &sec("x", "", false));
+        assert_lines(&t, &["", "", "", "....", "...."]);
+        assert_eq!(b, Boxed::default());
+        let (_, b) = boxed(4, 2, Rect::new(0, 0, 0, 0), Rect::new(0, 0, 4, 2), &s);
+        assert_eq!(b, Boxed::default());
+    }
+
+    /// With no title the mark stands alone; with no mark the title starts where the mark
+    /// would; with neither the top border is a plain border, and a summary still sits at its
+    /// right. A title of wide glyphs is cut on a glyph, never through one, and the border
+    /// fills the cell the cut left over.
+    #[test]
+    fn section_without_a_title_or_a_mark_and_with_wide_glyphs() {
+        assert_eq!(head_row(16, &sec("", "", true)), "╭─ ▸ ──────────╮");
+        assert_eq!(head_row(16, &Section { marks: None, ..sec("Notes", "", false) }), "╭─ Notes ──────╮");
+        assert_eq!(head_row(16, &Section { marks: None, ..sec("", "", false) }), "╭──────────────╮");
+        assert_eq!(head_row(16, &Section { marks: None, ..sec("", "4 rows", true) }), "╭───── 4 rows ─╮");
+        assert_eq!(head_row(24, &sec("日本語のタイトル", "", false)), "╭─ ▾ 日本語のタイトル ─╮");
+        assert_eq!(head_row(16, &sec("日本語のタイトル", "", false)), "╭─ ▾ 日本語… ──╮");
+        assert_eq!(head_row(15, &sec("日本語のタイトル", "", false)), "╭─ ▾ 日本語… ─╮");
+        let long = "A title that is much longer than its box";
+        assert_eq!(head_row(20, &sec(long, "never shown", true)), "╭─ ▸ A title tha… ─╮");
+    }
+
+    /// A clip narrower or shorter than the box cuts it; nothing is squeezed to fit the clip.
+    #[test]
+    fn section_is_cut_by_its_clip() {
+        let r = Rect::new(0, 0, 24, 4);
+        let (t, b) = boxed(24, 4, r, Rect::new(0, 0, 9, 2), &sec("Finding", "", false));
+        assert_lines(
+            &t,
+            &[
+                "╭─ ▾ Find",
+                "│",
+                "",
+                "",
+                "",
+                "aabcbdddd...............",
+                "a.......................",
+                "........................",
+                "........................",
+                "",
+                "a = ring on ground",
+                "b = - on ground",
+                "c = mark on ground",
+                "d = title on ground bold",
+            ],
+        );
+        assert_eq!(b.outer, r, "the rectangles are the box's, not the clip's");
+    }
+
+    /// `section_row` draws any one row of a box `h` rows tall, for a caller that draws the box
+    /// a row at a time (a list whose rows scroll): row 0 the top, the last the bottom, the
+    /// sides between. A Flow ring's colour is the one `frame` gives that cell.
+    #[test]
+    fn section_row_draws_one_row_of_the_box_and_samples_the_ring_as_frame_does() {
+        let ring = Ring::Flow { stops: vec![Rgb(255, 0, 0), Rgb(0, 0, 255)], period: 4.0 };
+        let m = Motion::off();
+        let s = Section { marks: None, ring: &ring, ..sec("", "", false) };
+        let (mut by_rows, mut framed) = (Grid::new(6, 4), Grid::new(6, 4));
+        let a = framed.area();
+        frame(&mut framed.pen(GROUND, a), a, &ring, Corners::Round, 0.0, m);
+        for row in 0..4 {
+            section_row(&mut by_rows.pen(GROUND, a), 0, row, 6, &s, row as u32, 4, 0.0, m);
+        }
+        assert_eq!(by_rows.to_text(), "╭────╮\n│    │\n│    │\n╰────╯\n");
+        for y in 0..4 {
+            for x in 0..6 {
+                assert_eq!(by_rows.get(x, y), framed.get(x, y), "({x},{y})");
+            }
+        }
+        // the four corner styles close the folded loop
+        let folded = |c: Corners| {
+            let mut g = Grid::new(3, 2);
+            let a = g.area();
+            section(&mut g.pen(GROUND, a), a, &Section { corners: c, marks: None, ..sec("", "", true) }, 0.0, m);
+            g.to_text()
+        };
+        assert_eq!(
+            (folded(Corners::Round), folded(Corners::Light), folded(Corners::Heavy), folded(Corners::Double)),
+            ("╭─╮\n╰─╯\n".into(), "┌─┐\n└─┘\n".into(), "┏━┓\n┗━┛\n".into(), "╔═╗\n╚═╝\n".into())
+        );
+    }
+
+    /// The conventions held against a section for any place, size, clip, title and summary: no
+    /// panic; no cell outside the clip or outside the rows it says it took is changed; every
+    /// cell of its border rows and side columns inside the clip is on the ground; the inside
+    /// is untouched; folded, it took two rows.
+    #[test]
+    fn fuzz_section_stays_in_its_clip_owns_its_borders_and_never_panics() {
+        const TEXTS: [&str; 8] =
+            ["", "ok", "日本語", "a\u{301}\u{200d}", "👩\u{200d}💻 pair", "a long label that cannot fit", "\u{1F1EF}\u{1F1F5}\tx", "co\u{AD}op"];
+        fn below(seed: &mut u64, n: u16) -> u16 {
+            *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*seed >> 33) % n as u64) as u16
+        }
+        fn at(seed: &mut u64, max: u16) -> u16 {
+            if below(seed, 9) == 0 {
+                u16::MAX - below(seed, 4)
+            } else {
+                below(seed, max)
+            }
+        }
+        let ring = Ring::Flow { stops: vec![INK, FILL], period: 3.0 };
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut boxes = 0;
+        for case in 0..6000 {
+            let mut g = Grid::new(1 + below(&mut s, 30), 1 + below(&mut s, 6));
+            let r = Rect::new(at(&mut s, 34), at(&mut s, 6), at(&mut s, 40), at(&mut s, 8));
+            let clip = if below(&mut s, 2) == 0 { Rect::new(at(&mut s, 20), below(&mut s, 3), at(&mut s, 30), at(&mut s, 6)) } else { g.area() };
+            let look = Section {
+                title: TEXTS[below(&mut s, 8) as usize],
+                summary: TEXTS[below(&mut s, 8) as usize],
+                folded: below(&mut s, 2) == 0,
+                marks: [None, Some(FOLD_MARKS), Some(("日", "\u{f054}"))][below(&mut s, 3) as usize],
+                ring: &ring,
+                corners: [Corners::Round, Corners::Light, Corners::Heavy, Corners::Double][below(&mut s, 4) as usize],
+                title_ink: FILL,
+                mark_ink: MARK,
+                summary_ink: DIM,
+            };
+            let before = g.clone();
+            let drawn = r.w >= 2 && r.h >= 2;
+            let h = if look.folded { 2 } else { r.h };
+            let b = if below(&mut s, 4) == 0 {
+                // a caller that draws the box a row at a time
+                let mut pen = g.pen(GROUND, clip);
+                for k in 0..h.min(12) {
+                    section_row(&mut pen, r.x, r.y.saturating_add(k), r.w, &look, k as u32, h as u32, case as f64, Motion::default());
+                }
+                Boxed {
+                    outer: Rect::new(r.x, r.y, r.w, h),
+                    inner: Rect::new(r.x.saturating_add(1), r.y.saturating_add(1), r.w.saturating_sub(2), h.saturating_sub(2)),
+                    ..Boxed::default()
+                }
+            } else {
+                let b = section(&mut g.pen(GROUND, clip), r, &look, case as f64, Motion::default());
+                if drawn {
+                    assert_eq!(b.outer, Rect::new(r.x, r.y, r.w, h), "case {case}: the rows it took");
+                    assert_eq!((b.head, b.inner.w, b.inner.h), (Rect::new(r.x, r.y, r.w, 1), r.w - 2, h - 2), "case {case}");
+                } else {
+                    assert_eq!(b, Boxed::default(), "case {case}: no room, no box");
+                }
+                b
+            };
+            let confine = clip.intersect(b.outer);
+            for cy in 0..g.h {
+                for cx in 0..g.w {
+                    let (now, was) = (g.get(cx, cy).unwrap(), before.get(cx, cy).unwrap());
+                    let shown = || format!("case {case} ({cx},{cy}) r {r:?} clip {clip:?} {look:?}\n{}", g.to_styled_text(&[]));
+                    if !confine.contains(cx, cy) || b.inner.contains(cx, cy) {
+                        assert_eq!(now, was, "changed outside its clip or its border: {}", shown());
+                    } else if drawn {
+                        boxes += 1;
+                        assert_eq!(now.style.bg, Some(GROUND), "a border cell not on its ground: {}", shown());
+                    }
+                }
+            }
+        }
+        assert!(boxes > 5000, "the fuzz drew borders on the grid: {boxes} cells");
     }
 
     #[test]
