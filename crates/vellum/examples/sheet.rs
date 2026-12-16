@@ -17,11 +17,12 @@
 
 use std::time::Instant;
 use vellum::color::{gradient, Rgb, EVERFOREST};
-use vellum::grid::{diff, Grid};
+use vellum::grid::Grid;
 use vellum::image::{halfblocks, kitty_delete, kitty_place, kitty_probe, Image};
 use vellum::input::{Event, Key, MouseKind, Parser};
 use vellum::layout::Rect;
 use vellum::plot::Braille;
+use vellum::run::{self, App, Frame, Next, Screen};
 use vellum::style::{Style, Underline};
 use vellum::term::{self, Modes, Size, Terminal};
 
@@ -137,6 +138,9 @@ struct Sheet {
     probe: Probe,
     last: String,
     card: Image,
+    /// The kitty placement on screen: its image id and its slot.
+    placed: Option<(u32, (u16, u16, u16, u16))>,
+    quit: bool,
 }
 
 /// Where the kitty placement goes this frame: (x, y, cols, rows), 0-based cells.
@@ -516,6 +520,51 @@ fn widths(term: &mut Terminal, asked: &[String]) -> std::io::Result<()> {
     }
 }
 
+/// The sheet on vellum's run loop: a frame per key, click or resize, and no wake of its own, so
+/// an idle sheet uses no CPU, which is the settle signal tools/shot waits for.
+impl App for Sheet {
+    type End = ();
+
+    fn frame(&mut self, _now: f64, screen: &Screen) -> Frame {
+        let sz = screen.size();
+        let mut grid = Grid::new(sz.cols, sz.rows);
+        let slot = self.draw(&mut grid, sz);
+        // the image goes out after the cells, at its slot's pixel size, and only when the slot
+        // moved or the screen is redrawn whole (a full redraw clears kitty placements)
+        let mut after = String::new();
+        if screen.shown().is_none() || self.placed.map(|(_, s)| Some(s)) != Some(slot) {
+            if let Some((id, _)) = self.placed.take() {
+                after.push_str(&kitty_delete(id));
+            }
+            if let Some((x, y, cols, rows)) = slot {
+                let cell = if self.probe.cell.0 > 0 { self.probe.cell } else { (sz.px_w / sz.cols.max(1), sz.px_h / sz.rows.max(1)) };
+                let f = self.card.fit(cols as u32 * cell.0.max(1) as u32, rows as u32 * cell.1.max(1) as u32);
+                after.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
+                after.push_str(&kitty_place(&f, cols, rows));
+                self.placed = Some((f.id, (x, y, cols, rows)));
+            }
+        }
+        Frame { grid, after }
+    }
+
+    fn next(&mut self, _now: f64, _screen: &mut Screen) -> Next<()> {
+        if self.quit {
+            Next::End(())
+        } else {
+            Next::Sleep(Default::default())
+        }
+    }
+
+    fn input(&mut self, event: Event, _now: f64, _screen: &mut Screen) {
+        if matches!(event, Event::Key(Key::Char('q'), _)) || matches!(event, Event::Key(Key::Char('c'), m) if m.ctrl) {
+            self.quit = true;
+        }
+        if let Some(d) = describe(&event) {
+            self.last = d;
+        }
+    }
+}
+
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--widths") {
@@ -525,58 +574,9 @@ fn main() -> std::io::Result<()> {
     let mut term = Terminal::enter(Modes { mouse: true, kitty_keys: true, ..Default::default() })?;
     let mut parser = Parser::new();
     let clock = Instant::now();
-    let mut sheet = Sheet { probe: probe(&mut term, &mut parser, &clock), last: "none yet".into(), card: test_card() };
-    let mut prev: Option<Grid> = None;
-    let mut placed: Option<(u32, (u16, u16, u16, u16))> = None;
-    loop {
-        let sz = term.size();
-        let mut g = Grid::new(sz.cols, sz.rows);
-        let slot = sheet.draw(&mut g, sz);
-        let mut out = String::new();
-        diff(prev.as_ref(), &g, &mut out);
-        // the image goes out after the cells, at its slot's pixel size, and only when the slot
-        // moved or the screen was redrawn whole (a full redraw clears kitty placements)
-        let full = prev.as_ref().is_none_or(|p| p.w != g.w || p.h != g.h);
-        if full || placed.map(|(_, s)| Some(s)) != Some(slot) {
-            if let Some((id, _)) = placed.take() {
-                out.push_str(&kitty_delete(id));
-            }
-            if let Some((x, y, cols, rows)) = slot {
-                let cell = if sheet.probe.cell.0 > 0 { sheet.probe.cell } else { (sz.px_w / sz.cols.max(1), sz.px_h / sz.rows.max(1)) };
-                let f = sheet.card.fit(cols as u32 * cell.0.max(1) as u32, rows as u32 * cell.1.max(1) as u32);
-                out.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
-                out.push_str(&kitty_place(&f, cols, rows));
-                placed = Some((f.id, (x, y, cols, rows)));
-            }
-        }
-        term.write(&out)?;
-        prev = Some(g);
-
-        // block until input or a resize: an idle sheet uses no CPU, which is the settle signal tools/shot waits for
-        let polled = term.poll(&[], -1)?;
-        if term::terminated() {
-            break;
-        }
-        let now = clock.elapsed().as_secs_f64();
-        let mut events = parser.feed(&polled.input, now);
-        events.extend(parser.flush(now));
-        let mut quit = false;
-        for ev in &events {
-            if matches!(ev, Event::Key(Key::Char('q'), _)) || matches!(ev, Event::Key(Key::Char('c'), m) if m.ctrl) {
-                quit = true;
-            }
-            if let Some(d) = describe(ev) {
-                sheet.last = d;
-            }
-        }
-        if quit {
-            break;
-        }
-        if polled.resized.is_some() {
-            prev = None;
-        }
-    }
-    if let Some((id, _)) = placed {
+    let mut sheet = Sheet { probe: probe(&mut term, &mut parser, &clock), last: "none yet".into(), card: test_card(), placed: None, quit: false };
+    run::run(&mut term, parser, &mut sheet, || clock.elapsed().as_secs_f64())?;
+    if let Some((id, _)) = sheet.placed {
         let _ = term.write(&kitty_delete(id));
     }
     Ok(())
