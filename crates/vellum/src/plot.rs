@@ -47,6 +47,10 @@
 //!   [`PlotStyle::missing_glyph`] in a sparkline, no bar. [`gaps`] turns `Option<f64>` into that.
 //! - A drawing plot first fills its rectangle with the ground, so every row it owns is exactly
 //!   the rectangle's width; a pieces plot returns exactly the width asked for.
+//!   Every cell is then on that ground, but for the crate docs' one exception: a threshold
+//!   line across a full column cell is drawn in the threshold's colour with the column's colour
+//!   as that cell's ground, because on the plot's ground the line would cut a notch out of the
+//!   column (`assert_owns_rect` in the tests allows exactly those cells).
 //! - Nothing panics on any input. With no finite data a plot writes `no data`; a rectangle one
 //!   row high becomes a sparkline; too narrow for the y labels drops them; too short for the x
 //!   axis or the legend drops those first.

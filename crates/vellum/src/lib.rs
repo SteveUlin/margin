@@ -29,6 +29,11 @@
 //!   no cell outside it.
 //! - **Owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
 //!   included; it never relies on what the caller drew there before.
+//!   One exception: a mark a component draws over its own mark may use that mark's colour as
+//!   the cell's ground (a threshold line across a full column cell of a column chart is drawn
+//!   in the threshold's colour on the column's). Why: one cell holds one glyph in two colours,
+//!   so on the given ground either the line would cut a notch of ground out of the column or
+//!   the column would hide the line; the cell is still the component's own, written whole.
 //! - **Exact width.** A drawing component leaves each row it owns exactly its rectangle's width;
 //!   a pieces component returns exactly the width asked for.
 //! - **No panic on any input.** Empty, zero-sized, off-grid, `u16::MAX`, NaN, wide and

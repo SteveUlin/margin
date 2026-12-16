@@ -48,6 +48,12 @@ this list together. Each rule, and why it exists:
   included: fill first, then draw. Why: rows differ in ground (a zebra stripe, a focus tint)
   and `grid::diff` emits only changed cells, so an unpainted blank shows whatever was there
   before, in the wrong colour.
+  One exception: a mark a component draws over its own mark may use that mark's colour as the
+  cell's ground (2026-12-16: a threshold line across a full column cell of a column chart is
+  drawn in the threshold colour on the column's colour, and `assert_owns_rect` in `plot.rs`
+  allows exactly those cells). Why: a cell holds one glyph in two colours, so on the given
+  ground the line would cut a notch of ground out of the column, or the column would hide the
+  line; the cell is still the component's own and written whole, which is all the rule protects.
 - **Its width is exact.** A drawing component leaves each row it owns exactly its rectangle's
   width; a pieces component returns exactly the width asked for, measured with `text::width`,
   never `len()` or `chars().count()`. Why: the caller places the next thing at `x + width`, so
