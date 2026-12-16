@@ -173,6 +173,7 @@ tools/check --gallery  # the same, then every component's picture against its ap
 
 # the gallery: every public component at three widths and in its states, as pictures on one page
 tools/gallery          # writes target/gallery/index.html; the repo's CLAUDE.md has the review loop
+tools/gallery --publish DIR   # the same, then copies the page and its pictures to a directory a web server serves
 nix develop -c cargo run -p vellum --example gallery   # the same stages in your own terminal
 
 # the glyph and image sheet: every symbol class vellum draws, in a real terminal

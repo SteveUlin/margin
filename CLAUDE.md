@@ -181,8 +181,8 @@ decided, once, by the person it is for.
 **The loop.**
 
 ```sh
-tools/gallery                 # shoot everything, compare, write target/gallery/index.html (40 s, ran)
-# sulin reads the page: what changed is first, each with its diff and the picture he approved
+tools/gallery --publish ~/hearth/design/lab/vellum   # shoot everything, compare, write the page, copy it to station (40 s, ran)
+# sulin reads https://luna.taildf80fc.ts.net:8444/lab/vellum/: what changed is first, each with its diff and the picture he approved
 tools/gallery --bless 'parts.pill--default*'   # what he approved: a picture, a glob, parts::pill, or all
 tools/check --gallery         # the gate: an approved picture that changed fails
 ```
@@ -193,11 +193,17 @@ tools/check --gallery         # the gate: an approved picture that changed fails
 2. **Read the pictures yourself first** (`target/gallery/shots/<name>.png`, or a whole page of
    them in `target/gallery/pages/`). Why: a session that hands sulin a picture with an
    unpainted cell or clipped text it could have seen spends his attention on its own miss.
-3. **Tell sulin what changed and why, and point him at the page.** It is one static file, no
-   server: open `target/gallery/index.html` in a browser on a machine that has the folder.
-   From another machine it needs serving on the tailnet; a static mount in station beside
-   the design lab's `/lab/`, the same kind of page, is the obvious place (not set up, not
-   tried).
+3. **Publish the page, then tell sulin what changed and why, with its address.** He reads on
+   his phone or laptop over the tailnet, not at luna: `--publish ~/hearth/design/lab/vellum`
+   copies the page and its pictures into the design lab's directory, which station already
+   serves as static files, so the page is at
+   <https://luna.taildf80fc.ts.net:8444/lab/vellum/> with no restart (ran: 200 over the
+   tailnet; `labMounts` in `~/hearth/design/server/lab.ts` is the mount). A link to one
+   picture is that address plus `#<name>`, the picture's file name without `.png`. The copy
+   is ignored by the hearth repo (its `.gitignore`), and each picture's address carries a hash
+   of its bytes, because station lets a browser keep an image for a day and he must never
+   read yesterday's picture as today's. `--bless NAME --publish DIR` republishes the last
+   run without shooting. Without `--publish` the page is only `target/gallery/index.html`.
 4. **`tools/gallery --bless NAME...` only what he approved.** It copies those pictures of the
    last run to `tests/shot/gallery/` without shooting again, so what is blessed is what he
    saw. Why a session never blesses on its own judgment: a golden blessed by the session that

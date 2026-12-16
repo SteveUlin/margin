@@ -7,6 +7,7 @@ Run through the launcher: `tools/gallery [flags]`.
     tools/gallery --bless NAME...     approve pictures of the last run: copy them to the goldens
     tools/gallery --bless all         approve every new and changed picture of the last run
     tools/gallery --prune             delete goldens that no entry draws any more
+    tools/gallery --publish DIR       after any of the above, copy the page and its pictures to DIR
 
 What it does: builds the `gallery` example (crates/vellum/examples/gallery.rs, the list of
 what is shown), asks it for its manifest, shoots each of its pages with tools/shot in the real
@@ -19,12 +20,18 @@ fails --check: a picture nobody approved yet has no look to hold.
 
 NAME is a picture's file name without `.png`, a shell glob over those (`'parts.pill*'`), or a
 component as the code spells it (`parts::pill`, which is every picture of that component).
+
+--publish DIR is how the page reaches a reader who is not at this machine: DIR is a directory
+some web server already serves as static files (CLAUDE.md, "The gallery", names sulin's). The
+copy holds index.html and the pictures it shows, nothing else of target/gallery/. DIR must be
+new, empty, or an earlier copy (it holds `published.json`): everything else in it is deleted.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
 import fnmatch
+import hashlib
 import html
 import json
 import os
@@ -214,11 +221,11 @@ code, pre, .call { font-family:var(--mono); }
 .problems a:hover, .problems a:focus-visible { background:var(--hover); }
 .problems .what { color:var(--text-3); } .problems code { color:var(--text); font-size:14px; }
 .show { margin:22px 0 0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:14px; color:var(--text-3); }
-.show input { position:absolute; opacity:0; }
-.show label { padding:5px 12px; border-radius:8px; background:var(--raised); cursor:pointer; }
+.show label { position:relative; padding:5px 12px; border-radius:8px; background:var(--raised); cursor:pointer; }
+.show input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
 .show label:hover { background:var(--hover); }
-.show input:checked + label { background:var(--divider); color:var(--text); }
-.show input:focus-visible + label { outline:2px solid #F0CF4C; outline-offset:2px; }
+.show label:has(input:checked) { background:var(--divider); color:var(--text); }
+.show label:has(input:focus-visible) { outline:2px solid #F0CF4C; outline-offset:2px; }
 body:has(#show-look:checked) .entry.is-quiet, body:has(#show-look:checked) .component:not(:has(.entry:not(.is-quiet))),
 body:has(#show-changed:checked) .entry:not(.is-changed), body:has(#show-changed:checked) .component:not(:has(.entry.is-changed)),
 body:has(#show-look:checked) section:not(:has(.entry:not(.is-quiet))), body:has(#show-changed:checked) section:not(:has(.entry.is-changed)) { display:none; }
@@ -240,14 +247,16 @@ figcaption b { font-weight:600; color:var(--text-2); }
 figure img { display:block; max-width:100%; height:auto; image-rendering:auto; }
 .was { display:flex; flex-wrap:wrap; gap:8px 16px; margin:8px 0 0; }
 .was div { font-size:13px; color:var(--text-3); }
-details { margin:6px 0 0; font-size:13px; color:var(--text-3); }
+details { margin:6px 0 0; font-size:13px; color:var(--text-3); border-radius:8px; }
+details[open] { background:var(--chrome); padding:4px 12px 10px; }
 summary { cursor:pointer; width:fit-content; padding:2px 6px; margin-left:-6px; border-radius:4px; }
 summary:hover { background:var(--hover); }
-pre { margin:6px 0 0; padding:10px 12px; background:var(--chrome); border-radius:8px; color:var(--text-2); font-size:12.5px; line-height:1.35; overflow-x:auto; max-width:min(100%, 92vw); }
+pre { margin:4px 0 0; color:var(--text-2); font-size:12.5px; line-height:1.35; overflow-x:auto; max-width:min(100%, 84vw); }
 .bless { margin:14px 0 0; }
 .bless code { user-select:all; color:var(--text-2); }
 footer { margin:64px 0 0; padding-top:12px; border-top:2px solid var(--divider); font-size:14px; color:var(--text-3); max-width:76ch; }
 footer code { color:var(--text-2); }
+@media (max-width:700px) { summary { padding-block:13px; } .show label { padding:12px 14px; } }
 """
 
 WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow"}
@@ -364,9 +373,9 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
     out.append("</div>")
     out.append(
         "<div class=show><span>Show</span>"
-        "<input type=radio name=show id=show-all checked><label for=show-all>everything</label>"
-        "<input type=radio name=show id=show-look><label for=show-look>what needs a look</label>"
-        "<input type=radio name=show id=show-changed><label for=show-changed>only changed</label></div>"
+        "<label><input type=radio name=show id=show-all checked>everything</label>"
+        "<label><input type=radio name=show id=show-look>what needs a look</label>"
+        "<label><input type=radio name=show id=show-changed>only changed</label></div>"
     )
     out.append(
         f"<p class=note>{len(components)} components, {len(m['entries'])} states, {len(pics) - n_zj} pictures in bare Ghostty and {n_zj} under Zellij. "
@@ -427,6 +436,61 @@ def write_page(m: dict, pics: list[dict], info: dict) -> tuple[dict, list[str]]:
     return status, info["orphans"]
 
 
+PUBLISHED = "published.json"  # what marks a directory as a copy this tool may replace
+PARTS = ("shots", "diff", "golden")
+
+
+def publish_dir(dest: str) -> str:
+    """The directory --publish names, refused before any work when the copy would delete
+    something this tool did not put there."""
+    dest = os.path.abspath(os.path.expanduser(dest))
+    if os.path.lexists(dest) and not os.path.isdir(dest):
+        raise Fail(f"--publish {dest}: not a directory")
+    if os.path.isdir(dest) and os.listdir(dest) and not os.path.exists(os.path.join(dest, PUBLISHED)):
+        raise Fail(f"--publish {dest}: not empty and not an earlier copy (no {PUBLISHED}); it would be overwritten")
+    return dest
+
+
+def publish(dest: str, info: dict) -> int:
+    """Copy the page and the pictures it shows to `dest`, a directory a web server serves.
+
+    Each picture's address in the copy carries a hash of its bytes (`?v=`): a server that lets
+    a browser keep an image for a day (read: station's `cacheControl` in
+    ~/hearth/design/server/serve.ts, max-age=86400 for png) would otherwise show yesterday's
+    picture after a change, the one thing this page must not do. The new tree is built in a
+    dot directory inside `dest` and renamed into place, so a reader never sees half a copy.
+    """
+    dest = publish_dir(dest)
+    page = open(os.path.join(OUT, "index.html")).read()
+    used: list[tuple[str, str]] = []
+
+    def stamp(mt: re.Match) -> str:
+        part, name = mt.group(1), html.unescape(mt.group(2))
+        digest = hashlib.sha256(open(os.path.join(OUT, part, name), "rb").read()).hexdigest()[:10]
+        used.append((part, name))
+        return f'src="{part}/{mt.group(2)}?v={digest}"'
+
+    page = re.sub(r'src="(shots|diff|golden)/([^"?]+\.png)"', stamp, page)
+    nxt, old = os.path.join(dest, ".next"), os.path.join(dest, ".old")
+    for d in (nxt, old):
+        shutil.rmtree(d, ignore_errors=True)
+    for part in PARTS:
+        os.makedirs(os.path.join(nxt, part))
+    for part, name in used:
+        shutil.copyfile(os.path.join(OUT, part, name), os.path.join(nxt, part, name))
+    open(os.path.join(nxt, "index.html"), "w").write(page)
+    json.dump({"what": "vellum gallery, a copy made by tools/gallery --publish", "when": info["when"], "change": info["change"], "pictures": len(used)}, open(os.path.join(nxt, PUBLISHED), "w"), indent=1)
+    os.makedirs(old)
+    for name in (*PARTS, "index.html", PUBLISHED):
+        if os.path.lexists(os.path.join(dest, name)):
+            os.rename(os.path.join(dest, name), os.path.join(old, name))
+        os.rename(os.path.join(nxt, name), os.path.join(dest, name))
+    for d in (nxt, old):
+        shutil.rmtree(d)
+    print(f"gallery: published {len(used)} pictures and the page to {dest}/")
+    return len(used)
+
+
 def summary(pics: list[dict], status: dict, gone: list[str]) -> str:
     n = lambda s: sum(1 for p in pics if status[p["key"]]["status"] == s)
     return f"{len(pics)} pictures: {n('matches')} match, {n('changed')} changed, {n('new')} new" + (f", {len(gone)} goldens no entry draws" if gone else "")
@@ -437,10 +501,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--check", action="store_true", help="exit 3 when an approved picture changed or a golden is no longer drawn")
     ap.add_argument("--bless", nargs="+", metavar="NAME", help="approve pictures of the last run (no new shots): copy them to tests/shot/gallery/")
     ap.add_argument("--prune", action="store_true", help="delete the goldens no entry draws any more")
+    ap.add_argument("--publish", metavar="DIR", help="copy the page and its pictures to DIR, a directory a web server serves (replaces an earlier copy)")
     ap.add_argument("--no-build", action="store_true", help="use the gallery example as built")
     ap.add_argument("--jobs", type=int, default=6, metavar="N", help="shots side by side (default 6; each is a headless compositor and a Ghostty)")
     ap.add_argument("--scale", type=int, default=2, choices=(1, 2), help="output scale of the shots (default 2, twice the pixels a cell; goldens are only valid at one scale)")
     a = ap.parse_args(argv)
+    if a.publish:
+        publish_dir(a.publish)
     os.makedirs(OUT, exist_ok=True)
     mpath, rpath = os.path.join(OUT, "manifest.json"), os.path.join(OUT, "run.json")
 
@@ -462,6 +529,8 @@ def main(argv: list[str]) -> int:
             print(f"gallery: pruned {len(gone)} golden{'s' if len(gone) != 1 else ''}")
         status, gone = write_page(m, pics, last["info"])
         print(f"gallery: {summary(pics, status, gone)}")
+        if a.publish:
+            publish(a.publish, last["info"])
         return 0
 
     t0 = time.monotonic()
@@ -488,6 +557,8 @@ def main(argv: list[str]) -> int:
             print(f"gallery: ... and {len(bad) - 20} more, all on the page", file=sys.stderr)
     for g in gone:
         print(f"gallery: NO LONGER DRAWN {g}: tools/gallery --prune", file=sys.stderr)
+    if a.publish:
+        publish(a.publish, info)
     return EXIT_DIFFERS if a.check and (bad or gone) else 0
 
 
