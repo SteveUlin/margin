@@ -1,4 +1,4 @@
-──  PR #482 findings ────────────────────────────────────────────────────────────────── 5s ago ──
+──  PR #482 findings ────────────────────────────────────────────────────────────────── 8s ago ──
                                                                                                     
     One pull request, a box a finding: what is wrong, the change, the comment to post. Fold what   
      is dealt with                                                                                  
@@ -46,5 +46,5 @@
                                                                                                     
                                                                                                     
   za fold a finding • zM fold all • a approve a change                                              
-  j/k move • za fold • ? more                                                                       
+  j/k move • ? more                                                                                 
   MARGIN  findings demo                                                motion off  mouse   1 open 
