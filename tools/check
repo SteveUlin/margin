@@ -4,7 +4,9 @@
 #   fmt     cargo fmt -p vellum --check                        (style: rustfmt.toml)
 #   clippy  cargo clippy -p vellum --all-targets -- -D warnings
 #   test    cargo test --workspace                             (vellum and margin, doctests too)
-#   shots   with --shots: build the sheet and compare it with tests/shot's two goldens
+#   shots   with --shots: build the sheet and the plots fixture and compare them with
+#           tests/shot's goldens (the sheet, and plots in pixels and in cells, each in bare
+#           Ghostty and under Zellij)
 #
 # Every step runs even after one fails, so one run shows everything that is wrong. A step that
 # passes prints one line; a step that fails prints its output. Exit 0 when all passed, 1
@@ -21,7 +23,7 @@ shots=0
 for arg in "$@"; do
   case "$arg" in
     --shots) shots=1 ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "check: unknown argument $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -78,6 +80,15 @@ if [ "$shots" = 1 ]; then
     "$here/shot" -o "$shotdir/sheet.png" --size 100x38 --compare tests/shot/sheet.png -- sheet
   step shot-zellij "Read $repo/target/check-shots/sheet-zj.diff.png; bless only a change you meant (CLAUDE.md)" \
     "$here/shot" -o "$shotdir/sheet-zj.png" --size 104x44 --zellij --compare tests/shot/sheet-zellij.png -- sheet
+  # the plots fixture both ways a plot draws: its marks as a picture under text labels, and
+  # as cells. Only a real terminal shows whether the picture meets the text it is placed by
+  step plots-build "The plot shots need the plots example" cargo build -p vellum --example plots
+  for marks in pixels cells; do
+    step "plots-$marks-ghostty" "Read $repo/target/check-shots/plots-$marks.diff.png; bless only a change you meant (CLAUDE.md)" \
+      "$here/shot" -o "$shotdir/plots-$marks.png" --size 100x36 --compare "tests/shot/plots-$marks.png" -- plots "$marks"
+    step "plots-$marks-zellij" "Read $repo/target/check-shots/plots-$marks-zj.diff.png; bless only a change you meant (CLAUDE.md)" \
+      "$here/shot" -o "$shotdir/plots-$marks-zj.png" --size 104x40 --zellij --compare "tests/shot/plots-$marks-zellij.png" -- plots "$marks"
+  done
   # keep the shots where a session can Read them after this script's temp dir is gone
   rm -rf target/check-shots && mkdir -p target && cp -r "$shotdir" target/check-shots
 fi

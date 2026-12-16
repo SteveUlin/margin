@@ -26,8 +26,9 @@ Bottom up; each file's `//!` header says more.
 | `pen` | `Pen`: a grid, a clip and a ground as the one thing a component writes through (`g.pen(ground, clip)`). |
 | `parts` | Drawing primitives: pill, tag, token, help line, progress bar, sparkline, rule, frame, status bar. Each takes a `Pen`; a pill names its colours in `Pill { fill, ink }`, a gradient in `Ramp { from, to }`. |
 | `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table. |
-| `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter, on braille or blocks. |
-| `image` | PNG loading, kitty graphics placement, and the halfblock fallback. |
+| `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter: on braille or blocks, or with the marks as a picture. |
+| `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |
+| `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
 | `edit` | The text editing model: a buffer that stays NFC and on grapheme boundaries, a cursor, a selection, a kill buffer, the readline key table, and a soft wrap that maps offsets to rows and columns. |
 | `controls` | Form controls, each a pure state machine (`handle(event, now)`) and a drawing: text field, text area, toggle, slider, choice with "other…", and a form with a focus order and validation. |
@@ -98,13 +99,70 @@ Two halves, each with a model in the tests of its file:
   the model terminal is what says the bytes mean what the code thinks; a sequence it skipped
   would be a claim nobody checked.
 
+## Plots as pictures
+
+A line drawn in braille has 2x4 dots a cell; the same line as a picture has the screen's own
+pixels (10x27 a cell on luna's Ghostty), anti-aliased. So a plot can draw its marks (lines,
+points, columns, filled areas, grid lines) as one picture and keep its labels, legend and
+title as terminal text, which stays crisp, selectable and themed with everything else:
+
+```rust
+let marks = Render::Auto.on(reported).marks;           // pixels | cells, and `why`, from what the terminal said
+let st = PlotStyle::new(&palette).marks(marks);
+// in `App::frame`:
+let picture = LinePlot::new(&series).draw(&mut grid, rect, &st, ground, clip);   // Some(..) in pixels
+Frame { grid, after: String::new(), pictures: picture.into_iter().map(|p| p.shown("latency")).collect() }
+```
+
+- **The choice is explicit.** `Render` is the setting (`auto`, `pixels`, `cells`); `on` turns
+  it into marks from a `Reported` (did the terminal answer the kitty graphics query, what
+  cell size did it give) and returns the reason beside them. Nothing is guessed: without a
+  reported cell size a picture cannot be sized, and the plot draws cells.
+- **Labels sit on rows, so the scale is fitted to rows.** In pixels a labelled value lies
+  exactly on the centre line of its label's row, where its grid line is drawn. The price is
+  a looser scale: the data fills 0.85 of the picture's height on average and 0.45 at worst
+  (ran, 4000 random ranges, 5 rows and up).
+- **The cells under a picture are blank on the plot's ground**, so `diff` never writes
+  there, and the loop can tell when another layer (a toast, a tint) wrote over them
+  (`Placed::uncovered`): the picture then gives way to the largest rectangle still its own.
+- **The run loop owns the pictures on screen, as it owns the cells.** A frame names its
+  pictures (`Frame::pictures`, each a `Shown`: a key, and where the grid it was drawn into
+  sits and shows through); the loop syncs them after the cells in the same update, sends
+  them again after a whole redraw, and takes them down when it ends.
+- **`Layer` is what it syncs with, at the least cost**: pixels go once per change,
+  zlib-compressed, under an id that stays the same, so new pixels replace the old in place
+  with no blank moment; a move or a cut by a scrolling window is a placement of about 50
+  bytes; a picture that left is deleted. A model terminal in `image.rs` checks the bytes of
+  3000 random frames.
+
+Measured on luna (ran 2026-12-15, release build, `plots --measure 90x8` and `60x8`: a line
+plot, two series of 240 points, medians of 200; draw is the plot into its grid and picture,
+emit is `diff` plus `Layer::sync` with compression):
+
+| size, marks | draw | emit | first frame | new data | moved a row |
+|---|---|---|---|---|---|
+| 90x8, cells (braille) | 57 µs | 23 µs | 2,634 B | 1,362 B | 2,326 B |
+| 90x8, pixels at 10x27 px a cell (870x162 px) | 725 µs | 597 µs | 56,814 B | 55,755 B | 428 B |
+| 90x8, pixels at 20x54 px a cell (1740x324 px) | 2,133 µs | 1,993 µs | 144,941 B | 144,258 B | 428 B |
+| 60x8, cells (braille) | 42 µs | 15 µs | 1,917 B | 751 B | 1,744 B |
+| 60x8, pixels at 10x27 px a cell (570x162 px) | 615 µs | 454 µs | 44,197 B | 43,468 B | 420 B |
+
+A picture costs 40 to 60 times the bytes of cells each time its data changes, and a fifth
+to a quarter when it only moves. That is fine for a plot that updates every few seconds and
+wrong for one that animates every frame: use `cells` there. `BarChart`, `Heatmap` and
+`Sparkline` are made of whole cells and draw the same in both.
+
+Checked in Ghostty 1.4.1-dev bare and under Zellij 0.46.1 (ran: the goldens in
+`tests/shot/`). Not run anywhere else: kitty itself, WezTerm, tmux. A terminal that does not
+answer the graphics query gets cells from `auto`, by construction.
+
 ## Running it
 
 All commands run from the repo root; the tools enter the flake's dev shell by themselves.
 
 ```sh
 tools/check            # the gate: fmt and clippy on vellum, every test in the workspace
-tools/check --shots    # the same, then the sheet against the golden shots in tests/shot/
+tools/check --shots    # the same, then the sheet and the plots fixture against the golden shots in tests/shot/
 
 # the glyph and image sheet: every symbol class vellum draws, in a real terminal
 nix develop -c cargo run -p vellum --example sheet
@@ -113,6 +171,11 @@ nix develop -c cargo run -p vellum --example sheet -- --widths   # vellum's cell
 # the sheet as a PNG, drawn by a headless Ghostty: for a session that cannot see a terminal
 nix develop -c cargo build -p vellum --example sheet
 tools/shot -o /tmp/sheet.png --size 100x38 -- sheet
+
+# the plots fixture: six plots in pixels or cells (m switches, n steps the data, j/k scroll)
+nix develop -c cargo run -p vellum --example plots              # auto: what the terminal reported decides
+nix develop -c cargo run -p vellum --example plots -- cells     # or pixels
+nix develop -c cargo run --release -p vellum --example plots -- --measure 90x8   # the table above
 
 cargo test -p vellum -- --ignored    # the open questions: specs that fail until someone decides
 ```

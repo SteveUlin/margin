@@ -61,6 +61,15 @@ this list together. Each rule, and why it exists:
   sleeps.
 - **It has snapshots at three sizes: wide, natural and too narrow.** Why: the narrow case is
   where truncation and dropped parts are decided, and it is the one nobody looks at by hand.
+- **A component that draws a picture (`plot` with `Marks::Pixels`) leaves the cells under it
+  blank on its ground, returns the picture, and sends nothing itself.** The app returns the
+  frame's pictures in `run::Frame::pictures`, and the run loop keeps them on the terminal
+  through its `image::Layer`, as it keeps the cells. Why: a terminal draws a picture over its
+  cells, so cells that never change there mean `diff` never writes under it (no terminal's
+  rule for text over an image comes into play), and blank cells on a known ground are how the
+  loop sees that a later layer wrote on the picture (`Placed::uncovered`) and makes it give
+  way. Whether pictures are used at all is `plot::Render`'s decision from what the terminal
+  reported, with the reason; never from a guess.
 
 ### Which tool checks which claim
 
@@ -236,6 +245,17 @@ tools/shot -o /tmp/sheet-zj.png --size 104x44 --zellij --compare tests/shot/shee
 
 A difference is not a failure by itself: Read the diff image, decide whether the change is
 the one you meant, and `--bless` when it is.
+
+`crates/vellum/examples/plots.rs` is the fixture for plots: six of them (a line with a gap
+and a threshold, two series with a legend, a filled area on a fixed range, a scatter,
+columns, a histogram), drawn with their marks as a picture (`plots pixels`) or as cells
+(`plots cells`). Its goldens are `plots-pixels.png`, `plots-cells.png` and the two
+`-zellij.png`, at 100x36 bare and 104x40 under Zellij; `tools/check --shots` compares all
+four. What to look for in the pixel shots, since no cell test can see it: every label level
+with its grid line, tick marks over their labels, no seam where one cell's pixels meet the
+next, and the same again at `--scale 2`. `m` switches marks, `n` steps the data and `j`/`k`
+scroll the page under its header, for checking by `--do key:…` that pictures are replaced,
+cut and removed without leftovers.
 
 ### What the harness does not show (known gaps)
 
