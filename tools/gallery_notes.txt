@@ -38,7 +38,7 @@ empty: At 0%. You should still see the track, so an empty bar reads as a bar.
 partial: At 42%. Check the gradient, the leading edge, and that the fill is the same share of the bar at every width.
 full: At 100%. The whole track is covered, to the last cell.
 
-[parts::spinner] The one-character "working" mark, as text a caller places itself.
+[parts::spinner] The one-character "working" mark, as text a caller places itself. With motion off it is a still half-filled disc as large as the solid state marks it sits beside, never a frozen frame of small dots.
 at-now: The frame it shows at the gallery's fixed moment, with motion on. Check the glyph looks like part of a spin.
 motion-off: The same with motion turned off. It should be a still mark that still says "working".
 

@@ -26,6 +26,14 @@ pub const CAP_L: &str = "\u{e0b6}";
 pub const CAP_R: &str = "\u{e0b4}";
 /// Bubble Tea's MiniDot spinner.
 pub const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The spinner at rest (motion off): a half-filled disc, the Nerd Font glyph of the family the
+/// solid state marks beside it come from (a checked disc, a crossed one) and their size, that
+/// still says "under way". Why not a frame of [`SPIN`]: a frozen braille frame is a few small
+/// dots high in the cell and reads as dirt beside those marks; and the geometric `◐` draws at
+/// half their size (a reviewer and a zoomed shot, 2026-12-16). One cell in the terminal (ran
+/// `sheet --widths F042`, 2026-12-16). Like the caps above it is a private-use glyph: a
+/// reader with no Nerd Font needs a stand-in (`◐`).
+pub const SPIN_STILL: &str = "\u{f042}";
 const EIGHTHS: [&str; 8] = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
 /// A pill's two colours: `fill` is its body (the caps are drawn in it, on the pen's ground),
@@ -128,9 +136,11 @@ pub fn progress_bar(pen: &mut Pen, x: u16, y: u16, w: u16, frac: f32, fill: Ramp
     }
 }
 
+/// The one-cell "working" mark as text: a frame of [`SPIN`] ten times a second, and with
+/// motion off [`SPIN_STILL`], a still mark of its own.
 pub fn spinner(now: f64, m: Motion) -> &'static str {
     if !m.on {
-        return SPIN[0];
+        return SPIN_STILL;
     }
     SPIN[((now * 10.0) as usize) % SPIN.len()]
 }
@@ -1267,8 +1277,12 @@ mod tests {
     fn spinner_steps_with_time_and_rests_with_motion_off() {
         let m = Motion::default();
         assert_eq!((spinner(0.0, m), spinner(0.15, m), spinner(0.95, m), spinner(1.05, m)), (SPIN[0], SPIN[1], SPIN[9], SPIN[0]));
-        assert_eq!((spinner(0.55, Motion::off()), spinner(-3.0, m), spinner(f64::NAN, m)), (SPIN[0], SPIN[0], SPIN[0]));
-        for frame in SPIN {
+        assert_eq!((spinner(-3.0, m), spinner(f64::NAN, m)), (SPIN[0], SPIN[0]));
+        // still, it is a mark of its own, as large as the marks beside it: one frozen frame of
+        // the braille spinner is two or three small dots high in the cell, which read as dirt
+        assert_eq!((spinner(0.55, Motion::off()), spinner(7.0, Motion::off())), (SPIN_STILL, SPIN_STILL));
+        assert!(!SPIN.contains(&SPIN_STILL));
+        for frame in SPIN.into_iter().chain([SPIN_STILL]) {
             assert_eq!(width(frame), 1, "{frame}: a spinner never moves the text after it");
         }
     }

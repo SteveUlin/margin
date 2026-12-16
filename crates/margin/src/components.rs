@@ -79,8 +79,8 @@ icons! {
 }
 
 /// The shapes outside the icon set that are Nerd Font glyphs too: a pill's round caps (the tab
-/// on show reads `[ Mine ]`) and the live strip's slanted ends.
-const PLAIN_SHAPES: &[(&str, &str)] = &[(parts::CAP_L, "["), (parts::CAP_R, "]"), (crate::scene::STRIP_CAP_L, "◢"), (crate::scene::STRIP_CAP_R, "◣")];
+/// on show reads `[ Mine ]`), the live strip's slanted ends and the spinner at rest.
+const PLAIN_SHAPES: &[(&str, &str)] = &[(parts::CAP_L, "["), (parts::CAP_R, "]"), (crate::scene::STRIP_CAP_L, "◢"), (crate::scene::STRIP_CAP_R, "◣"), (parts::SPIN_STILL, "◐")];
 
 /// A frame's text for a reader with no Nerd Font (`margin render` without `--ansi`): each
 /// private-use glyph becomes its stand-in, one cell for one cell, so columns keep their places.
