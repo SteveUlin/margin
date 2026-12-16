@@ -217,6 +217,21 @@ pixel (the render is software and repeats exactly, a plot's picture and the Zell
 `changed`: it differs, and the page shows the diff image (`target/gallery/diff/`) and the
 approved picture beside it. Only `changed` fails `tools/check --gallery`.
 
+**A picture that moves gets an animation under its still.** A spinner, a token's flash, a
+flowing or pulsing ring and a timeline's running span cannot be judged from one frame (sulin,
+2026-12-16: "for things like flash and other animations, I need animated images"). The run
+shoots every page again 0.15 s later (`gallery --at`), and the pages where a picture changed
+14 more times, then joins each moving picture's 16 frames into `target/gallery/motion/` (25
+pictures and 105 more shots, 184 s; ran 2026-12-16). The golden stays the still at `now`.
+`tools/gallery --no-motion` skips it, and so does `--check` without `--publish`. An entry
+that should move draws from `now()`, `t_now()` or `flash()` in `gallery.rs`, never from the
+constants, or it is a still at every frame.
+
+**Each entry says what it is for.** `tools/gallery_notes.txt` holds a line for each component
+and each state, in plain words: what the picture shows and what would make it wrong. The page
+prints them, and the run names an entry with no line. A new entry gets its line in the same
+change.
+
 **The list is the code's.** `crates/vellum/examples/gallery.rs` holds one `entry!` line for
 each component and state, and the callsite on the page is the text of the expression that
 drew the picture (`stringify!`), so the two cannot drift. The test

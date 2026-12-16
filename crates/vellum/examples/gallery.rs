@@ -7,6 +7,7 @@
 //!     cargo run -p vellum --example gallery -- --zellij # only the entries shot under Zellij too
 //!     cargo run -p vellum --example gallery -- --manifest   # what tools/gallery reads (JSON)
 //!     cargo run -p vellum --example gallery -- --list
+//!     cargo run -p vellum --example gallery -- --at 0.6 # the same pages 0.6 s later (motion)
 //!
 //! How to read a stage. Each one is a component drawn through a clip, with one cell of mat
 //! around it:
@@ -55,6 +56,30 @@ const BARE: Rgb = Rgb(214, 51, 170);
 /// The one time everything is drawn at, with motion on: a flowing ring is caught mid-lap.
 const NOW: f64 = 3.25;
 const MOTION: Motion = Motion { on: true, slow: 1.0 };
+/// Seconds after `NOW` this run draws at: `--at SECONDS`, 0 unless given. Every golden is the
+/// frame at 0. `tools/gallery` shoots the pages again at later times to find the pictures that
+/// move and to make their animations; a component still takes its time as an argument.
+static AT: OnceLock<f64> = OnceLock::new();
+
+fn shift() -> f64 {
+    *AT.get().unwrap_or(&0.0)
+}
+
+/// The time the entries draw at: `NOW`, plus `--at`.
+fn now() -> f64 {
+    NOW + shift()
+}
+
+/// The timeline's clock, moved by `--at` as `now` is.
+fn t_now() -> f64 {
+    T_NOW + shift()
+}
+
+/// A token's flash: a click's acknowledgement fading over a second, then 0.6 s at rest, and
+/// again. 0.6 at `NOW`, the frame the golden holds.
+fn flash() -> f32 {
+    (1.0 - (shift() + 0.4).rem_euclid(1.6)).max(0.0) as f32
+}
 /// The terminal grid a page is laid out for; `tools/gallery` shoots at this size.
 const PAGE: (u16, u16) = (140, 64);
 /// A cell's pixel size when no terminal says: Ghostty's with the font the harness pins.
@@ -710,14 +735,14 @@ fn entries() -> Vec<Entry> {
         entry!(run, "parts::tag", "default", Auto, |s| parts::tag(&mut s.g.pen(GROUND, s.clip), s.x, s.y, "12 open", P.aqua)),
         entry!(run, "parts::tag", "warning", Auto, |s| parts::tag(&mut s.g.pen(GROUND, s.clip), s.x, s.y, "stale", P.yellow)),
         entry!(run, "parts::token", "default", Auto, |s| parts::token(&mut s.g.pen(GROUND, s.clip), s.x, s.y, "mg:fold:plan", P, 0.0)),
-        entry!(run, "parts::token", "flash", Auto, |s| parts::token(&mut s.g.pen(GROUND, s.clip), s.x, s.y, "mg:fold:plan", P, 0.6)),
+        entry!(run, "parts::token", "flash", Auto, |s| parts::token(&mut s.g.pen(GROUND, s.clip), s.x, s.y, "mg:fold:plan", P, flash())),
         entry!(run, "parts::help_line", "default", Auto, |s| parts::help_line(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &KEYS, P)),
         entry!(run, "parts::help_line", "empty", Auto, |s| parts::help_line(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &[], P)),
         entry!(rect, "parts::progress_bar", "empty", Fixed(BAR), |s| parts::progress_bar(&mut s.g.pen(P.bg2, s.clip), s.x, s.y, s.w, 0.0, Ramp { from: P.aqua, to: P.purple })),
         entry!(rect, "parts::progress_bar", "partial", Fixed(BAR), |s| parts::progress_bar(&mut s.g.pen(P.bg2, s.clip), s.x, s.y, s.w, 0.42, Ramp { from: P.aqua, to: P.purple })),
         entry!(rect, "parts::progress_bar", "full", Fixed(BAR), |s| parts::progress_bar(&mut s.g.pen(P.bg2, s.clip), s.x, s.y, s.w, 1.0, Ramp { from: P.aqua, to: P.purple })),
-        entry!(text, "parts::spinner", "at-now", Auto, |s| parts::spinner(NOW, MOTION)),
-        entry!(text, "parts::spinner", "motion-off", Auto, |s| parts::spinner(NOW, Motion::off())),
+        entry!(text, "parts::spinner", "at-now", Auto, |s| parts::spinner(now(), MOTION)),
+        entry!(text, "parts::spinner", "motion-off", Auto, |s| parts::spinner(now(), Motion::off())),
         entry!(text, "parts::clock_text", "minutes", Auto, |s| parts::clock_text(754)),
         entry!(text, "parts::clock_text", "hours", Auto, |s| parts::clock_text(3723)),
         entry!(text, "parts::clock_text", "negative", Auto, |s| parts::clock_text(-5)),
@@ -725,15 +750,15 @@ fn entries() -> Vec<Entry> {
         entry!(run, "parts::sparkline", "flat", Auto, |s| parts::sparkline(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &[3.0; 8], Ramp { from: P.blue, to: P.orange })),
         entry!(run, "parts::sparkline", "nan", Auto, |s| parts::sparkline(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &[1.0, f32::NAN, 4.0, 9.0, f32::NAN, 2.0], Ramp { from: P.blue, to: P.orange })),
         entry!(run, "parts::sparkline", "empty", Auto, |s| parts::sparkline(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &[], Ramp { from: P.blue, to: P.orange })),
-        entry!(rect, "parts::rule", "plain", Fixed(BAR), |s| parts::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, &Ring::Plain(P.bg4), NOW, MOTION)),
-        entry!(rect, "parts::rule", "flow", Fixed(BAR), |s| parts::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, &flow(), NOW, MOTION)),
-        entry!(over, "parts::frame", "round", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Round, NOW, MOTION)),
-        entry!(over, "parts::frame", "light", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Light, NOW, MOTION)),
-        entry!(over, "parts::frame", "heavy", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Heavy, NOW, MOTION)),
-        entry!(over, "parts::frame", "double", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Double, NOW, MOTION)),
-        entry!(over, "parts::frame", "focused-flow", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &flow(), Corners::Round, NOW, MOTION)),
-        entry!(over, "parts::frame", "pulse", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &pulse(), Corners::Round, NOW, MOTION)),
-        entry!(over, "parts::frame", "cut-by-its-clip", Fixed([(30, 4), (24, 4), (9, 3)]), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), Rect::new(s.x, s.y, 24, 4), &Ring::Plain(P.bg4), Corners::Round, NOW, MOTION)),
+        entry!(rect, "parts::rule", "plain", Fixed(BAR), |s| parts::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, &Ring::Plain(P.bg4), now(), MOTION)),
+        entry!(rect, "parts::rule", "flow", Fixed(BAR), |s| parts::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, &flow(), now(), MOTION)),
+        entry!(over, "parts::frame", "round", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Round, now(), MOTION)),
+        entry!(over, "parts::frame", "light", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Light, now(), MOTION)),
+        entry!(over, "parts::frame", "heavy", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Heavy, now(), MOTION)),
+        entry!(over, "parts::frame", "double", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &Ring::Plain(P.bg4), Corners::Double, now(), MOTION)),
+        entry!(over, "parts::frame", "focused-flow", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &flow(), Corners::Round, now(), MOTION)),
+        entry!(over, "parts::frame", "pulse", Fixed(BOX), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), s.clip, &pulse(), Corners::Round, now(), MOTION)),
+        entry!(over, "parts::frame", "cut-by-its-clip", Fixed([(30, 4), (24, 4), (9, 3)]), |s| parts::frame(&mut s.g.pen(GROUND, s.clip), Rect::new(s.x, s.y, 24, 4), &Ring::Plain(P.bg4), Corners::Round, now(), MOTION)),
         entry!(rect, "parts::status_bar", "default", Fixed(STATUS), |s| parts::status_bar(&mut s.g, s.clip, &bar(), &LIPGLOSS_STATUS, s.clip)),
         entry!(rect, "parts::status_bar", "no-nuggets", Fixed(STATUS), |s| parts::status_bar(&mut s.g, s.clip, &StatusBar { nuggets: Vec::new(), ..bar() }, &LIPGLOSS_STATUS, s.clip)),
         entry!(rect, "parts::status_bar", "overflow", Fixed(STATUS), |s| parts::status_bar(&mut s.g, s.clip, &StatusBar { text: "a board title that runs well past the room it has", dim_text: "~/src/some/deep/project/path", ..bar() }, &LIPGLOSS_STATUS, s.clip)),
@@ -791,13 +816,13 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, s.w, on_button(s.w).height(s.w))), "controls::form", "on-submit", Fixed(FORM), |s| controls::form(&mut s.g, s.clip, &on_button(s.w), &at(Focus::On), s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, order("ana", "medium", s.w).height(s.w))), "controls::form", "unfocused", Fixed(FORM), |s| controls::form(&mut s.g, s.clip, &order("ana", "medium", s.w), &at(Focus::Off), s.clip)),
         // timeline
-        entry!(rect, "timeline::Timeline::draw", "running-failed-waiting", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), ..Timeline::new(&lanes(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)).zellij(),
-        entry!(rect, "timeline::Timeline::draw", "selected", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), selected: Some((2, 1)), ..Timeline::new(&lanes(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
-        entry!(rect, "timeline::Timeline::draw", "at-rest", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), motion: Motion::off(), ..Timeline::new(&lanes(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
-        entry!(rect, "timeline::Timeline::draw", "finished-run", Fixed([(64, 3), (44, 3), (20, 3)]), |s| Timeline { ..Timeline::new(&finished(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
-        entry!(rect, "timeline::Timeline::draw", "many-lanes", Fixed([(64, 6), (44, 6), (20, 6)]), |s| Timeline { ..Timeline::new(&crowd(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
-        entry!(rect, "timeline::Timeline::draw", "max-lanes", Fixed([(64, 5), (44, 5), (20, 5)]), |s| Timeline { max_lanes: 3, ..Timeline::new(&lanes(), T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
-        entry!(rect, "timeline::Timeline::draw", "no-spans", Fixed([(64, 2), (44, 2), (20, 2)]), |s| Timeline { ..Timeline::new(&[], T_NOW) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "running-failed-waiting", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), ..Timeline::new(&lanes(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)).zellij(),
+        entry!(rect, "timeline::Timeline::draw", "selected", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), selected: Some((2, 1)), ..Timeline::new(&lanes(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "at-rest", Fixed(TIMELINE), |s| Timeline { window: Window::Last(45.0 * 60.0), motion: Motion::off(), ..Timeline::new(&lanes(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "finished-run", Fixed([(64, 3), (44, 3), (20, 3)]), |s| Timeline { ..Timeline::new(&finished(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "many-lanes", Fixed([(64, 6), (44, 6), (20, 6)]), |s| Timeline { ..Timeline::new(&crowd(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "max-lanes", Fixed([(64, 5), (44, 5), (20, 5)]), |s| Timeline { max_lanes: 3, ..Timeline::new(&lanes(), t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
+        entry!(rect, "timeline::Timeline::draw", "no-spans", Fixed([(64, 2), (44, 2), (20, 2)]), |s| Timeline { ..Timeline::new(&[], t_now()) }.draw(&mut s.g, s.clip, &ts(), GROUND, s.clip)),
         // meter
         entry!(rect, "meter::draw_group", "plain", Fixed([(70, 1), (44, 1), (14, 1)]), |s| meter::draw_group(&mut s.g, s.clip, &[Meter::new("tokens", 412e3, 1e6, "tok")], &ms(), GROUND, s.clip)),
         entry!(rect, "meter::draw_group", "thresholds-ahead", Fixed([(70, 1), (44, 1), (14, 1)]), |s| meter::draw_group(&mut s.g, s.clip, &[Meter { thresholds: &[750e3, 900e3], ..Meter::new("tokens", 412e3, 1e6, "tok") }], &ms(), GROUND, s.clip)),
@@ -946,7 +971,7 @@ fn draw_page(g: &mut Grid, page: usize, entries: &[Entry], stages: &[[Stage; 3]]
     g.fill(g.area(), Style::default().on(MAT));
     let pages = blocks.last().map_or(1, |b| b.page + 1);
     g.put(1, 0, &format!("vellum gallery · page {}/{pages}", page + 1), Style::fg(P.grey2).on(MAT).bold());
-    g.put(40, 0, &format!("now {NOW} · n next · p previous · q quits"), dim);
+    g.put(40, 0, &format!("now {} · n next · p previous · q quits", now()), dim);
     let mut over = Over::default();
     for b in blocks.iter().filter(|b| b.page == page) {
         let e = &entries[b.entry];
@@ -1198,6 +1223,11 @@ fn main() -> std::io::Result<()> {
             println!("{name:<28} not shown: {why}");
         }
         return Ok(());
+    }
+    if let Some(at) =
+        args.iter().position(|a| a == "--at").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<f64>().ok()).filter(|n| n.is_finite())
+    {
+        let _ = AT.set(at);
     }
     let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1);
     show(has("--zellij"), page.saturating_sub(1))
