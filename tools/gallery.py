@@ -21,6 +21,9 @@ animated PNG, shown beside the still). Why: a still of a flash at 60% cannot say
 flash reads as an acknowledgement. The golden stays the still at `now`; --check and
 --no-motion skip the extra shots.
 
+Two runs never overlap: a run holds a lock on /tmp/margin-gallery.lock for the whole machine
+and a second one waits, saying so (`take_lock` has the reason).
+
 A picture is `new` until someone blesses it, `matches` while it equals its golden pixel for
 pixel, and `changed` when it does not; a changed picture gets a diff image. Only `changed`
 fails --check: a picture nobody approved yet has no look to hold.
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fcntl
 import fnmatch
 import hashlib
 import html
@@ -533,6 +537,53 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
 
 # -- the run -----------------------------------------------------------------------------------
 
+# One gallery run at a time on the machine. Why: a run starts `--jobs` headless compositors and
+# Ghosttys side by side, and several sessions work in sibling jj workspaces at once, so two
+# runs that overlap take each other's cores until shots time out (sulin's sessions, 2026-12-16,
+# wrapped each run in `flock /tmp/margin-gallery.lock tools/gallery ...` by hand, which one
+# forgotten wrapper defeats). The path is that wrapper's, outside every workspace, so a wrapped
+# run and a bare one exclude each other.
+LOCK = "/tmp/margin-gallery.lock"
+
+
+def take_lock():
+    """Hold the machine's gallery lock until this process ends; wait, saying so, while another
+    run has it. Returns the open file, which the caller keeps alive.
+
+    A caller that already holds the lock (`flock /tmp/margin-gallery.lock tools/gallery`) hands
+    its descriptor down: flock(1) leaves it open in the command it runs. Locking through that
+    same descriptor succeeds at once, because the kernel counts a flock by open file and not by
+    process, so the wrapper cannot deadlock the tool it wraps.
+    """
+    fd = None
+    try:
+        want = os.stat(LOCK)
+        for name in os.listdir("/proc/self/fd"):
+            try:
+                st = os.fstat(int(name))
+            except (OSError, ValueError):
+                continue
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                fd = os.dup(int(name))  # shares the open file, and so its lock
+                break
+    except OSError:
+        pass
+    if fd is None:
+        mask = os.umask(0)  # any session on the machine may take it
+        try:
+            fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o666)
+        finally:
+            os.umask(mask)
+    f = os.fdopen(fd, "r")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f"gallery: another gallery run holds {LOCK}; waiting for it to finish", file=sys.stderr, flush=True)
+        t0 = time.monotonic()
+        fcntl.flock(f, fcntl.LOCK_EX)
+        print(f"gallery: got the lock after {time.monotonic() - t0:.0f} s", file=sys.stderr, flush=True)
+    return f
+
 def change_id() -> str:
     try:
         r = subprocess.run(["jj", "log", "-r", "@", "--no-graph", "-T", "change_id.short(8)"], cwd=REPO, capture_output=True, text=True, timeout=10)
@@ -652,6 +703,7 @@ def main(argv: list[str]) -> int:
             publish(a.publish, last["info"])
         return 0
 
+    lock = take_lock()  # held until the process ends; --bless and --prune above shoot nothing
     t0 = time.monotonic()
     if not a.no_build:
         run(["cargo", "build", "-p", "vellum", "--example", "gallery"], "the build of the gallery example")
