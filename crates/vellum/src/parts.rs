@@ -354,8 +354,9 @@ struct Head<'a> {
 
 /// Fit the mark, the title and the summary into the top border of a box `w` cells wide. The
 /// corner and one border cell at each end are the border's (so the loop reads as closed), and
-/// what is left gives way in this order: the summary is cut to what the title leaves and goes
-/// whole under eight cells; the title is cut and goes under two; then the mark goes.
+/// what is left gives way in this order: the summary goes, whole, as soon as the whole title
+/// leaves it too little (it shows whole or not at all, open or folded: half a summary reads as
+/// the name of something else); the title is cut and goes under two; then the mark goes.
 fn section_head<'a>(w: u16, s: &Section<'a>) -> Head<'a> {
     use crate::text::truncate;
     let avail = w.saturating_sub(4) as usize;
@@ -377,7 +378,6 @@ fn section_head<'a>(w: u16, s: &Section<'a>) -> Head<'a> {
     let summary = match (width(s.summary), room) {
         (0, _) => None,
         (sw, room) if sw <= room => Some(std::borrow::Cow::Borrowed(s.summary)),
-        (_, room) if room >= 8 => Some(truncate(s.summary, room)),
         _ => None,
     };
     Head {
@@ -926,18 +926,19 @@ mod tests {
         assert_eq!(head_row(26, &sec("Finding", "3 items", false)), "╭─ ▾ Finding ── 3 items ─╮");
     }
 
-    /// What the top border gives up as the box narrows, in order: the summary is cut with an
-    /// ellipsis and under eight cells goes whole (a path cut to `src/…` says nothing); then the title is cut; under two cells it
-    /// goes; then the mark; a box two cells wide is its corners. One border cell stays beside
+    /// What the top border gives up as the box narrows, in order: the summary goes, whole (it
+    /// shows whole or not at all, open or folded: one cut to `checkout.…` or `src/…` says
+    /// nothing, and reads as the name of something else); then the title is cut; under two
+    /// cells it goes; then the mark; a box two cells wide is its corners. One border cell stays beside
     /// each corner for as long as anything is set into the border, so the loop reads as closed.
     #[test]
     fn section_head_gives_way_summary_then_title_then_mark() {
         let s = sec("Finding", "3 items of note", true);
         let want = [
             (36, "╭─ ▸ Finding ──── 3 items of note ─╮"),
-            (30, "╭─ ▸ Finding ─ 3 items of … ─╮"),
-            (26, "╭─ ▸ Finding ─ 3 items… ─╮"),
-            (25, "╭─ ▸ Finding ───────────╮"),
+            (33, "╭─ ▸ Finding ─ 3 items of note ─╮"),
+            (32, "╭─ ▸ Finding ──────────────────╮"),
+            (26, "╭─ ▸ Finding ────────────╮"),
             (15, "╭─ ▸ Finding ─╮"),
             (14, "╭─ ▸ Findi… ─╮"),
             (10, "╭─ ▸ F… ─╮"),
@@ -952,6 +953,9 @@ mod tests {
             assert_eq!(width(want), w as usize, "the spec's own row at {w} cells");
             assert_eq!(head_row(w, &s), want, "at {w} cells");
         }
+        // open is the same rule
+        assert_eq!(head_row(32, &sec("Finding", "3 items of note", false)), "╭─ ▾ Finding ──────────────────╮");
+        assert_eq!(head_row(33, &sec("Finding", "3 items of note", false)), "╭─ ▾ Finding ─ 3 items of note ─╮");
         // too narrow for two corners, or for two rows: nothing, and it says so
         let (t, b) = boxed(4, 2, Rect::new(0, 0, 1, 2), Rect::new(0, 0, 4, 2), &s);
         assert_lines(&t, &["", "", "", "....", "...."]);

@@ -69,8 +69,8 @@ cut-by-its-clip: A frame bigger than the room it is given. Only the part inside 
 [parts::section] A box around a group that folds: the title and a fold mark sit in the top border, and folded it is just its two borders, a closed loop two rows high. Used for a board's bordered sections, such as one finding of a review.
 open: The whole box with two lines inside. Check the title reads as part of the border (one border cell, a blank, the mark, the title), the corners meet the sides, and what is left of the title when the box is too narrow.
 folded: The same section folded: the top border with its title and the bottom border directly under it. Check the two rows join into one closed loop with no gap between them, and the mark now points right.
-folded-summary: Folded, with a count at the right end of the top border. Check it reads as a quiet aside, and that the too-narrow box drops it before it cuts the title.
-open-summary: Open, with a note at the right end of the top border. Check it does not crowd the title.
+folded-summary: Folded, with a count at the right end of the top border. Check it reads as a quiet aside, and that a box too narrow for the whole summary drops it whole (never a cut summary) before it cuts the title.
+open-summary: Open, with a note at the right end of the top border. Check it does not crowd the title, and that it shows whole or not at all: a box too narrow for it has a plain border after the title.
 no-title: A section with no title, open: the mark stands alone in the border.
 no-title-folded: No title, folded, with a summary: a two-row loop that still says what is inside.
 no-mark: A box that does not fold: the title starts where the mark would have been.
