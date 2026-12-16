@@ -10,11 +10,11 @@
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
 //! table) from one `Theme`; `plot` draws charts, in cells or with their marks as a picture
 //! that `raster` paints (anti-aliased lines, discs and areas into RGBA); `timeline` draws lanes
-//! of spans on a time axis; `image` places kitty graphics, keeps a frame's pictures on the
-//! terminal, or falls back to halfblocks; `keymap` turns key presses into an app's actions,
-//! vim-style; `edit` is the text editing model (buffer, cursor, readline keys) and `controls`
-//! the form controls built on it (text field and area, toggle, slider, choice, form), each a
-//! pure state machine and a drawing.
+//! of spans on a time axis and `meter` budgets against their limits; `image` places kitty
+//! graphics, keeps a frame's pictures on the terminal, or falls back to halfblocks; `keymap`
+//! turns key presses into an app's actions, vim-style; `edit` is the text editing model
+//! (buffer, cursor, readline keys) and `controls` the form controls built on it (text field
+//! and area, toggle, slider, choice, form), each a pure state machine and a drawing.
 //!
 //! # Conventions every component follows
 //!
@@ -45,6 +45,7 @@ pub mod image;
 pub mod input;
 pub mod keymap;
 pub mod layout;
+pub mod meter;
 pub mod parts;
 pub mod pen;
 pub mod plot;
