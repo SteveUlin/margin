@@ -258,22 +258,73 @@ impl Look {
 /// before it takes the look's ink: 3, the ratio the guidelines ask of large text and of marks.
 const READABLE: f32 = 3.0;
 
+/// The least saturation (`(max - min) / max` of the channels) that makes a colour an accent, a
+/// colour that says something (a state's green, a link's aqua), and not a grey or the plain
+/// ink. Everforest's greys are under 0.1 and its foreground 0.19; its accents start at 0.28.
+const ACCENT: f32 = 0.25;
+
+/// What a glyph is to a selection drawn over it.
+#[derive(PartialEq)]
+enum Shape {
+    /// A cap that rounds the end of a filled run (the powerline glyphs a pill ends in): it is
+    /// the shape of a ground the cell just lost.
+    Cap,
+    /// A block element: a bar's cells, a shade. Its colour is the mark itself.
+    Block,
+    Text,
+}
+
+fn shape(sym: &str) -> Shape {
+    match sym.chars().next() {
+        Some('\u{e0b0}'..='\u{e0bf}') => Shape::Cap,
+        Some('\u{2580}'..='\u{259f}') => Shape::Block,
+        _ => Shape::Text,
+    }
+}
+
 /// Show `sel` on what is already drawn: every cell it covers inside `clip` moves to the look's
 /// ground, whatever ground it was on (a zebra stripe, a focus tint, a badge's fill), and keeps
-/// its glyph and its attributes. A glyph keeps its colour when that still reads on the new
-/// ground and takes the look's ink when it would not; dim and reverse go, since both are drawn
-/// from the ground the cell just lost. Nothing outside the range or the clip changes.
+/// its glyph and its attributes. What the glyph is drawn in:
+///
+/// - text keeps its colour only when that is an accent (a saturated colour: a state, a link)
+///   that still reads on the new ground; every other ink, a grey included, becomes the look's
+///   ink. Why not keep a grey that passes the contrast test: grey on the selection is the
+///   weakest text of a selected row, and a selection is read, not skimmed;
+/// - a cap at the end of a filled run (a pill's rounded ends) is drawn in the look's ground,
+///   so it vanishes into the highlight. Why: its fill is gone, and in any ink it is a bright
+///   half disc beside the text it used to frame;
+/// - a block element keeps its own colour, whatever its contrast: lifted to the look's ink, a
+///   bar's track turns into a solid bright block.
+///
+/// Dim and reverse go, since both are drawn from the ground the cell just lost. No glyph
+/// changes, and nothing outside the range or the clip.
 pub fn highlight(grid: &mut Grid, sel: &Selection, clip: Rect, look: Look) {
+    let mut buf = [0u8; 4];
     for (y, xs, xe) in sel.spans(grid, clip) {
         for x in xs..=xe {
             let Some(cell) = grid.get_mut(x, y) else { continue };
+            let shape = shape(cell.sym.as_str(&mut buf));
             let style = &mut cell.style;
-            let reads = style.fg.is_some_and(|fg| !style.reverse && contrast(fg, look.ground) >= READABLE);
-            if !reads {
-                style.fg = Some(look.ink);
-            }
+            // a reversed cell shows its ground's colour as its ink
+            let own = if style.reverse { style.bg } else { style.fg };
+            style.fg = Some(match (shape, own) {
+                (Shape::Cap, _) => look.ground,
+                (Shape::Block, Some(own)) => own,
+                (Shape::Text, Some(own)) if !style.reverse && saturation(own) >= ACCENT && contrast(own, look.ground) >= READABLE => own,
+                _ => look.ink,
+            });
             (style.bg, style.dim, style.reverse) = (Some(look.ground), false, false);
         }
+    }
+}
+
+/// How far a colour is from grey, 0 to 1: the spread of its channels over the largest.
+fn saturation(c: Rgb) -> f32 {
+    let (max, min) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+    if max == 0 {
+        0.0
+    } else {
+        (max - min) as f32 / max as f32
     }
 }
 
@@ -461,6 +512,39 @@ mod tests {
                 "b = ink on selected",
                 "c = green on selected",
                 "d = ground on purple reverse",
+            ],
+        );
+    }
+
+    /// Under a selection only an accent keeps its colour. A grey (an age cell, a dim note) is
+    /// plain ink: grey on plum was the lowest contrast in a selected row. A pill's caps vanish
+    /// into the highlight (glyph kept, drawn in the ground's colour), where lifting their ink
+    /// made a solid cream block of a count pill; a block glyph keeps its own colour, so a bar
+    /// stays a bar. Found by a reviewer on the table shots, 2026-12-16.
+    #[test]
+    fn the_highlight_lifts_greys_hides_pill_caps_and_leaves_blocks_their_colour() {
+        let mut g = Grid::new(16, 1);
+        g.fill(g.area(), Style::fg(P.fg).on(P.bg0));
+        g.put(0, 0, "2 h", Style::fg(P.grey1).on(P.bg1));
+        g.put(4, 0, "ok", Style::fg(P.green).on(P.bg1));
+        let area = g.area();
+        crate::parts::pill(&mut g.pen(P.bg0, area), 7, 0, "3", crate::parts::Pill { fill: P.grey2, ink: P.bg0 });
+        g.put(11, 0, "██▌", Style::fg(P.bg3).on(P.bg0));
+        let glyphs = g.to_text();
+        highlight(&mut g, &Selection::new((0, 0), (15, 0)), area, Look::of(&P));
+        assert_eq!(g.to_text(), glyphs, "no glyph changes");
+        assert_lines(
+            &g.to_styled_text(&[("selected", P.bg_visual), ("ink", P.fg), ("green", P.green), ("track", P.bg3)]),
+            &[
+                glyphs.trim_end(),
+                "",
+                "aaaabbacdcaeeeaa",
+                "",
+                "a = ink on selected",
+                "b = green on selected",
+                "c = selected on selected",
+                "d = ink on selected bold",
+                "e = track on selected",
             ],
         );
     }
