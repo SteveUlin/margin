@@ -1193,6 +1193,72 @@ fn proposal_strip(cx: &Ctx, id: &str, pr: &serde_json::Value, g: &Grid, w: u16, 
     (out, buttons)
 }
 
+/// The look of a bordered section's box (`border: true`): the border quiet like a card's, purple
+/// while the section has the focus; the mark and the title coloured as an unbordered header's.
+pub fn section_look<'a>(p: &Palette, b: &'a Block, depth: usize, open: bool, summary: &'a str, ring: &'a Ring) -> parts::Section<'a> {
+    parts::Section {
+        title: b.s("title"),
+        summary,
+        folded: !open,
+        marks: Some((icon::DOWN, icon::RIGHT)),
+        ring,
+        corners: parts::Corners::Round,
+        title_ink: tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }),
+        mark_ink: if open { p.purple } else { p.grey1 },
+        summary_ink: p.grey1,
+    }
+}
+
+/// Does the section say how many blocks it holds? Yes, unless its author wrote `count: false`.
+fn counted(b: &Block) -> bool {
+    b.f.get("count").and_then(|v| v.as_bool()) != Some(false)
+}
+
+/// A bordered section's ring: purple with the focus, else a card's resting edge.
+pub fn section_ring(p: &Palette, focused: bool) -> Ring {
+    Ring::Plain(if focused { p.purple } else { p.bg3 })
+}
+
+/// Where a bordered section's box sits in an item grid `w` wide, for a section at `depth`:
+/// its first column and its width. A top-level box spans what a card spans.
+pub fn section_box(w: u16, depth: usize) -> (u16, u16) {
+    let x = indent(depth);
+    (x, w.saturating_sub(x + 1))
+}
+
+/// The top border of a bordered section, one row: the fold mark, the title, and at the right
+/// end the note while open; folded, the summary, else the note, else how many items are
+/// inside. The sides beside its children and the bottom border are the scene's rows
+/// (scene.rs), since each child is a row of its own in the list.
+fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn {
+    let (p, g0) = (cx.p, cx.p.bg0);
+    // a blank row above an open box that follows an open box (the scene says so, `_gap`): two
+    // open boxes read apart, and folded ones stack with nothing between
+    let top = b.flag("_gap") as u16;
+    let mut g = new_grid(w, 1 + top, g0);
+    let n = b.children.len();
+    let mut right = if open {
+        b.s("note").to_string()
+    } else {
+        match b.opt("summary").unwrap_or(b.s("note")) {
+            "" if n > 0 && counted(b) => format!("{n} item{}", if n == 1 { "" } else { "s" }),
+            t => t.to_string(),
+        }
+    };
+    let (x, bw) = section_box(w, depth);
+    // without mouse reporting, a double-clicked token is the only pointer route to a fold: it
+    // stands at the right end of the border, after the note where both fit
+    if n > 0 && !cx.mouse {
+        let t = short("fold", &b.id, None);
+        let both = format!("{right}  {t}");
+        right = if !right.is_empty() && width(&both) + width(b.s("title")) + 12 <= bw as usize { both } else { t };
+    }
+    let ring = section_ring(p, cx.focused == Some(b.id.as_str()));
+    let a = g.area();
+    parts::section_row(&mut g.pen(g0, a), x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
+    Drawn { grid: Some(g), lead: top, ..Default::default() }
+}
+
 fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     let g0 = cx.p.bg0;
     let ind: u16 = indent(depth);
@@ -1200,6 +1266,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     match b.kind.as_str() {
         "section" => {
             let open = !b.flag("_folded");
+            if b.flag("border") {
+                return section_head(cx, b, w, depth, open);
+            }
             // breathing room above a top-level section, or an open nested one; a run of folded
             // nested sections stays tight so it reads as one list
             let top = if first || (depth > 0 && !open) { 0 } else { 1 };
@@ -1212,7 +1281,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let tc = tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green });
             let mut x = put(&mut g, x0 + 2, y, b.s("title"), Style::fg(tc).on(g0).bold());
             let n = b.children.len();
-            if n > 0 {
+            if n > 0 && counted(b) {
                 let a = g.area();
                 x = parts::tag(&mut g.pen(g0, a), x + 1, y, &format!("{n}"), p.grey2);
             }

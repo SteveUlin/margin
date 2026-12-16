@@ -326,6 +326,12 @@ impl Entry {
     /// under it is rebuilt around what it held, and one whose block went (or stopped taking
     /// text) goes with it. Typing lasts only while its card holds the focus.
     pub fn fit(&mut self, doc: &Doc, focus: Option<&str>, pane_focused: bool, w: u16) {
+        self.fit_in(doc, focus, pane_focused, |_| w)
+    }
+
+    /// `fit`, where cards differ in width: `w` gives the width the card of block `id` is drawn
+    /// at (a card inside a bordered section has the box's inside, not the pane's row).
+    pub fn fit_in(&mut self, doc: &Doc, focus: Option<&str>, pane_focused: bool, w: impl Fn(&str) -> u16) {
         // the pane lost the keyboard: the cursor rests until a key reaches a field again
         if self.pane_focused && !pane_focused {
             self.keyed = false;
@@ -340,7 +346,7 @@ impl Entry {
                     None => return false,
                 }
             }
-            d.fit(field_width(w));
+            d.fit(field_width(w(id)));
             true
         });
         if let Some(id) = self.typing.clone() {
@@ -794,6 +800,22 @@ mod tests {
         tab(&mut e, 2);
         assert_eq!(e.handle(&key(Key::Enter), 0.0), Reply::Submit);
         assert_eq!(e.value("f1"), Some(json!({"env": "canary 東京", "replicas": 5, "migrate": true, "owner": "sulin", "note": ""})));
+    }
+
+    /// A card is as wide as the room its place gives it (a card inside a bordered section is
+    /// narrower than the pane's rows): `fit_in` asks for each card's width, so a long draft
+    /// wraps inside its card and the card's right edge stays whole.
+    #[test]
+    fn a_draft_is_fitted_to_its_own_cards_width() {
+        let (b, mut e) = (block(json!({"type": "question", "id": "q1", "text": "Say more", "lines": 3})), Entry::default());
+        let doc: Doc = serde_json::from_value(json!({"id": "plan", "blocks": [serde_json::to_value(&b).unwrap()]})).unwrap();
+        e.start(&b, None);
+        type_str(&mut e, "a long answer that has to wrap well before the edge of a narrow card inside a box");
+        e.fit_in(&doc, Some("q1"), true, |id| if id == "q1" { 40 } else { 80 });
+        let t = text(&card(&b, &State::default(), Some(&e), true, 0, 40));
+        for l in t.lines().filter(|l| !l.trim().is_empty()) {
+            assert!(l.trim_end().ends_with(['╮', '│', '╯']) && width(l.trim_end()) == 39, "the card's right edge is whole: {l:?}\n{t}");
+        }
     }
 
     #[test]

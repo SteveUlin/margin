@@ -112,8 +112,8 @@ const PROPOSAL: (&str, Ty, &str) = ("proposal", Ty::Any, "written by margin prop
 /// schema`, so the skill and the guide point here instead of keeping their own tables. A new
 /// type is a row here plus its drawing in components.rs.
 pub const SCHEMA: &[Kind] = &[
-    Kind { name: "section", about: "a titled group", children: true, action: "fold (click the header)",
-        fields: &[("title", Ty::Text, "the header line"), ("note", Ty::Text, "right of the title, shown open"), ("summary", Ty::Text, "right of the title, shown folded"), ("folded", Ty::Bool, "starts folded"), ("tone", Ty::Enum(TONES), "the header's color"), ("prose", Ty::Bool, "its children are spaced like a document: a blank row between paragraphs and between unlike blocks, none inside a list (margin doc sets it)")] },
+    Kind { name: "section", about: "a titled group", children: true, action: "fold (click the header, or the top border of a bordered one)",
+        fields: &[("title", Ty::Text, "the header line"), ("note", Ty::Text, "right of the title, shown open"), ("summary", Ty::Text, "right of the title, shown folded"), ("folded", Ty::Bool, "starts folded"), ("border", Ty::Bool, "a box around the section, its title in the top border; folded it is two rows, the top border and the bottom border under it (its right end then shows summary, else note, else how many items are inside)"), ("count", Ty::Bool, "false: no count of what is inside (the pill after the title; the \"3 items\" of a folded bordered section)"), ("tone", Ty::Enum(TONES), "the header's color"), ("prose", Ty::Bool, "its children are spaced like a document: a blank row between paragraphs and between unlike blocks, none inside a list (margin doc sets it)")] },
     Kind { name: "tabs", about: "views of one dashboard: its children are sections, their titles a tab strip, one section's content shown at a time", children: true, action: "switch (click a tab, ]t / [t)",
         fields: &[] },
     Kind { name: "text", about: "a paragraph", children: false, action: "",

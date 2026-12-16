@@ -1186,6 +1186,12 @@ impl Live {
             self.scene.flash(&id, now);
             return;
         }
+        // the bottom border of a folded bordered section: the loop's second row opens it
+        if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:boxend/")).map(String::from) {
+            self.toggle_fold(&id, None, true);
+            self.scene.focus = Some(id);
+            return;
+        }
         if button.as_deref() == Some("mg:agents") {
             let running = self.scene.agents.iter().any(|g| g.done() < g.agents.len());
             self.scene.agents_folded = Some(!self.scene.agents_folded.unwrap_or(!running));
@@ -3166,6 +3172,47 @@ mod action_tests {
         st.handler_commit("ci", &[vec![Op::Rm { id: "job-1".into() }]], &w, &[], None);
         lv.reload(4.0);
         assert!(!lv.sent_notes(epoch_now()));
+        std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// A click on a bordered section's top border folds it to its two rows and takes the focus;
+    /// a click on either row of the folded loop opens it again; an open box's bottom border
+    /// does nothing.
+    #[test]
+    fn a_click_on_a_bordered_sections_border_folds_and_unfolds_it() {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "pr", "title": "Review", "blocks": [
+            {"type": "section", "id": "f1", "title": "Retry storm", "border": true, "children": [{"type": "text", "id": "f1a", "text": "The loop has no backoff."}]},
+            {"type": "text", "id": "after", "text": "after"}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        let mut pn = Pane::open(&st, "pr", &[], &Config::default(), "tty", false, true).unwrap();
+        pn.reload(0.0);
+        let lv = pn.lv();
+        let row = |lv: &Live, id: &str| (lv.scene.view_top as i32 + lv.scene.item_pos[id].0) as u16;
+        // a frame well after the last click, so a fold has finished easing
+        let at = |lv: &mut Live, now: f64| {
+            let inp = Input { doc: &lv.doc, state: &lv.state, view: &lv.view, delivered: 0, unread: 0, now, wall: epoch_now(), cfg: &lv.cfg, kitty: false, cell: (10, 20), focused_pane: true, mouse: true, project: "proj", w: 60, h: 30, activity: &[] };
+            let g = lv.scene.frame(&inp).grid;
+            (g.to_text(), g)
+        };
+        let (text, g) = at(lv, 10.0);
+        assert!(text.contains("no backoff"), "{text}");
+        lv.click(&g, 20, row(lv, "~end-f1"), 10.0);
+        assert!(!lv.view.folds.contains_key("f1"), "an open box's bottom border is not a button");
+        lv.click(&g, 20, row(lv, "f1"), 11.0);
+        assert_eq!((lv.view.folds.get("f1"), lv.scene.focus.as_deref()), (Some(&true), Some("f1")));
+        at(lv, 11.0);
+        let (text, g) = at(lv, 20.0);
+        assert!(!text.contains("no backoff"), "{text}");
+        assert_eq!(row(lv, "~end-f1"), row(lv, "f1") + 1, "folded: two rows\n{text}");
+        lv.click(&g, 20, row(lv, "~end-f1"), 20.0);
+        assert_eq!(lv.view.folds.get("f1"), Some(&false), "the folded loop's bottom row opens it");
+        at(lv, 20.0);
+        let (text, g) = at(lv, 30.0);
+        assert!(text.contains("no backoff"), "{text}");
+        lv.click(&g, 5, row(lv, "f1"), 30.0);
+        assert_eq!(lv.view.folds.get("f1"), Some(&true), "the mark's cell is on the top border");
         std::fs::remove_dir_all(&st.home).ok();
     }
 

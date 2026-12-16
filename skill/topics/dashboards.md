@@ -371,7 +371,21 @@ no fields of its own. Put counts in the titles.
 ```
 
 **section**: a titled group that folds: `title`, `note` (right of the title), `summary` (shown
-while folded), `folded: true` (starts folded), `tone`. Children are any blocks.
+while folded), `folded: true` (starts folded), `tone`. Children are any blocks. `count: false`
+drops the count of its children after the title.
+
+`border: true` draws the section as a box: the fold mark, the title and the note sit in the top
+border, the children between its sides. Folded, the box is two rows, the top border and the
+bottom border under it, a closed loop with the title kept; its right end then shows `summary`,
+else `note`, else "3 items". Use it where each section is one thing to deal with and put away
+(a finding of a review, a host of a status page): folded boxes stack with nothing between them,
+open ones stand a row apart. A click anywhere on the top border folds and unfolds (so does one
+on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` / `zR` for all.
+
+```json
+{"type": "section", "id": "f1", "border": true, "title": "Backoff overflows after 32 attempts",
+ "note": "src/retry.rs:88", "summary": "blocking · src/retry.rs:88", "children": []}
+```
 
 **text**, **bullet**: prose that wraps. `text` takes `style`: `note` `dim` `warn`. A `bullet`
 holds sub-bullets as children. Both take `tone`.

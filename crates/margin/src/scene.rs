@@ -76,6 +76,9 @@ enum Kind {
     /// `level` counts bullet ancestors (sub-bullets indent by it); `gap` puts a blank row above a
     /// top-level bullet that has sub-bullets, so groups read apart.
     Block { depth: usize, folded: bool, level: usize, gap: bool },
+    /// The bottom border of a bordered section (its id), the row after its last child: with
+    /// the section folded it is the row under the top border, and the two are a closed loop.
+    BoxEnd(String),
     Ghost(usize),
     OrphanHead(usize),
     /// The consumer's latest recap of the work, the pane's first row.
@@ -92,6 +95,23 @@ struct Item {
     id: String,
     kind: Kind,
     focusable: bool,
+}
+
+/// Where an item sits among the bordered sections around it (`chain`: outermost first, each
+/// with its depth) in an item grid `iw` wide: the item's first column, its width (the innermost
+/// box's inside less a blank cell each side), the depth that box's content starts at, and each
+/// box's id with its first and last column.
+fn box_place(chain: &[(String, usize)], iw: u16) -> (u16, u16, usize, Vec<(&str, u16, u16)>) {
+    let (mut ox, mut cw, mut base) = (0u16, iw, 0usize);
+    let mut around = Vec::new();
+    for (sid, sdepth) in chain {
+        let (bx, bw) = components::section_box(cw, sdepth.saturating_sub(base));
+        let (left, right) = (ox + bx, (ox + bx + bw).saturating_sub(1));
+        around.push((sid.as_str(), left, right));
+        (ox, base) = (left + 1, sdepth + 1);
+        cw = right.saturating_sub(ox).max(4);
+    }
+    (ox, cw, base, around)
 }
 
 /// The live strip's end caps: Powerline's lower-right and lower-left triangles, so the band's
@@ -380,6 +400,9 @@ pub struct Scene {
     pub agents: Vec<crate::consumer::Group>,
     pub agents_title: String,
     pub agents_folded: Option<bool>,
+    /// The bordered sections each listed block sits in (and each box's own bottom row, under
+    /// `~end-<id>`), outermost first, each with its depth: what `flatten` found this frame.
+    boxes: HashMap<String, Vec<(String, usize)>>,
     /// Finished subagents sulin opened again (a finished tracker collapses to its result).
     pub agents_open: HashSet<String>,
     /// Toasts to draw, each with how much of its time is left (toast.rs; the app runs the clock).
@@ -490,6 +513,7 @@ impl Scene {
             agents: Vec::new(),
             agents_title: String::new(),
             agents_folded: None,
+            boxes: HashMap::new(),
             agents_open: HashSet::new(),
             toasts: Vec::new(),
             item_pos: HashMap::new(),
@@ -671,6 +695,33 @@ impl Scene {
         self.visible_last = logical.clone();
         let mut items = Vec::new();
         let vis = &self.vis;
+        // the bordered sections each item sits in, outermost first, each with its depth
+        let mut boxes: HashMap<String, Vec<(String, usize)>> = HashMap::new();
+        fn boxed_in(bs: &[Block], depth: usize, view: &View, chain: &mut Vec<(String, usize)>, out: &mut HashMap<String, Vec<(String, usize)>>) {
+            for b in bs {
+                if !chain.is_empty() {
+                    out.insert(b.id.clone(), chain.clone());
+                }
+                if b.kind == "tabs" {
+                    // the section on show has no header, so no box: its children are the strip's
+                    if let Some(on) = subtab_active(b, view) {
+                        boxed_in(&on.children, depth + 1, view, chain, out);
+                    }
+                    continue;
+                }
+                let bordered = b.kind == "section" && b.flag("border");
+                if bordered {
+                    chain.push((b.id.clone(), depth));
+                    out.insert(format!("~end-{}", b.id), chain.clone());
+                }
+                boxed_in(&b.children, depth + 1, view, chain, out);
+                if bordered {
+                    chain.pop();
+                }
+            }
+        }
+        boxed_in(&doc.blocks, 0, view, &mut Vec::new(), &mut boxes);
+        self.boxes = boxes;
         #[allow(clippy::too_many_arguments)]
         fn go(bs: &[Block], depth: usize, level: usize, view: &View, state: &State, logical: &HashSet<String>, vis: &HashMap<String, Tween<f32>>, now: f64, m: Motion, out: &mut Vec<Item>) {
             for (i, b) in bs.iter().enumerate() {
@@ -696,6 +747,9 @@ impl Scene {
                     focusable: !matches!(b.kind.as_str(), "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter") || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
                 });
                 go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out);
+                if b.kind == "section" && b.flag("border") {
+                    out.push(Item { id: format!("~end-{}", b.id), kind: Kind::BoxEnd(b.id.clone()), focusable: false });
+                }
             }
         }
         go(&doc.blocks, 0, 0, view, state, &logical, vis, now, m, &mut items);
@@ -710,6 +764,25 @@ impl Scene {
                     None => continue,
                 },
             };
+            // the boxes the ghost was in: those of its predecessor, and the predecessor itself
+            // when that is a bordered section, less any the ghost was not deep enough to be inside
+            let mut chain: Vec<(String, usize)> = gh.after.as_ref().and_then(|a| self.boxes.get(a)).cloned().unwrap_or_default();
+            if let Some(a) = gh.after.as_ref().filter(|a| doc.find(a).map(|b| b.kind == "section" && b.flag("border")).unwrap_or(false)) {
+                chain.extend(self.boxes.get(&format!("~end-{a}")).and_then(|c| c.last()).cloned());
+            }
+            chain.retain(|(_, sdepth)| *sdepth < gh.depth);
+            // a ghost from after a box, whose predecessor is inside it, goes under the box's
+            // bottom border, not above it
+            let outside = |it: &Item| match &it.kind {
+                Kind::BoxEnd(sid) => !chain.iter().any(|(c, _)| c == sid),
+                _ => false,
+            };
+            while at < items.len() && outside(&items[at]) {
+                at += 1;
+            }
+            if !chain.is_empty() {
+                self.boxes.insert(gh.block.id.clone(), chain);
+            }
             // ghosts that share a predecessor (a section and its children) keep their old order
             while at < items.len() && matches!(items[at].kind, Kind::Ghost(j) if j < gi) {
                 at += 1;
@@ -915,7 +988,8 @@ impl Scene {
         let full_was = std::mem::replace(&mut self.in_full_last, in_full.clone());
         // draw and stack the items
         // drafts of typed answers learn their width, and typing ends where its card lost the focus
-        self.entry.fit(inp.doc, self.focus.as_deref(), inp.focused_pane, iw);
+        let boxes = &self.boxes;
+        self.entry.fit_in(inp.doc, self.focus.as_deref(), inp.focused_pane, |id| box_place(boxes.get(id).map(|c| c.as_slice()).unwrap_or(&[]), iw).1);
         let mut drawn: Vec<(Item, components::Drawn, i32, u16)> = Vec::new();
         let mut y = 0i32;
         let mut new_pos = HashMap::new();
@@ -930,7 +1004,29 @@ impl Scene {
                 graphs.extend(crate::graph::layout_linked(&nodes));
             }
         });
+        // where each item inside a bordered section sits in the item grid: its first column and
+        // its width (the box's inside less a blank cell each side)
+        let mut insets: HashMap<String, (u16, u16)> = HashMap::new();
+        let mut prev_id = String::new();
+        let mut prev_open_end = false;
+        let is_folded = |sid: &str| {
+            inp.view.folds.get(sid).copied().unwrap_or_else(|| inp.doc.find(sid).map(|b| components::default_folded(inp.state, b)).unwrap_or(false))
+        };
         for it in &items {
+            // the boxes around this item: each one's id, first and last column; then the
+            // item's own place inside the innermost, and the depth that box's content starts at
+            let (ox, cw, base, mut around) = box_place(self.boxes.get(&it.id).map(|c| c.as_slice()).unwrap_or(&[]), iw);
+            let boxed = !around.is_empty();
+            // a box's own bottom row spans the box: it is not inside it
+            let own_end = if matches!(it.kind, Kind::BoxEnd(_)) { around.pop() } else { None };
+            let first_in_box = around.last().map(|(sid, _, _)| *sid == prev_id).unwrap_or(false);
+            prev_id.clone_from(&it.id);
+            // an open box right under an open box gets a blank row above it
+            let after_open_box = std::mem::replace(&mut prev_open_end, matches!(&it.kind, Kind::BoxEnd(sid) if !is_folded(sid)));
+            if boxed {
+                insets.insert(it.id.clone(), (ox, cw));
+            }
+            let side_ring = |sid: &str| components::section_ring(p, inp.focused_pane && self.focus.as_deref() == Some(sid));
             let mut cx = self.ctx(inp, p, &flash, &prog);
             // a row with a note at its right edge (drawn in the composite below) keeps its plot
             // in cells: a picture would have to give up its top row for the note to show
@@ -952,6 +1048,7 @@ impl Scene {
                         bb = b.clone();
                         bb.children.truncate(b.children.len());
                         bb.f.insert("_folded".into(), (*folded).into());
+                        bb.f.insert("_gap".into(), (after_open_box && !*folded && b.flag("border")).into());
                         &bb
                     } else if b.kind == "bullet" {
                         bb = b.clone();
@@ -1002,15 +1099,32 @@ impl Scene {
                     } else {
                         b
                     };
-                    let d = components::draw(&cx, b, iw, *depth, first_top);
+                    let d = components::draw(&cx, b, cw, depth.saturating_sub(base), first_top || first_in_box);
                     if *depth == 0 {
                         first_top = false;
                     }
                     d
                 }
+                Kind::BoxEnd(sid) => {
+                    // the bottom border; while the section is folded the loop's second row,
+                    // and a click on it opens the section as one on the top border does
+                    let mut gg = Grid::new(iw, 1);
+                    gg.fill(gg.area(), Style::default().on(p.bg0));
+                    let mut buttons = Vec::new();
+                    if let (Some((_, left, right)), Some(b)) = (own_end, inp.doc.find(sid)) {
+                        let folded = is_folded(sid);
+                        let (a, ring) = (gg.area(), side_ring(sid));
+                        let bw = (right + 1).saturating_sub(left);
+                        parts::section_row(&mut gg.pen(p.bg0, a), left, 0, bw, &components::section_look(p, b, 0, !folded, "", &ring), 1, 2, now, m);
+                        if folded {
+                            buttons.push((left, 0, bw, format!("mg:boxend/{sid}")));
+                        }
+                    }
+                    components::Drawn { grid: Some(gg), buttons, ..Default::default() }
+                }
                 Kind::Ghost(i) => {
                     let gh = &self.ghosts[*i];
-                    components::draw(&cx, &gh.block, iw, gh.depth, false)
+                    components::draw(&cx, &gh.block, cw, gh.depth.saturating_sub(base), false)
                 }
                 Kind::Recap => {
                     // the recap the consumer wrote when he came back: grey, wrapped, with its time
@@ -1231,6 +1345,32 @@ impl Scene {
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
             };
+            // inside a bordered section: the block was drawn at the box's inner width; set it in
+            // a row of the item grid's width, between the sides of every box around it
+            let mut d = d;
+            if boxed {
+                if let Some(src) = d.grid.take() {
+                    let ends = own_end.is_some();
+                    let mut gg = Grid::new(iw, src.h);
+                    let a = gg.area();
+                    gg.fill(a, Style::default().on(p.bg0));
+                    gg.blit(&src, 0, src.h, if ends { 0 } else { ox }, 0, a);
+                    for (sid, left, right) in &around {
+                        let (ring, bw) = (side_ring(sid), (right + 1).saturating_sub(*left));
+                        if let Some(b) = inp.doc.find(sid) {
+                            let look = components::section_look(p, b, 0, true, "", &ring);
+                            for y in 0..src.h {
+                                parts::section_row(&mut gg.pen(p.bg0, a), *left, y, bw, &look, 1, 3, now, m);
+                            }
+                        }
+                    }
+                    d.grid = Some(gg);
+                    if !ends {
+                        d.buttons.iter_mut().for_each(|bt| bt.0 += ox);
+                        d.images.iter_mut().for_each(|im| im.1 += ox);
+                    }
+                }
+            }
             let nat = d.grid.as_ref().map(|g| g.h).unwrap_or(0);
             // animated height: a spring toward the natural height (a resolving card shrinks on it)
             let hs = self.heights.entry(it.id.clone()).or_insert_with(|| Spring::new(nat as f32, SpringCfg::GENTLE));
@@ -1243,9 +1383,14 @@ impl Scene {
             }
             // a ghost draws only through its leaving node: once that is gone it has no height
             let gone = if matches!(it.kind, Kind::Ghost(_)) { 0.0 } else { 1.0 };
-            let reveal = self.retained.get(&it.id).map(|n| n.reveal.value(now, m)).unwrap_or(gone)
-                * self.vis.get(&it.id).map(|v| v.value(now, m)).unwrap_or(1.0);
-            if self.vis.get(&it.id).map(|v| !v.done(now, m)).unwrap_or(false) {
+            // (a box's bottom row comes and goes with its section)
+            let shown_as = match &it.kind {
+                Kind::BoxEnd(sid) => sid,
+                _ => &it.id,
+            };
+            let reveal = self.retained.get(shown_as).map(|n| n.reveal.value(now, m)).unwrap_or(gone)
+                * self.vis.get(shown_as).map(|v| v.value(now, m)).unwrap_or(1.0);
+            if self.vis.get(shown_as).map(|v| !v.done(now, m)).unwrap_or(false) {
                 wake.fps(now, inp.cfg.fps);
             }
             let rows = ((hs.value(now, m).max(0.0) * reveal.clamp(0.0, 1.0)).round() as u16).min(nat.max(hs.value(now, m).ceil() as u16));
@@ -1406,15 +1551,19 @@ impl Scene {
                     self.hits.push((ix + bx, yy as u16, *bw, tok.clone()));
                 }
             }
+            // inside a bordered section the row is the box's inside: the tint, the caret and the
+            // notes at its right edge stay between the box's sides
+            let (rx, rw) = insets.get(&it.id).map(|&(ox, cw)| (ix + ox, cw)).unwrap_or((ix, iw));
             let is_focus = focus_on && self.focus.as_deref() == Some(it.id.as_str());
-            let is_card = inp.doc.find(&it.id).map(|b| b.kind == "question" && !components_resolved(inp, b)).unwrap_or(false);
+            // a card's focus is its ring, and so is a bordered section's
+            let is_card = inp.doc.find(&it.id).map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && b.flag("border"))).unwrap_or(false);
             if is_focus && !is_card {
                 let fr = if matches!(inp.doc.find(&it.id).map(|b| b.kind.as_str()), Some("diff")) { 1 } else { *rows };
                 for r in d.lead.min(fr)..fr {
                     let yy = sy + r as i32;
                     if yy >= vtop as i32 && yy < vbot as i32 {
-                        g.tint(Rect::new(ix, yy as u16, iw, 1), p.bg1);
-                        g.put(ix, yy as u16, "▌", Style::fg(p.purple).on(p.bg1));
+                        g.tint(Rect::new(rx, yy as u16, rw, 1), p.bg1);
+                        g.put(rx, yy as u16, "▌", Style::fg(p.purple).on(p.bg1));
                     }
                 }
             }
@@ -1449,8 +1598,8 @@ impl Scene {
                         }),
                 };
                 if let Some((t, col)) = note {
-                    let t = truncate(&t, iw.saturating_sub(4) as usize).into_owned();
-                    let x = (ix + iw).saturating_sub(width(&t) as u16 + 1);
+                    let t = truncate(&t, rw.saturating_sub(4) as usize).into_owned();
+                    let x = (rx + rw).saturating_sub(width(&t) as u16 + 1);
                     g.put(x.saturating_sub(1), sy as u16, " ", Style::default().on(p.bg0));
                     g.put(x, sy as u16, &t, Style::fg(col).on(p.bg0).italic());
                 }
@@ -1458,7 +1607,7 @@ impl Scene {
             // `i`: the row's id at its right edge, over whatever sits there
             if self.show_ids && sy >= vtop as i32 && sy < vbot as i32 && !it.id.starts_with('~') {
                 let iw_ = width(&it.id) as u16;
-                let x = (ix + iw).saturating_sub(iw_ + 1);
+                let x = (rx + rw).saturating_sub(iw_ + 1);
                 g.put(x.saturating_sub(1), sy as u16, " ", Style::default().on(p.bg0));
                 g.put(x, sy as u16, &it.id, Style::fg(p.grey1).on(p.bg0).italic());
             }
@@ -1479,7 +1628,7 @@ impl Scene {
             if let Some(picture) = d.picture.take() {
                 let (top, bottom) = (sy.max(vtop as i32), (sy + *rows as i32).min(vbot as i32));
                 if top < bottom {
-                    pictures.push(picture.shown_through(it.id.as_str(), ix as i32, sy, Rect::new(ix, top as u16, iw, (bottom - top) as u16)));
+                    pictures.push(picture.shown_through(it.id.as_str(), rx as i32, sy, Rect::new(rx, top as u16, rw, (bottom - top) as u16)));
                 }
             }
         }
@@ -2551,6 +2700,168 @@ mod tests {
         for t in [11.0, 11.03, 11.5, 12.0, 41.0, 41.03] {
             clean(t, &frame_text(&mut sc, &without, t));
         }
+    }
+
+    /// A review board: an open bordered section holding a paragraph and a card, a folded one
+    /// under it, and a paragraph after.
+    fn findings() -> Doc {
+        serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "text", "id": "intro", "text": "Two findings."},
+            {"type": "section", "id": "f1", "title": "Retry storm", "border": true, "note": "checkout.rs", "children": [
+                {"type": "text", "id": "f1a", "text": "The loop has no backoff."},
+                {"type": "question", "id": "f1q", "text": "Post it?", "options": ["yes", "no"]}]},
+            {"type": "section", "id": "f2", "title": "Pager skips Sunday", "border": true, "folded": true, "children": [
+                {"type": "text", "id": "f2a", "text": "hidden words"}, {"type": "text", "id": "f2b", "text": "more of them"}]},
+            {"type": "text", "id": "after", "text": "after the boxes"}]}))
+        .unwrap()
+    }
+
+    /// A section with `border` is a box: open, its top border carries the mark, the title and
+    /// the note, its sides run down beside its children (a blank cell in from each), and its
+    /// bottom border closes it under the last child. Folded, it is exactly two rows: the top
+    /// border with the title kept and what is inside counted at its right, and the bottom
+    /// border directly under it. Boxes stack with no row between them.
+    #[test]
+    fn a_bordered_section_is_a_box_and_folds_to_its_two_borders() {
+        let (cfg, state, doc) = (Config::default(), State::default(), findings());
+        let text = |sc: &mut Scene, view: &View| {
+            let inp = Input { doc: &doc, state: &state, view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            sc.frame(&inp).grid.to_text()
+        };
+        let mut sc = Scene::new(&cfg);
+        let t = text(&mut sc, &View::default());
+        let lines: Vec<&str> = t.lines().map(str::trim).collect();
+        let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no {what:?} in\n{t}"));
+        let bottom = format!("╰{}╯", "─".repeat(38));
+        // open: the 40 cells between the pane's margins
+        let (head, end) = (at("Retry storm"), at("Pager skips Sunday") - 1);
+        assert!(lines[head].starts_with(&format!("╭─ {} Retry storm ─", icon::DOWN)) && lines[head].ends_with("─ checkout.rs ─╮"), "{t}");
+        assert_eq!(lines[end], bottom, "{t}");
+        for l in &lines[head..=end] {
+            assert_eq!(width(l), 40, "every row of the box is its width: {l:?}\n{t}");
+        }
+        for l in &lines[head + 1..end] {
+            assert!(l.starts_with("│ ") && l.ends_with(" │"), "a side each end, a blank cell inside it: {l:?}\n{t}");
+        }
+        assert!(lines[head + 1].starts_with("│ The loop has no backoff."), "{t}");
+        assert!(lines[head + 2].starts_with("│ ╭──") && lines[head + 2].ends_with("──╮ │"), "a card inside sits in from the border: {t}");
+        // folded: two rows, the title kept, the count at the right, then the next block
+        let f2 = at("Pager skips Sunday");
+        assert!(lines[f2].starts_with(&format!("╭─ {} Pager skips Sunday ─", icon::RIGHT)) && lines[f2].ends_with("─ 2 items ─╮"), "{t}");
+        assert_eq!((lines[f2 + 1], lines[f2 + 2]), (bottom.as_str(), "after the boxes"), "{t}");
+        assert!(!t.contains("hidden words"), "{t}");
+        let (y, h) = sc.item_pos["f2"];
+        assert_eq!((h, sc.item_pos["~end-f2"]), (1, (y + 1, 1)), "the folded section is two rows");
+        // folding the open one (the view's fold) gives the same two rows
+        let mut view = View::default();
+        view.folds.insert("f1".into(), true);
+        let t = text(&mut Scene::new(&cfg), &view);
+        let lines: Vec<&str> = t.lines().map(str::trim).collect();
+        let f1 = lines.iter().position(|l| l.contains("Retry storm")).unwrap();
+        assert!(lines[f1].starts_with(&format!("╭─ {} Retry storm ─", icon::RIGHT)), "{t}");
+        assert_eq!(lines[f1 + 1], bottom, "{t}");
+        assert!(lines[f1 + 2].contains("Pager skips Sunday") && !t.contains("no backoff"), "{t}");
+    }
+
+    /// Two open boxes one after the other have a blank row between them, so each reads as its
+    /// own thing; as soon as either is folded they sit tight, and a list of folded findings is
+    /// two rows a finding with nothing between.
+    #[test]
+    fn open_boxes_stand_a_row_apart_and_folded_ones_stack_tight() {
+        let (cfg, state) = (Config::default(), State::default());
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "section", "id": "o1", "title": "One", "border": true, "children": [{"type": "text", "id": "o1a", "text": "first words"}]},
+            {"type": "section", "id": "o2", "title": "Two", "border": true, "children": [{"type": "text", "id": "o2a", "text": "second words"}]},
+            {"type": "section", "id": "o3", "title": "Three", "border": true, "count": false, "children": [{"type": "text", "id": "o3a", "text": "third words"}]}]}))
+        .unwrap();
+        let rows = |folded: &[&str]| {
+            let mut view = View::default();
+            for id in folded {
+                view.folds.insert(id.to_string(), true);
+            }
+            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            let mut sc = Scene::new(&cfg);
+            let t = sc.frame(&inp).grid.to_text();
+            // each row of the list by its first glyph: a top border, a side, a bottom border, a blank
+            t.lines().skip(2).map(|l| l.trim().chars().next().unwrap_or(' ')).take(11).collect::<String>()
+        };
+        assert_eq!(rows(&[]), "╭│╰ ╭│╰ ╭│╰", "all open: a row apart");
+        assert_eq!(rows(&["o2"]), "╭│╰╭╰╭│╰   ", "a folded one sits tight against both neighbours");
+        assert_eq!(rows(&["o1", "o2", "o3"]), "╭╰╭╰╭╰     ", "all folded: two rows each, nothing between");
+    }
+
+    /// `count: false` on a section takes its count away: the pill after an unbordered title,
+    /// and the "N items" a folded box shows when it has no summary and no note.
+    #[test]
+    fn a_section_with_count_false_shows_no_count() {
+        let doc = |count: bool| -> Doc {
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+                {"type": "section", "id": "p", "title": "Plain", "count": count, "children": [{"type": "text", "id": "pa", "text": "words"}]},
+                {"type": "section", "id": "b", "title": "Boxed", "border": true, "folded": true, "count": count, "children": [{"type": "text", "id": "ba", "text": "words"}]}]}))
+            .unwrap()
+        };
+        let line = |t: &str, what: &str| t.lines().find(|l| l.contains(what)).unwrap().trim().to_string();
+        let on = frame_text_w(&mut Scene::new(&Config::default()), &doc(true), 0.0, 44);
+        assert!(line(&on, "Plain").contains('1') && line(&on, "Boxed").contains(" 1 item "), "{on}");
+        let off = frame_text_w(&mut Scene::new(&Config::default()), &doc(false), 0.0, 44);
+        assert!(!line(&off, "Plain").contains('1') && !line(&off, "Boxed").contains("item"), "{off}");
+    }
+
+    /// A row removed from inside a box collapses inside it: while its ghost is on screen every
+    /// row between the box's borders still has both sides, and the box closes under it.
+    #[test]
+    fn a_row_removed_inside_a_box_leaves_between_its_sides() {
+        let with: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "section", "id": "s", "title": "Box", "border": true, "children": [
+                {"type": "row", "id": "r1", "text": "stays"}, {"type": "row", "id": "r2", "text": "leaves soon"}, {"type": "row", "id": "r3", "text": "last one"}]},
+            {"type": "row", "id": "below", "text": "row below"}]})).unwrap();
+        let mut without = with.clone();
+        without.rev = 2;
+        without.apply(&crate::doc::Op::Rm { id: "r2".into() }).unwrap();
+        let mut last = without.clone();
+        last.rev = 3;
+        last.apply(&crate::doc::Op::Rm { id: "r3".into() }).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        frame_text_w(&mut sc, &with, 0.0, 44);
+        let mut ghosts = 0;
+        for (doc, t0, gone) in [(&without, 10.0, "leaves soon"), (&last, 20.0, "last one")] {
+            for i in 0..=30 {
+                let t = frame_text_w(&mut sc, doc, t0 + i as f64 / 30.0, 44);
+                let lines: Vec<&str> = t.lines().map(str::trim).collect();
+                let (head, end) = (lines.iter().position(|l| l.starts_with('╭')).unwrap(), lines.iter().position(|l| l.starts_with('╰')).unwrap());
+                for l in &lines[head + 1..end] {
+                    assert!(l.starts_with("│ ") && l.ends_with(" │") && width(l) == 40, "a row of the box without its sides at {t0}+{i}/30: {l:?}\n{t}");
+                }
+                assert!(lines[end + 1].contains("row below"), "the box closes over its rows: {t}");
+                let at = lines.iter().position(|l| l.contains(gone));
+                assert!(at.map(|a| a > head && a < end).unwrap_or(true), "the ghost is inside the box: {t}");
+                ghosts += at.is_some() as usize;
+            }
+        }
+        assert!(ghosts > 0, "the removed rows were seen leaving");
+    }
+
+    /// Where a click folds a bordered section: anywhere on its top border (the row is the
+    /// section's, as an unbordered header is), and on the bottom border while it is folded,
+    /// since the two rows are one thing then. An open box's bottom border is not a button: it
+    /// is far from the title, and a stray click there would hide what is being read.
+    #[test]
+    fn a_bordered_sections_top_border_is_its_row_and_its_folded_bottom_a_button() {
+        let (cfg, state, view, doc) = (Config::default(), State::default(), View::default(), findings());
+        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+            cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let mut sc = Scene::new(&cfg);
+        sc.frame(&inp);
+        let row = |id: &str| (sc.view_top as i32 + sc.item_pos[id].0 - sc.scroll) as u16;
+        for x in [2, 5, 20, 41] {
+            assert_eq!(sc.row_at(x, row("f2")), Some("f2"), "the top border at {x}");
+            assert_eq!(sc.hit_at(x, row("~end-f2")), Some("mg:boxend/f2"), "the folded bottom border at {x}");
+            assert_eq!(sc.row_at(x, row("f1")), Some("f1"));
+            assert_eq!(sc.hit_at(x, row("~end-f1")), None, "an open box's bottom border at {x}");
+        }
+        assert_eq!(sc.row_at(5, row("~end-f1")), None, "nor is it a row");
     }
 
     /// Rows removed inside a folded section were never on screen, so they leave without a ghost.
