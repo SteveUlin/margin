@@ -9,6 +9,7 @@ Run through the launcher: `tools/gallery [flags]`.
     tools/gallery --prune             delete goldens that no entry draws any more
     tools/gallery --publish DIR       after any of the above, copy the page and its pictures to DIR
     tools/gallery --page              write the page again from the last run (after editing the questions)
+    tools/gallery --list STATUS       the last run's pictures that are new, changed, look (both), flagged, matches or all
     tools/gallery --questions         check tools/gallery_questions.toml and list what sulin is asked
     tools/gallery --keep Q7.b NAME... store pictures of the last run as option b of question Q7
 
@@ -27,6 +28,11 @@ flash reads as an acknowledgement. The golden stays the still at `now`; --check 
 The page opens with what is asked of sulin: the open questions of tools/gallery_questions.toml,
 each option a picture he answers by quoting ("Q3 b"). That file's header has the format, the
 reason, and how a session adds a question. Everything else on the page is reference, closed.
+
+A reviewer reads pictures, not the page: `--list look` names the ones no reviewer has approved
+(one a line, for `target/gallery/shots/NAME.png`), and `--list look --sheets` names one image
+for each component and state instead, its widths stacked from the widest down
+(`target/gallery/sheets/`), so three reads become one.
 
 Two runs never overlap: a run holds a lock on /tmp/margin-gallery.lock for the whole machine
 and a second one waits, saying so (`take_lock` has the reason).
@@ -362,6 +368,60 @@ def print_questions(qs: list[dict]) -> None:
             print(f"      {k}{'*' if k == q['applied'] else ' '} {label}")
     n = sum(1 for q in qs if q["status"] == "open")
     print(f"gallery: {len(qs)} question{'s' if len(qs) != 1 else ''}, {n} open (* is applied); the page shows the first {SHOWN_OPEN} open")
+
+
+# -- contact sheets ----------------------------------------------------------------------------
+
+def sheet_name(en: dict, host: str) -> str:
+    return f"{en['name'].replace('::', '.')}--{en['state']}" + ("" if host == "ghostty" else ".zellij")
+
+
+def write_sheets(m: dict, pics: list[dict]) -> int:
+    """One image for each component, state and host: its pictures stacked, the widest on top.
+
+    For a reviewer who reads pictures: the three widths of a state are judged together (what
+    gives way between them is the point), and one read holds them. Written by a run that
+    shoots, not by --bless or --page, whose pictures are the last run's: 165 sheets from 495
+    pictures take 2.8 s at PNG level 1 and 4 s at the default (ran 2026-12-16).
+    """
+    from PIL import Image
+
+    d = os.path.join(OUT, "sheets")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    groups: dict[str, list[dict]] = {}
+    for p in pics:
+        groups.setdefault(sheet_name(p["entry"], p["host"]), []).append(p)
+    gap = 12
+    for name, mine in groups.items():
+        imgs = [Image.open(os.path.join(OUT, "shots", p["key"] + ".png")).convert("RGB") for p in mine]
+        # every picture has a cell of mat around it: its corner is the mat's colour
+        sheet = Image.new("RGB", (max(i.size[0] for i in imgs), sum(i.size[1] for i in imgs) + gap * (len(imgs) - 1)), imgs[0].getpixel((0, 0)))
+        y = 0
+        for i in imgs:
+            sheet.paste(i, (0, y))
+            y += i.size[1] + gap
+        sheet.save(os.path.join(d, name + ".png"), compress_level=1)
+    return len(groups)
+
+
+def listed(what: str, as_sheets: bool, pics: list[dict], status: dict) -> list[str]:
+    """--list: the pictures of the last run in one state, or the sheets that hold them."""
+    want = {"new": {"new"}, "changed": {"changed"}, "look": {"new", "changed"}, "matches": {"matches"}}.get(what)
+    if what == "flagged":
+        hit = [p for p in pics if p["host"] == "ghostty" and flags(p["picture"])]
+    elif what == "all":
+        hit = pics
+    else:
+        hit = [p for p in pics if status[p["key"]]["status"] in want]
+    if not as_sheets:
+        return [p["key"] for p in hit]
+    out = []
+    for p in hit:
+        path = os.path.join("target", "gallery", "sheets", sheet_name(p["entry"], p["host"]) + ".png")
+        if path not in out:
+            out.append(path)
+    return out
 
 
 # -- the page ----------------------------------------------------------------------------------
@@ -900,6 +960,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--prune", action="store_true", help="delete the goldens no entry draws any more")
     ap.add_argument("--publish", metavar="DIR", help="copy the page and its pictures to DIR, a directory a web server serves (replaces an earlier copy)")
     ap.add_argument("--page", action="store_true", help="write the page again from the last run, without shooting (after editing the questions or the notes)")
+    ap.add_argument("--list", metavar="STATUS", choices=("new", "changed", "look", "flagged", "matches", "all"), help="print the last run's pictures in that state, one name a line: new, changed, look (new and changed: what a reviewer reads), flagged, matches, all")
+    ap.add_argument("--sheets", action="store_true", help="with --list: print the contact sheets holding those pictures (one image a component and state, its widths stacked)")
     ap.add_argument("--questions", action="store_true", help="check tools/gallery_questions.toml and list its questions; shoots nothing")
     ap.add_argument("--keep", nargs="+", metavar=("Qn.x", "NAME"), help="store pictures of the last run in tests/shot/questions/ as what option x of question Qn looks like")
     ap.add_argument("--no-motion", action="store_true", help="skip the extra shots that find and animate the pictures that move (--check alone skips them too)")
@@ -915,11 +977,15 @@ def main(argv: list[str]) -> int:
     os.makedirs(OUT, exist_ok=True)
     mpath, rpath = os.path.join(OUT, "manifest.json"), os.path.join(OUT, "run.json")
 
-    if a.bless or a.prune or a.page or a.keep:
+    if a.bless or a.prune or a.page or a.list or a.keep:
         if not (os.path.exists(mpath) and os.path.exists(rpath)):
             raise Fail("no last run to work from: run tools/gallery first")
         m, last = json.load(open(mpath)), json.load(open(rpath))
         pics = pictures(m)
+        if a.list:
+            # only names on stdout, so the output is a reviewer's reading list as it stands
+            print("\n".join(listed(a.list, a.sheets, pics, last["status"])))
+            return 0
         if a.keep:
             if len(a.keep) < 2:
                 raise Fail("--keep: name the option and at least one picture, such as --keep Q7.b 'parts.pill--default*'")
@@ -958,6 +1024,7 @@ def main(argv: list[str]) -> int:
     info = {"when": time.strftime("%Y-%m-%d %H:%M"), "change": change_id(), "seconds": 0.0, "scale": a.scale, "motion": motion}
     info["seconds"] = time.monotonic() - t0
     status, gone = write_page(m, pics, info)
+    write_sheets(m, pics)
     now = time.monotonic()
     print(f"gallery: {summary(pics, status, gone)}")
     print(f"gallery: {os.path.join(OUT, 'index.html')}")
