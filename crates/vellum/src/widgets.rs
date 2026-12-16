@@ -359,7 +359,9 @@ pub fn diff_pieces(th: &Theme, added: u64, removed: u64, add_w: usize, del_w: us
 /// Wrap pieces to lines of at most `w` cells, at most `max_lines` of them (each at least 1).
 /// A line breaks at a blank; a word too long for the line breaks after a `/`, so a path keeps
 /// its file name whole; only a word with neither breaks inside. When lines are left over, the
-/// last one kept ends in `…`. Lines are as wide as their text, not padded; empty pieces give
+/// last one kept ends in `…`; unless it lies inside a word with a `/` (a path), which keeps its
+/// end instead: the last line is then `…/` and the last parts that fit, or `…` and the end of
+/// a last part wider than the line, so a path's file name and line number stay. Lines are as wide as their text, not padded; empty pieces give
 /// one empty line.
 pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> {
     let (w, max_lines) = (w.max(1), max_lines.max(1));
@@ -378,6 +380,7 @@ pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> 
     let mut lines: Vec<Vec<Piece>> = Vec::new();
     let mut start = 0;
     let mut more = false;
+    let mut last_start = 0;
     while start < gs.len() {
         if lines.len() == max_lines {
             more = true;
@@ -402,6 +405,7 @@ pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> 
         }
         let text_end = (start..brk).rev().find(|&i| !blank(i)).map_or(start, |i| i + 1);
         lines.push(line_of(start, text_end));
+        last_start = start;
         start = brk;
         while start < gs.len() && blank(start) {
             start += 1;
@@ -410,7 +414,25 @@ pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> 
     if lines.is_empty() {
         return vec![Vec::new()];
     }
-    if more {
+    // out of lines inside a word with a `/` in it, a path: its end is what names the place, so
+    // the last line keeps the end and gives up the start. Whole leading parts go behind `…/`,
+    // the nearest kept while they fit; a last part wider than the line loses its own start
+    if more && !(last_start..gs.len()).any(blank) && gs[last_start..].iter().any(|g| g.0 == "/") {
+        lines.pop();
+        let cells = |i: usize| gs[i..].iter().map(|g| g.1).sum::<usize>();
+        let line = match (last_start + 1..gs.len()).find(|&i| gs[i - 1].0 == "/" && 2 + cells(i) <= w) {
+            Some(i) => [vec![("…/".to_string(), gs[i - 1].2)], line_of(i, gs.len())].concat(),
+            None => {
+                let (mut i, mut used) = (gs.len(), 1);
+                while i > last_start && used + gs[i - 1].1 <= w {
+                    used += gs[i - 1].1;
+                    i -= 1;
+                }
+                [vec![("…".to_string(), gs.get(i).map_or(Style::default(), |g| g.2))], line_of(i, gs.len())].concat()
+            }
+        };
+        lines.push(line);
+    } else if more {
         let mut last = lines.pop().unwrap_or_default();
         let st = last.last().map_or(Style::default(), |(_, st)| *st);
         last.push(("…".into(), st));
@@ -1475,6 +1497,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A path with fewer lines than it wraps to keeps its end, the file name and the line: the
+    /// last line drops directories behind `…/`, and a name too long for the line loses its
+    /// start. Found in the gallery, 2026-12-16: three lines of nine cells showed `crates/`,
+    /// `margin/`, `src/…` and no file at all.
+    #[test]
+    fn a_path_out_of_lines_keeps_its_file_name_and_line() {
+        let th = th();
+        let path = |p: &str| path_pieces(&th, p, usize::MAX);
+        let lines = |p: &str, w, n| wrap_pieces(&path(p), w, n).iter().map(|l| text(l)).collect::<Vec<_>>();
+        let long = "crates/margin/src/components.rs:2147";
+        assert_eq!(lines(long, 20, 3), ["crates/margin/src/", "components.rs:2147"], "lines to spare: whole");
+        assert_eq!(lines(long, 20, 1), ["…/components.rs:2147"], "one line: the directories go");
+        assert_eq!(lines(long, 24, 1), ["…/src/components.rs:2147"], "as many of the nearest as fit");
+        assert_eq!(lines("a/b/c/d/e/f/util.rs:41", 12, 2), ["a/b/c/d/e/f/", "util.rs:41"]);
+        assert_eq!(lines("a/b/c/d/e/f/util.rs:41", 8, 2), ["a/b/c/d/", "…l.rs:41"]);
+        assert_eq!(lines("alpha/beta/gamma/util.rs:41", 12, 2), ["alpha/beta/", "…/util.rs:41"]);
+        // the name alone is wider than a line: its end stays, with the line number
+        assert_eq!(lines(long, 9, 3), ["crates/", "margin/", "….rs:2147"]);
+        assert_eq!(lines(long, 1, 1), ["…"]);
+        // the mark is dim like the directories it stands for, and the name keeps its colours
+        let last = wrap_pieces(&path(long), 20, 1).pop().unwrap();
+        assert_eq!(
+            last,
+            vec![
+                ("…/".to_string(), Style::fg(th.path_dir)),
+                ("components.rs".to_string(), Style::fg(th.path_file)),
+                (":2147".to_string(), Style::fg(th.path_line))
+            ]
+        );
+        // prose is as it was: it ends in the mark
+        let plain = vec![("see the notes in crates/vellum/src".to_string(), Style::default())];
+        assert_eq!(wrap_pieces(&plain, 12, 2).iter().map(|l| text(l)).collect::<Vec<_>>(), ["see the", "notes in…"]);
     }
 
     #[test]
