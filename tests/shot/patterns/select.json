@@ -1,0 +1,9 @@
+{"title": "Select and copy", "purpose": "drag or double click copies", "blocks": [
+  {"type": "text", "id": "p", "text": "The flaky test is in src/run.rs:42, run `cargo test -p vellum` twice before pushing."},
+  {"type": "todo", "id": "t1", "text": "ship it"},
+  {"type": "section", "id": "sec", "title": "Reviews", "children": [
+    {"type": "table", "id": "pr", "columns": [{"key": "id", "title": "PR"}, {"key": "title", "title": "Title"}, {"key": "who", "title": "Author"}], "children": [
+      {"type": "tr", "id": "pr-412", "target": "https://example.com/pr/412", "cells": {"id": "#412", "title": "fix the flaky sync test", "who": "ada"}},
+      {"type": "tr", "id": "pr-409", "target": "https://example.com/pr/409", "cells": {"id": "#409", "title": "bump the toolchain", "who": "lin"}},
+      {"type": "tr", "id": "pr-398", "cells": {"id": "#398", "title": "drop the old cache", "who": "ada"}},
+      {"type": "tr", "id": "pr-377", "cells": {"id": "#377", "title": "docs for the pane", "who": "sol"}}]}]}]}
