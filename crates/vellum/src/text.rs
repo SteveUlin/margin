@@ -16,19 +16,24 @@ pub fn nfc(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// The one normalisation text gets on its way into a [`crate::Grid`]: composed ([`nfc`]) and
-/// with every soft hyphen (U+00AD) dropped. `Grid::put_clipped` calls it, and that is the only
-/// door from a string to cells, so neither a decomposed accent nor a soft hyphen reaches the
-/// grid or the terminal.
+/// The one normalisation text gets on its way into a [`crate::Grid`]: composed ([`nfc`]), with
+/// every soft hyphen (U+00AD) dropped and every tab made a space. `Grid::put_clipped` calls it,
+/// and that is the only door from a string to cells, so no decomposed accent, soft hyphen or
+/// tab reaches the grid or the terminal.
 ///
 /// Why the soft hyphen goes: bare Ghostty 1.4.1-dev advances a cell for a raw one and Zellij
 /// 0.46.1 advances none (ran `sheet --widths` in both, 2026-12-15), so no count is right in
 /// both hosts. [`width`] counts it 0, so a width measured on the raw text is the width drawn.
+///
+/// Why a tab is one space (sulin, 2026-12-15): one blank cell in the style of its text, with no
+/// tab stops, so a string is as wide wherever it starts; [`width`] counts it 1. A raw tab would
+/// move the terminal's cursor to its own stop. A caller that wants an indent a tab wide expands
+/// tabs itself before it draws.
 pub fn clean(s: &str) -> Cow<'_, str> {
-    if !s.contains(SOFT_HYPHEN) {
+    if !s.contains([SOFT_HYPHEN, '\t']) {
         return nfc(s);
     }
-    let kept: String = s.chars().filter(|c| *c != SOFT_HYPHEN).collect();
+    let kept: String = s.chars().filter(|c| *c != SOFT_HYPHEN).map(|c| if c == '\t' { ' ' } else { c }).collect();
     Cow::Owned(nfc(&kept).into_owned())
 }
 
@@ -101,9 +106,10 @@ const SPACING_AS_THE_TERMINAL_COUNTS: &[(u32, u32)] = &[
 
 /// Cells one character adds to its cluster, as Ghostty counts: `unicode-width`'s answer but for
 /// a regional indicator (2, where the table says 1 and a pair 2), the spacing marks above (1),
-/// and four characters that draw nothing (0).
+/// and four characters that draw nothing (0). A tab is the one blank cell [`clean`] makes of it.
 fn char_width(c: char) -> usize {
     match c {
+        '\t' => 1,
         '\u{1F1E6}'..='\u{1F1FF}' => 2,
         // soft hyphen, Hangul choseong filler, line and paragraph separator
         SOFT_HYPHEN | '\u{115F}' | '\u{2028}' | '\u{2029}' => 0,
@@ -138,8 +144,8 @@ fn selected_width(base: char, selector: char) -> usize {
 /// characters add up, to 2 at most. So a base with combining marks is as wide as its base, a
 /// base with a spacing vowel (Thai sara am, a Devanagari matra) or a second consonant is 2, a
 /// flag is 2, and an emoji sequence is 2 however long. A variation selector widens or narrows
-/// only a character that has both forms ([`selected_width`]). A control character is 0, a tab
-/// too.
+/// only a character that has both forms ([`selected_width`]). A control character is 0, but
+/// for a tab: 1, the blank cell [`clean`] makes of it.
 ///
 /// Zellij 0.46.1 reports another cursor advance for a few rare clusters (a regional indicator
 /// alone 1, a conjunct of three consonants 3, a base with Bengali or Tamil aa 1: tests/shot's
@@ -335,6 +341,7 @@ mod tests {
         assert_eq!(width("❤\u{FE0F}"), 2); // text-default heart made emoji by VS16
         assert_eq!(width("👨\u{200D}👩\u{200D}👧"), 2);
         assert_eq!(width("\u{1b}"), 0);
+        assert_eq!((width("a\tb"), clean("a\tb").as_ref()), (3, "a b")); // a tab is one blank cell
     }
     /// The width table is the terminal's: each row is a cluster and the cells Ghostty 1.4.1-dev
     /// (c390e71) advanced for it, measured with `sheet --widths` under tools/shot on 2026-12-15

@@ -521,17 +521,25 @@ mod tests {
             &["\u{1F1EF}\u{1F1F5}|\u{E01}\u{E33}|\u{915}\u{93F}|", "", "a<aa<aa<a.", "", "a = ink on -"],
         );
     }
-    /// OPEN, sulin's call: what a tab draws as. Today `put` drops it (a control character is
-    /// zero cells wide), so `a\tb` reads `ab`. This spec holds the smallest answer, one blank
-    /// cell, with `text::width` agreeing; the other is expanding to a tab stop, which needs a
-    /// stop width and makes a string's width depend on where it starts.
+    /// sulin's decision (2026-12-15): a tab draws as exactly one blank cell in the style of the
+    /// text it is in. No tab stops, so a string's width never depends on where it starts, and
+    /// `text::width` agrees. The cell holds a space: a raw tab sent to the terminal would move
+    /// its cursor to a tab stop (8 cells in Ghostty, ran `sheet --widths 9`).
     #[test]
-    #[ignore = "open question: a tab as one blank cell, or expanded to a tab stop"]
-    fn put_keeps_a_tab_as_a_blank_cell() {
-        let mut g = Grid::new(4, 1);
-        let end = g.put(0, 0, "a\tb", Style::default());
-        assert_eq!((g.to_text().as_str(), end), ("a b\n", 3));
-        assert_eq!(crate::text::width("a\tb"), 3);
+    fn put_draws_a_tab_as_one_blank_cell_in_its_style() {
+        let (ink, ground) = (Rgb(1, 1, 1), Rgb(5, 5, 5));
+        let mut g = Grid::new(6, 1);
+        let end = g.put(1, 0, "a\tb\t", Style::fg(ink).on(ground));
+        assert_eq!(end, 5);
+        assert_lines(&g.to_styled_text(&[("ink", ink), ("ground", ground)]), &[" a b", "", ".aaaa.", "", "a = ink on ground"]);
+        assert_eq!(crate::text::width("a\tb\t"), 4);
+        let mut bytes = String::new();
+        diff(None, &g, &mut bytes);
+        assert!(!bytes.contains('\t'), "{bytes:?}");
+        // a tab is one cell wherever it starts, and it stops at the clip like any other cell
+        let mut g = Grid::new(6, 1);
+        assert_eq!(g.put_clipped(3, 0, "\t\t\tx", Style::default().on(ground), Rect::new(0, 0, 5, 1)), 7);
+        assert_lines(&g.to_styled_text(&[("ground", ground)]), &["", "", "...aa.", "", "a = - on ground"]);
     }
     #[test]
     fn styled_text_keys_each_cell_and_spells_each_style_once() {
@@ -955,7 +963,7 @@ mod oracle {
     /// Draw `strokes` random puts, clipped puts, blits, fills and tints: narrow, wide and joined
     /// glyphs that overwrite each other's halves and straddle the edges.
     fn scribble(r: &mut Rng, g: &mut Grid, strokes: u16) {
-        const WORDS: [&str; 16] = [
+        const WORDS: [&str; 17] = [
             "a",
             "bc",
             "日",
@@ -972,6 +980,7 @@ mod oracle {
             "x\u{E01}\u{E33}",
             "\u{915}\u{94D}\u{937}y",
             "co\u{AD}op",
+            "a\tb",
         ];
         for _ in 0..strokes {
             let (x, y) = (r.below(g.w), r.below(g.h));

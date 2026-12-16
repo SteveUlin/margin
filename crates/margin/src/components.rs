@@ -1236,6 +1236,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // monospace lines on a raised ground, a gutter rule, no wrap: a long line ends in …
             // until the block has the focus, where it wraps at the edge (a dotted gutter marks
             // the rows that continue a line), so what was cut can be read
+            // a tab is an indent four cells wide here, so tab-indented code keeps its shape
+            // (vellum's `put` would draw one blank cell for it: no tab stops in the toolkit)
             let src = b.s("text").replace('\t', "    ");
             let lines: Vec<&str> = src.lines().collect();
             // the language's colors, when the label names one (highlight.rs); parsed once per text

@@ -209,6 +209,8 @@ fn cells(src: &str, roles: Option<&[Role]>, changed: &[Span], ground: Rgb, hl: R
         let role = span.and_then(|s| s.2).or_else(|| roles.and_then(|r| r.get(ci).copied())).unwrap_or(Role::Plain);
         let st = Style::fg(highlight::color(cx.p, role)).on(if span.is_some() { hl } else { ground });
         if ch == '\t' {
+            // an indent four cells wide, as a code block draws it (vellum's `put` alone would
+            // make it one blank cell)
             out.extend([(' ', st); 4]);
         } else {
             out.push((ch, st));
