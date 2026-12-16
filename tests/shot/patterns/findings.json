@@ -1,0 +1,28 @@
+{
+  "title": "PR #482 findings",
+  "purpose": "One pull request, a box a finding: what is wrong, the change, the comment to post. Fold what is dealt with",
+  "hints": ["za  fold a finding", "zM  fold all", "a  approve a change"],
+  "blocks": [
+    {"type": "text", "id": "lead", "text": "**Cap retry backoff and add a retry budget** · 2 blocking, 1 nit. CI is green; the overflow is not covered by a test."},
+
+    {"type": "section", "id": "f1", "border": true, "title": "Backoff overflows after 32 attempts", "tone": "red", "note": "src/retry.rs:88", "summary": "blocking · src/retry.rs:88", "children": [
+      {"type": "text", "id": "f1-what", "text": "`base << attempt` wraps to 0 once `attempt` reaches 32, so a job that keeps failing retries with **no delay at all**."},
+      {"type": "diff", "id": "f1-fix", "path": "src/retry.rs", "adds": 2, "dels": 1, "text": "@@ -86,7 +86,8 @@ impl Backoff {\n     pub fn delay(&self, attempt: u32) -> Duration {\n         let base = self.base.as_millis() as u64;\n-        let ms = base << attempt;\n+        let shift = attempt.min(16);\n+        let ms = base.saturating_mul(1 << shift);\n         Duration::from_millis(ms.min(self.cap_ms))\n     }\n"},
+      {"type": "text", "id": "f1-say", "quote": 1, "text": "`base << attempt` wraps at 32 attempts and the delay drops to zero. Clamp the shift and use `saturating_mul`; a test at `attempt = 40` would pin it."}
+    ]},
+
+    {"type": "section", "id": "f2", "border": true, "title": "Budget is checked after the sleep", "tone": "red", "note": "src/scheduler.rs:141", "summary": "blocking · src/scheduler.rs:141", "children": [
+      {"type": "text", "id": "f2-what", "text": "The worker sleeps for the whole backoff and only then asks the budget whether it may retry. An exhausted budget still holds a worker slot for up to 5 minutes a job."},
+      {"type": "code", "id": "f2-code", "language": "rust", "text": "if !budget.try_take() {\n    return Outcome::GaveUp;\n}\nsleep(backoff.delay(attempt)).await;"},
+      {"type": "question", "id": "f2-q", "text": "Post this one as blocking?", "options": ["blocking", "nit", "drop"], "suggest": "blocking"}
+    ]},
+
+    {"type": "section", "id": "f3", "border": true, "title": "日本語のコメントが残っている: a comment left in Japanese in the scheduler module", "note": "src/scheduler.rs:12", "children": [
+      {"type": "text", "id": "f3-what", "text": "A leftover note at the top of the module; the rest of the file is in English."},
+      {"type": "todo", "id": "f3-do", "text": "Ask whether it should be translated or removed"},
+      {"type": "text", "id": "f3-say", "quote": 1, "text": "nit: this comment is the only one not in English. Translate it or drop it?"}
+    ]},
+
+    {"type": "text", "id": "tail", "style": "dim", "text": "Nothing else stood out in the other four files."}
+  ]
+}

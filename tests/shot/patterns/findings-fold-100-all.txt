@@ -1,0 +1,50 @@
+──  PR #482 findings ────────────────────────────────────────────────────────────────── 5s ago ──
+                                                                                                    
+    One pull request, a box a finding: what is wrong, the change, the comment to post. Fold what   
+     is dealt with                                                                                  
+ ─ ─────────────────────────────────────────────────────────────────────────────────────────────── 
+  Cap retry backoff and add a retry budget · 2 blocking, 1 nit. CI is green; the overflow is not    
+  covered by a test.                                                                                
+  ╭─  Backoff overflows after 32 attempts ───────────────────────── blocking · src/retry.rs:88 ─╮  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ╭─  Budget is checked after the sleep ────────────────────── blocking · src/scheduler.rs:141 ─╮  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  ╭─  日本語のコメントが残っている: a comment left in Japanese in the scheduler module ─────────╮  
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯  
+  Nothing else stood out in the other four files.                                                   
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  za fold a finding • zM fold all • a approve a change                                              
+  j/k move • za fold • ? more                                                                       
+  MARGIN  findings demo                                                motion off  mouse   1 open 
