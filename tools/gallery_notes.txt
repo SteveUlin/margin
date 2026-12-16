@@ -229,9 +229,9 @@ two-series: Two lines in two colours with a legend. Check they are told apart wh
 threshold: A horizontal threshold line at 30. Check it is distinct from the data line.
 area: The line with the area under it filled.
 x-ends: Labels at the two ends of the x axis ("-24h", "now").
-x-labels: A label under several points along the x axis (hours). Check they do not collide when narrow.
+x-labels: A label under several points along the x axis (hours). Check they do not collide when narrow, and that there are never fewer than two: the first and the last, or no axis at all.
 gaps: Missing samples. The line should break there, not drop to zero or bridge across.
-blocks: Drawn with block characters, for a terminal or font without braille. Coarser, but the shape and threshold should survive.
+blocks: Drawn with block characters, for a terminal or font without braille. Coarser, but the shape and threshold should survive. A label names its row's top edge, where its tick is; the threshold is a thin line at its own height, and its number is in the gutter only where it cannot be read as a step of the scale.
 no-data: No series. Check the empty state is tidy.
 pixels: The same chart drawn as a real image where the terminal supports it. Sharper than braille; check it lines up with the axis text.
 pixels-two-series: Two lines as an image. Also shot under Zellij, which redraws images its own way.
@@ -248,19 +248,19 @@ over-its-max: 400 of 240. It should be full, and must not spill past its width.
 default: A few named bars. Check labels and values line up in columns.
 
 [plot::BarChart::draw] Horizontal bars, one row each, on one shared scale from zero.
-default: A few bars. Too narrow, labels shorten first, then values go, then labels.
+default: A few bars. Too narrow (10 cells) shows the labels shortened and the values gone. Narrower than any picture here (under 8 cells) the labels go too and only bars are left.
 threshold: A threshold at 150. Bars over it should be marked.
 no-values: Without the numbers on the right. Bars get the room.
 empty: No bars. Check the empty state.
 
 [plot::ColumnChart::draw] Vertical bars with fine tops, such as counts per day.
-default: A few columns with y labels. Labels should be round and match the column heights.
-threshold: A threshold at 150. Check the line and which columns pass it.
+default: A few columns with y labels. A label names the top edge of its row, where its tick is: a column as tall as a label ends level with that tick. Too narrow, the names under the columns go when two of them do not fit, and the columns get the row.
+threshold: A threshold at 150, drawn at its own height, where 150 falls between the ticks, and across the columns that pass it. Check the line against the ticks and which columns are marked as over.
 pixels: The same as a real image. Check it lines up with the axis text.
 pixels-threshold: The threshold version as an image.
 
-[plot::Histogram::draw] How raw samples are spread: touching columns, with the range's ends labelled under them.
-default: The samples binned. Check the columns touch and the two end labels are right.
+[plot::Histogram::draw] How raw samples are spread: a column a bin with none left out, and the range's ends labelled under them.
+default: The samples binned. In cells the columns touch. As an image (the pixels states below) each bin keeps a thin gap, about 2 px, on purpose, so that bins can be counted; check it is even. The two end labels should be the range's ends.
 median-marker: With a marker under the columns at the median.
 pixels: The same as a real image.
 pixels-median-marker: The median marker as an image.
@@ -268,7 +268,7 @@ pixels-median-marker: The median marker as an image.
 [plot::Scatter::draw] Points on x and y axes, in braille dots.
 default: A cloud of points with round axis labels.
 blocks: Each point as a "•" in its cell, for a terminal without braille. Coarser.
-pixels: Points as a real image. Check they sit where the braille version puts them.
+pixels: Points as a real image. The image and the braille version fit their axes separately, so a point is not at the same place in both: check each point against this picture's own axis labels and grid lines.
 
 [plot::heat_pieces] A one-row heat strip: each value a shade from light to solid, as text pieces.
 default: Latency as shades. Higher should look denser and warmer.
@@ -285,7 +285,7 @@ empty: No samples. Blank.
 sine: A sine wave. Check it is smooth with no stray or missing dots. Also shot under Zellij.
 
 [plot::Blocks::draw] The block-column canvas the column charts are drawn on. A building block.
-ramp: A ramp from low to high. Check each step is one eighth taller, with no jumps. Also shot under Zellij.
+ramp: A ramp from one step up to the full height, across the width. At natural (24 columns on 3 rows) each step is one eighth taller. Wide has more columns than eighths, so some neighbours are level; too narrow climbs two eighths a column. Check the steps are even at each width, with no jump larger than that. Also shot under Zellij.
 
 [image::halfblocks] The fallback for showing an image where the terminal has no image support: two pixels a cell, in half blocks.
 test-card: A test card. Check colours and proportions, and the dim "image: blocks" tag that says it is a fallback.
