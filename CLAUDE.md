@@ -130,8 +130,6 @@ Work a session can pick up without asking; each starts with step 1 above.
   `symbol_guard` and the plots' `draw` take the pen in place of `(grid, ground, clip)`; the
   seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
   tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
-- `image::halfblocks` takes no `clip`; it stops at the grid's edge only (the gallery's
-  `image.halfblocks--past-its-clip--too-narrow` shows the spill).
 - Two questions wait as ignored specs, both in `controls.rs`: what Enter does in a text area
   (submit, or a new line) and in a form's field (the next field, or submit). sulin answered the
   first five on 2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph.

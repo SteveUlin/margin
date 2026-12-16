@@ -325,7 +325,7 @@ impl Sheet {
         let (ax, bx) = (LABEL, LABEL + SLOT + 4);
         frame(g, ax, y, if self.probe.kitty { "kitty graphics" } else { "kitty: not offered" });
         frame(g, bx, y, "halfblocks");
-        halfblocks(g, &self.card, bx + 1, y + 1, SLOT, rows, ground);
+        halfblocks(g, &self.card, Rect::new(bx + 1, y + 1, SLOT, rows), ground, g.area());
         let note = bx + SLOT + 4;
         for (i, t) in [
             "one 240x160 card in both:",

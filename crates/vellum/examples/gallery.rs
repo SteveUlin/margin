@@ -857,9 +857,9 @@ fn entries() -> Vec<Entry> {
         entry!(over, "plot::Braille::draw", "sine", Fixed([(40, 4), (24, 3), (8, 2)]), |s| sine(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
         entry!(over, "plot::Blocks::draw", "ramp", Fixed([(40, 3), (24, 3), (8, 2)]), |s| ramp(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
         // image
-        entry!(rect, "image::halfblocks", "test-card", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &card(), s.x, s.y, s.w, s.h, GROUND)).zellij(),
-        entry!(rect, "image::halfblocks", "no-pixels", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &Image::from_rgba(0, 0, Vec::new()), s.x, s.y, s.w, s.h, GROUND)),
-        entry!(owns(Rect::new(s.x, s.y, 24, 6)), "image::halfblocks", "past-its-clip", Fixed([(28, 6), (24, 6), (10, 3)]), |s| image::halfblocks(&mut s.g, &card(), s.x, s.y, 24, 6, GROUND)),
+        entry!(rect, "image::halfblocks", "test-card", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &card(), s.clip, GROUND, s.clip)).zellij(),
+        entry!(rect, "image::halfblocks", "no-pixels", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &Image::from_rgba(0, 0, Vec::new()), s.clip, GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, 24, 6)), "image::halfblocks", "cut-by-its-clip", Fixed([(28, 6), (24, 6), (10, 3)]), |s| image::halfblocks(&mut s.g, &card(), Rect::new(s.x, s.y, 24, 6), GROUND, s.clip)),
         entry!(kitty, "image::kitty_place", "test-card", Fixed(PICTURE), |s| image::kitty_place(&card().fit(s.w as u32 * s.cell.0 as u32, s.h as u32 * s.cell.1 as u32), s.w, s.h)).zellij(),
     ]
 }

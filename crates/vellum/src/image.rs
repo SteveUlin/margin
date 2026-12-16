@@ -195,17 +195,18 @@ pub fn kitty_probe() -> &'static str {
 
 /// The fallback: each cell shows two pixels stacked, as the upper-half block `▀` with the top colour
 /// as foreground and the bottom as background. A dim `image: blocks` tag says it's a fallback.
-/// Cells of the `cols`×`rows` slot that fall off the grid are skipped; an image with no pixels
-/// draws as `bg`.
-pub fn halfblocks(g: &mut Grid, img: &Image, x: u16, y: u16, cols: u16, rows: u16, bg: Rgb) {
-    let sx = img.w as f32 / cols.max(1) as f32;
-    let sy = img.h as f32 / (rows.max(1) as f32 * 2.0);
-    for r in 0..rows.min(g.h.saturating_sub(y)) {
-        for c in 0..cols.min(g.w.saturating_sub(x)) {
-            let (x0, y0) = (c as f32 * sx, r as f32 * 2.0 * sy);
+/// The image fills `slot`; only the cells of it inside `clip` (and on the grid) are drawn, so a
+/// narrow clip cuts the image and does not rescale it. An image with no pixels draws as `bg`.
+pub fn halfblocks(g: &mut Grid, img: &Image, slot: Rect, bg: Rgb, clip: Rect) {
+    let sx = img.w as f32 / slot.w.max(1) as f32;
+    let sy = img.h as f32 / (slot.h.max(1) as f32 * 2.0);
+    let seen = slot.intersect(clip).intersect(g.area());
+    for y in seen.y..seen.bottom() {
+        for x in seen.x..seen.right() {
+            let (x0, y0) = ((x - slot.x) as f32 * sx, (y - slot.y) as f32 * 2.0 * sy);
             let top = img.area(x0, y0, x0 + sx, y0 + sy, bg);
             let bot = img.area(x0, y0 + sy, x0 + sx, y0 + 2.0 * sy, bg);
-            g.put(x + c, y + r, "▀", Style::fg(top).on(bot));
+            g.put(x, y, "▀", Style::fg(top).on(bot));
         }
     }
 }
@@ -566,7 +567,8 @@ mod tests {
         }
         let img = Image::from_rgba(1, 2, px);
         let mut g = Grid::new(1, 1);
-        halfblocks(&mut g, &img, 0, 0, 1, 1, Rgb(0, 0, 0));
+        let a = g.area();
+        halfblocks(&mut g, &img, a, Rgb(0, 0, 0), a);
         let c = g.get(0, 0).unwrap();
         assert_eq!(c.style.fg, Some(Rgb(255, 0, 0)));
         assert_eq!(c.style.bg, Some(Rgb(0, 0, 255)));
@@ -578,7 +580,8 @@ mod tests {
         // no pixels at all, and a size that claims more pixels than the buffer holds
         for img in [Image::from_rgba(0, 0, vec![]), Image::from_rgba(0, 3, vec![]), Image::from_rgba(4, 4, vec![])] {
             let mut g = Grid::new(3, 2);
-            halfblocks(&mut g, &img, 1, 0, 2, 1, ground);
+            let a = g.area();
+            halfblocks(&mut g, &img, Rect::new(1, 0, 2, 1), ground, a);
             let c = g.get(1, 0).unwrap();
             assert_eq!((c.style.fg, c.style.bg), (Some(ground), Some(ground)), "{}x{}", img.w, img.h);
             let _ = img.fit(1, 1);
@@ -588,10 +591,50 @@ mod tests {
     fn halfblocks_take_any_place_and_size() {
         let img = Image::from_rgba(1, 1, vec![255; 4]);
         let mut g = Grid::new(2, 2);
-        halfblocks(&mut g, &img, 0, 0, 0, 0, Rgb(0, 0, 0));
-        halfblocks(&mut g, &img, u16::MAX - 1, u16::MAX - 1, 4, 4, Rgb(0, 0, 0));
-        halfblocks(&mut g, &img, 1, 1, u16::MAX, 40000, Rgb(0, 0, 0));
+        let a = g.area();
+        halfblocks(&mut g, &img, Rect::new(0, 0, 0, 0), Rgb(0, 0, 0), a);
+        halfblocks(&mut g, &img, Rect::new(u16::MAX - 1, u16::MAX - 1, 4, 4), Rgb(0, 0, 0), a);
+        halfblocks(&mut g, &img, Rect::new(1, 1, u16::MAX, 40000), Rgb(0, 0, 0), a);
         assert_eq!(g.to_text(), "\n ▀\n", "only the cell on the grid is drawn");
+    }
+    /// Halfblocks stay inside their clip: the cells of the slot outside it keep what they had,
+    /// and the clip cuts the image where it stands (the left half is still the left half).
+    #[test]
+    fn halfblocks_stay_in_their_clip_and_are_cut_not_rescaled() {
+        // four columns: red, green, blue, white, each two pixels high
+        let cols = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]];
+        let img = Image::from_rgba(4, 2, cols.iter().chain(cols.iter()).flatten().copied().collect());
+        let names = [("red", Rgb(255, 0, 0)), ("green", Rgb(0, 255, 0)), ("blue", Rgb(0, 0, 255)), ("white", Rgb(255, 255, 255))];
+        let mut g = Grid::new(6, 3);
+        halfblocks(&mut g, &img, Rect::new(1, 1, 4, 1), Rgb(0, 0, 0), Rect::new(0, 0, 3, 3));
+        crate::grid::assert_lines(
+            &g.to_styled_text(&names),
+            &["", " ▀▀", "", "", "......", ".ab...", "......", "", "a = red on red", "b = green on green"],
+        );
+        // any slot and clip: nothing outside the slot, the clip or the grid changes
+        let mut s = 0x0bad_5eed_1234_5678u64;
+        let mut below = |n: u16| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) % n as u64) as u16
+        };
+        for case in 0..1000 {
+            let mut g = Grid::new(1 + below(12), 1 + below(6));
+            let mut far = |max: u16| if below(9) == 0 { u16::MAX - below(3) } else { below(max) };
+            let slot = Rect::new(far(14), far(8), far(14), far(8));
+            let clip = Rect::new(far(14), far(8), far(14), far(8));
+            let before = g.clone();
+            halfblocks(&mut g, &img, slot, Rgb(1, 2, 3), clip);
+            let own = slot.intersect(clip);
+            for y in 0..g.h {
+                for x in 0..g.w {
+                    if own.contains(x, y) {
+                        assert!(g.get(x, y).unwrap().style.bg.is_some(), "case {case}: ({x},{y}) is the image's and unpainted");
+                    } else {
+                        assert_eq!(g.get(x, y), before.get(x, y), "case {case}: ({x},{y}) is outside the slot or the clip");
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn fit_downscales_and_keeps_aspect() {
