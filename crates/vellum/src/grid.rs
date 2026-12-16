@@ -762,6 +762,12 @@ pub(crate) mod oracle {
             Vt::with(w, h, leftovers(w, h))
         }
 
+        /// The window changed size: what the screen holds now is the terminal's choice, and the
+        /// modes are as they were.
+        pub(crate) fn resize(&mut self, w: u16, h: u16) {
+            (self.w, self.h, self.cells, self.at) = (w, h, leftovers(w, h), None);
+        }
+
         pub(crate) fn feed(&mut self, bytes: &str) {
             let mut rest = bytes;
             while !rest.is_empty() {

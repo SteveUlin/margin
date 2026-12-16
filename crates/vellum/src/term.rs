@@ -3,8 +3,8 @@
 //!
 //! A terminal is a pair of file descriptors on a tty: the process's own (`Terminal::enter`) or
 //! any other, such as a pty's slave in a test (`Terminal::enter_on`). Nothing here is tied to
-//! fds 0 and 1, and several terminals can be live in one process. The tests at the end of this
-//! file are the model for driving a terminal through a pty.
+//! fds 0 and 1, and several terminals can be live in one process. `run` is the loop built on
+//! this; the tests at the end of this file are the model for driving a terminal through a pty.
 
 use std::cell::RefCell;
 use std::fs::File;
@@ -69,6 +69,12 @@ pub struct Polled {
 /// is the process's, so this is too; every terminal's `poll` returns when it arrives.
 pub fn terminated() -> bool {
     signals::terminated()
+}
+
+/// For the one test that sends this process a SIGTERM: the tests after it start with none.
+#[cfg(test)]
+pub(crate) fn forget_termination() {
+    signals::forget_termination();
 }
 
 /// Every mode `enter` or the app may have turned on goes off, the style resets, the cursor shows
@@ -283,6 +289,11 @@ mod signals {
 
     pub fn terminated() -> bool {
         TERMINATED.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn forget_termination() {
+        TERMINATED.store(false, Ordering::Relaxed);
     }
 
     fn handle() {

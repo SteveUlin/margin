@@ -1,8 +1,10 @@
 //! vellum: margin's terminal toolkit.
 //!
 //! Layers, bottom up: `term` (raw mode, modes, poll) and `input` (bytes to events) talk to the
-//! terminal; `grid` is the double-buffered, damage-tracked cell grid and the only thing that writes
-//! escape codes; `text` answers width and wrapping; `layout` splits rectangles; `retained` keeps
+//! terminal; `run` is the loop an app hands itself to (frame, sleep, input, frame), with the
+//! terminal and the clock left out of everything but its last function so that a test can play
+//! both; `grid` is the double-buffered, damage-tracked cell grid and the only thing that writes
+//! cells; `text` answers width and wrapping; `layout` splits rectangles; `retained` keeps
 //! per-id state across frames and reconciles AI rewrites; `anim` moves values over time; `pen`
 //! holds a grid, a clip and a ground as the one thing a component writes through; `parts`
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
@@ -40,6 +42,7 @@ pub mod parts;
 pub mod pen;
 pub mod plot;
 pub mod retained;
+pub mod run;
 pub mod style;
 pub mod term;
 pub mod text;
