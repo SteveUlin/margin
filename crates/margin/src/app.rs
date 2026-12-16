@@ -913,7 +913,7 @@ impl Live {
             Act::Help => self.scene.help_open = !self.scene.help_open,
             Act::Mouse => {
                 self.mouse = !self.mouse;
-                let _ = term.set_mouse(self.mouse);
+                let _ = term.write(&Modes { mouse: true, ..Default::default() }.switch(self.mouse));
             }
             Act::Quit => self.quit = true,
             Act::Review => self.set_review(!self.review),
@@ -1264,9 +1264,9 @@ fn detect_kitty(term: &mut Terminal, parser: &mut Parser, clock: &Instant) -> (b
     let mut kitty = false;
     let mut cell = (0u16, 0u16);
     while start.elapsed().as_millis() < 700 {
-        let Ok((bytes, _, _)) = term.poll(&[], 100) else { break };
+        let Ok(polled) = term.poll(&[], 100) else { break };
         let mut done = false;
-        for ev in parser.feed(&bytes, clock.elapsed().as_secs_f64()) {
+        for ev in parser.feed(&polled.input, clock.elapsed().as_secs_f64()) {
             match ev {
                 Event::KittyReply(s) if s.contains("OK") => kitty = true,
                 Event::PixelSize { kind: 6, h, w } => cell = (w, h),
@@ -1748,7 +1748,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
         "kitty" => (true, (0, 0)),
         _ => detect_kitty(&mut term, &mut parser, &clock),
     };
-    let sz = term::size();
+    let sz = term.size();
     let cell = if probe_cell.0 > 0 {
         probe_cell
     } else if sz.px_w > 0 {
@@ -1780,7 +1780,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
     // frames drawn because a dataset changed: 10 a second at most (data.rs `Pace`)
     let mut pace = crate::data::Pace::new();
     let now = || clock.elapsed().as_secs_f64();
-    pn.on_screen(term::size().cols);
+    pn.on_screen(term.size().cols);
     pn.reload(0.0);
     pn.take_rewatch();
     for l in &pn.tabs {
@@ -1799,7 +1799,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
     let mut consumer_on = false;
     // keyed by the source image's content id and the slot, so an edited PNG gets a fresh fit
     let mut fitted: std::collections::HashMap<(u32, u16, u16), vellum::image::Image> = Default::default();
-    let mut size = term::size();
+    let mut size = term.size();
     // take up what `margin tab` wrote to the view file: the tab set, or the tab on screen
     macro_rules! follow {
         () => {
@@ -2085,7 +2085,9 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
         let deadline = (timeout >= 0).then(|| now() + timeout as f64 / 1000.0);
         let (bytes, resized) = loop {
             let fds: Vec<i32> = std::iter::once(ino.fd).chain(until_fd.iter().copied()).collect();
-            let (bytes, resized, ready) = term.poll(&fds, timeout).map_err(|e| e.to_string())?;
+            let polled = term.poll(&fds, timeout).map_err(|e| e.to_string())?;
+            let (bytes, resized) = (polled.input, polled.resized.is_some());
+            let ready: Vec<usize> = (0..fds.len()).filter(|&i| polled.ready.contains(&fds[i])).collect();
             let t = now();
             let mut only_data = false;
             until_ended |= ready.contains(&1);
@@ -2131,7 +2133,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
         };
         let t = now();
         if resized {
-            size = term::size();
+            size = term.size();
             prev = None;
         }
         let mut evs = parser.feed(&bytes, t);

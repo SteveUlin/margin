@@ -23,7 +23,7 @@ use vellum::input::{Event, Key, MouseKind, Parser};
 use vellum::layout::Rect;
 use vellum::plot::Braille;
 use vellum::style::{Style, Underline};
-use vellum::term::{self, Modes, Terminal};
+use vellum::term::{self, Modes, Size, Terminal};
 
 /// Label column width; content starts after it.
 const LABEL: u16 = 13;
@@ -83,9 +83,9 @@ fn probe(term: &mut Terminal, parser: &mut Parser, clock: &Instant) -> Probe {
     let start = Instant::now();
     let mut p = Probe { kitty: false, reply: "no reply".into(), cell: (0, 0), cell_from: "" };
     while start.elapsed().as_millis() < 700 {
-        let Ok((bytes, _, _)) = term.poll(&[], 100) else { break };
+        let Ok(polled) = term.poll(&[], 100) else { break };
         let mut done = false;
-        for ev in parser.feed(&bytes, clock.elapsed().as_secs_f64()) {
+        for ev in parser.feed(&polled.input, clock.elapsed().as_secs_f64()) {
             match ev {
                 Event::KittyReply(s) => {
                     p.kitty = s.contains("OK");
@@ -143,7 +143,8 @@ struct Sheet {
 type Slot = Option<(u16, u16, u16, u16)>;
 
 impl Sheet {
-    fn draw(&self, g: &mut Grid) -> Slot {
+    /// `sz`: the terminal's size, for the cell's pixels when the probe got no answer.
+    fn draw(&self, g: &mut Grid, sz: Size) -> Slot {
         let p = &EVERFOREST;
         let ground = p.bg_dim;
         let base = Style::fg(p.fg).on(ground);
@@ -166,7 +167,6 @@ impl Sheet {
 
         let x =
             vellum::parts::pill(&mut g.pen(ground, area), 1, y, " vellum glyph & image sheet ", vellum::parts::Pill { fill: p.green, ink: p.bg_dim });
-        let sz = term::size();
         let zj = std::env::var("ZELLIJ").map(|_| "inside zellij").unwrap_or("no multiplexer");
         g.put(x + 1, y, &format!("grid {}x{} · {} · TERM={}", g.w, g.h, zj, std::env::var("TERM").unwrap_or_default()), dim);
         g.put(edge, y, "│", dim);
@@ -483,8 +483,7 @@ fn widths(term: &mut Terminal, asked: &[String]) -> std::io::Result<()> {
         let start = Instant::now();
         let mut col = None;
         while col.is_none() && start.elapsed().as_millis() < 1000 {
-            let (bytes, _, _) = term.poll(&[], 100)?;
-            buf.extend_from_slice(&bytes);
+            buf.extend_from_slice(&term.poll(&[], 100)?.input);
             // the reply is ESC [ row ; col R
             if let Some(end) = buf.iter().position(|b| *b == b'R') {
                 let body = String::from_utf8_lossy(&buf[..end]).into_owned();
@@ -510,8 +509,8 @@ fn widths(term: &mut Terminal, asked: &[String]) -> std::io::Result<()> {
     out += &format!("\x1b[{};1Hq quits", half + 3);
     term.write(&out)?;
     loop {
-        let (bytes, _, _) = term.poll(&[], 250)?;
-        if term::terminated() || bytes.contains(&b'q') || bytes.contains(&3) {
+        let typed = term.poll(&[], 250)?.input;
+        if term::terminated() || typed.contains(&b'q') || typed.contains(&3) {
             return Ok(());
         }
     }
@@ -530,9 +529,9 @@ fn main() -> std::io::Result<()> {
     let mut prev: Option<Grid> = None;
     let mut placed: Option<(u32, (u16, u16, u16, u16))> = None;
     loop {
-        let sz = term::size();
+        let sz = term.size();
         let mut g = Grid::new(sz.cols, sz.rows);
-        let slot = sheet.draw(&mut g);
+        let slot = sheet.draw(&mut g, sz);
         let mut out = String::new();
         diff(prev.as_ref(), &g, &mut out);
         // the image goes out after the cells, at its slot's pixel size, and only when the slot
@@ -554,12 +553,12 @@ fn main() -> std::io::Result<()> {
         prev = Some(g);
 
         // block until input or a resize: an idle sheet uses no CPU, which is the settle signal tools/shot waits for
-        let (bytes, resized, _) = term.poll(&[], -1)?;
+        let polled = term.poll(&[], -1)?;
         if term::terminated() {
             break;
         }
         let now = clock.elapsed().as_secs_f64();
-        let mut events = parser.feed(&bytes, now);
+        let mut events = parser.feed(&polled.input, now);
         events.extend(parser.flush(now));
         let mut quit = false;
         for ev in &events {
@@ -573,7 +572,7 @@ fn main() -> std::io::Result<()> {
         if quit {
             break;
         }
-        if resized {
+        if polled.resized.is_some() {
             prev = None;
         }
     }
