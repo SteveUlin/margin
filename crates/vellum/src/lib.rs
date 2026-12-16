@@ -33,6 +33,7 @@
 
 pub mod anim;
 pub mod color;
+pub mod edit;
 pub mod grid;
 pub mod image;
 pub mod input;
