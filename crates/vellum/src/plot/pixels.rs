@@ -206,7 +206,7 @@ impl LinePlot<'_> {
                 }
             }
         }
-        gut.draw(pen, r.x as i64, r.y as i64, gw, st, false);
+        gut.draw(pen, r.x as i64, r.y as i64, gw, st, None);
 
         let under = r.y as i64 + body_h as i64;
         match self.x {
@@ -251,7 +251,7 @@ impl ColumnChart<'_> {
         if let Some(t) = self.threshold.filter(|t| t.is_finite() && *t > 0.0 && rows.holds(*t)) {
             body.dashes(rows.y(t, h), st.threshold);
         }
-        gut.draw(pen, r.x as i64, r.y as i64, gw, st, false);
+        gut.draw(pen, r.x as i64, r.y as i64, gw, st, None);
         if x_h > 0 {
             self.draw_labels(pen, body.rect.x as i64, r.y as i64 + body_h as i64, body_w, (bw, gap, first), st);
         }
@@ -280,7 +280,7 @@ impl Histogram<'_> {
                 body.column(k * bar_w, bar_w, true, rows.y(*count as f64, h), rows.y(0.0, h), color);
             }
         }
-        gut.draw(pen, r.x as i64, r.y as i64, gw, st, false);
+        gut.draw(pen, r.x as i64, r.y as i64, gw, st, None);
         if x_h > 0 {
             let used = (bins.counts.len() * bar_w).min(body_w) as i64;
             self.draw_range(pen, body.rect.x as i64, r.y as i64 + body_h as i64, used, &bins, st);
@@ -318,7 +318,7 @@ impl Scatter<'_> {
         for p in self.points.iter().filter(shown) {
             body.raster.disc(body.x(xs.frac(p.0)), rows.y(p.1, h), radius, color, 0.9);
         }
-        gut.draw(pen, r.x as i64, r.y as i64, gw, st, false);
+        gut.draw(pen, r.x as i64, r.y as i64, gw, st, None);
         Some(body.picture())
     }
 }

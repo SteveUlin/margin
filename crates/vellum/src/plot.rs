@@ -119,6 +119,18 @@ pub const EIGHTHS_RIGHT: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '�
 /// Four shades, light to solid, for heat strips.
 pub const SHADES: [char; 4] = ['░', '▒', '▓', '█'];
 
+/// Horizontal lines an eighth of a cell thick: index `n` is the line in the `n`th eighth from
+/// the bottom (0 is `▁`, 7 is `▔`). A column plot's threshold is drawn with them, at its
+/// height to the eighth. Ghostty draws all eight itself, joined cell to cell (ran: a shot,
+/// 2026-12-16, Ghostty 1.4.1-dev).
+pub const EIGHTH_LINES: [char; 8] = ['▁', '\u{1FB7B}', '\u{1FB7A}', '\u{1FB79}', '\u{1FB78}', '\u{1FB77}', '\u{1FB76}', '▔'];
+
+/// The spine beside block columns, on the cell's right edge, and the same with a tick on the
+/// cell's top edge: a column plot's label names its row's top edge ([`Anchor::Edge`]), so
+/// that is where its tick is. `┤` would put it half a row lower.
+const EDGE_SPINE: char = '▕';
+const EDGE_TICK: char = '\u{1FB7E}';
+
 /// The largest plot, in cells; larger rectangles and canvases are cut to this.
 pub const MAX_CELLS: (u16, u16) = (2048, 1024);
 
@@ -825,7 +837,8 @@ enum Anchor {
     /// names the height of a column that just fills its row, so a full row reads as its label
     /// says. What the columns stand on (zero) is the body's bottom edge: it has no row, so it
     /// has no label. Labelling it on the bottom row, as this module once did, put it one row
-    /// closer to the next label than the labels are to each other.
+    /// closer to the next label than the labels are to each other. The label's tick is on
+    /// that edge too, and a threshold is a line at its own height, to the eighth of a row.
     Edge,
 }
 
@@ -921,6 +934,12 @@ impl Rows {
         (((1.0 - self.frac(v)) * dots as f64).floor() as i64).clamp(0, (dots - 1).max(0))
     }
 
+    /// Whether `v` lies on the edge between two rows (or on the body's top or bottom edge).
+    fn on_edge(&self, v: f64) -> bool {
+        let x = self.scale.frac(v) * self.rows as f64;
+        (x - x.round()).abs() < 1e-6
+    }
+
     /// Whether a value is inside the fixed ends and the body.
     fn holds(&self, v: f64) -> bool {
         v >= self.cut.0.max(self.scale.lo) && v <= self.cut.1.min(self.scale.hi)
@@ -964,7 +983,9 @@ impl RowFit {
 /// row, and every row when there are four or fewer. Among fits up to 1.75 times as loose as
 /// the tightest, one that puts `on_line` on a row's labelled line wins: a threshold's label
 /// level with its line is worth that much height (10..48 with a threshold of 30 on seven rows
-/// is 1.6 times looser).
+/// is 1.6 times looser). On top edges ([`Anchor::Edge`]) it is worth 1.25 times: a column
+/// plot draws its threshold at its true height wherever that is, and columns to 44 on a scale
+/// to 80 spent half the body on nothing.
 fn fit_rows(lo: f64, hi: f64, rows: u16, on_line: Option<f64>, anchor: Anchor) -> Option<RowFit> {
     let n = rows as f64;
     let room = anchor.room();
@@ -983,7 +1004,8 @@ fn fit_rows(lo: f64, hi: f64, rows: u16, on_line: Option<f64>, anchor: Anchor) -
     fits.sort_by(|a, b| a.per.total_cmp(&b.per).then(a.step.total_cmp(&b.step)));
     let tightest = *fits.first()?;
     let on_a_line = |f: &&RowFit| on_line.is_some_and(|t| (t / f.per - (t / f.per).round()).abs() < 1e-6);
-    fits.iter().take_while(|f| f.per <= tightest.per * 1.75).find(on_a_line).copied().or(Some(tightest))
+    let loose = if anchor == Anchor::Edge { 1.25 } else { 1.75 };
+    fits.iter().take_while(|f| f.per <= tightest.per * loose).find(on_a_line).copied().or(Some(tightest))
 }
 
 /// The range an axis must cover before any rounding: `data` and the `extra` values that must
@@ -1179,11 +1201,14 @@ fn push_cell(out: &mut Vec<Piece>, c: char, st: Style) {
 }
 
 /// The y labels and spine left of a plot body: one label a row at most, right-aligned against a
-/// `┤`, with `│` on the rows between. Beside a picture the spine's column stays blank: the
+/// tick, with a plain spine on the rows between. Beside a picture the spine's column stays blank: the
 /// picture draws a grid line at each label.
 struct Gutter {
     labels: Vec<String>,
     thr_row: Option<usize>,
+    /// Whether the threshold's row has a tick: not beside columns when the threshold lies
+    /// inside its row, where a tick on the row's edge would give the label another value.
+    thr_tick: bool,
     w: u16,
 }
 
@@ -1209,7 +1234,7 @@ impl Gutter {
             }
         }
         let w = labels.iter().map(|l| width(l)).max().unwrap_or(0).min(u16::MAX as usize - 1) as u16 + 1;
-        Gutter { labels, thr_row, w }
+        Gutter { labels, thr_row, thr_tick: true, w }
     }
 
     /// The gutter's width when the plot keeps at least four cells of body, else 0 (no gutter).
@@ -1221,7 +1246,9 @@ impl Gutter {
         }
     }
 
-    fn draw(&self, pen: &mut Pen, x: i64, y: i64, gw: u16, st: &PlotStyle, spine: bool) {
+    /// `spine`: where a row's labelled value lies, which is where its tick goes (`┤` on the
+    /// centre line, a tick on the top edge); `None` beside a picture, which needs no spine.
+    fn draw(&self, pen: &mut Pen, x: i64, y: i64, gw: u16, st: &PlotStyle, spine: Option<Anchor>) {
         if gw == 0 {
             return;
         }
@@ -1233,8 +1260,11 @@ impl Gutter {
                 let color = if self.thr_row == Some(i) { st.threshold } else { st.label };
                 pen.text(edge - lw, y + i as i64, l, Style::fg(color));
             }
-            if spine {
-                pen.ch(edge, y + i as i64, if shown { '┤' } else { '│' }, st.axis);
+            let tick = shown && (self.thr_row != Some(i) || self.thr_tick);
+            match spine {
+                Some(Anchor::Centre) => pen.ch(edge, y + i as i64, if tick { '┤' } else { '│' }, st.axis),
+                Some(Anchor::Edge) => pen.ch(edge, y + i as i64, if tick { EDGE_TICK } else { EDGE_SPINE }, st.axis),
+                None => {}
             }
         }
     }
@@ -1264,6 +1294,32 @@ impl LabelRow {
         }
         self.taken.push((start, end));
         Some(start)
+    }
+}
+
+/// A column plot's threshold, over its columns: a line an eighth of a cell thick whose top is
+/// `eighths` above the body's bottom, so it is level with the top of a column of that value
+/// and, on a labelled value, with that label's tick. A cell a column fills is crossed, with
+/// the column's color as the cell's ground; a cell a column tops out in keeps its column (a
+/// cell has two colors, and the column's height is the data).
+fn edge_threshold(pen: &mut Pen, canvas: &Blocks, bx: i64, by: i64, eighths: i32, st: &PlotStyle) {
+    if canvas.h == 0 {
+        return;
+    }
+    let e = eighths.clamp(1, canvas.levels());
+    let (up, line) = ((e - 1) / 8, EIGHTH_LINES[((e - 1) % 8) as usize]);
+    let y = by + canvas.h as i64 - 1 - up as i64;
+    let mut b = [0u8; 4];
+    for c in 0..canvas.w {
+        let x = bx + c as i64;
+        let ground = match canvas.height(c as i32) - up * 8 {
+            ..=0 => pen.ground,
+            8.. => canvas.colors[c as usize],
+            _ => continue,
+        };
+        if pen.inside(x, y) {
+            pen.put_own(x as u16, y as u16, line.encode_utf8(&mut b), Style::fg(st.threshold).on(ground));
+        }
     }
 }
 
@@ -1544,7 +1600,17 @@ impl<'a> LinePlot<'a> {
         let extra = [self.threshold, zero];
         let fitted = Rows::fit(Some(range), self.y, &extra, self.threshold, body_h, anchor);
         let shown = |rows: &Rows| self.threshold.filter(|t| t.is_finite() && rows.holds(*t));
-        let gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), shown(&fitted).map(|t| (fitted.row_of(t), fmt_num(t))));
+        // beside columns a label names its row's top edge, so the threshold's value is in the
+        // gutter only where it cannot read as a step of the scale: on an edge, or clear of the
+        // ticks' labels (50, 30, 25 on consecutive rows read as an axis)
+        let on_edge = shown(&fitted).is_some_and(|t| fitted.on_edge(t));
+        let thr_label = shown(&fitted).map(|t| (fitted.row_of(t), fmt_num(t))).filter(|(row, _)| {
+            let ticks = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), None);
+            let beside = (row.saturating_sub(1)..=row + 1).any(|i| ticks.labels.get(i).is_some_and(|l| !l.is_empty()));
+            !blocks || on_edge || !beside
+        });
+        let mut gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), thr_label);
+        gut.thr_tick = !blocks || on_edge;
         let gw = gut.fit(self.y_labels, r.w);
         let rows = if gw > 0 { fitted } else { Rows::plain(Some(range), self.y, &extra, body_h, anchor) };
         let dh = body_h as i64 * 4;
@@ -1556,7 +1622,7 @@ impl<'a> LinePlot<'a> {
         let dw = body_w as i64 * 2;
         let xdot = |i: usize| if n <= 1 { 0 } else { (i as f64 * (dw - 1) as f64 / (n - 1) as f64).round() as i64 };
 
-        if let Some(t) = thr {
+        if let Some(t) = thr.filter(|_| !blocks) {
             let glyph = one_cell(st.threshold_glyph, '╌');
             for c in 0..body_w as i64 {
                 pen.ch(bx + c, by + row_of(t) as i64, glyph, st.threshold);
@@ -1575,6 +1641,9 @@ impl<'a> LinePlot<'a> {
                 }
             }
             canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
+            if let Some(t) = thr {
+                edge_threshold(&mut pen, &canvas, bx, by, (rows.frac(t) * canvas.levels() as f64).round() as i32, st);
+            }
         } else {
             let mut canvas = Braille::new(body_w, body_h);
             for (si, s) in self.series.iter().enumerate() {
@@ -1612,7 +1681,7 @@ impl<'a> LinePlot<'a> {
             }
             canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
         }
-        gut.draw(&mut pen, r.x as i64, by, gw, st, true);
+        gut.draw(&mut pen, r.x as i64, by, gw, st, Some(anchor));
 
         if x_h > 0 {
             let col = |i: usize| (xdot(i) / 2).clamp(0, body_w as i64 - 1);
@@ -1873,13 +1942,6 @@ impl ColPlan {
     ) {
         let body_w = r.w - gw;
         let bx = r.x as i64 + gw as i64;
-        if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && self.scale(gw).holds(*t)) {
-            let row = self.rows as i64 - 1 - ((self.eighths(t, gw) as i64 - 1) / 8).clamp(0, self.rows as i64 - 1);
-            let glyph = one_cell(st.threshold_glyph, '╌');
-            for c in 0..body_w as i64 {
-                pen.ch(bx + c, r.y as i64 + row, glyph, st.threshold);
-            }
-        }
         let mut canvas = Blocks::new(body_w, self.rows);
         for (k, &v) in vals.iter().enumerate() {
             let x0 = k.saturating_mul(bw + gap);
@@ -1891,7 +1953,10 @@ impl ColPlan {
         if let Ok(bx16) = u16::try_from(bx) {
             canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
         }
-        self.gut.draw(pen, r.x as i64, r.y as i64, gw, st, true);
+        if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && self.scale(gw).holds(*t)) {
+            edge_threshold(pen, &canvas, bx, r.y as i64, self.eighths(t, gw), st);
+        }
+        self.gut.draw(pen, r.x as i64, r.y as i64, gw, st, Some(Anchor::Edge));
     }
 }
 
@@ -1944,7 +2009,8 @@ impl<'a> ColumnChart<'a> {
         self
     }
 
-    /// A reference line at `t`; columns above it take the "over" color.
+    /// A reference line at `t`, drawn at its height to the eighth of a row and across the
+    /// columns that pass it; columns above it take the "over" color.
     pub fn threshold(mut self, t: f64) -> Self {
         self.threshold = Some(t);
         self
@@ -2301,7 +2367,7 @@ impl<'a> Scatter<'a> {
             }
             canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
         }
-        gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st, true);
+        gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st, Some(Anchor::Centre));
         if x_h > 0 {
             let ticks: Vec<(i64, Cow<str>)> =
                 xs.ticks.iter().zip(&xs.labels).map(|(v, l)| ((xdot(*v) / 2).clamp(0, body_w as i64 - 1), Cow::Borrowed(l.as_str()))).collect();
@@ -2496,8 +2562,8 @@ mod tests {
     fn every_glyph_is_one_cell() {
         let s = st();
         let mut b = [0u8; 4];
-        let other = [s.missing_glyph, s.threshold_glyph, s.marker_glyph, s.legend_glyph, '┤', '│', '└', '─', '┬', '├', '•', '–'];
-        let fixed = EIGHTHS_UP.iter().chain(&EIGHTHS_RIGHT).chain(&SHADES).chain(&other);
+        let other = [s.missing_glyph, s.threshold_glyph, s.marker_glyph, s.legend_glyph, '┤', '│', '└', '─', '┬', '├', '•', '–', EDGE_TICK, EDGE_SPINE];
+        let fixed = EIGHTHS_UP.iter().chain(&EIGHTHS_RIGHT).chain(&SHADES).chain(&EIGHTH_LINES).chain(&other);
         for c in fixed.copied().chain((0..=255u32).map(|i| char::from_u32(0x2800 + i).unwrap())) {
             assert_eq!(width(c.encode_utf8(&mut b)), 1, "{c:?} must be one cell");
         }
@@ -2791,17 +2857,37 @@ mod tests {
         let mut g = Grid::new(40, 6);
         let a = g.area();
         LinePlot::new(&[Series::new("p99", &LAT), Series::new("p50", &P50)]).threshold(30.0).draw(&mut g, a, &s, BG, a);
+        // a label names its row's top edge, where its tick is; the threshold is a line one
+        // eighth thick at its height (30: the top eighth of its row), and where a column
+        // fills the cell the line crosses it on the column's color
         let rows: Vec<&str> = [
-            "60┤",
-            "  │                              ▄▄▄",
-            "40┤           ███▆▆              ███",
-            "30┤╌╌╌╌╌╌╌╌╌▄▄█████▂▂╌╌╌╌╌╌╌╌╌╌█████▆▆╌╌",
-            "20┤▂▂▃▃▂▂▆▆▆█████████▄▄▄▂▂▂▂▂▅▅███████▃▃",
-            "  │█████████████████████████████████████",
+            "60🭾",
+            "  ▕                              ▄▄▄",
+            "40🭾           ███▆▆              ███",
+            "30🭾▔▔▔▔▔▔▔▔▔▄▄▔▔▔▔▔▂▂▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▆▆▔▔",
+            "20🭾▂▂▃▃▂▂▆▆▆█████████▄▄▄▂▂▂▂▂▅▅███████▃▃",
+            "  ▕█████████████████████████████████████",
         ]
         .to_vec();
         assert_eq!(g.to_text().lines().collect::<Vec<_>>(), rows, "the first series only, and no legend");
         assert_eq!((g.get(14, 2).unwrap().style.fg, g.get(3, 5).unwrap().style.fg), (Some(s.over), Some(s.series[0])));
+        let style = |x: u16, y: u16| (g.get(x, y).unwrap().style.fg, g.get(x, y).unwrap().style.bg);
+        assert_eq!(style(3, 3), (Some(s.threshold), Some(BG)), "the line on the ground");
+        assert_eq!(style(14, 3), (Some(s.threshold), Some(s.over)), "the line across a column over it");
+        assert_eq!(style(0, 3), (Some(s.threshold), Some(BG)), "its label, level with it");
+        // a threshold between two rows' edges sits at its own height: 35 of 60 on six rows is
+        // 28 of 48 eighths, the fourth eighth from the bottom of the row whose top is 40
+        let rows = render(40, 6, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).y(Bounds::new(0.0, 60.0)).threshold(35.0).draw(g, a, &s, BG, a));
+        assert!(rows.iter().any(|l| l.contains('\u{1FB79}')) && !rows.concat().contains('╌'), "{rows:?}");
+        // a fit that puts the threshold on an edge may cost a quarter of the height, no more:
+        // 0..44 on eight rows stays at 6.25 a row (to 50), where 10 a row ran to 80
+        assert_eq!(fit_rows(0.0, 44.0, 8, Some(30.0), Anchor::Edge).map(|f| f.per), Some(6.25));
+        // its value stays out of the gutter where it would read as a step of the scale: beside
+        // a tick's label and not on a row's edge (50, 30, 25 on consecutive rows)
+        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(g, a, &s, BG, a));
+        let gutter: Vec<String> = rows.iter().map(|l| l.chars().take(3).collect()).collect();
+        assert_eq!(gutter, ["50🭾", "  ▕", "25🭾", "  ▕"], "{rows:?}");
+        assert!(rows[1].contains('\u{1FB7A}'), "the line is still drawn, at 30: {rows:?}");
     }
 
     #[test]
@@ -2902,37 +2988,30 @@ mod tests {
         let bars = days();
         assert_eq!(
             render(32, 6, |g, a| ColumnChart::new(&bars).draw(g, a, &s, BG, a)),
-            ["  │", "20┤", "  │        ▃▃▃     ███", "10┤    ▃▃▃ ███ ▆▆▆ ███", "  │▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
+["  ▕", "20🭾", "  ▕        ▃▃▃     ███", "10🭾    ▃▃▃ ███ ▆▆▆ ███", "  ▕▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
         );
         // a threshold: a line behind the columns, and the columns over it change color
         let mut g = Grid::new(32, 6);
         let a = g.area();
         ColumnChart::new(&bars).threshold(10.0).draw(&mut g, a, &s, BG, a);
-        assert_lines(
-            &g.to_styled_text(&roles(&s)),
-            &[
-                "  │",
-                "20┤",
-                "  │        ▃▃▃     ███",
-                "10┤╌╌╌╌▃▃▃╌███╌▆▆▆╌███╌╌╌╌╌╌╌╌╌╌",
-                "  │▅▅▅ ███ ███ ███ ███ ▂▂▂",
+        // 10 is the top edge of its row: the line is that row's top eighth, level with the tick
+        // and with the top of a column of 10; Wed and Fri fill the cell and are crossed, Tue
+        // and Thu top out in it and keep it
+        assert_eq!(
+            g.to_text().lines().collect::<Vec<_>>(),
+            [
+                "  ▕",
+                "20🭾",
+                "  ▕        ▃▃▃     ███",
+                "10🭾▔▔▔▔▃▃▃▔▔▔▔▔▆▆▆▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+                "  ▕▅▅▅ ███ ███ ███ ███ ▂▂▂",
                 "   Mon Tue Wed Thu Fri Sat Sun",
-                "",
-                "aabaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "ccbaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "aabaaaaaaaadddaaaaadddaaaaaaaaaa",
-                "ccbeeeefffedddefffedddeeeeeeeeee",
-                "aabfffafffadddafffadddafffaaaaaa",
-                "aaacccacccacccacccacccacccacccaa",
-                "",
-                "a = - on ground",
-                "b = axis on ground",
-                "c = label on ground",
-                "d = over on ground",
-                "e = threshold on ground",
-                "f = series on ground",
-            ],
+            ]
         );
+        let style = |x: u16, y: u16| (g.get(x, y).unwrap().style.fg, g.get(x, y).unwrap().style.bg);
+        assert_eq!((style(2, 3), style(3, 3)), ((Some(s.axis), Some(BG)), (Some(s.threshold), Some(BG))));
+        assert_eq!((style(11, 3), style(7, 3)), ((Some(s.threshold), Some(s.over)), (Some(s.series[0]), Some(BG))));
+        assert_eq!(style(11, 2), (Some(s.over), Some(BG)));
         // given widths; labels that would touch are skipped
         assert_eq!(
             render(16, 4, |g, a| ColumnChart::new(&bars).widths(1, 1).labels(false, true).draw(g, a, &s, BG, a)),
@@ -2940,11 +3019,11 @@ mod tests {
         );
         // more columns than cells: one cell each, no gap, the newest kept
         let many: Vec<Bar> = (0..30).map(|i| Bar::new("", (i % 7) as f64)).collect();
-        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["6┤ ▄█     ▄█", "4┤███   ▄███", "2┤███ ▄█████ ▄"]);
+        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["6🭾 ▄█     ▄█", "4🭾███   ▄███", "2🭾███ ▄█████ ▄"]);
         // one row: a sparkline; nothing finite: says so; negatives draw nothing
         assert_eq!(render(14, 1, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["▂▅▇█▃▆█▃▆█▂▅▇█"]);
         assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("a", f64::NAN)]).draw(g, a, &s, BG, a)), [" no data", ""]);
-        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(g, a, &s, BG, a)), ["1.0┤", "0.5┤"]);
+        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(g, a, &s, BG, a)), ["1.0🭾", "0.5🭾"]);
     }
 
     #[test]
@@ -2968,19 +3047,19 @@ mod tests {
         assert_eq!(
             render(34, 7, |g, a| Histogram::new(&spread).marker(Marker::Mean).draw(g, a, &s, BG, a)),
             [
-                "40┤            ▁▁▁▃▃▃",
-                "  │            ██████▄▄▄",
-                "  │         ▇▇▇█████████▂▂▂",
-                "20┤      ▆▆▆███████████████▁▁▁",
-                "  │   ▄▄▄█████████████████████",
-                "  │▅▅▅████████████████████████▇▇▇",
+                "40🭾            ▁▁▁▃▃▃",
+                "  ▕            ██████▄▄▄",
+                "  ▕         ▇▇▇█████████▂▂▂",
+                "20🭾      ▆▆▆███████████████▁▁▁",
+                "  ▕   ▄▄▄█████████████████████",
+                "  ▕▅▅▅████████████████████████▇▇▇",
                 "   0              ▲4.95       9.5",
             ]
         );
         let samples = [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 9.0];
         assert_eq!(
             render(24, 5, |g, a| Histogram::new(&samples).bins(9).marker(Marker::Median).draw(g, a, &s, BG, a)),
-            ["4┤    ██", "3┤  ████", "2┤████████", "1┤██████████      ██", "  1   ▲3           9"]
+            ["4🭾    ██", "3🭾  ████", "2🭾████████", "1🭾██████████      ██", "  1   ▲3           9"]
         );
         // a marker near the right end keeps its glyph on its column: the value moves left of it
         let skew = [0.0, 10.0, 10.0, 10.0];
@@ -2989,7 +3068,7 @@ mod tests {
         // one distinct value, one row, no samples
         assert_eq!(
             render(24, 4, |g, a| Histogram::new(&[5.0; 3]).marker(Marker::Mean).draw(g, a, &s, BG, a)),
-            ["3┤       ███████", "2┤       ███████", "1┤       ███████", "  4.5       ▲5      5.5"]
+            ["3🭾       ███████", "2🭾       ███████", "1🭾       ███████", "  4.5       ▲5      5.5"]
         );
         assert_eq!(render(24, 1, |g, a| Histogram::new(&samples).bins(8).draw(g, a, &s, BG, a)), ["▅▅▅▆▆▆███▅▅▅▃▃▃▁▁▁▁▁▁▃▃▃"]);
         assert_eq!(render(12, 2, |g, a| Histogram::new(&[f64::NAN]).draw(g, a, &s, BG, a)), ["  no data", ""]);
@@ -3061,7 +3140,9 @@ mod tests {
             for x in 0..g.w {
                 let c = g.get(x, y).unwrap();
                 if own.contains(x, y) {
-                    assert_eq!(c.style.bg, Some(BG), "{what}: ({x},{y}) inside {r:?} is off the ground");
+                    // a threshold line across a full column cell has the column's color under it
+                    let crossing = matches!(c.sym, crate::grid::Sym::Char(ch) if EIGHTH_LINES.contains(&ch)) && c.style.bg.is_some();
+                    assert!(c.style.bg == Some(BG) || crossing, "{what}: ({x},{y}) inside {r:?} is off the ground");
                 } else {
                     assert_eq!(*c, crate::grid::Cell::default(), "{what}: ({x},{y}) outside {r:?} was written");
                 }
@@ -3279,12 +3360,12 @@ mod tests {
                 Some(thousands) => thousands.parse::<f64>().ok().map(|v| v * 1000.0),
                 None => l.parse::<f64>().ok(),
             };
-            let spine = rows.iter().filter(|l| l.contains('┤') || l.trim_start().starts_with('│')).count();
+            let spine = rows.iter().filter(|l| l.contains(['┤', EDGE_TICK]) || l.trim_start().starts_with(['│', EDGE_SPINE])).count();
             let labels: Vec<(usize, f64)> = rows
                 .iter()
                 .enumerate()
                 .filter_map(|(i, l)| {
-                    l.split_once('┤').map(|(label, _)| (i, number(label.trim()).unwrap_or_else(|| panic!("{what}\na label that is no number"))))
+                    l.split_once(['┤', EDGE_TICK]).map(|(label, _)| (i, number(label.trim()).unwrap_or_else(|| panic!("{what}\na label that is no number"))))
                 })
                 .collect();
             if spine == 0 {
