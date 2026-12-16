@@ -18,6 +18,7 @@ mod detail;
 mod diffblock;
 mod doc;
 mod doctor;
+mod entry;
 mod example;
 mod graph;
 mod handler;
@@ -64,7 +65,8 @@ boards: creating and changing are different commands, for a board and inside one
   margin title <board> <title>                           rename the board
   margin hints <board> [text...]                         reminders at the pane's bottom (none: clear)
   margin purpose <board> [\"text\"]                        the pane's one line of orientation (none: clear)
-  margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W]
+  margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W]   a pick
+  margin ask <board> <id> <question> [--lines N] [--placeholder P] | --fields '[{…}]'   an answer typed in the pane; a form
   margin doc <board> <id> [--title T] < notes.md         long-form markdown as a section
   margin diff <board> <id> --old A --new B | --rev R [--to R2] <file>   one file's change as a structural diff to approve or reject
   margin toast <board> <text> [--at ID] [--level ok|info|warn|error]   a message that goes away
@@ -178,7 +180,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "title", help: "margin title <board> <title> [--base-rev N]\n  change: rename a board that exists (its header line)\n", flags: &["--base-rev"], max_pos: Some(2) },
     Cmd { name: "hints", help: "margin hints <board> [text...] [--json]\n  change: the reminders of a board that exists, a line at the bottom of the pane while it is on screen (in a pane with\n  tabs, the tab on screen's). Each text is one reminder; `key  what it does` (two spaces) draws\n  the key as a key. No text clears them. They wrap; a whole-document put keeps them unless it\n  carries its own \"hints\"\n    margin hints reviews 'r  re-request review' 'merge queue freezes Fri 3pm'\n", flags: &["--json"], max_pos: None },
     Cmd { name: "purpose", help: "margin purpose <board> [\"text\"] [--json]\n  change: what the pane of a board that exists is for, in one line: the first line of its pinned head, shown whether or not the\n  content scrolls (zh folds the head). It stands where a Goal section used to. No text clears it;\n  a whole-document put keeps it unless it carries its own \"purpose\"\n    margin purpose plan 'Get CI green: the flaky test passes 200 runs'\n", flags: &["--json"], max_pos: Some(2) },
-    Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev"], max_pos: None },
+    Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\nmargin ask <board> <id> <question> [--lines N] [--placeholder P] [--parent P] [--why W]\n  no options: sulin types the answer into the card (enter or a click opens the field, enter sends,\n  esc leaves and keeps the draft). --lines N: a box of N rows that takes several lines (alt-enter).\n  It arrives as the event `answer` with the text, and margin show prints it.\nmargin ask <board> <id> <title> --fields '[{\"key\":\"env\",\"kind\":\"choice\",\"options\":[\"staging\",\"prod\"]},{\"key\":\"note\"}]' [--submit Label]\n  a form, answered in one go: text, area, toggle, slider and choice fields (margin schema question);\n  its `answer` event carries an object of the values by key.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev", "--lines", "--placeholder", "--fields", "--submit"], max_pos: None },
     Cmd { name: "propose", help: "margin claude propose <board> <id> <verb> [value] [--why W] [--base-rev N]\n  offer a change to one of the person's decisions: tick done|todo|skipped|next, pick <opt>, strike,\n  approve, reject. It shows on the component; their accept applies it as their decision\n", flags: &["--why", "--base-rev"], max_pos: Some(4) },
     Cmd { name: "diff", help: "margin diff <board> <id> --old A --new B [--parent P] [--path LABEL]\nmargin diff <board> <id> --rev R [--to R2] <file> [--parent P]      jj revisions\n  one file's change as a structural diff block the user approves, rejects or asks about;\n  replaces <id> in place if it exists. --path is the label in the header (default: the new\n  file's path). Narrow panes show one column with - and +, panes of 100 cells or more the two\n  files side by side; the focused block wraps its long lines and shows every row.\n    margin diff plan d1 --old before/retry.cc --new src/retry.cc --path src/retry.cc\n    margin diff plan d1 --rev @- src/retry.cc\n  margin runs difftastic for it and does not include it: $MARGIN_DIFFT, else difft on PATH,\n  else the config key difft, else the path a nix build compiled in. margin help diffs\n", flags: &["--old", "--new", "--parent", "--path", "--rev", "--to", "--base-rev"], max_pos: Some(3) },
     Cmd { name: "image", help: "margin image <board> <id> <png> [--alt A] [--parent P] [--rows N] [--base-rev N]\n  a PNG in the pane (kitty graphics, else half-blocks); the document stores the file's path\n  not part of the documented set; may be removed\n", flags: &["--alt", "--parent", "--rows", "--base-rev"], max_pos: Some(3) },
@@ -990,8 +992,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let st = store(a);
             let (art, id, q) = (a.pos(0, "board")?, a.pos(1, "id")?, a.pos(2, "question")?);
             let opts: Vec<String> = a.pos[3..].to_vec();
-            if opts.len() < 2 {
-                return Err("ask needs at least two options".into());
+            // options make it a pick; none, a question he types the answer to; --fields, a form
+            let fields = match a.get("--fields") {
+                Some(j) => Some(serde_json::from_str::<serde_json::Value>(j).map_err(|e| format!("--fields takes a JSON list of fields (margin schema question): {e}"))?),
+                None => None,
+            };
+            if opts.len() == 1 {
+                return Err("ask takes two or more options (a pick), or none (sulin types the answer)".into());
+            }
+            if !opts.is_empty() && (fields.is_some() || a.get("--lines").is_some() || a.get("--placeholder").is_some()) {
+                return Err("--fields, --lines and --placeholder are for a typed answer: leave the options out".into());
             }
             // no default unless asked for one: the card waits for sulin, and `--suggest` only names
             // your recommendation
@@ -1004,7 +1014,20 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
             let mut f = serde_json::Map::new();
             f.insert("text".into(), json!(q));
-            f.insert("options".into(), json!(opts));
+            if !opts.is_empty() {
+                f.insert("options".into(), json!(opts));
+            }
+            if let Some(v) = fields {
+                f.insert("fields".into(), v);
+            }
+            if let Some(n) = a.get("--lines") {
+                f.insert("lines".into(), json!(n.parse::<u16>().map_err(|_| format!("--lines takes a number of rows, not {n:?}"))?));
+            }
+            for flag in ["--placeholder", "--submit"] {
+                if let Some(v) = a.get(flag) {
+                    f.insert(flag[2..].into(), json!(v));
+                }
+            }
             for flag in ["--default", "--suggest"] {
                 if let Some(v) = a.get(flag) {
                     f.insert(flag[2..].into(), json!(v));
@@ -2466,6 +2489,8 @@ fn show_text(d: &Doc, s: &store::State, claims: &[store::Claim], delivered: u64)
                 format!("[{}]{r}", components::status_of(s, b))
             }
             ("question", Some(d)) if d.kind == "pick" => format!("[sulin picked {}]", d.value.as_str().unwrap_or("")),
+            ("question", Some(d)) if d.kind == "answer" => format!("[sulin answered: {}]", crate::entry::told(&d.value)),
+            ("question", None) if crate::entry::shape(b).is_some() && !b.flag("applied") => "[open; sulin types the answer in the pane]".to_string(),
             ("question", Some(d)) if d.kind == "talk" => "[open; sulin wants to talk about it in chat before picking]".to_string(),
             ("question", Some(d)) if d.kind == "hold" => format!("[open; default {}; HELD by sulin: stop at {} and wait for their pick]", b.s("default"), if b.s("applies").is_empty() { "the point it applies" } else { b.s("applies") }),
             ("question", _) if b.s("default").is_empty() => format!("[open{}]", if b.s("suggest").is_empty() { String::new() } else { format!("; you suggested {}", b.s("suggest")) }),
@@ -2715,6 +2740,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&st.home);
     }
 
+    /// `ask` without options makes a question sulin types the answer to, with `--fields` a
+    /// form; the typed answer arrives as one `answer` decision and `show` prints it whole.
+    #[test]
+    fn ask_without_options_is_typed_and_with_fields_a_form() {
+        let (st, f) = tmp_store("typed");
+        mk("a1", &f);
+        go("ask", &["a1", "Q1", "What should it be called?", "--placeholder", "a short name"], &f).unwrap();
+        go("ask", &["a1", "Q2", "Anything else?", "--lines", "4"], &f).unwrap();
+        go("ask", &["a1", "F1", "Deploy", "--submit", "Go", "--fields", r#"[{"key":"env","kind":"choice","options":["staging","prod"]},{"key":"note"}]"#], &f).unwrap();
+        let d = st.load("a1").unwrap();
+        assert_eq!(crate::entry::shape(d.find("Q1").unwrap()), Some(crate::entry::Shape::Line));
+        assert_eq!(crate::entry::shape(d.find("Q2").unwrap()), Some(crate::entry::Shape::Lines(4)));
+        assert_eq!(crate::entry::shape(d.find("F1").unwrap()), Some(crate::entry::Shape::Form));
+        assert!(show_text(&d, &st.state("a1"), &[], 0).contains("question Q1 [open; sulin types the answer in the pane]"));
+        // one option is neither a pick nor a typed answer; a form's fields are checked on the way in
+        assert!(go("ask", &["a1", "Q3", "Which?", "only"], &f).unwrap_err().contains("two or more options"));
+        assert!(go("ask", &["a1", "Q3", "Which?", "a", "b", "--lines", "3"], &f).unwrap_err().contains("leave the options out"));
+        assert!(go("ask", &["a1", "F2", "Form", "--fields", r#"[{"key":"x","kind":"date"}]"#], &f).unwrap_err().contains("isn't one of text area toggle slider choice"));
+        assert!(go("ask", &["a1", "F2", "Form", "--fields", "{"], &f).unwrap_err().contains("--fields takes a JSON list"));
+        // answered, by the token route (the pane's field sends the same decision)
+        let cfg = crate::config::Config::default();
+        let tok = |t: &str| crate::select::apply_in(&st, "a1", &crate::select::parse_token(t).unwrap(), "select", &cfg);
+        tok("mg:answer/Q1=v2 日本語 👍").unwrap();
+        tok(r#"mg:answer/F1={"env":"prod","note":"after lunch"}"#).unwrap();
+        assert!(tok("mg:answer/F1={\"env\":\"moon\"}").is_err(), "not one of the choice's options");
+        assert!(tok("mg:answer/Q1=").is_err(), "an empty answer");
+        let s = st.state("a1");
+        assert_eq!((s.decisions["Q1"].kind.as_str(), &s.decisions["Q1"].value), ("answer", &json!("v2 日本語 👍")));
+        assert_eq!(s.decisions["F1"].value, json!({"env": "prod", "note": "after lunch"}));
+        let shown = show_text(&d, &s, &[], 0);
+        assert!(shown.contains("question Q1 [sulin answered: “v2 日本語 👍”]"), "{shown}");
+        assert!(shown.contains(r#"question F1 [sulin answered: {"env":"prod","note":"after lunch"}]"#), "{shown}");
+        let _ = std::fs::remove_dir_all(&st.home);
+    }
     /// Every command that writes to an artifact refuses one that isn't there, with the one
     /// message that names `margin new` and the nearest name, and creates nothing: a mistyped
     /// name used to make a second board.

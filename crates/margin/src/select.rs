@@ -25,7 +25,7 @@ pub struct Token {
 }
 
 /// The token verbs. `tick` still parses, as an old spelling of `todo` (one verb per action).
-pub const VERBS: &[&str] = &["todo", "pick", "strike", "approve", "reject", "ask", "open", "pin", "fold", "accept", "decline", "hold", "talk", "toasttest"];
+pub const VERBS: &[&str] = &["todo", "pick", "answer", "strike", "approve", "reject", "ask", "open", "pin", "fold", "accept", "decline", "hold", "talk", "toasttest"];
 
 /// The verbs a proposal can carry: the decisions that are sulin's to make.
 pub const PROPOSABLE: &[&str] = &["tick", "pick", "strike", "approve", "reject"];
@@ -143,7 +143,7 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
     // replaced that todo's status with a verdict
     let want = match tok.verb.as_str() {
         "todo" | "tick" => Some("todo"),
-        "pick" | "hold" | "talk" => Some("question"),
+        "pick" | "answer" | "hold" | "talk" => Some("question"),
         "strike" => Some("claim"),
         "approve" | "reject" | "ask" => Some("diff"),
         _ => None,
@@ -188,6 +188,13 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
                 return Err(format!("{v:?} isn't an option of {} ({})", tok.id, opts.join(", ")));
             }
             st.decide(&art, &tok.id, "pick", json!(v), via, None)?
+        }
+        // a typed answer without the pane's field: text for a question, a JSON object by field
+        // key for a form; checked as the card's controls would have
+        "answer" => {
+            let b = block.ok_or("no such question")?;
+            let v = crate::entry::answer_value(b, tok.value.as_deref().unwrap_or(""))?;
+            st.decide(&art, &tok.id, "answer", v, via, None)?
         }
         // a test toast, from a link row (`target: mg:toasttest/<anything>`): a view action, so it
         // reaches Claude as a passive event only

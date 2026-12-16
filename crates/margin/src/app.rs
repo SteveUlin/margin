@@ -766,6 +766,41 @@ impl Live {
         waiting.then_some(a.at + ASKED_SECS)
     }
 
+    /// A key or a paste while a card is being typed into (entry.rs): the card's controls take
+    /// it, whatever it is, so nothing typed into a field is one of the pane's keys. Enter sends
+    /// the answer as his decision (kind `answer`: the text, or a form's values by key); Esc
+    /// leaves the field with its draft kept. False when no card is being typed into: the event
+    /// is the pane's.
+    fn typed(&mut self, ev: &Event, now: f64) -> bool {
+        let Some(id) = self.scene.entry.typing().map(String::from) else { return false };
+        // typing lasts while its card holds the focus on a board that is here
+        if self.gone.is_some() || self.scene.focus.as_deref() != Some(id.as_str()) {
+            self.scene.entry.leave();
+            return false;
+        }
+        match self.scene.entry.handle(ev, now) {
+            vellum::controls::Reply::Submit => {
+                if let Some(v) = self.scene.entry.value(&id) {
+                    self.scene.entry.sent(&id);
+                    self.decide(&id, "answer", v, now);
+                }
+            }
+            vellum::controls::Reply::Cancel => self.scene.entry.leave(),
+            _ => {}
+        }
+        true
+    }
+
+    /// Start typing into the card of `id` (a question answered by typing): from its draft, or
+    /// from the answer he already sent, so sending again corrects it.
+    fn type_into(&mut self, id: &str) {
+        let Some(b) = self.doc.find(id) else { return };
+        let prev = self.state.decisions.get(id).filter(|d| d.kind == "answer").map(|d| d.value.clone());
+        if self.scene.entry.start(b, prev.as_ref()) {
+            self.scene.focus = Some(id.to_string());
+        }
+    }
+
     fn key(&mut self, k: Key, ctrl: bool, now: f64, screen: &mut Screen) {
         // a tab whose board is missing has nothing to act on: only the pane's keys work
         if self.gone.is_some() {
@@ -888,6 +923,8 @@ impl Live {
             }
             Act::Activate => match kind.as_str() {
                 "section" => self.toggle_fold(&focus.clone().unwrap(), None, true),
+                // a question answered by typing: enter opens its field
+                "question" if fb.as_ref().and_then(crate::entry::shape).is_some() => self.type_into(&focus.clone().unwrap()),
                 // open is an action like any other: the event goes out, a handler opens it
                 "link" | "status" => self.fire(&focus.clone().unwrap(), "open", "key", now),
                 "todo" => {
@@ -1114,6 +1151,11 @@ impl Live {
         if let Some((tabs, sec)) = button.as_deref().and_then(|b| b.strip_prefix("mg:subtab/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
             self.subtab_show(&tabs, &sec);
             self.scene.focus = Some(tabs);
+            return;
+        }
+        // the controls of a question answered by typing: a click starts typing there
+        if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:type/")).map(String::from) {
+            self.type_into(&id);
             return;
         }
         if button.as_deref() == Some("mg:headfold") {
@@ -2241,6 +2283,8 @@ impl App for PaneApp {
     fn input(&mut self, event: Event, t: f64, screen: &mut Screen) {
         let lv = self.pn.lv();
         match event {
+            // a card being typed into takes every key and paste, with their modifiers
+            Event::Key(..) | Event::Paste(_) if lv.typed(&event, t) => {}
             Event::Key(k, mods) => lv.key(k, mods.ctrl, t, screen),
             Event::Focus(f) => {
                 lv.focused = f;
@@ -3345,5 +3389,147 @@ mod img_tests {
         let p = s.step(&at(4), 5.0, true);
         assert_eq!((p.delete.clone(), p.send.clone()), (at(4), at(4)));
         assert!(p.pending.is_empty());
+    }
+}
+
+/// Typed answers through the whole pane: bytes as a terminal sends them go in through vellum's
+/// `Loop` (the run loop without the terminal), the parser turns them into events, `PaneApp`
+/// routes them, and the store shows what was sent.
+#[cfg(test)]
+mod typing_tests {
+    use super::*;
+    use vellum::run::Loop;
+    use vellum::term::{Polled, Size};
+
+    struct Stage {
+        st: Store,
+        app: PaneApp,
+        lp: Loop,
+        t: f64,
+    }
+
+    fn stage() -> Stage {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ask", "title": "ask", "blocks": [
+            {"type": "question", "id": "name", "text": "What should it be called?", "placeholder": "a short name"},
+            {"type": "question", "id": "notes", "text": "Anything else?", "lines": 3},
+            {"type": "todo", "id": "t1", "text": "ship it"},
+            {"type": "question", "id": "pick", "text": "Which?", "options": ["red", "blue"]}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        let cfg = Config { motion: "off".into(), ..Config::default() };
+        let pn = Pane::open(&st, "ask", &[], &cfg, "tty", false, true).unwrap();
+        let app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, (false, (10, 20)), 70);
+        let mut s = Stage { st, app, lp: Loop::new(Parser::new(), Size { cols: 70, rows: 30, px_w: 0, px_h: 0 }), t: 1.0 };
+        assert!(s.lp.frame(&mut s.app, s.t).is_none());
+        s
+    }
+
+    impl Stage {
+        /// The terminal sends `bytes`; the pane takes them and draws. False: the pane left.
+        fn send(&mut self, bytes: &str) -> bool {
+            self.t += 0.5;
+            self.lp.woke(&mut self.app, Polled { input: bytes.as_bytes().to_vec(), resized: None, ready: vec![] }, self.t);
+            self.lp.frame(&mut self.app, self.t).is_none()
+        }
+        fn screen(&self) -> String {
+            crate::components::plain_text(&self.lp.screen().shown().unwrap().to_text())
+        }
+        /// His decisions so far: (id, kind, value).
+        fn decided(&self) -> Vec<(String, String, serde_json::Value)> {
+            self.st.events().into_iter().filter(crate::store::is_decision).map(|e| (e.id, e.kind, e.value)).collect()
+        }
+        fn typing(&mut self) -> Option<String> {
+            self.app.pn.lv().scene.entry.typing().map(String::from)
+        }
+    }
+
+    /// Kitty's Esc (the pane asks for disambiguated keys): a lone 0x1b would wait out the
+    /// parser's quiet period first.
+    const ESC: &str = "\x1b[27u";
+
+    #[test]
+    fn enter_opens_the_field_every_key_is_text_there_and_enter_sends_it() {
+        let mut s = stage();
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("name"));
+        assert!(s.screen().contains("a short name"), "{}", s.screen());
+        assert!(s.send("\r"));
+        assert_eq!(s.typing().as_deref(), Some("name"));
+        // letters that are the pane's keys elsewhere (q quits, j and G move, x strikes, digits
+        // pick, space activates, ? opens the help), CJK and an emoji: all text here
+        assert!(s.send("q jG x1 ? 日本語 👍"), "q typed into a field quit the pane");
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("name"), "j moved the focus");
+        assert!(s.screen().contains("q jG x1 ? 日本語 👍"), "{}", s.screen());
+        assert_eq!(s.decided(), vec![], "nothing is sent, ticked or picked while he types");
+        // the help row is the field's
+        assert!(s.screen().contains("send") && s.screen().contains("leave, keep the draft"), "{}", s.screen());
+        assert!(s.send("\r"));
+        assert_eq!(s.decided(), vec![("name".into(), "answer".into(), json!("q jG x1 ? 日本語 👍"))]);
+        assert_eq!(s.typing(), None);
+        assert!(s.screen().contains("you answered"), "{}", s.screen());
+        // the pane's keys are its own again: j moves on
+        assert!(s.send("j"));
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("notes"));
+    }
+
+    #[test]
+    fn esc_leaves_with_the_draft_kept_and_the_pane_has_its_keys_back() {
+        let mut s = stage();
+        s.send("\rhalf an answer");
+        assert!(s.send(ESC));
+        assert_eq!(s.typing(), None);
+        assert!(s.screen().contains("half an answer") && s.screen().contains("draft kept"), "{}", s.screen());
+        assert_eq!(s.decided(), vec![]);
+        // back in: the draft goes on; control keys edit (C-w takes the last word, C-a home)
+        s.send("j");
+        s.send("k");
+        s.send("\r, done\x17\x17finished\x01so: ");
+        assert!(s.send("\r"));
+        assert_eq!(s.decided(), vec![("name".into(), "answer".into(), json!("so: half an finished"))]);
+    }
+
+    #[test]
+    fn several_lines_take_alt_enter_and_a_bracketed_paste() {
+        let mut s = stage();
+        s.send("j");
+        s.send("\rfirst");
+        // alt-enter as a legacy terminal sends it (ESC CR) and as kitty does (CSI 13;3u)
+        s.send("\x1b\rsecond");
+        s.send("\x1b[13;3uthird ");
+        // a paste is text whatever it holds: its escape sequence and its q do nothing else
+        assert!(s.send("\x1b[200~pasted q\x1b[A\x1b[201~"));
+        assert_eq!(s.typing().as_deref(), Some("notes"));
+        assert!(s.send("\r"));
+        assert_eq!(s.decided(), vec![("notes".into(), "answer".into(), json!("first\nsecond\nthird pasted q[A"))]);
+    }
+
+    #[test]
+    fn a_pick_and_a_todo_keep_their_single_keys() {
+        let mut s = stage();
+        s.send("jj ");
+        s.send("j2");
+        let d = s.decided();
+        assert_eq!(d.iter().map(|(id, k, _)| (id.as_str(), k.as_str())).collect::<Vec<_>>(), vec![("t1", "tick"), ("pick", "pick")], "{d:?}");
+        assert_eq!(s.typing(), None, "enter on a pick opens no field");
+        s.send("\r");
+        assert_eq!(s.typing(), None);
+    }
+
+    #[test]
+    fn a_click_on_the_field_starts_typing_and_a_click_elsewhere_lets_go() {
+        let mut s = stage();
+        s.app.pn.lv().mouse = true;
+        s.send("");
+        let screen = s.screen();
+        let row = screen.lines().position(|l| l.contains("a short name")).unwrap();
+        let col = screen.lines().nth(row).unwrap().chars().position(|c| c == 'a').unwrap();
+        // SGR mouse: press and release of the left button (1-based cells)
+        s.send(&format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", col + 2, row + 1, col + 2, row + 1));
+        assert_eq!(s.typing().as_deref(), Some("name"));
+        s.send("typed");
+        let row = s.screen().lines().position(|l| l.contains("ship it")).unwrap();
+        s.send(&format!("\x1b[<0;12;{}M\x1b[<0;12;{}m", row + 1, row + 1));
+        assert_eq!(s.typing(), None, "the focus left the card");
+        assert!(s.screen().contains("typed") && s.screen().contains("draft kept"), "{}", s.screen());
     }
 }

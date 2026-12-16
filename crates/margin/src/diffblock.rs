@@ -447,7 +447,7 @@ mod tests {
         let cx = Ctx {
             doc: &doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse: false, hover: None, flog: false, linked: true, consumer: "Otto",
+            pulse_breaths: 0.0, mouse: false, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let g = draw(&cx, b, w, 1).grid.unwrap();
         (g.to_text().lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>().join("\n"), g)

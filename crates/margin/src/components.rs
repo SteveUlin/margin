@@ -201,6 +201,9 @@ pub struct Ctx<'a> {
     pub hover: Option<&'a str>,
     /// Draw graphs in Flog symbols (config graph_glyphs = "flog"), else box-drawing.
     pub flog: bool,
+    /// What sulin is typing into the cards that take text (entry.rs); `None` where nothing can
+    /// be typed (a render, a test).
+    pub entry: Option<&'a crate::entry::Entry>,
 }
 
 /// What a drawn block wants beyond its cells.
@@ -354,7 +357,7 @@ pub fn question_resolved(cx: &Ctx, b: &Block) -> bool {
     if b.flag("applied") {
         return true;
     }
-    decision(cx, &b.id).map(|d| d.kind == "pick" && d.seq > 0 && d.seq <= cx.delivered).unwrap_or(false)
+    decision(cx, &b.id).map(|d| matches!(d.kind.as_str(), "pick" | "answer") && d.seq > 0 && d.seq <= cx.delivered).unwrap_or(false)
 }
 
 fn put(g: &mut Grid, x: u16, y: u16, s: &str, st: Style) -> u16 {
@@ -1668,6 +1671,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             }
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
         }
+        // a question he answers by typing (no options, or a form) is the entry card
+        "question" if crate::entry::shape(b).is_some() => crate::entry::draw(cx, b, w),
         "question" => draw_question(cx, b, w),
         "claim" => draw_claim(cx, b, w, ind),
         "decided" => {
@@ -1761,7 +1766,7 @@ pub fn progress_counts(doc: &Doc, cx: &Ctx, b: &Block) -> (usize, usize) {
 
 /// A settled decision: its text wrapped with markup, the answer after it (on its own line when
 /// the last one has no room), and who decided, with the time, at the first line's right.
-fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Option<(&str, bool)>, by_you: bool, at: Option<&str>, w: u16) -> Grid {
+pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Option<(&str, bool)>, by_you: bool, at: Option<&str>, w: u16) -> Grid {
     let p = cx.p;
     let g0 = p.bg0;
     let when = at.and_then(parse_rfc3339).map(local_hm).unwrap_or_default();
@@ -2778,7 +2783,7 @@ mod dash_tests {
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), images: &images, focused: None, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse, hover: None, flog: false, linked: true, consumer: "Otto",
+            pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let (mut text, mut drawn, mut first) = (String::new(), HashMap::new(), true);
         crate::doc::walk(&doc.blocks, &mut |b, _, depth| {
@@ -3309,7 +3314,7 @@ mod note_tests {
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse: true, hover: None, flog: false, linked: true, consumer: "Otto",
+            pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let (mut text, mut grids) = (String::new(), HashMap::new());
         fn go(cx: &Ctx, bs: &[Block], depth: usize, level: usize, w: u16, text: &mut String, grids: &mut HashMap<String, Grid>) {

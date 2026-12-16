@@ -333,6 +333,8 @@ pub struct Scene {
     pub order: Vec<String>,
     /// What the help row shows instead of keys: a search being typed (`/query`).
     pub prompt: Option<String>,
+    /// What sulin is typing into the cards that take text, and which card has the keys.
+    pub entry: crate::entry::Entry,
     /// A count or sequence half-typed (`5`, `z`), shown at the right of the help row.
     pub pending_keys: String,
     /// Review mode (row notes): the header says so, and a drag picks a quote instead of copying.
@@ -491,6 +493,7 @@ impl Scene {
             help_open: false,
             scroll_to_focus: false,
             focus_kind: String::new(),
+            entry: Default::default(),
             loaded_at: 0.0,
             head_h: 0,
             framed: false,
@@ -902,6 +905,8 @@ impl Scene {
         let pin: Option<(String, i32)> = if full_moved { in_full.as_ref().and_then(|f| self.item_pos.get(f).map(|&(y, _)| (f.clone(), y - self.scroll))) } else { None };
         let full_was = std::mem::replace(&mut self.in_full_last, in_full.clone());
         // draw and stack the items
+        // drafts of typed answers learn their width, and typing ends where its card lost the focus
+        self.entry.fit(inp.doc, self.focus.as_deref(), inp.focused_pane, iw);
         let mut drawn: Vec<(Item, components::Drawn, i32, u16)> = Vec::new();
         let mut y = 0i32;
         let mut new_pos = HashMap::new();
@@ -1664,19 +1669,28 @@ impl Scene {
             let x = g.put_clipped(x, help_y, q, Style::fg(p.fg).on(p.bg0), Rect::new(2, help_y, w.saturating_sub(3), 1));
             g.put_clipped(x, help_y, "▏", Style::fg(p.aqua).on(p.bg0), Rect::new(2, help_y, w.saturating_sub(3), 1));
         }
+        // a card being typed into has the keys: the help row shows the field's, since none of
+        // the pane's own does anything until he leaves it
+        let typing_keys = self.entry.keys().filter(|_| h >= 12 && self.prompt.is_none() && !glance);
+        if let Some(keys) = &typing_keys {
+            g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
+            parts::help_line(&mut g.pen(p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1)), 2, help_y, keys, p);
+        }
         // help line: only the keys that do something on the focused component (k9s, gitui)
-        if h >= 12 && self.prompt.is_none() && self.review && !glance {
+        if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && self.review && !glance {
             // review mode: the reactions, then how to leave
             let keys = [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
             g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
             parts::help_line(&mut g.pen(p.bg0, Rect::new(2, help_y, w.saturating_sub(3), 1)), 2, help_y, &keys, p);
         }
-        if h >= 12 && self.prompt.is_none() && !self.review && !glance && !ended_show && (live.is_none() || (focus_on && !self.help_open)) {
+        if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && !self.review && !glance && !ended_show && (live.is_none() || (focus_on && !self.help_open)) {
             let stop_label = format!("stop {}", self.consumer);
             let mut keys: Vec<(&str, &str)> = vec![("j/k", "move")];
             match self.focus_kind.as_str() {
                 "section" => keys.push(("za", "fold")),
                 "todo" => keys.push(("space", "cycle")),
+                // a question he types the answer to (no options, or a form) opens its field
+                "question" if self.focus.as_ref().and_then(|f| inp.doc.find(f)).and_then(crate::entry::shape).is_some() => keys.push(("⏎", "type")),
                 "question" => keys.push(("1-9", "pick")),
                 "claim" => keys.push(("x", "strike")),
                 "diff" => keys.extend([("a", "approve"), ("r", "reject")]),
@@ -1819,6 +1833,7 @@ impl Scene {
             mouse: inp.mouse,
             hover: self.hover.as_deref(),
             flog: inp.cfg.graph_glyphs == "flog",
+            entry: Some(&self.entry),
         }
     }
 
@@ -2175,6 +2190,7 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
         mouse: false,
         hover: None,
         flog: false,
+        entry: None,
     };
     components::question_resolved(&cx, b)
 }

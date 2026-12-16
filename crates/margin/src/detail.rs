@@ -132,8 +132,8 @@ pub fn fields(b: &Block, state: &State, wall: f64) -> Vec<(String, String)> {
         }
         out.insert(0, ("status".into(), st));
     }
-    if let Some(d) = state.decisions.get(&b.id).filter(|d| matches!(d.kind.as_str(), "pick" | "strike" | "verdict")) {
-        let what = scalar(&d.value).unwrap_or_default();
+    if let Some(d) = state.decisions.get(&b.id).filter(|d| matches!(d.kind.as_str(), "pick" | "answer" | "strike" | "verdict")) {
+        let what = if d.kind == "answer" { crate::entry::brief(&d.value) } else { scalar(&d.value).unwrap_or_default() };
         out.push((d.kind.clone(), format!("{what} · {}", d.by).trim_start_matches(" · ").to_string()));
     }
     out
