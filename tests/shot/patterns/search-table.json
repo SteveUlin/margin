@@ -1,0 +1,25 @@
+{
+  "title": "Search",
+  "purpose": "Where a clock is read outside the run loop",
+  "hints": ["enter  open the file at the line"],
+  "blocks": [
+    {"type": "section", "id": "hits-sec", "title": "Hits", "note": "7 of 31", "children": [
+      {"type": "table", "id": "hits",
+       "columns": [
+        {"key": "at", "title": "Where"},
+        {"key": "code", "title": "Code"},
+        {"key": "note", "title": "Note", "optional": true},
+        {"key": "score", "title": "Score", "kind": "num"}
+       ],
+       "children": [
+        {"type": "tr", "id": "h1", "target": "mg:file:crates/margin/src/util.rs:41", "cells": {"at": "crates/margin/src/util.rs:41", "code": "`SystemTime::now().duration_since(UNIX_EPOCH)`", "note": "The wall clock every board age reads. Hand it in through Ctx and the gallery can hold margin's blocks.", "score": 0.97}},
+        {"type": "tr", "id": "h2", "target": "mg:file:crates/margin/src/components.rs:2147", "cells": {"at": "crates/margin/src/components.rs:2147", "code": "`let age = b.opt(\"since\").and_then(parse_rfc3339).map(|t| cx.wall - t);`", "note": "Already takes the wall from Ctx: fine.", "score": 0.91}},
+        {"type": "tr", "id": "h3", "target": "mg:file:crates/vellum/src/run.rs:310", "cells": {"at": "crates/vellum/src/run.rs:310", "code": "`let now = Instant::now();`", "note": "The run loop itself: the one place allowed.", "score": 0.88}},
+        {"type": "tr", "id": "h4", "target": "mg:file:crates/margin/src/daemon.rs:122", "cells": {"at": "crates/margin/src/daemon.rs:122", "code": "`if started.elapsed() > timeout { kill(child) }`", "note": "A handler's timeout. Not drawn, so it does not break a snapshot, but a test of it sleeps.", "score": 0.74}},
+        {"type": "tr", "id": "h5", "target": "mg:file:tools/shot:88", "cells": {"at": "tools/shot:88", "code": "`deadline = time.monotonic() + 10`", "note": "Harness.", "score": 0.5}},
+        {"type": "tr", "id": "h6", "target": "mg:file:crates/margin/src/store.rs:1904", "cells": {"at": "crates/margin/src/store.rs:1904", "code": "`fs::metadata(p)?.modified()?`", "note": "A file's time, not the clock; listed because the age it feeds is drawn in the title bar.", "score": 0.42}},
+        {"type": "tr", "id": "h7", "target": "mg:file:crates/vellum/examples/gallery.rs:12", "cells": {"at": "crates/vellum/examples/gallery.rs:12", "code": "`const NOW: f64 = 3.25;`", "note": "Fixed on purpose.", "score": 0.1}}
+       ]}
+    ]}
+  ]
+}
