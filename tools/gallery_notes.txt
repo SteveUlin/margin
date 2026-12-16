@@ -1,10 +1,10 @@
 # What a reviewer is approving, in plain words. tools/gallery prints these on the page:
 # a component's line under its name, a state's line under the state.
 #
-# Why: sulin approves looks from pictures and does not read vellum's code (CLAUDE.md, "The
-# gallery"). A state named `resting` or `pixels-gaps` over a Rust callsite did not tell him what
-# the picture is for or what would make it wrong (2026-12-16: "add a line or two to each entry
-# to help me understand what I am approving").
+# Why: whoever approves a look reads pictures, not vellum's code: a reviewer session, or sulin
+# on the page (CLAUDE.md, "The gallery"). A state named `resting` or `pixels-gaps` over a Rust
+# callsite did not tell him what the picture is for or what would make it wrong (2026-12-16:
+# "add a line or two to each entry to help me understand what I am approving").
 #
 # Format. `[component] what it is and where it is used`, then one `state: line` for each of
 # its states in crates/vellum/examples/gallery.rs. A state's line says what the picture shows

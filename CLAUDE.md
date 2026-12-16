@@ -88,7 +88,7 @@ Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it
 | What an app does over a session: a key, a click, a paste, a resize, a timer, a watched file | `run::Loop`, the run loop with the terminal and the clock in the test's hands | Feed it `Polled` values and a `now`; snapshot `screen().shown()`, and give `take_output()` to the oracle's `Vt`. Model: `Stage` and `a_click_reaches_the_app_with_its_cell_and_the_frame_under_it` in `run.rs`. No test sleeps: time is the argument. |
 | What the terminal is sent on entering, on leaving and on a panic, and what `poll` reports | a pty, `term::pty::Pty` | A real `Terminal` on the pty's slave; `Vt::modes()` reads the modes back. Models: `dropping_puts_the_terminal_back_as_it_was` in `term.rs`, `a_session_on_a_pty_from_entering_to_leaving` in `run.rs`. `Pty` holds a lock, because a resize signals the whole process. |
 | What only a real terminal shows: fonts and fallback faces, glyph size, a width the terminal counts differently, images, Zellij | `tools/shot`, with `--compare` and `--bless` goldens | "Seeing what vellum draws" below. `sheet --widths` measures the terminal's cell counts against vellum's. |
-| Whether a component looks right: its look at three widths and in each state, as sulin approved it | the gallery, `tools/gallery` | "The gallery" below. An entry in `crates/vellum/examples/gallery.rs`; he reads the page and blesses. No test can hold this claim: it is his eye. |
+| Whether a component looks right: its look at three widths and in each state, as a reviewer approved it | the gallery, `tools/gallery` | "The gallery" below. An entry in `crates/vellum/examples/gallery.rs`; a reviewer subagent that did not write the change reads the pictures and blesses. No test can hold this claim: it takes an eye, and not the author's. |
 
 ### Definition of done
 
@@ -102,14 +102,20 @@ Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it
 4. **A golden that moved is a decision, not a failure.** Read the diff image
    (`target/check-shots/*.diff.png`), `--bless` only a change you meant, and say in the change's
    description which golden moved and why. That is for the sheet's two goldens. A gallery
-   picture is sulin's to bless: report which pictures changed and why, and leave them changed
-   ("The gallery" below).
-5. **A taste call stays open.** Width tables, glyph choices, key names, what a tab draws as:
-   write the spec as `#[ignore = "open question: …"]` with a doc comment that starts `OPEN`,
-   states the question and names the options, then report the question. Why: a guessed answer
-   looks like a decision in the history and sulin would have to find it to disagree with it.
-   `cargo test -p vellum -- --ignored` runs the open specs; each fails until its question is
-   answered, and `tools/check` counts them.
+   picture is a reviewer's to bless, never its author's: hand the changed pictures to a
+   reviewer subagent, and say in the description which pictures it approved ("The gallery"
+   below).
+5. **A taste call is yours to make, and visible.** Width tables, glyph choices, key names, what
+   gives way first: decide, apply your default, write its spec as an ordinary test, and add a
+   question to `tools/gallery_questions.toml` with the default marked `applied` (its header has
+   the format). Why decide: sulin, 2026-12-16: "Please use your tpm judgement here", and a
+   question that blocks work costs him more than one he can answer whenever he opens the page.
+   Why the question: a default nobody listed looks like a decision in the history, and he
+   would have to find it to disagree with it. Keep the list short: ask only where two
+   reasonable people would choose differently and the choice shows; a defect is a fix, not a
+   question. An `#[ignore = "open question: …"]` spec with a doc comment that starts `OPEN`
+   remains for one case only, code that cannot proceed on any default; `tools/check` counts
+   those, and `cargo test -p vellum -- --ignored` runs them.
 6. **One jj change per concern**, described in the imperative with what changed and why. A
    mechanical change (a reformat, a rename) is a change of its own with nothing else in it, so
    it can be dropped alone. Never push.
@@ -120,8 +126,8 @@ Work a session can pick up without asking; each starts with step 1 above.
 
 - `parts::status_bar`'s order of giving way (`status_layout`: the dim text, the text to eight
   cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
-  since 2026-12-16, and is a session's choice until sulin has looked at the gallery's
-  `parts.status_bar--*--too-narrow` pictures.
+  since 2026-12-16, and is a session's choice: question Q3 in `tools/gallery_questions.toml`
+  asks sulin whether the title or the nuggets should survive.
 - The pen migration. `parts` take a `Pen`; margin still makes one for each call
   (`&mut g.pen(g0, a)`) and writes everything else as `put(&mut g, x, y, s, Style::fg(c).on(g0))`,
   about 210 `.on(ground)` calls. What it takes: each component in `components.rs`, `scene.rs`,
@@ -130,16 +136,19 @@ Work a session can pick up without asking; each starts with step 1 above.
   `symbol_guard` and the plots' `draw` take the pen in place of `(grid, ground, clip)`; the
   seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
   tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
-- Two questions wait as ignored specs, both in `controls.rs`: what Enter does in a text area
-  (submit, or a new line) and in a form's field (the next field, or submit). sulin answered the
-  first five on 2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph.
+- Two ignored specs in `controls.rs` predate the questions file: what Enter does in a text area
+  (submit, or a new line) and in a form's field (the next field, or submit). Both are Q1 and
+  Q2 there now, with today's behaviour applied as the default, so each spec can become an
+  ordinary test of that default (they assert the other option and stay ignored until then).
+  sulin answered the first five on 2026-12-15: widths, the soft hyphen, key names, the tab,
+  the badge glyph.
 
 ## The gate: `tools/check`
 
 ```sh
 tools/check            # fmt, clippy, tests: about 20 s with a warm target dir (ran)
 tools/check --shots    # the same, then the sheet and the monitor example against tests/shot's goldens
-tools/check --gallery  # the same, then every component's picture against the one sulin approved
+tools/check --gallery  # the same, then every component's picture against the one a reviewer approved
 ```
 
 It enters the dev shell and a 6 GB memory scope by itself, runs every step even after one
@@ -157,65 +166,103 @@ exits 0 only when all passed.
 - **test**: `cargo test --workspace`, doctests included. Why the whole workspace when fmt and
   clippy are vellum's only: a vellum change can break what margin draws, and margin's tests
   are where that shows.
+- **questions**: `tools/gallery --questions`, no shots. It fails on a mistake in
+  `tools/gallery_questions.toml` or a stored option picture that is missing. Why in the default
+  run: the gallery page is the only place sulin answers from, so a question the file lost is
+  one he never sees.
 - **gallery** (with `--gallery`): `tools/gallery --check`, 21 shots and 495 pictures in about
   40 s (ran 2026-12-15, six shots side by side on luna's 16 cores). It fails on a picture
   that differs from its golden and on a golden no entry draws any more; a picture nobody
   approved yet only counts in the summary line. Why opt-in: it doubles the gate's run (35 s without it, ran),
-  and only a change to what a component draws can move a picture. Why new pictures pass: before sulin's
-  first review nothing is approved, and a gate that starts red is a gate people skip. The
+  and only a change to what a component draws can move a picture. Why new pictures pass: until a
+  reviewer has read a picture nothing is approved, and a gate that starts red is a gate people skip. The
   default run still holds the gallery to the code: its tests (in `cargo test`) fail on a public
   component with no entry and on an entry that panics or does not fit its page.
 - **Not gated**: fmt and clippy on `crates/margin` (672 fmt hunks, 61 clippy warnings, ran
   2026-12-15). Why: a gate that is red before a session starts teaches it to skip the gate.
   Widen the two commands in `tools/check` once margin is clean.
 
-## The gallery: sulin approves looks from pictures
+## The gallery: sessions decide looks, sulin answers questions
 
-**Intent.** sulin does not read vellum's code to decide whether a component looks right, and a
-session cannot decide it for him: whether a pill, a table at 18 columns or a status bar with
-no room is right is a matter of his eye. The gallery turns every public component into
-pictures he scrolls, and each picture he approves into the golden the gate holds later
-changes to. Specs say what a component must do; the gallery is where what it looks like gets
-decided, once, by the person it is for.
+**Intent.** Whether a pill, a table at 18 columns or a status bar with no room looks right
+takes an eye on a picture; no spec can hold it. The gallery turns every public component into
+pictures, and each approved picture into the golden the gate holds later changes to. Until
+2026-12-16 sulin approved every picture. He ended that: "Do you really need my input on
+these, or now that you have vision into how these look can you decide yourself?", "I really
+don't have the time to look at all 400 ish items already there and adding more is going to
+exacerbate the issue. Please use your tpm judgement here.", and "If you need some input on
+defaults or what I like, I would rather give feedback on the vellum lab site." So:
+
+- **Sessions decide looks.** A session reads its own pictures, fixes what is wrong, and makes
+  the taste calls.
+- **A reviewer that did not write the change blesses.** Why the separation survives: a golden
+  blessed by the session that changed the component records what the code does, not what is
+  wanted, the failure the spec-first rule exists to prevent. A fresh subagent has no stake in
+  the code and sees only the picture and the note saying what it is for.
+- **sulin sees questions, not pictures.** A real fork of taste goes to the top of the page as a
+  short question with the session's default already applied. He answers in chat by id and
+  option ("Q3 b") when he likes; nothing waits on him.
 
 **The loop.**
 
 ```sh
-tools/gallery --publish ~/hearth/design/lab/vellum   # shoot everything, compare, write the page, copy it to station (40 s, ran)
-# sulin reads https://luna.taildf80fc.ts.net:8444/lab/vellum/: what changed is first, each with its diff and the picture he approved
-tools/gallery --bless 'parts.pill--default*'   # what he approved: a picture, a glob, parts::pill, or all
-tools/check --gallery         # the gate: an approved picture that changed fails
+tools/gallery --no-motion            # shoot everything, compare, write target/gallery/index.html (45 s, ran)
+tools/gallery --list look --sheets   # what no reviewer has approved: one image a component and state
+tools/gallery --bless 'parts.pill--default*'   # the reviewer's verdict: a picture, a glob, parts::pill, or all
+tools/gallery --publish ~/hearth/design/lab/vellum   # a full run with motion, copied to station
+tools/check --gallery                # the gate: an approved picture that changed fails
 ```
 
 1. **Change a component, then `tools/gallery`.** It builds the `gallery` example, shoots its
    pages in the real Ghostty through `tools/shot` (and a subset under the real Zellij), cuts
-   one PNG a picture into `target/gallery/shots/`, and writes the page.
-2. **Read the pictures yourself first** (`target/gallery/shots/<name>.png`, or a whole page of
-   them in `target/gallery/pages/`). Why: a session that hands sulin a picture with an
-   unpainted cell or clipped text it could have seen spends his attention on its own miss.
-3. **Publish the page, then tell sulin what changed and why, with its address.** He reads on
-   his phone or laptop over the tailnet, not at luna: `--publish ~/hearth/design/lab/vellum`
-   copies the page and its pictures into the design lab's directory, which station already
-   serves as static files, so the page is at
+   one PNG a picture into `target/gallery/shots/`, and writes the page. One run at a time on
+   the machine: a run holds a lock on `/tmp/margin-gallery.lock` and a second waits, saying
+   so. Why: each run starts six headless compositors, and sessions in sibling workspaces
+   starve each other's shots into timeouts. Wrapping a run in `flock /tmp/margin-gallery.lock`
+   (the habit before 2026-12-16) still works and is no longer needed.
+2. **Read your pictures yourself first** (`target/gallery/shots/<name>.png`, or a whole page of
+   them in `target/gallery/pages/`), and fix what you see. Why: a reviewer handed an unpainted
+   cell or clipped text the author could have seen spends its run on the author's miss.
+3. **Hand the pictures to a reviewer subagent that did not write the change.** Give it the
+   list (`tools/gallery --list look` names the new and changed pictures, one a line;
+   `--list look --sheets` names one image for each component and state, its widths stacked
+   from the widest down, in `target/gallery/sheets/`), `tools/gallery_notes.txt` for what each
+   picture must show, and the diff images for changed ones (`target/gallery/diff/`). Do not
+   give it your reasoning about why the pictures are right: a reviewer told the answer
+   confirms it. It returns three lists: right (it blesses these with
+   `tools/gallery --bless NAME...`, which copies the last run's pictures to
+   `tests/shot/gallery/` without shooting again, so what is blessed is what it read), defects
+   (you fix them and run again), and forks of taste (step 4).
+4. **A fork of taste becomes a question for sulin, with your default applied.** Add it to
+   `tools/gallery_questions.toml`; the file's header has the format and the steps, including
+   `tools/gallery --keep Q7.b NAME...` for the picture of an option the code does not do. The
+   page shows the first 8 open questions above everything else, each option as a picture with
+   the applied one marked. When sulin answers ("Q3 b"), record it there (`status`, `answer`,
+   `answered`, his words), make the code do it if it differs, and republish:
+   `tools/gallery --page --publish DIR` rewrites the page from the last run without shooting.
+5. **Commit the goldens with the change that moved them**, and say in the description which
+   pictures the reviewer approved.
+6. **Publish when a question was added or answered, or when sulin asks to see something.**
+   `--publish ~/hearth/design/lab/vellum` copies the page and its pictures into the design
+   lab's directory, which station already serves as static files, so the page is at
    <https://luna.taildf80fc.ts.net:8444/lab/vellum/> with no restart (ran: 200 over the
    tailnet; `labMounts` in `~/hearth/design/server/lab.ts` is the mount). A link to one
-   picture is that address plus `#<name>`, the picture's file name without `.png`. The copy
-   is ignored by the hearth repo (its `.gitignore`), and each picture's address carries a hash
-   of its bytes, because station lets a browser keep an image for a day and he must never
-   read yesterday's picture as today's. `--bless NAME --publish DIR` republishes the last
-   run without shooting. Without `--publish` the page is only `target/gallery/index.html`.
-4. **`tools/gallery --bless NAME...` only what he approved.** It copies those pictures of the
-   last run to `tests/shot/gallery/` without shooting again, so what is blessed is what he
-   saw. Why a session never blesses on its own judgment: a golden blessed by the session that
-   changed the component records what the code does, not what sulin wants, which is the
-   failure the spec-first rule exists to prevent. Say in the change's description which
-   pictures he approved.
-5. **Commit the goldens with the change that moved them.**
+   picture is that address plus `#<name>`, and to a question plus `#Q3`. The copy is ignored
+   by the hearth repo (its `.gitignore`), and each picture's address carries a hash of its
+   bytes, because station lets a browser keep an image for a day and he must never read
+   yesterday's picture as today's. Without `--publish` the page is only
+   `target/gallery/index.html`.
+
+**The page is ordered by what it asks of its reader.** "For sulin" first (the open questions,
+or one line saying there are none; answered ones in a closed "decided" list), one line on the
+run, the pictures that changed since they were approved, then every picture as reference in
+closed sections. Why: the old page opened on 495 pictures awaiting his approval, which read
+as 495 things to do.
 
 **A picture has three states.** `new`: no golden yet. `matches`: equal to its golden pixel for
 pixel (the render is software and repeats exactly, a plot's picture and the Zellij pages included; ran).
 `changed`: it differs, and the page shows the diff image (`target/gallery/diff/`) and the
-approved picture beside it. Only `changed` fails `tools/check --gallery`.
+approved picture beside it, under "changed since approved". Only `changed` fails `tools/check --gallery`.
 
 **A picture that moves gets an animation under its still.** A spinner, a token's flash, a
 flowing or pulsing ring and a timeline's running span cannot be judged from one frame (sulin,
@@ -229,7 +276,8 @@ constants, or it is a still at every frame.
 
 **Each entry says what it is for.** `tools/gallery_notes.txt` holds a line for each component
 and each state, in plain words: what the picture shows and what would make it wrong. The page
-prints them, and the run names an entry with no line. A new entry gets its line in the same
+prints them, a reviewer judges a picture against its line, and the run names an entry with no
+line. A new entry gets its line in the same
 change.
 
 **The list is the code's.** `crates/vellum/examples/gallery.rs` holds one `entry!` line for
