@@ -87,7 +87,8 @@ Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it
 | Anything that changes what a `Grid` can hold or what `grid::diff` emits | the oracle, `grid::oracle` in `grid.rs` | `assert_diff_reaches(prev, next)` feeds the bytes to a model terminal (`Vt`) and requires it to show `next`. A new `Grid` method that writes cells joins `scribble`, so the 4000 random frames use it; a new escape sequence must be taught to `Vt` first, which panics on any it does not know. |
 | What an app does over a session: a key, a click, a paste, a resize, a timer, a watched file | `run::Loop`, the run loop with the terminal and the clock in the test's hands | Feed it `Polled` values and a `now`; snapshot `screen().shown()`, and give `take_output()` to the oracle's `Vt`. Model: `Stage` and `a_click_reaches_the_app_with_its_cell_and_the_frame_under_it` in `run.rs`. No test sleeps: time is the argument. |
 | What the terminal is sent on entering, on leaving and on a panic, and what `poll` reports | a pty, `term::pty::Pty` | A real `Terminal` on the pty's slave; `Vt::modes()` reads the modes back. Models: `dropping_puts_the_terminal_back_as_it_was` in `term.rs`, `a_session_on_a_pty_from_entering_to_leaving` in `run.rs`. `Pty` holds a lock, because a resize signals the whole process. |
-| What only a real terminal shows: fonts and fallback faces, glyph size, a width the terminal counts differently, images, Zellij | `tools/shot`, with `--compare` and `--bless` goldens | Next section. `sheet --widths` measures the terminal's cell counts against vellum's. |
+| What only a real terminal shows: fonts and fallback faces, glyph size, a width the terminal counts differently, images, Zellij | `tools/shot`, with `--compare` and `--bless` goldens | "Seeing what vellum draws" below. `sheet --widths` measures the terminal's cell counts against vellum's. |
+| Whether a component looks right: its look at three widths and in each state, as sulin approved it | the gallery, `tools/gallery` | "The gallery" below. An entry in `crates/vellum/examples/gallery.rs`; he reads the page and blesses. No test can hold this claim: it is his eye. |
 
 ### Definition of done
 
@@ -95,10 +96,14 @@ Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it
    property, an oracle case or a shot, per the table. A bug gets the test that would have
    caught it.
 2. **Make it pass** with the smallest change that does.
-3. **`tools/check` passes.** If the change can alter what is drawn, `tools/check --shots`.
+3. **`tools/check` passes.** If the change can alter what is drawn, `tools/check --shots
+   --gallery`. A new public component gets its gallery entries in the same change (the test
+   `every_public_component_has_an_entry` fails without them).
 4. **A golden that moved is a decision, not a failure.** Read the diff image
    (`target/check-shots/*.diff.png`), `--bless` only a change you meant, and say in the change's
-   description which golden moved and why.
+   description which golden moved and why. That is for the sheet's two goldens. A gallery
+   picture is sulin's to bless: report which pictures changed and why, and leave them changed
+   ("The gallery" below).
 5. **A taste call stays open.** Width tables, glyph choices, key names, what a tab draws as:
    write the spec as `#[ignore = "open question: …"]` with a doc comment that starts `OPEN`,
    states the question and names the options, then report the question. Why: a guessed answer
@@ -125,7 +130,8 @@ Work a session can pick up without asking; each starts with step 1 above.
   `symbol_guard` and the plots' `draw` take the pen in place of `(grid, ground, clip)`; the
   seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
   tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
-- `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
+- `image::halfblocks` takes no `clip`; it stops at the grid's edge only (the gallery's
+  `image.halfblocks--past-its-clip--too-narrow` shows the spill).
 - Two questions wait as ignored specs, both in `controls.rs`: what Enter does in a text area
   (submit, or a new line) and in a form's field (the next field, or submit). sulin answered the
   first five on 2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph.
@@ -135,6 +141,7 @@ Work a session can pick up without asking; each starts with step 1 above.
 ```sh
 tools/check            # fmt, clippy, tests: about 20 s with a warm target dir (ran)
 tools/check --shots    # the same, then the sheet and the monitor example against tests/shot's goldens
+tools/check --gallery  # the same, then every component's picture against the one sulin approved
 ```
 
 It enters the dev shell and a 6 GB memory scope by itself, runs every step even after one
@@ -152,9 +159,83 @@ exits 0 only when all passed.
 - **test**: `cargo test --workspace`, doctests included. Why the whole workspace when fmt and
   clippy are vellum's only: a vellum change can break what margin draws, and margin's tests
   are where that shows.
+- **gallery** (with `--gallery`): `tools/gallery --check`, 21 shots and 495 pictures in about
+  40 s (ran 2026-12-15, six shots side by side on luna's 16 cores). It fails on a picture
+  that differs from its golden and on a golden no entry draws any more; a picture nobody
+  approved yet only counts in the summary line. Why opt-in: it doubles the gate's run (35 s without it, ran),
+  and only a change to what a component draws can move a picture. Why new pictures pass: before sulin's
+  first review nothing is approved, and a gate that starts red is a gate people skip. The
+  default run still holds the gallery to the code: its tests (in `cargo test`) fail on a public
+  component with no entry and on an entry that panics or does not fit its page.
 - **Not gated**: fmt and clippy on `crates/margin` (672 fmt hunks, 61 clippy warnings, ran
   2026-12-15). Why: a gate that is red before a session starts teaches it to skip the gate.
   Widen the two commands in `tools/check` once margin is clean.
+
+## The gallery: sulin approves looks from pictures
+
+**Intent.** sulin does not read vellum's code to decide whether a component looks right, and a
+session cannot decide it for him: whether a pill, a table at 18 columns or a status bar with
+no room is right is a matter of his eye. The gallery turns every public component into
+pictures he scrolls, and each picture he approves into the golden the gate holds later
+changes to. Specs say what a component must do; the gallery is where what it looks like gets
+decided, once, by the person it is for.
+
+**The loop.**
+
+```sh
+tools/gallery                 # shoot everything, compare, write target/gallery/index.html (40 s, ran)
+# sulin reads the page: what changed is first, each with its diff and the picture he approved
+tools/gallery --bless 'parts.pill--default*'   # what he approved: a picture, a glob, parts::pill, or all
+tools/check --gallery         # the gate: an approved picture that changed fails
+```
+
+1. **Change a component, then `tools/gallery`.** It builds the `gallery` example, shoots its
+   pages in the real Ghostty through `tools/shot` (and a subset under the real Zellij), cuts
+   one PNG a picture into `target/gallery/shots/`, and writes the page.
+2. **Read the pictures yourself first** (`target/gallery/shots/<name>.png`, or a whole page of
+   them in `target/gallery/pages/`). Why: a session that hands sulin a picture with an
+   unpainted cell or clipped text it could have seen spends his attention on its own miss.
+3. **Tell sulin what changed and why, and point him at the page.** It is one static file, no
+   server: open `target/gallery/index.html` in a browser on a machine that has the folder.
+   From another machine it needs serving on the tailnet; a static mount in station beside
+   the design lab's `/lab/`, the same kind of page, is the obvious place (not set up, not
+   tried).
+4. **`tools/gallery --bless NAME...` only what he approved.** It copies those pictures of the
+   last run to `tests/shot/gallery/` without shooting again, so what is blessed is what he
+   saw. Why a session never blesses on its own judgment: a golden blessed by the session that
+   changed the component records what the code does, not what sulin wants, which is the
+   failure the spec-first rule exists to prevent. Say in the change's description which
+   pictures he approved.
+5. **Commit the goldens with the change that moved them.**
+
+**A picture has three states.** `new`: no golden yet. `matches`: equal to its golden pixel for
+pixel (the render is software and repeats exactly, a plot's picture and the Zellij pages included; ran).
+`changed`: it differs, and the page shows the diff image (`target/gallery/diff/`) and the
+approved picture beside it. Only `changed` fails `tools/check --gallery`.
+
+**The list is the code's.** `crates/vellum/examples/gallery.rs` holds one `entry!` line for
+each component and state, and the callsite on the page is the text of the expression that
+drew the picture (`stringify!`), so the two cannot drift. The test
+`every_public_component_has_an_entry` walks `crates/vellum/src/` and fails on a public
+function that takes a `&mut Grid` or a `&mut Pen`, or returns pieces, with neither an entry
+nor a line in `NOT_SHOWN` saying why. A new component therefore arrives with its pictures:
+write its entries at three widths (wide, natural, too narrow) and in each state a reader
+would ask about (empty, overflow, focused, an error), run `tools/gallery`, and read them.
+
+**How to read a picture.** A component is drawn through a clip on the ground it was given,
+with one cell of darker mat around it. A magenta cell is one the component owns and did not
+paint (the "owns its ground" rule, broken); paint in the mat is a write outside the clip. The
+stage counts both, and the page lists them at the top, so those two rules are checked without
+anyone looking. "Too narrow" is a clip narrower than the component: the picture is where what
+gives way first gets seen and decided. Everything is drawn at `now = 3.25` with motion on; a
+component that read a clock would make its golden fail on the next run, which is the point.
+
+**What it does not show.** The harness's gaps below apply (luna's Ghostty, pinned fonts,
+software rendering): goldens are valid for one Ghostty rev, one Zellij version, one config and
+one scale (2). margin's board components are not in it: `components::draw` lives in a binary
+crate and needs a whole `Doc`, `State` and store, so a block can only be shot as part of a
+board (`margin render`), and that frame reads the wall clock (`util::epoch_now`: the title's
+age, a turn's timer). They join when margin has a clock it can be handed.
 
 ## Seeing what vellum draws: `tools/shot`
 

@@ -41,7 +41,8 @@ Bottom up; each file's `//!` header says more.
 ## What every component guarantees
 
 It stays inside its clip, owns its ground, has an exact width, never panics on any input, takes
-`now` as an argument, and has snapshots at wide, natural and too-narrow sizes. The crate docs
+`now` as an argument, has snapshots at wide, natural and too-narrow sizes, and has its entries
+in the gallery (`examples/gallery.rs`: a public component without one fails a test). The crate docs
 (`src/lib.rs`) state each rule; the repo's `CLAUDE.md` says why each exists, which tool checks
 which claim, and what "done" means for a change here.
 
@@ -168,6 +169,11 @@ All commands run from the repo root; the tools enter the flake's dev shell by th
 ```sh
 tools/check            # the gate: fmt and clippy on vellum, every test in the workspace
 tools/check --shots    # the same, then the sheet, the plots fixture and the monitor example against the golden shots in tests/shot/
+tools/check --gallery  # the same, then every component's picture against its approved golden
+
+# the gallery: every public component at three widths and in its states, as pictures on one page
+tools/gallery          # writes target/gallery/index.html; the repo's CLAUDE.md has the review loop
+nix develop -c cargo run -p vellum --example gallery   # the same stages in your own terminal
 
 # the glyph and image sheet: every symbol class vellum draws, in a real terminal
 nix develop -c cargo run -p vellum --example sheet
