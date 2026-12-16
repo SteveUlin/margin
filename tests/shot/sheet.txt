@@ -15,9 +15,13 @@
  nerd icons                                   󰚩                   │
    no gaps   󰚩  xxxx                                           │
  powerline    cap   cap   cap   cap  thin                                            │
- emoji       😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|                                  text form ⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •                     │
+ emoji       😀 🚀 ✅ 🔥 🎉 👍🏽 👩‍💻 🇯🇵 ⚠️ ❤️ ☑️ 1️⃣  |😀|🚀|👍🏽|👩‍💻|🇯🇵|⚠️|                              │
+   text form ⚠ ❤ ✔ ✘ ☑ ★ ☆ ● ○ ◆ ▲ ▼ ◗ ⬢ ♥ ♣ ♠ ✚ → ← ↑ ↓ ⇒ ≤ ≥ ≠ ± × ÷ ∞ … · •                     │
  wide cjk    日本語のテキスト 中文字符 한국어 텍스트 ｱｲｳ Ａ１ |日|本|語|  12345678 = 日本語字      │
- combining   é a̐ n̈ ệ ṓ x̶ |a̐|ệ|  กำ ที่ कि  ñ ü ç (precomposed)                                         styles      bold  italic  bold italic  dim  strike  reverse  plain  hyperlink                     │
+ combining   é a̐ n̈ ệ ṓ x̶ |a̐|ệ|  กำ ที่ कि  ñ ü ç (precomposed)                                       │
+ clusters    กำ น้ำ ກຳ कि की कः क्ष কি கொ കി កា ကြ ؀1 |กำ|कि|क्ष|🇯🇵|🇺🇸|  coop (soft hyphen stripped)  │
+   by host   🇯 কা கா കാ क्षि क्ष्म ｶﾞ  (zellij's cursor counts these otherwise; the edge holds)        │
+ styles      bold  italic  bold italic  dim  strike  reverse  plain  hyperlink                     │
  underlines  single  curly red  dotted aqua  dashed yellow  curly, own colour                      │
  24-bit                                                                                            │
    halves    ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌                      │
@@ -30,7 +34,5 @@
              │                        │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│                                │
              └────────────────────────┘  └────────────────────────┘                                │
  q quits · any key or click shows on line 2                                                        │
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     

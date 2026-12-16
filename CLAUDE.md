@@ -102,8 +102,7 @@ Work a session can pick up without asking; each starts with step 1 above.
   and `widgets::table_cell` and `table_header` have at most one snapshot each and no fuzz:
   clip, ground, no-panic and the too-narrow size are not verified for them.
 - `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
-- Open questions waiting on sulin, as ignored specs: the width of a flag and of a base with a
-  spacing vowel (`text.rs`), the soft hyphen (`text.rs`), key names `keys` does not know
+- Open questions waiting on sulin, as ignored specs: key names `keys` does not know
   (`keymap.rs`), what a tab draws as (`grid.rs`), the badge glyph `⬢` with no face in the
   pinned fonts (`widgets.rs`).
 
@@ -199,7 +198,11 @@ powerline caps, emoji, CJK, combining marks, styles and underlines, 24-bit colou
 image as a kitty placement beside its halfblock fallback. Each row ends in a `│` at the same
 column, so a row whose `│` is out of line holds a glyph the terminal draws at another width
 than vellum counted. `sheet --widths` measures that directly: it asks the terminal for the
-cursor advance of each sample and prints it beside vellum's count.
+cursor advance of each sample and prints it beside vellum's count. `sheet --widths 915+93F
+1F1EF` measures the clusters you name (hex codepoints joined by `+`): do that before changing
+`text::grapheme_width`, whose table is Ghostty's measured answers (sulin, 2026-12-15: widths
+match the terminal), and add the case to its spec
+`widths_of_flags_and_spacing_vowels_match_the_terminal`.
 
 `tests/shot/` holds the shots of 2026-12-15: `sheet.png` and `sheet-zellij.png` (goldens),
 the text of `sheet --widths` bare and under Zellij, and `demo-zellij.png`, the demo board in

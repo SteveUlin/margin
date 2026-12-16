@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub fn nfc(s: &str) -> Cow<'_, str> {
     match is_nfc_quick(s.chars()) {
@@ -16,20 +16,147 @@ pub fn nfc(s: &str) -> Cow<'_, str> {
     }
 }
 
+/// The one normalisation text gets on its way into a [`crate::Grid`]: composed ([`nfc`]) and
+/// with every soft hyphen (U+00AD) dropped. `Grid::put_clipped` calls it, and that is the only
+/// door from a string to cells, so neither a decomposed accent nor a soft hyphen reaches the
+/// grid or the terminal.
+///
+/// Why the soft hyphen goes: bare Ghostty 1.4.1-dev advances a cell for a raw one and Zellij
+/// 0.46.1 advances none (ran `sheet --widths` in both, 2026-12-15), so no count is right in
+/// both hosts. [`width`] counts it 0, so a width measured on the raw text is the width drawn.
+pub fn clean(s: &str) -> Cow<'_, str> {
+    if !s.contains(SOFT_HYPHEN) {
+        return nfc(s);
+    }
+    let kept: String = s.chars().filter(|c| *c != SOFT_HYPHEN).collect();
+    Cow::Owned(nfc(&kept).into_owned())
+}
+
+const SOFT_HYPHEN: char = '\u{AD}';
+const VS15: char = '\u{FE0E}';
+const VS16: char = '\u{FE0F}';
+
+/// Characters `unicode-width` 0.2 counts 0 and Ghostty 1.4.1-dev advances a cell for (ran
+/// `sheet --widths a+<mark>` for each, 2026-12-15), as inclusive ranges. Two kinds:
+/// spacing vowel signs that Unicode lets extend a cluster (Bengali, Tamil and Malayalam aa,
+/// the Kannada and Sinhala lengtheners, Balinese tedung, the Hangul tone marks, musical
+/// stems), and marks written before their base (Syriac abbreviation mark, Malayalam dot reph).
+const SPACING_AS_THE_TERMINAL_COUNTS: &[(u32, u32)] = &[
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x09BE, 0x09BE),
+    (0x09D7, 0x09D7),
+    (0x0B3E, 0x0B3E),
+    (0x0B57, 0x0B57),
+    (0x0BBE, 0x0BBE),
+    (0x0BD7, 0x0BD7),
+    (0x0CC0, 0x0CC0),
+    (0x0CC2, 0x0CC2),
+    (0x0CC7, 0x0CC8),
+    (0x0CCA, 0x0CCB),
+    (0x0CD5, 0x0CD6),
+    (0x0D3E, 0x0D3E),
+    (0x0D4E, 0x0D4E),
+    (0x0D57, 0x0D57),
+    (0x0DCF, 0x0DCF),
+    (0x0DDF, 0x0DDF),
+    (0x1715, 0x1715),
+    (0x1734, 0x1734),
+    (0x1B35, 0x1B35),
+    (0x1B3B, 0x1B3B),
+    (0x1B3D, 0x1B3D),
+    (0x1B43, 0x1B44),
+    (0x1BAA, 0x1BAA),
+    (0x1BF2, 0x1BF3),
+    (0x302E, 0x302F),
+    (0x111C0, 0x111C0),
+    (0x111C2, 0x111C3),
+    (0x11235, 0x11235),
+    (0x1133E, 0x1133E),
+    (0x1134D, 0x1134D),
+    (0x11357, 0x11357),
+    (0x113B8, 0x113B8),
+    (0x113C2, 0x113C2),
+    (0x113C5, 0x113C5),
+    (0x113C7, 0x113CA),
+    (0x113CC, 0x113CD),
+    (0x113CF, 0x113CF),
+    (0x114B0, 0x114B0),
+    (0x114BD, 0x114BD),
+    (0x115AF, 0x115AF),
+    (0x116B6, 0x116B6),
+    (0x11930, 0x11930),
+    (0x1193D, 0x1193D),
+    (0x1193F, 0x1193F),
+    (0x11941, 0x11941),
+    (0x11A84, 0x11A89),
+    (0x11D46, 0x11D46),
+    (0x11F02, 0x11F02),
+    (0x11F41, 0x11F41),
+    (0x16FF0, 0x16FF1),
+    (0x1D165, 0x1D166),
+    (0x1D16D, 0x1D172),
+];
+
+/// Cells one character adds to its cluster, as Ghostty counts: `unicode-width`'s answer but for
+/// a regional indicator (2, where the table says 1 and a pair 2), the spacing marks above (1),
+/// and four characters that draw nothing (0).
+fn char_width(c: char) -> usize {
+    match c {
+        '\u{1F1E6}'..='\u{1F1FF}' => 2,
+        // soft hyphen, Hangul choseong filler, line and paragraph separator
+        SOFT_HYPHEN | '\u{115F}' | '\u{2028}' | '\u{2029}' => 0,
+        _ => {
+            let cp = c as u32;
+            // most text is below the table's first entry and never searches it
+            let listed = cp >= 0x070F && SPACING_AS_THE_TERMINAL_COUNTS.iter().any(|(lo, hi)| (*lo..=*hi).contains(&cp));
+            UnicodeWidthChar::width(c).unwrap_or(0).max(listed as usize)
+        }
+    }
+}
+
+/// Cells `base` takes once a variation selector follows it. A selector changes only a
+/// character that has both an emoji and a text form (`☑`, `©`, a keycap digit: VS16 makes it
+/// 2, VS15 makes it 1); after anything else (`a`, `→`, `★`, a face) it changes nothing.
+/// `unicode-width` knows those sequences, all but six wide characters with a text form.
+fn selected_width(base: char, selector: char) -> usize {
+    if selector == VS15 && matches!(base, '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}' | '\u{1F202}' | '\u{1F237}') {
+        return 1;
+    }
+    let mut buf = [0u8; 8];
+    let n = base.encode_utf8(&mut buf).len();
+    let m = selector.encode_utf8(&mut buf[n..]).len();
+    // the two characters just encoded: always valid UTF-8
+    std::str::from_utf8(&buf[..n + m]).map(UnicodeWidthStr::width).unwrap_or(char_width(base))
+}
+
 /// Terminal cell width of one grapheme cluster: 0, 1 or 2.
 ///
-/// The cluster's first character decides (a base plus combining marks is as wide as its base),
-/// except that an emoji variation selector (U+FE0F) or a ZWJ sequence widens it to 2, which is
-/// how Ghostty and kitty draw them.
+/// The count is Ghostty's (1.4.1-dev, measured with `sheet --widths`; the spec
+/// `widths_of_flags_and_spacing_vowels_match_the_terminal` holds the table): the cluster's
+/// characters add up, to 2 at most. So a base with combining marks is as wide as its base, a
+/// base with a spacing vowel (Thai sara am, a Devanagari matra) or a second consonant is 2, a
+/// flag is 2, and an emoji sequence is 2 however long. A variation selector widens or narrows
+/// only a character that has both forms ([`selected_width`]). A control character is 0, a tab
+/// too.
+///
+/// Zellij 0.46.1 reports another cursor advance for a few rare clusters (a regional indicator
+/// alone 1, a conjunct of three consonants 3, a base with Bengali or Tamil aa 1: tests/shot's
+/// widths-zellij.txt). Ghostty decides, since it is the terminal that draws, and a row of
+/// those clusters drawn through Zellij still ends in line (the sheet's `by host` row, shot
+/// 2026-12-15).
+///
+/// Not matched: an emoji modifier after a character that takes none (`a` + U+1F3FB). Ghostty
+/// draws the two apart, 3 or 4 cells; here they are one cluster of 2.
 pub fn grapheme_width(g: &str) -> usize {
-    let mut chars = g.chars();
-    let Some(first) = chars.next() else { return 0 };
-    if first.is_control() {
-        return 0;
-    }
-    let mut w = UnicodeWidthChar::width(first).unwrap_or(0);
-    if g.contains('\u{FE0F}') || (g.contains('\u{200D}') && w > 0) {
-        w = 2;
+    let (mut w, mut prev) = (0usize, None);
+    for c in g.chars() {
+        match (c, prev) {
+            (VS15 | VS16, Some(base)) => w = w.saturating_sub(char_width(base)) + selected_width(base, c),
+            _ => w += char_width(c),
+        }
+        prev = Some(c);
     }
     w.min(2)
 }
@@ -209,37 +336,106 @@ mod tests {
         assert_eq!(width("👨\u{200D}👩\u{200D}👧"), 2);
         assert_eq!(width("\u{1b}"), 0);
     }
-    /// OPEN, sulin's call: the width table. `grapheme_width` lets a cluster's first character
-    /// decide, so a flag (two regional indicators) and a base with a spacing vowel count 1,
-    /// where Ghostty 1.4.1-dev and Zellij 0.46.1 both advance 2 (measured with `sheet --widths`,
-    /// tests/shot/widths.txt and widths-zellij.txt, 2026-12-15). A row holding one draws a cell
-    /// wider than vellum counted and pushes the rest of the row right. The question: follow
-    /// the terminal (sum the cluster's spacing characters, capped at 2), or keep the rule and
-    /// keep such text out.
+    /// The width table is the terminal's: each row is a cluster and the cells Ghostty 1.4.1-dev
+    /// (c390e71) advanced for it, measured with `sheet --widths` under tools/shot on 2026-12-15
+    /// (tests/shot/widths.txt). A cluster vellum counts differently draws wider or narrower
+    /// than its cells and pushes the rest of its row out of line.
     #[test]
-    #[ignore = "open question: count a flag and a base + spacing vowel as the terminal does (2 cells)"]
     fn widths_of_flags_and_spacing_vowels_match_the_terminal() {
         let measured = [
+            // flags: a pair of regional indicators, and one alone
             ("flag", "\u{1F1EF}\u{1F1F5}", 2),
+            ("lone regional indicator", "\u{1F1EF}", 2),
+            ("flag + lone regional indicator", "\u{1F1EF}\u{1F1F5}\u{1F1FA}", 4),
+            ("tag flag", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", 2),
+            // a base and a spacing vowel or sign: two cells
             ("thai + sara am", "\u{E01}\u{E33}", 2),
-            ("devanagari + vowel", "\u{915}\u{93F}", 2),
+            ("thai + tone + sara am", "\u{E19}\u{E49}\u{E33}", 2),
+            ("lao + am", "\u{E81}\u{EB3}", 2),
+            ("devanagari + i", "\u{915}\u{93F}", 2),
+            ("devanagari + aa", "\u{915}\u{93E}", 2),
+            ("devanagari + visarga", "\u{915}\u{903}", 2),
+            ("bengali + i", "\u{995}\u{9BF}", 2),
+            ("bengali + aa", "\u{995}\u{9BE}", 2),
+            ("tamil + o", "\u{B95}\u{BCA}", 2),
+            ("tamil + aa", "\u{B95}\u{BBE}", 2),
+            ("kannada + ii", "\u{C95}\u{CC0}", 2),
+            ("malayalam + i", "\u{D15}\u{D3F}", 2),
+            ("malayalam + aa", "\u{D15}\u{D3E}", 2),
+            ("sinhala + aa", "\u{D9A}\u{DCF}", 2),
+            ("khmer + aa", "\u{1780}\u{17B6}", 2),
+            ("myanmar + medial ra", "\u{1000}\u{103C}", 2),
+            ("balinese + tedung", "\u{1B13}\u{1B35}", 2),
+            ("halfwidth ka + dakuten", "\u{FF76}\u{FF9E}", 2),
+            // a conjunct: never more than two cells, however many consonants
             ("devanagari conjunct", "\u{915}\u{94D}\u{937}", 2),
+            ("devanagari conjunct + vowel", "\u{915}\u{94D}\u{937}\u{93F}", 2),
+            ("devanagari 3 consonants", "\u{915}\u{94D}\u{937}\u{94D}\u{92E}", 2),
+            // a mark written before its base
+            ("arabic number sign + digit", "\u{600}1", 2),
+            ("syriac abbreviation mark + alaph", "\u{70F}\u{710}", 2),
+            ("malayalam dot reph + ka", "\u{D4E}\u{D15}", 2),
+            // a spacing mark alone still takes its cell
+            ("sara am alone", "\u{E33}", 1),
+            ("bengali aa alone", "\u{9BE}", 1),
+            // marks that take no cell
+            ("thai + vowel above + tone", "\u{E17}\u{E35}\u{E48}", 1),
+            ("devanagari + anusvara", "\u{915}\u{902}", 1),
+            ("devanagari + virama", "\u{915}\u{94D}", 1),
+            ("sinhala + i", "\u{D9A}\u{DD2}", 1),
+            ("tibetan + i", "\u{F40}\u{F72}", 1),
+            ("arabic + fatha", "\u{628}\u{64E}", 1),
+            ("hebrew + points", "\u{5E9}\u{5B8}\u{5C1}", 1),
+            ("a + 3 marks", "a\u{300}\u{301}\u{302}", 1),
+            ("hash + keycap", "#\u{20E3}", 1),
+            ("a + zwj", "a\u{200D}", 1),
+            ("a + diaeresis + zwj, then b", "a\u{308}\u{200D}b", 2),
+            // wide bases stay two
+            ("hangul jamo", "\u{1112}\u{1161}\u{11AB}", 2),
+            ("hangul lv + t", "\u{AC00}\u{11A8}", 2),
+            ("hiragana + dakuten", "\u{304B}\u{3099}", 2),
+            ("emoji + skin tone", "\u{1F44D}\u{1F3FD}", 2),
+            ("text hand + skin tone", "\u{261D}\u{1F3FB}", 2),
+            ("emoji zwj sequence", "\u{1F469}\u{200D}\u{1F4BB}", 2),
+            ("text-form zwj sequence", "\u{26F9}\u{200D}\u{2642}", 2),
+            ("flag zwj sequence", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}", 2),
+            // variation selectors: only on a character that has an emoji and a text form
+            ("warning + VS16", "\u{26A0}\u{FE0F}", 2),
+            ("copyright + VS16", "\u{A9}\u{FE0F}", 2),
+            ("digit + VS16", "1\u{FE0F}", 2),
+            ("keycap sequence", "1\u{FE0F}\u{20E3}", 2),
+            ("a + VS16", "a\u{FE0F}", 1),
+            ("arrow + VS16", "\u{2192}\u{FE0F}", 1),
+            ("black star + VS16", "\u{2605}\u{FE0F}", 1),
+            ("VS16 alone", "\u{FE0F}", 0),
+            ("heart + VS15", "\u{2764}\u{FE0E}", 1),
+            ("high voltage + VS15", "\u{26A1}\u{FE0E}", 1),
+            ("star emoji + VS15", "\u{2B50}\u{FE0E}", 1),
+            ("mahjong dragon + VS15", "\u{1F004}\u{FE0E}", 1),
+            ("circled congratulation + VS15", "\u{3297}\u{FE0E}", 1),
+            ("grinning face + VS15", "\u{1F600}\u{FE0E}", 2),
+            // characters that draw nothing
+            ("zero width space", "\u{200B}", 0),
+            ("hangul choseong filler", "\u{115F}", 0),
+            ("line separator", "\u{2028}", 0),
+            ("paragraph separator", "\u{2029}", 0),
         ];
         let off: Vec<_> = measured
             .iter()
-            .filter(|(_, g, cells)| grapheme_width(g) != *cells)
-            .map(|(what, g, cells)| format!("{what}: vellum {}, terminal {cells}", grapheme_width(g)))
+            .filter(|(_, s, cells)| width(s) != *cells)
+            .map(|(what, s, cells)| format!("{what}: vellum {}, terminal {cells}", width(s)))
             .collect();
         assert!(off.is_empty(), "{off:#?}");
     }
-    /// OPEN, sulin's call: a soft hyphen (U+00AD) counts 0 and the grid drops it, so the screen
-    /// agrees with the count today. Bare Ghostty gives a raw one a cell, Zellij none (same two
-    /// files), so drawing it would shift rows in one host or the other. The question: keep
-    /// dropping it, or draw it as a cell.
+    /// A soft hyphen (U+00AD) never reaches the grid: bare Ghostty gives a raw one a cell and
+    /// Zellij gives it none (measured, same run), so [`clean`] drops it and it counts no cells.
     #[test]
-    #[ignore = "open question: a soft hyphen as a cell (bare Ghostty) or dropped (Zellij, vellum today)"]
-    fn a_soft_hyphen_takes_the_cell_ghostty_gives_it() {
-        assert_eq!(grapheme_width("\u{AD}"), 1);
+    fn a_soft_hyphen_is_stripped_and_counts_no_cells() {
+        assert_eq!(clean("co\u{AD}op\u{AD}"), "coop");
+        assert_eq!((grapheme_width("\u{AD}"), width("co\u{AD}op")), (0, 4));
+        assert_eq!(truncate("co\u{AD}operate", 5), "coop…", "a cut counts cells, so the hyphen takes none of the room");
+        assert_eq!(clean("e\u{301}\u{AD}"), "é", "and the rest is still composed");
+        assert!(matches!(clean("plain"), Cow::Borrowed(_)));
     }
     #[test]
     fn nfc_composes() {

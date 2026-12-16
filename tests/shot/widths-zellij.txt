@@ -1,28 +1,44 @@
  Zellij (shot)  claude  +                                                           [ 1 running ▾ ] 
-cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); 4 of 41 differ      
-ok   v1 t1 ascii 61                         a     ok   v1 t1 thai + vowel + tone E17+E35+E48  ที่         
-ok   v1 t1 e acute, precomposed E9          é     DIFF v1 t2 devanagari + vowel 915+93F       कि        
-ok   v1 t1 e + combining acute 65+301       é     DIFF v1 t2 devanagari conjunct 915+94D+937  क्ष        
-ok   v1 t1 a + candrabindu 61+310           a̐     ok   v1 t1 nerd icon F00C                            
-ok   v1 t1 x + stroke overlay 78+336        x̶     ok   v1 t1 nerd icon F06A9                  󰚩         
-ok   v2 t2 cjk ideograph 65E5               日    ok   v1 t1 powerline cap E0B6                        
-ok   v1 t1 halfwidth katakana FF71          ｱ     ok   v1 t1 box drawing 2500                 ─         
-ok   v2 t2 fullwidth latin FF21             Ａ    ok   v1 t1 braille 28FF                     ⣿         
-ok   v2 t2 hangul jamo 1112+1161+11AB       한    ok   v1 t1 sextant 1FB00                    🬀         
-ok   v2 t2 emoji 1F600                      😀    ok   v1 t1 octant 1CD00                     𜴀         
-ok   v2 t2 emoji 2705                       ✅    ok   v1 t1 arrow 2192                       →         
-ok   v2 t2 emoji + skin tone 1F44D+1F3FD    👍🏽    ok   v1 t1 ellipsis 2026                    …         
-ok   v2 t2 emoji zwj sequence 1F469+200D+1F 👩‍💻    ok   v1 t1 middle dot B7                    ·         
-DIFF v1 t2 flag 1F1EF+1F1F5                 🇯🇵    ok   v1 t1 black circle 25CF                ●         
-ok   v1 t1 warning sign 26A0                ⚠     ok   v1 t1 black star 2605                  ★         
-ok   v2 t2 warning sign + VS16 26A0+FE0F    ⚠️    ok   v1 t1 black hexagon 2B22               ⬢         
-ok   v2 t2 heart + VS16 2764+FE0F           ❤️    ok   v2 t2 star emoji 2B50                  ⭐        
-ok   v1 t1 heart + VS15 2764+FE0E           ❤︎     ok   v1 t1 no-break space A0                          
-ok   v2 t2 keycap sequence 31+FE0F+20E3     1️⃣    ok   v0 t0 soft hyphen AD                   ­         ok   v2 t2 ballot + VS16 2611+FE0F          ☑️    ok   v0 t0 zero width space 200B                      
-DIFF v1 t2 thai + sara am E01+E33           กำ                                                          
+cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); 5 of 80 differ      
+ok   v1 t1 ascii 61                         a     ok   v0 t0 zero width space 200B                      
+ok   v1 t1 e acute, precomposed E9          é     ok   v2 t2 flag 1F1FA+1F1F8                 🇺🇸        
+ok   v1 t1 e + combining acute 65+301       é     DIFF v2 t1 lone regional indicator 1F1EF    🇯        ok   v1 t1 a + candrabindu 61+310           a̐     ok   v2 t2 tag flag 1F3F4+E0067+E0062+E0065 🏴󠁧󠁢󠁥󠁮󠁧󠁿        
+ok   v1 t1 x + stroke overlay 78+336        x̶     ok   v2 t2 flag zwj sequence 1F3F3+FE0F+200 🏳️‍🌈        
+ok   v2 t2 cjk ideograph 65E5               日    ok   v2 t2 heart zwj sequence 2764+FE0F+200 ❤️‍🔥        
+ok   v1 t1 halfwidth katakana FF71          ｱ     ok   v2 t2 emoji + VS15 1F600+FE0E          😀        
+ok   v2 t2 fullwidth latin FF21             Ａ    ok   v2 t2 emoji + dangling zwj 1F600+200D  😀‍        
+ok   v2 t2 hangul jamo 1112+1161+11AB       한    ok   v1 t1 a + zwj 61+200D                  a‍         
+ok   v2 t2 emoji 1F600                      😀    ok   v2 t2 digit + VS16 31+FE0F             1️        
+ok   v2 t2 emoji 2705                       ✅    ok   v1 t1 hash + keycap 23+20E3            #⃣         
+ok   v2 t2 emoji + skin tone 1F44D+1F3FD    👍🏽    ok   v2 t2 thai + tone + sara am E19+E49+E3 น้ำ        
+ok   v2 t2 emoji zwj sequence 1F469+200D+1F 👩‍💻    ok   v2 t2 lao + am E81+EB3                 ກຳ        
+ok   v2 t2 flag 1F1EF+1F1F5                 🇯🇵    ok   v2 t2 devanagari + aa 915+93E          का        
+ok   v1 t1 warning sign 26A0                ⚠     ok   v2 t2 devanagari + ii 915+940          की        
+ok   v2 t2 warning sign + VS16 26A0+FE0F    ⚠️    ok   v2 t2 devanagari + o 915+94B           को        
+ok   v2 t2 heart + VS16 2764+FE0F           ❤️    ok   v1 t1 devanagari + anusvara 915+902    कं         
+ok   v1 t1 heart + VS15 2764+FE0E           ❤︎     ok   v2 t2 devanagari + visarga 915+903     कः        
+ok   v2 t2 keycap sequence 31+FE0F+20E3     1️⃣    DIFF v2 t3 devanagari conjunct + vowel 915+ क्षि       
+ok   v2 t2 ballot + VS16 2611+FE0F          ☑️    DIFF v2 t3 devanagari 3 consonants 915+94D+ क्ष्म       
+ok   v2 t2 thai + sara am E01+E33           กำ    ok   v1 t1 devanagari + virama 915+94D      क्         
+ok   v1 t1 thai + vowel + tone E17+E35+E48  ที่     ok   v2 t2 bengali + i 995+9BF              কি        
+ok   v2 t2 devanagari + vowel 915+93F       कि    DIFF v2 t1 bengali + aa 995+9BE             কা        ok   v2 t2 devanagari conjunct 915+94D+937  क्ष    ok   v2 t2 bengali + o 995+9CB              কো        
+ok   v1 t1 nerd icon F00C                        ok   v2 t2 tamil + i B95+BBF                கி        
+ok   v1 t1 nerd icon F06A9                  󰚩     ok   v2 t2 tamil + o B95+BCA                கொ        
+ok   v1 t1 powerline cap E0B6                    ok   v2 t2 malayalam + i D15+D3F            കി        
+ok   v1 t1 box drawing 2500                 ─     ok   v1 t1 sinhala + i D9A+DD2              කි         
+ok   v1 t1 braille 28FF                     ⣿     ok   v2 t2 khmer + aa 1780+17B6             កា        
+ok   v1 t1 sextant 1FB00                    🬀     ok   v2 t2 myanmar + aa 1000+102C           ကာ        
+ok   v1 t1 octant 1CD00                     𜴀     ok   v2 t2 myanmar + medial ra 1000+103C    ကြ        
+ok   v1 t1 arrow 2192                       →     ok   v1 t1 tibetan + i F40+F72              ཀི         
+ok   v1 t1 ellipsis 2026                    …     ok   v1 t1 arabic + fatha 628+64E           بَ         
+ok   v1 t1 middle dot B7                    ·     ok   v2 t2 arabic number sign + digit 600+3 ؀1        
+ok   v1 t1 black circle 25CF                ●     ok   v1 t1 hebrew + points 5E9+5B8+5C1      שָׁ         
+ok   v1 t1 black star 2605                  ★     DIFF v2 t1 halfwidth ka + dakuten FF76+FF9E ｶﾞ        ok   v1 t1 black hexagon 2B22               ⬢     ok   v2 t2 hiragana + dakuten 304B+3099     が        
+ok   v2 t2 star emoji 2B50                  ⭐    ok   v2 t2 cjk + VS1 65E5+FE00              日︀        
+ok   v1 t1 no-break space A0                      ok   v2 t2 hangul lv + t AC00+11A8          각        
+ok   v0 t0 soft hyphen AD                         ok   v1 t1 a + 3 marks 61+300+301+302       à́̂         
                                                                                                         
 q quits                                                                                                 
-                                                                                                        
                                                                                                         
                                                                                                         
                                                                                                         

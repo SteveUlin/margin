@@ -8,7 +8,7 @@
 use crate::color::Rgb;
 use crate::layout::Rect;
 use crate::style::{sgr_transition, Style, Underline};
-use crate::text::{graphemes, nfc};
+use crate::text::{clean, graphemes};
 use std::fmt::Write;
 
 /// A cell's symbol. Most cells hold one `char`, so they never allocate.
@@ -114,7 +114,7 @@ impl Grid {
     /// Put text at (x, y) clipped to `clip`; returns the x after the last drawn cell.
     /// A wide grapheme that would straddle the clip edge becomes a space, as terminals do.
     pub fn put_clipped(&mut self, x: u16, y: u16, s: &str, style: Style, clip: Rect) -> u16 {
-        let s = nfc(s);
+        let s = clean(s);
         let mut cx = x as i32;
         if y < clip.y || y >= clip.bottom() || y >= self.h {
             return (x as usize + crate::text::width(&s)).min(u16::MAX as usize) as u16;
@@ -496,6 +496,30 @@ mod tests {
         let mut g = Grid::new(4, 1);
         g.put(0, 0, "e\u{301}x", Style::default());
         assert_eq!(g.to_text(), "éx\n");
+    }
+    /// A soft hyphen is stripped where text becomes cells (`text::clean`): it takes no cell,
+    /// no cell holds it, and so `diff` never sends one.
+    #[test]
+    fn put_strips_a_soft_hyphen() {
+        let mut g = Grid::new(6, 1);
+        let end = g.put(0, 0, "co\u{AD}op\u{AD}", Style::default());
+        assert_eq!((g.to_text().as_str(), end), ("coop\n", 4));
+        let mut bytes = String::new();
+        diff(None, &g, &mut bytes);
+        assert!(!bytes.contains('\u{AD}'), "{bytes:?}");
+    }
+    /// A flag and a base with a spacing vowel take the two cells the terminal gives them, so
+    /// what follows lands where the terminal's cursor is.
+    #[test]
+    fn put_gives_a_flag_and_a_spacing_vowel_two_cells() {
+        let mut g = Grid::new(10, 1);
+        let ink = Style::fg(Rgb(1, 1, 1));
+        let end = g.put(0, 0, "\u{1F1EF}\u{1F1F5}|\u{E01}\u{E33}|\u{915}\u{93F}|", ink);
+        assert_eq!(end, 9);
+        assert_lines(
+            &g.to_styled_text(&[("ink", Rgb(1, 1, 1))]),
+            &["\u{1F1EF}\u{1F1F5}|\u{E01}\u{E33}|\u{915}\u{93F}|", "", "a<aa<aa<a.", "", "a = ink on -"],
+        );
     }
     /// OPEN, sulin's call: what a tab draws as. Today `put` drops it (a control character is
     /// zero cells wide), so `a\tb` reads `ab`. This spec holds the smallest answer, one blank
@@ -931,7 +955,24 @@ mod oracle {
     /// Draw `strokes` random puts, clipped puts, blits, fills and tints: narrow, wide and joined
     /// glyphs that overwrite each other's halves and straddle the edges.
     fn scribble(r: &mut Rng, g: &mut Grid, strokes: u16) {
-        const WORDS: [&str; 12] = ["a", "bc", "日", "日本", "👍", "x日y", " ", "é", "wide漢字", "❤\u{fe0f}", "--", "👩\u{200d}💻"];
+        const WORDS: [&str; 16] = [
+            "a",
+            "bc",
+            "日",
+            "日本",
+            "👍",
+            "x日y",
+            " ",
+            "é",
+            "wide漢字",
+            "❤\u{fe0f}",
+            "--",
+            "👩\u{200d}💻",
+            "\u{1F1EF}\u{1F1F5}",
+            "x\u{E01}\u{E33}",
+            "\u{915}\u{94D}\u{937}y",
+            "co\u{AD}op",
+        ];
         for _ in 0..strokes {
             let (x, y) = (r.below(g.w), r.below(g.h));
             let style = any_style(r, g);

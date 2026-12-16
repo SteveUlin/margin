@@ -15,7 +15,7 @@ Bottom up; each file's `//!` header says more.
 | `term` | Raw mode, alternate screen, size, SIGWINCH, a poll loop over stdin and extra fds; restores the terminal on drop and on panic. |
 | `input` | Bytes to events: keys (legacy and kitty protocol), SGR mouse, paste, focus, terminal replies. |
 | `style`, `color` | A cell's style and its minimal SGR transition; 24-bit colours, blending, the palettes. |
-| `text` | NFC, grapheme clusters, cell widths, wrap and truncate. Every width comes from here. |
+| `text` | `clean` (the one normalisation on the way into a grid: NFC, soft hyphens dropped), grapheme clusters, cell widths as Ghostty counts them, wrap and truncate. Every width comes from here. |
 | `grid` | The cell grid: `put`, `fill`, `tint`, `blit`, and `diff`, the only code that writes escape sequences. Also the test tools: `to_styled_text`, `assert_lines`, and the `diff` oracle. |
 | `layout` | `Rect`, insets, and splits by fixed, percentage and fill constraints. |
 | `anim` | Tweens, closed-form springs and a wake clock; time is an argument, never read. |

@@ -238,6 +238,13 @@ impl Sheet {
             "e\u{301} a\u{310} n\u{308} e\u{323}\u{302} o\u{304}\u{301} x\u{336} |a\u{310}|e\u{323}\u{302}|  กำ ที่ कि  ñ ü ç (precomposed)",
             base,
         );
+        // clusters of two spacing characters: a base and a spacing vowel, a conjunct, a mark
+        // before its base, flags. The terminal gives each two cells, and so does vellum.
+        row(g, &mut y, "clusters", "กำ น้ำ ກຳ कि की कः क्ष কি கொ കി កា ကြ \u{600}1 |กำ|कि|क्ष|🇯🇵|🇺🇸|  co\u{ad}op (soft hyphen stripped)", base);
+        // the same kind, where Zellij 0.46 reports another cursor advance than Ghostty (`sheet
+        // --widths` under each). Drawn through Zellij the row still ends in line (shot
+        // 2026-12-15): Ghostty places the glyphs either way.
+        row(g, &mut y, "  by host", "🇯 কা கா കാ क्षि क्ष्म ｶﾞ  (zellij's cursor counts these otherwise; the edge holds)", base);
 
         g.put(1, y, "styles", dim);
         let mut sx = LABEL;
@@ -405,16 +412,67 @@ const WIDTH_SAMPLES: &[(&str, &str)] = &[
     ("\u{a0}", "no-break space"),
     ("\u{ad}", "soft hyphen"),
     ("\u{200b}", "zero width space"),
+    // clusters of more than one spacing character: the cases `text::grapheme_width`'s rule
+    // was measured against
+    ("\u{1f1fa}\u{1f1f8}", "flag"),
+    ("\u{1f1ef}", "lone regional indicator"),
+    ("\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", "tag flag"),
+    ("\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}", "flag zwj sequence"),
+    ("\u{2764}\u{fe0f}\u{200d}\u{1f525}", "heart zwj sequence"),
+    ("\u{1f600}\u{fe0e}", "emoji + VS15"),
+    ("\u{1f600}\u{200d}", "emoji + dangling zwj"),
+    ("a\u{200d}", "a + zwj"),
+    ("1\u{fe0f}", "digit + VS16"),
+    ("#\u{20e3}", "hash + keycap"),
+    ("\u{e19}\u{e49}\u{e33}", "thai + tone + sara am"),
+    ("\u{e81}\u{eb3}", "lao + am"),
+    ("\u{915}\u{93e}", "devanagari + aa"),
+    ("\u{915}\u{940}", "devanagari + ii"),
+    ("\u{915}\u{94b}", "devanagari + o"),
+    ("\u{915}\u{902}", "devanagari + anusvara"),
+    ("\u{915}\u{903}", "devanagari + visarga"),
+    ("\u{915}\u{94d}\u{937}\u{93f}", "devanagari conjunct + vowel"),
+    ("\u{915}\u{94d}\u{937}\u{94d}\u{92e}", "devanagari 3 consonants"),
+    ("\u{915}\u{94d}", "devanagari + virama"),
+    ("\u{995}\u{9bf}", "bengali + i"),
+    ("\u{995}\u{9be}", "bengali + aa"),
+    ("\u{995}\u{9cb}", "bengali + o"),
+    ("\u{b95}\u{bbf}", "tamil + i"),
+    ("\u{b95}\u{bca}", "tamil + o"),
+    ("\u{d15}\u{d3f}", "malayalam + i"),
+    ("\u{d9a}\u{dd2}", "sinhala + i"),
+    ("\u{1780}\u{17b6}", "khmer + aa"),
+    ("\u{1000}\u{102c}", "myanmar + aa"),
+    ("\u{1000}\u{103c}", "myanmar + medial ra"),
+    ("\u{f40}\u{f72}", "tibetan + i"),
+    ("\u{628}\u{64e}", "arabic + fatha"),
+    ("\u{600}1", "arabic number sign + digit"),
+    ("\u{5e9}\u{5b8}\u{5c1}", "hebrew + points"),
+    ("\u{ff76}\u{ff9e}", "halfwidth ka + dakuten"),
+    ("\u{304b}\u{3099}", "hiragana + dakuten"),
+    ("\u{65e5}\u{fe00}", "cjk + VS1"),
+    ("\u{ac00}\u{11a8}", "hangul lv + t"),
+    ("a\u{300}\u{301}\u{302}", "a + 3 marks"),
 ];
 
 /// `sheet --widths`: ask the terminal how far each sample moves the cursor (write it at column
 /// 1, read the position back with `CSI 6 n`) and set that beside vellum's own count. vellum
 /// writes a row as one run and trusts its count, so every DIFF line is a grapheme that shifts
 /// the rest of its row in this terminal.
-fn widths(term: &mut Terminal) -> std::io::Result<()> {
+///
+/// `sheet --widths 915+93F 1F1EF` measures the clusters named (hex codepoints joined by `+`)
+/// in place of the built-in samples: how to ask the terminal about a cluster before changing
+/// `text::grapheme_width`.
+fn widths(term: &mut Terminal, asked: &[String]) -> std::io::Result<()> {
+    let hex = |a: &String| a.split('+').filter_map(|h| u32::from_str_radix(h, 16).ok().and_then(char::from_u32)).collect::<String>();
+    let samples: Vec<(String, &str)> = if asked.is_empty() {
+        WIDTH_SAMPLES.iter().map(|(s, what)| (s.to_string(), *what)).collect()
+    } else {
+        asked.iter().map(|a| (hex(a), "asked")).collect()
+    };
     let mut measured = Vec::new();
-    for (s, _) in WIDTH_SAMPLES {
-        term.write(&format!("\x1b[1;1H\x1b[2K{}\x1b[6n", vellum::text::nfc(s)))?;
+    for (s, _) in &samples {
+        term.write(&format!("\x1b[1;1H\x1b[2K{}\x1b[6n", vellum::text::clean(s)))?;
         let mut buf: Vec<u8> = Vec::new();
         let start = Instant::now();
         let mut col = None;
@@ -430,14 +488,10 @@ fn widths(term: &mut Terminal) -> std::io::Result<()> {
         measured.push(col.map(|c| c - 1));
     }
     let mut out = String::from("\x1b[H\x1b[2J");
-    let diffs = WIDTH_SAMPLES.iter().zip(&measured).filter(|((s, _), m)| **m != Some(vellum::text::width(s))).count();
-    out += &format!(
-        "cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); {} of {} differ\r\n",
-        diffs,
-        WIDTH_SAMPLES.len()
-    );
-    let half = WIDTH_SAMPLES.len().div_ceil(2);
-    for (i, ((s, what), m)) in WIDTH_SAMPLES.iter().zip(&measured).enumerate() {
+    let diffs = samples.iter().zip(&measured).filter(|((s, _), m)| **m != Some(vellum::text::width(s))).count();
+    out += &format!("cells per grapheme: v = vellum's count, t = the terminal's cursor advance (CSI 6n); {} of {} differ\r\n", diffs, samples.len());
+    let half = samples.len().div_ceil(2);
+    for (i, ((s, what), m)) in samples.iter().zip(&measured).enumerate() {
         let v = vellum::text::width(s);
         let t = m.map(|c| c.to_string()).unwrap_or("?".into());
         let mark = if *m == Some(v) { "\x1b[32mok  \x1b[0m" } else { "\x1b[1;31mDIFF\x1b[0m" };
@@ -445,7 +499,7 @@ fn widths(term: &mut Terminal) -> std::io::Result<()> {
         let code: Vec<String> = s.chars().map(|c| format!("{:X}", c as u32)).collect();
         // the sample goes last on its line, so a wrong width moves nothing after it
         out += &format!("\x1b[{row};{x}H{mark} v{v} t{t} {:<32.32}", format!("{what} {}", code.join("+")));
-        out += &format!("\x1b[{row};{}H{}", x + 44, vellum::text::nfc(s));
+        out += &format!("\x1b[{row};{}H{}", x + 44, vellum::text::clean(s));
     }
     out += &format!("\x1b[{};1Hq quits", half + 3);
     term.write(&out)?;
@@ -458,9 +512,10 @@ fn widths(term: &mut Terminal) -> std::io::Result<()> {
 }
 
 fn main() -> std::io::Result<()> {
-    if std::env::args().any(|a| a == "--widths") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--widths") {
         let mut term = Terminal::enter(Modes::default())?;
-        return widths(&mut term);
+        return widths(&mut term, &args[1..]);
     }
     let mut term = Terminal::enter(Modes { mouse: true, kitty_keys: true, ..Default::default() })?;
     let mut parser = Parser::new();
