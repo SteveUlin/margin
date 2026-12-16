@@ -7,14 +7,11 @@
 //!
 //! What differs from cells, and why:
 //!
-//! - **The y scale is fitted to the rows.** A label is text, so it sits on a row; a picture
-//!   could draw its tick anywhere, and a tick half a row off its label reads as a wrong
-//!   number. So the scale is chosen with the rows ([`fit_rows`]): each row stands for a round
-//!   amount, every labelled value lies on the centre line of a row, and its grid line is drawn
-//!   exactly there. The price is height: over random ranges the data fills 85% of the picture
-//!   on average and 45% at worst (ran: `every_label_of_a_fitted_scale_lies_on_the_centre_of_a_row`),
-//!   where cells waste at most one fine step; and a fixed bound is where values are cut, not
-//!   where the picture ends.
+//! - **A grid line at each label.** The y scale is the one cells use, fitted to the rows
+//!   ([`fit_rows`], [`Anchor::Centre`]): every labelled value lies on the centre line of a row,
+//!   and a picture can draw its grid line exactly there, where a tick half a row off its label
+//!   would read as a wrong number. Columns stand on the bottom row's centre line too, where
+//!   block columns stand on the body's bottom edge.
 //! - **No spine and no rule.** Grid lines at the labelled values do the spine's work, so its
 //!   column stays blank, and the x labels sit directly under the picture with tick marks at
 //!   the picture's bottom edge: the row the `└──┬──` rule took goes to the body.
@@ -29,114 +26,8 @@
 use super::*;
 use crate::raster::{Raster, MAX_PIXELS};
 
-/// How far past the centre of the outermost rows a value may sit, in rows. Half a row is the
-/// picture's edge, where a line would lose half its width.
-const EDGE: f64 = 0.45;
-
 /// How solid the area under a filled line is: the grid lines and a second series show through.
 const FILL: f32 = 0.22;
-
-/// A y scale fitted to `rows` rows of text.
-struct Rows {
-    /// `lo` and `hi` are the values at the picture's bottom and top edge; each tick lies on the
-    /// centre line of a row.
-    scale: Scale,
-    /// The ends the plot's bounds fix; a value past one rides it.
-    cut: (f64, f64),
-    rows: u16,
-}
-
-impl Rows {
-    /// Fit `data`, the `extra` values that must show and the ends `b` fixes. `on_line`: a value
-    /// to put on a row's centre line when a fit nearly as tight allows it (a threshold, whose
-    /// label then sits beside its line).
-    fn new(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], on_line: Option<f64>, rows: u16) -> Rows {
-        let (lo, hi) = extent(data, b, extra);
-        let cut = (fixed(b.min).unwrap_or(f64::NEG_INFINITY), fixed(b.max).unwrap_or(f64::INFINITY));
-        let scale = match fit_rows(lo, hi, rows, on_line.filter(|t| t.is_finite())) {
-            Some(fit) => {
-                let top = fit.bottom + (rows as f64 - 1.0) * fit.per;
-                let ticks = ticks_in(fit.bottom, top, fit.step);
-                let labels = tick_labels(&ticks, fit.step);
-                Scale { lo: fit.bottom - fit.per / 2.0, hi: top + fit.per / 2.0, ticks, labels }
-            }
-            // no round fit (a range too wild for the arithmetic): the plain range, unlabelled
-            None => Scale { lo, hi, ticks: Vec::new(), labels: Vec::new() },
-        };
-        Rows { scale, cut, rows }
-    }
-
-    /// The row `v` falls in, counted from the top.
-    fn row_of(&self, v: f64) -> usize {
-        (((1.0 - self.scale.frac(v)) * self.rows as f64).floor() as usize).min(self.rows.saturating_sub(1) as usize)
-    }
-
-    /// Where `v` sits in a picture `h` pixels high.
-    fn y(&self, v: f64, h: f32) -> f32 {
-        ((1.0 - self.scale.frac(v.max(self.cut.0).min(self.cut.1))) * h as f64) as f32
-    }
-
-    /// Whether a value is inside the fixed ends and the picture.
-    fn holds(&self, v: f64) -> bool {
-        v >= self.cut.0.max(self.scale.lo) && v <= self.cut.1.min(self.scale.hi)
-    }
-}
-
-/// A scale on rows: each row stands for `per`, the bottom row's centre for `bottom`, and the
-/// labels are `step` apart, a whole number of rows.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct RowFit {
-    per: f64,
-    bottom: f64,
-    step: f64,
-}
-
-impl RowFit {
-    /// The fit with a label every `every` rows and `step` between labels, when it holds
-    /// `lo..=hi` and shows two labels.
-    fn with(step: f64, every: u32, lo: f64, hi: f64, rows: f64) -> Option<RowFit> {
-        let (k, per) = (every as f64, step / every as f64);
-        // the bottom row's centre is `j` rows' worth: low enough to hold `lo`, and high enough
-        // that the top row holds `hi`
-        let (j_min, j_max) = ((hi / per - (rows - 1.0) - EDGE - 1e-9).ceil(), (lo / per + EDGE + 1e-9).floor());
-        if !(per > 0.0) || !(j_min <= j_max) || !j_min.is_finite() || !j_max.is_finite() {
-            return None;
-        }
-        // a label on the bottom row when that fits (a zero baseline gets its 0), else as low
-        // as the data allows
-        let labelled = (j_max / k).floor() * k;
-        let bottom = if labelled >= j_min { labelled } else { j_max } * per;
-        let top = bottom + (rows - 1.0) * per;
-        let labels = (top / step + 1e-9).floor() - (bottom / step - 1e-9).ceil() + 1.0;
-        (labels >= rows.min(2.0)).then_some(RowFit { per, bottom, step })
-    }
-}
-
-/// The tightest scale for `lo..=hi` on `rows` rows whose labels are 1, 2, 2.5 or 5 times a
-/// power of ten apart and a whole number of rows apart: two to five rows, as cells label about
-/// every other row, and every row when there are four or fewer. Among fits up to 1.75 times as
-/// loose as the tightest, one that puts `on_line` on a row's centre wins: a threshold's label
-/// level with its line is worth that much height (10..48 with a threshold of 30 on seven rows
-/// is 1.6 times looser).
-fn fit_rows(lo: f64, hi: f64, rows: u16, on_line: Option<f64>) -> Option<RowFit> {
-    let n = rows as f64;
-    let least = (hi - lo) / (n - 1.0 + 2.0 * EDGE);
-    if rows == 0 || !(least > 0.0) || !least.is_finite() {
-        return None;
-    }
-    let every = if rows <= 4 { 1 } else { 2 }..=(rows as u32 - 1).clamp(1, 5);
-    let decade = least.log10().floor() as i32;
-    let mut fits: Vec<RowFit> = Vec::new();
-    for e in decade - 1..=decade + 2 {
-        for m in [1.0, 2.0, 2.5, 5.0] {
-            fits.extend(every.clone().filter_map(|k| RowFit::with(m * 10f64.powi(e), k, lo, hi, n)));
-        }
-    }
-    fits.sort_by(|a, b| a.per.total_cmp(&b.per).then(a.step.total_cmp(&b.step)));
-    let tightest = *fits.first()?;
-    let on_a_line = |f: &&RowFit| on_line.is_some_and(|t| (t / f.per - (t / f.per).round()).abs() < 1e-6);
-    fits.iter().take_while(|f| f.per <= tightest.per * 1.75).find(on_a_line).copied().or(Some(tightest))
-}
 
 /// A plot body as pixels: a raster over the body's cells, and the few shapes plots draw.
 struct Body {

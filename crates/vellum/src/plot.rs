@@ -9,7 +9,10 @@
 //!   zebra stripe). [`column_glyph`] and [`bar_glyph`] are the eighth-block helpers on their own.
 //! - **Scales.** [`nice_step`], [`ticks_in`], [`tick_labels`] and [`fmt_num`] turn a data range
 //!   into round tick values and short labels (`0`, `0.5`, `15k`); [`resample`], [`bin`] and
-//!   [`quantile`] reduce data to what fits.
+//!   [`quantile`] reduce data to what fits. A y axis is fitted to its rows: its labels are a
+//!   round step and the same number of rows apart, two or more of them, and each labelled
+//!   value lies exactly where its row says (the centre line for dots, the top edge for
+//!   columns). A plot too narrow for its labels uses its whole height for the data instead.
 //! - **Plots.** One-row plots return [`Piece`]s of an exact cell width, so they sit in a table
 //!   cell or a row ([`Sparkline::pieces`], [`heat_pieces`], [`box_pieces`], [`BarChart::rows`]);
 //!   the rest draw into a [`Grid`] within a [`Rect`] on the ground the caller supplies
@@ -634,7 +637,11 @@ pub fn nice_step(lo: f64, hi: f64, max_ticks: usize) -> f64 {
     fits.unwrap_or(fewest.1)
 }
 
-/// The smallest 1-2-5 spacing with at most `max_ticks` of its multiples inside `lo..=hi`.
+/// The smallest 1-2-5 spacing with at most `max_ticks` of its multiples inside `lo..=hi`, and
+/// never one that leaves a single label: when the next spacing down jumps from one multiple to
+/// more than `max_ticks` (0..43 with two: 50 has one, 20 has three), that one is the answer.
+/// One label says where a value is and not how far the axis runs; the row that draws them
+/// drops any that would touch.
 fn label_step(lo: f64, hi: f64, max_ticks: usize) -> f64 {
     let range = hi - lo;
     if !(range > 0.0) || !range.is_finite() {
@@ -645,13 +652,18 @@ fn label_step(lo: f64, hi: f64, max_ticks: usize) -> f64 {
         return range;
     }
     let mut best = if (10.0 * mag).is_finite() { 10.0 * mag } else { mag };
+    let mut alone = true;
     for m in [5.0, 2.0, 1.0, 0.5, 0.2, 0.1] {
         let s = m * mag;
         let inside = (hi / s + 1e-9).floor() - (lo / s - 1e-9).ceil() + 1.0;
         if inside > max_ticks.max(2) as f64 {
+            if alone {
+                best = s;
+            }
             break;
         }
         best = s;
+        alone = inside < 2.0;
     }
     best
 }
@@ -678,8 +690,8 @@ pub fn ticks_in(lo: f64, hi: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
-/// Labels for ticks `step` apart: the decimals the step needs and no more, so they share a
-/// width, with a `k`/`M`/`G`/`T` suffix once the step reaches a thousand.
+/// Labels for ticks `step` apart: the decimals the step has and no more, so they share a
+/// width and none is rounded, with a `k`/`M`/`G`/`T` suffix once the step reaches a thousand.
 pub fn tick_labels(values: &[f64], step: f64) -> Vec<String> {
     let m = step.abs();
     if !m.is_finite() || m == 0.0 || !(1e-6..1e15).contains(&m) {
@@ -696,7 +708,14 @@ pub fn tick_labels(values: &[f64], step: f64) -> Vec<String> {
     } else {
         (1.0, "")
     };
-    let dec = (-((m / div).log10() + 1e-9).floor()).clamp(0.0, 6.0) as usize;
+    // as many decimals as the step has: 0.5 one, 2.5 one, 0.25 two (a step of 2.5 with none
+    // labelled 17.5 as `18`)
+    let unit = m / div;
+    let whole = |d: &i32| {
+        let x = unit * 10f64.powi(*d);
+        (x - x.round()).abs() < 1e-6 * x.max(1.0)
+    };
+    let dec = (0..=6).find(whole).unwrap_or(6) as usize;
     values
         .iter()
         .map(|v| {
@@ -765,8 +784,8 @@ impl Scale {
     ///
     /// Two spacings are at work. The open ends move to a multiple of a fine spacing (up to
     /// `fine` steps across), so little of the plot is spent on headroom; the labels sit on a
-    /// coarser spacing with at most `max_ticks` of them inside the range. The top row of a plot
-    /// is therefore often unlabeled.
+    /// coarser spacing with at most `max_ticks` of them inside the range. This is an x axis's
+    /// scale, where a label can sit on any column; a y axis is fitted to its rows ([`Rows`]).
     fn new(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], max_ticks: usize, fine: usize) -> Scale {
         let (bmin, bmax) = (fixed(b.min), fixed(b.max));
         let (mut lo, mut hi) = extent(data, b, extra);
@@ -790,6 +809,181 @@ impl Scale {
     fn frac(&self, v: f64) -> f64 {
         frac(v, self.lo, self.hi)
     }
+}
+
+/// How far past the centre of the outermost rows a value may sit, in rows. Half a row is the
+/// body's edge, where a pixel line would lose half its width.
+const EDGE: f64 = 0.45;
+
+/// Where in a row its labelled value sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Anchor {
+    /// On the row's centre line, beside the label's `┤`: braille dots and pixels, whose marks
+    /// can sit anywhere in a row.
+    Centre,
+    /// On the row's top edge: block columns, which stand on the bottom of the body. A label
+    /// names the height of a column that just fills its row, so a full row reads as its label
+    /// says. What the columns stand on (zero) is the body's bottom edge: it has no row, so it
+    /// has no label. Labelling it on the bottom row, as this module once did, put it one row
+    /// closer to the next label than the labels are to each other.
+    Edge,
+}
+
+impl Anchor {
+    /// How far below the bottom row's labelled value and above the top row's a value may sit,
+    /// in rows.
+    fn room(self) -> (f64, f64) {
+        match self {
+            Anchor::Centre => (EDGE, EDGE),
+            Anchor::Edge => (1.0, 0.0),
+        }
+    }
+}
+
+/// A y scale fitted to `rows` rows of text: a label sits on a row, so the scale is chosen with
+/// the rows ([`fit_rows`]). Each row stands for the same amount, the labels are a round step
+/// and a whole number of rows apart, and every labelled value lies exactly where its row's
+/// [`Anchor`] says. The price is height: over random ranges the data fills 85% of a body on
+/// average and 45% at worst (ran: `every_label_of_a_fitted_scale_lies_on_the_centre_of_a_row`
+/// in the `pixels` module); and a fixed bound is where values are cut, not where the body ends.
+struct Rows {
+    /// `lo` and `hi` are the values at the body's bottom and top edge.
+    scale: Scale,
+    /// The ends the plot's bounds fix; a value past one rides it.
+    cut: (f64, f64),
+    rows: u16,
+    anchor: Anchor,
+}
+
+impl Rows {
+    /// Fit `data`, the `extra` values that must show and the ends `b` fixes, with each label
+    /// on its row's centre line. `on_line`: a value to put on a labelled line when a fit
+    /// nearly as tight allows it (a threshold, whose label then sits beside its line).
+    fn new(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], on_line: Option<f64>, rows: u16) -> Rows {
+        Rows::fit(data, b, extra, on_line, rows, Anchor::Centre)
+    }
+
+    /// [`Rows::new`] with the labels where `anchor` says.
+    fn fit(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], on_line: Option<f64>, rows: u16, anchor: Anchor) -> Rows {
+        let (lo, hi) = extent(data, b, extra);
+        let cut = (fixed(b.min).unwrap_or(f64::NEG_INFINITY), fixed(b.max).unwrap_or(f64::INFINITY));
+        let scale = match fit_rows(lo, hi, rows, on_line.filter(|t| t.is_finite()), anchor) {
+            Some(fit) => {
+                let top = fit.bottom + (rows as f64 - 1.0) * fit.per;
+                let ticks = ticks_in(fit.bottom, top, fit.step);
+                let labels = tick_labels(&ticks, fit.step);
+                match anchor {
+                    Anchor::Centre => Scale { lo: fit.bottom - fit.per / 2.0, hi: top + fit.per / 2.0, ticks, labels },
+                    Anchor::Edge => Scale { lo: fit.bottom - fit.per, hi: top, ticks, labels },
+                }
+            }
+            // no round fit (a range too wild for the arithmetic): the plain range, unlabelled
+            None => Scale { lo, hi, ticks: Vec::new(), labels: Vec::new() },
+        };
+        Rows { scale, cut, rows, anchor }
+    }
+
+    /// The same range with no fit, for a body that shows no labels: the data from edge to
+    /// edge. A fit spends height so that labels can sit on rows; without labels that height
+    /// buys nothing.
+    fn plain(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], rows: u16, anchor: Anchor) -> Rows {
+        let (lo, hi) = extent(data, b, extra);
+        let cut = (fixed(b.min).unwrap_or(f64::NEG_INFINITY), fixed(b.max).unwrap_or(f64::INFINITY));
+        Rows { scale: Scale { lo, hi, ticks: Vec::new(), labels: Vec::new() }, cut, rows, anchor }
+    }
+
+    /// The row `v` falls in, counted from the top. A value on the edge between two rows is in
+    /// the lower one, the row it tops (with [`Anchor::Edge`] it is that row's label, and the
+    /// arithmetic must not put it a hair into the row above).
+    fn row_of(&self, v: f64) -> usize {
+        let down = (1.0 - self.scale.frac(v)) * self.rows as f64;
+        let row = match self.anchor {
+            Anchor::Centre => down.floor(),
+            Anchor::Edge => (down + 1e-9).floor(),
+        };
+        (row.max(0.0) as usize).min(self.rows.saturating_sub(1) as usize)
+    }
+
+    /// Where `v` sits between the body's bottom (0) and top (1), cut to the fixed ends.
+    fn frac(&self, v: f64) -> f64 {
+        self.scale.frac(v.max(self.cut.0).min(self.cut.1))
+    }
+
+    /// Where `v` sits in a picture `h` pixels high.
+    fn y(&self, v: f64, h: f32) -> f32 {
+        ((1.0 - self.frac(v)) * h as f64) as f32
+    }
+
+    /// The braille dot row of `v`, counted from the top of a canvas of four dots a row. A
+    /// labelled value is the third dot of its row: the one under the centre line.
+    fn dot(&self, v: f64) -> i64 {
+        let dots = self.rows as i64 * 4;
+        (((1.0 - self.frac(v)) * dots as f64).floor() as i64).clamp(0, (dots - 1).max(0))
+    }
+
+    /// Whether a value is inside the fixed ends and the body.
+    fn holds(&self, v: f64) -> bool {
+        v >= self.cut.0.max(self.scale.lo) && v <= self.cut.1.min(self.scale.hi)
+    }
+}
+
+/// A scale on rows: each row stands for `per`, the bottom row's labelled value is `bottom`,
+/// and the labels are `step` apart, a whole number of rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RowFit {
+    per: f64,
+    bottom: f64,
+    step: f64,
+}
+
+impl RowFit {
+    /// The fit with a label every `every` rows and `step` between labels, when it holds
+    /// `lo..=hi` in the room `anchor` leaves around the rows' values and shows two labels.
+    fn with(step: f64, every: u32, lo: f64, hi: f64, rows: f64, anchor: Anchor) -> Option<RowFit> {
+        let room = anchor.room();
+        let (k, per) = (every as f64, step / every as f64);
+        // the bottom row's value is `j` rows' worth: low enough to hold `lo`, and high enough
+        // that the top row holds `hi`
+        let (j_min, j_max) = ((hi / per - (rows - 1.0) - room.1 - 1e-9).ceil(), (lo / per + room.0 + 1e-9).floor());
+        if !(per > 0.0) || !(j_min <= j_max) || !j_min.is_finite() || !j_max.is_finite() {
+            return None;
+        }
+        // on centre lines: a label on the bottom row when that fits (a zero baseline gets its
+        // 0), else as low as the data allows. On top edges the body's bottom edge is as high as
+        // `lo` allows, so columns from zero stand on the bottom of the body.
+        let labelled = (j_max / k).floor() * k;
+        let bottom = if anchor == Anchor::Centre && labelled >= j_min { labelled } else { j_max } * per;
+        let top = bottom + (rows - 1.0) * per;
+        let labels = (top / step + 1e-9).floor() - (bottom / step - 1e-9).ceil() + 1.0;
+        (labels >= rows.min(2.0)).then_some(RowFit { per, bottom, step })
+    }
+}
+
+/// The tightest scale for `lo..=hi` on `rows` rows whose labels are 1, 2, 2.5 or 5 times a
+/// power of ten apart and a whole number of rows apart: two to five rows, about every other
+/// row, and every row when there are four or fewer. Among fits up to 1.75 times as loose as
+/// the tightest, one that puts `on_line` on a row's labelled line wins: a threshold's label
+/// level with its line is worth that much height (10..48 with a threshold of 30 on seven rows
+/// is 1.6 times looser).
+fn fit_rows(lo: f64, hi: f64, rows: u16, on_line: Option<f64>, anchor: Anchor) -> Option<RowFit> {
+    let n = rows as f64;
+    let room = anchor.room();
+    let least = (hi - lo) / (n - 1.0 + room.0 + room.1);
+    if rows == 0 || !(least > 0.0) || !least.is_finite() {
+        return None;
+    }
+    let every = if rows <= 4 { 1 } else { 2 }..=(rows as u32 - 1).clamp(1, 5);
+    let decade = least.log10().floor() as i32;
+    let mut fits: Vec<RowFit> = Vec::new();
+    for e in decade - 1..=decade + 2 {
+        for m in [1.0, 2.0, 2.5, 5.0] {
+            fits.extend(every.clone().filter_map(|k| RowFit::with(m * 10f64.powi(e), k, lo, hi, n, anchor)));
+        }
+    }
+    fits.sort_by(|a, b| a.per.total_cmp(&b.per).then(a.step.total_cmp(&b.step)));
+    let tightest = *fits.first()?;
+    let on_a_line = |f: &&RowFit| on_line.is_some_and(|t| (t / f.per - (t / f.per).round()).abs() < 1e-6);
+    fits.iter().take_while(|f| f.per <= tightest.per * 1.75).find(on_a_line).copied().or(Some(tightest))
 }
 
 /// The range an axis must cover before any rounding: `data` and the `extra` values that must
@@ -837,16 +1031,6 @@ fn frac(v: f64, lo: f64, hi: f64) -> f64 {
 fn resolve(b: Bounds, data: Option<(f64, f64)>) -> (f64, f64) {
     let (dlo, dhi) = data.unwrap_or((0.0, 0.0));
     (fixed(b.min).unwrap_or(dlo), fixed(b.max).unwrap_or(dhi))
-}
-
-/// How many y labels suit `rows` rows: about one every other row, between 2 and 6.
-fn y_ticks(rows: u16) -> usize {
-    (rows as usize / 2 + 1).clamp(2, 6)
-}
-
-/// How many fine steps a y range of `rows` rows may span: about one a row.
-fn y_fine(rows: u16) -> usize {
-    (rows as usize + 1).clamp(2, 10)
 }
 
 /// The smallest of 1, 2, 5 times a power of ten that steps over `span` in under `target` ticks.
@@ -1235,10 +1419,10 @@ pub enum XAxis<'a> {
 ///
 /// - x: point `i` of every series sits at the same place, the first at the left edge and the
 ///   last index of the longest series at the right; a shorter series ends early.
-/// - y: the range covers the data and the threshold, widened to round ticks; [`Bounds`] fix
-///   either end, and a value outside a fixed range rides the edge. A filled plot of
-///   non-negative data starts at zero. Labels sit on round values inside the range, about one
-///   every other row.
+/// - y: the range covers the data and the threshold, fitted to the rows so that the labels
+///   are round, evenly spaced and each on the centre line of its row; [`Bounds`] fix where
+///   values are cut, and a value outside a fixed range rides that end. A filled plot of
+///   non-negative data starts at zero.
 /// - Gaps: a missing value breaks the line; a point between two gaps is a single dot.
 /// - Layout, top to bottom: the body with y labels on its left, the x axis (two rows), the
 ///   legend (one row, with two or more labeled series). The legend needs five rows and the x
@@ -1355,13 +1539,18 @@ impl<'a> LinePlot<'a> {
         let x_h = if self.x != XAxis::None && r.h - legend_h >= 4 { 2 } else { 0 };
         let body_h = r.h - legend_h - x_h;
         let zero = ((self.fill || blocks) && range.0 >= 0.0).then_some(0.0);
-        let scale = Scale::new(Some(range), self.y, &[self.threshold, zero], y_ticks(body_h), y_fine(body_h));
-        let dh = body_h as i64 * 4;
-        let ydot = |v: f64| ((1.0 - scale.frac(v)) * (dh - 1) as f64).round() as i64;
-        let row_of = |v: f64| (ydot(v) / 4) as usize;
-        let thr = self.threshold.filter(|t| t.is_finite() && *t >= scale.lo && *t <= scale.hi);
-        let gut = Gutter::new(&scale, body_h, &row_of, thr.map(|t| (row_of(t), fmt_num(t))));
+        // a column fills rows from the bottom; a dot can sit on a row's centre line
+        let anchor = if blocks { Anchor::Edge } else { Anchor::Centre };
+        let extra = [self.threshold, zero];
+        let fitted = Rows::fit(Some(range), self.y, &extra, self.threshold, body_h, anchor);
+        let shown = |rows: &Rows| self.threshold.filter(|t| t.is_finite() && rows.holds(*t));
+        let gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), shown(&fitted).map(|t| (fitted.row_of(t), fmt_num(t))));
         let gw = gut.fit(self.y_labels, r.w);
+        let rows = if gw > 0 { fitted } else { Rows::plain(Some(range), self.y, &extra, body_h, anchor) };
+        let dh = body_h as i64 * 4;
+        let ydot = |v: f64| rows.dot(v);
+        let row_of = |v: f64| rows.row_of(v);
+        let thr = shown(&rows);
         let body_w = r.w - gw;
         let (bx, by) = (r.x as i64 + gw as i64, r.y as i64);
         let dw = body_w as i64 * 2;
@@ -1380,7 +1569,7 @@ impl<'a> LinePlot<'a> {
             for c in 0..body_w as usize {
                 let v = column_value(s.values, n, body_w as usize, c);
                 if v.is_finite() {
-                    let e = ((scale.frac(v) * canvas.levels() as f64).round() as i32).max(1);
+                    let e = ((rows.frac(v) * canvas.levels() as f64).round() as i32).max(1);
                     let color = if self.threshold.is_some_and(|t| v > t) { st.over } else { self.color(first, st) };
                     canvas.set(c as i32, e, color);
                 }
@@ -1633,27 +1822,37 @@ fn fixed_max(max: Option<f64>, values: impl Iterator<Item = f64>) -> f64 {
 
 /// The shared part of a column chart: its y scale and labels for a body `rows` high.
 struct ColPlan {
-    scale: Scale,
+    /// The scale beside labels, and the one without them.
+    fit: Rows,
+    plain: Rows,
     gut: Gutter,
     rows: u16,
 }
 
 impl ColPlan {
     fn new(top: f64, max: Option<f64>, thr: Option<f64>, rows: u16) -> ColPlan {
-        let scale = Scale::new(Some((0.0, top.max(0.0))), Bounds { min: Some(0.0), max }, &[thr], y_ticks(rows), y_fine(rows));
-        // a tick labels the row its value falls in (the row it tops when it sits on a row's edge);
-        // zero labels the bottom row
-        let row_of = |v: f64| (rows as f64 - (scale.frac(v) * rows as f64 - 1e-9).ceil()).clamp(0.0, rows.saturating_sub(1) as f64) as usize;
-        let gut = Gutter::new(&scale, rows, &row_of, None);
-        ColPlan { scale, gut, rows }
+        // a label is the height of a column that fills its row; zero is the body's bottom edge
+        let (data, b) = (Some((0.0, top.max(0.0))), Bounds { min: Some(0.0), max });
+        let fit = Rows::fit(data, b, &[thr], None, rows, Anchor::Edge);
+        let gut = Gutter::new(&fit.scale, rows, &|v| fit.row_of(v), None);
+        ColPlan { fit, plain: Rows::plain(data, b, &[thr], rows, Anchor::Edge), gut, rows }
     }
 
-    /// A column's height in eighths: a positive value shows at least one.
-    fn eighths(&self, v: f64) -> i32 {
+    /// The scale a body with a gutter `gw` cells wide draws on.
+    fn scale(&self, gw: u16) -> &Rows {
+        if gw > 0 {
+            &self.fit
+        } else {
+            &self.plain
+        }
+    }
+
+    /// A column's height in eighths beside a gutter `gw` wide: a positive value shows at least one.
+    fn eighths(&self, v: f64, gw: u16) -> i32 {
         if !v.is_finite() || v <= 0.0 {
             return 0;
         }
-        ((self.scale.frac(v) * self.rows as f64 * 8.0).round() as i32).max(1)
+        ((self.scale(gw).frac(v) * self.rows as f64 * 8.0).round() as i32).max(1)
     }
 
     /// Draw the gutter, the threshold line and the columns: column `k` is `bw` cells wide,
@@ -1674,8 +1873,8 @@ impl ColPlan {
     ) {
         let body_w = r.w - gw;
         let bx = r.x as i64 + gw as i64;
-        if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && *t <= self.scale.hi) {
-            let row = self.rows as i64 - 1 - ((self.eighths(t) as i64 - 1) / 8).clamp(0, self.rows as i64 - 1);
+        if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && self.scale(gw).holds(*t)) {
+            let row = self.rows as i64 - 1 - ((self.eighths(t, gw) as i64 - 1) / 8).clamp(0, self.rows as i64 - 1);
             let glyph = one_cell(st.threshold_glyph, '╌');
             for c in 0..body_w as i64 {
                 pen.ch(bx + c, r.y as i64 + row, glyph, st.threshold);
@@ -1687,7 +1886,7 @@ impl ColPlan {
             if x0 >= body_w as usize {
                 break;
             }
-            canvas.fill(x0 as i32, (x0 + bw - 1) as i32, self.eighths(v), color(k, v));
+            canvas.fill(x0 as i32, (x0 + bw - 1) as i32, self.eighths(v, gw), color(k, v));
         }
         if let Ok(bx16) = u16::try_from(bx) {
             canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
@@ -1698,7 +1897,9 @@ impl ColPlan {
 
 /// Vertical bars with eighth-block tops: counts per day, durations per run.
 ///
-/// - Scale: zero to the largest value (or `max`), widened to a round tick; y labels on the left.
+/// - Scale: from zero, fitted to the rows. A y label names the height of a column that just
+///   fills its row, and the labels are a round step and the same number of rows apart; zero
+///   is the bottom of the body and has no label. `max` is where a taller column is cut.
 /// - Width: `bar_width` cells a column and `gap` between (0 picks the widest that fits, up to
 ///   8). When the columns do not fit, they narrow to one cell, then lose the gap, and then
 ///   only the newest (rightmost) are shown.
@@ -2014,7 +2215,8 @@ impl<'a> Histogram<'a> {
 
 /// Points in braille with a y axis and, optionally, an x axis of round values.
 ///
-/// Each range covers the points, widened to round ticks, unless [`Bounds`] fix an end; a point
+/// The x range covers the points, widened to round ticks, and the y range is fitted to the
+/// rows as a [`LinePlot`]'s is, unless [`Bounds`] fix an end; a point
 /// outside a fixed range, or with a coordinate that is not finite, is not drawn. With
 /// [`Marks::Blocks`] each point is a `•` in its cell.
 #[derive(Clone, Debug, PartialEq)]
@@ -2075,11 +2277,11 @@ impl<'a> Scatter<'a> {
         }
         let x_h = if self.x_labels && r.h >= 4 { 2 } else { 0 };
         let body_h = r.h - x_h;
-        let ys = Scale::new(Some(yr), self.y, &[], y_ticks(body_h), y_fine(body_h));
-        let dh = body_h as i64 * 4;
-        let ydot = |v: f64| ((1.0 - ys.frac(v)) * (dh - 1) as f64).round() as i64;
-        let gut = Gutter::new(&ys, body_h, &|v| (ydot(v) / 4) as usize, None);
+        let fitted = Rows::new(Some(yr), self.y, &[], None, body_h);
+        let gut = Gutter::new(&fitted.scale, body_h, &|v| fitted.row_of(v), None);
         let gw = gut.fit(self.y_labels && r.h >= 2, r.w);
+        let ys = if gw > 0 { fitted } else { Rows::plain(Some(yr), self.y, &[], body_h, Anchor::Centre) };
+        let ydot = |v: f64| ys.dot(v);
         let body_w = r.w - gw;
         let x_ticks = (body_w as usize / 10).clamp(2, 6);
         let xs = Scale::new(Some(xr), self.x, &[], x_ticks, x_ticks * 2);
@@ -2087,7 +2289,7 @@ impl<'a> Scatter<'a> {
         let xdot = |v: f64| (xs.frac(v) * (dw - 1) as f64).round() as i64;
         let bx = r.x as i64 + gw as i64;
         let color = self.color.unwrap_or(st.series_color(0));
-        let inside = |p: &&(f64, f64)| p.0 >= xs.lo && p.0 <= xs.hi && p.1 >= ys.lo && p.1 <= ys.hi;
+        let inside = |p: &&(f64, f64)| p.0 >= xs.lo && p.0 <= xs.hi && ys.holds(p.1);
         if st.marks == Marks::Blocks {
             for p in self.points.iter().filter(ok).filter(inside) {
                 pen.ch(bx + xdot(p.0) / 2, r.y as i64 + ydot(p.1) / 4, '•', color);
@@ -2380,6 +2582,9 @@ mod tests {
         assert_eq!(tick_labels(&[0.0, 2e6, 4e6], 2e6), ["0", "2M", "4M"]);
         assert_eq!(tick_labels(&[0.0, 5e5, 1.5e6], 5e5), ["0", "500k", "1500k"], "the step picks the suffix, so the labels share one");
         assert_eq!(tick_labels(&[1000.0, 1500.0], 500.0), ["1000", "1500"]);
+        assert_eq!(tick_labels(&[15.0, 17.5, 20.0], 2.5), ["15.0", "17.5", "20.0"], "a step of 2.5 has a decimal: 17.5 is not 18");
+        assert_eq!(tick_labels(&[0.0, 0.25, 2500.0], 0.25), ["0.00", "0.25", "2500.00"]);
+        assert_eq!(tick_labels(&[2500.0, 5000.0], 2500.0), ["2.5k", "5.0k"]);
         assert_eq!(tick_labels(&[0.0, 1e-9], 1e-9), ["0", "1.0e-9"]);
         // 0.1 + 0.2 is not 0.3: the ends still count as ticks
         assert_eq!(ticks_in(0.1 + 0.2, 0.9, 0.3).len(), 3);
@@ -2396,7 +2601,7 @@ mod tests {
     #[test]
     fn scales_fit_the_data_and_keep_fixed_ends() {
         let ends = |data, b, extra: &[Option<f64>], rows: u16| {
-            let s = Scale::new(data, b, extra, y_ticks(rows), y_fine(rows));
+            let s = Scale::new(data, b, extra, (rows as usize / 2 + 1).clamp(2, 6), (rows as usize + 1).clamp(2, 10));
             (s.lo, s.hi, s.labels)
         };
         // open ends move out to a fine multiple; labels sit on a coarser one inside
@@ -2408,7 +2613,11 @@ mod tests {
         assert_eq!((lo, hi, labels), (3.0, 33.0, vec!["10".to_string(), "20".into(), "30".into()]));
         assert_eq!(ends(Some((12.0, 45.0)), Bounds::from(0.0), &[], 4).0, 0.0);
         // a constant gets room either side, but not below zero
-        assert_eq!(ends(Some((250.0, 250.0)), Bounds::default(), &[], 4), (220.0, 280.0, vec!["250".to_string()]));
+        // one label alone says nothing about the range: the next step down labels it
+        assert_eq!(
+            ends(Some((250.0, 250.0)), Bounds::default(), &[], 4),
+            (220.0, 280.0, vec!["220".to_string(), "240".into(), "260".into(), "280".into()])
+        );
         assert_eq!(ends(Some((0.0, 0.0)), Bounds::default(), &[], 3), (0.0, 1.0, vec!["0".to_string(), "1".into()]));
         let (lo, hi, _) = ends(Some((-3.0, -3.0)), Bounds::default(), &[], 4);
         assert!(lo < -3.0 && hi > -3.0);
@@ -2488,23 +2697,23 @@ mod tests {
         assert_lines(
             &g.to_styled_text(&roles(&s)),
             &[
-                "  │                               ⡜⡄",
-                "40┤           ⢠⠋⠒⢤               ⡸ ⢱",
-                "  │           ⡎   ⢇             ⢠⠃  ⢇",
-                "30┤╌╌╌╌╌╌╌╌╌╌⡜╌╌╌╌⠈⡆╌╌╌╌╌╌╌╌╌╌╌⢀⠇╌╌╌⠘⡄╌╌",
-                "  │         ⡰⠁     ⠸⡀          ⡜     ⠱⡀",
-                "20┤        ⡔⠁       ⠱⡀        ⢠⠃      ⢱",
-                "  │  ⣀⣀ ⢀⠤⠊          ⠈⢆⣀     ⣀⠎        ⢣",
-                "10┤⠒⠉  ⠉⠁               ⠉⠉⠑⠒⠉",
+                "  │                               ⢠",
+                "40┤            ⡤⢄⣀               ⢠⠃⢣",
+                "  │           ⡜  ⠈⢆             ⢀⠎ ⠈⡆",
+                "30┤╌╌╌╌╌╌╌╌╌╌⡰⠁╌╌╌⠘⡄╌╌╌╌╌╌╌╌╌╌╌╌⡎╌╌╌⠘⡄╌╌",
+                "  │         ⡰⠁     ⠱⡀          ⡸     ⠱⡀",
+                "20┤       ⢀⠜        ⠑⢄        ⢰⠁      ⠱⡀",
+                "  │ ⣀⠤⠤⣀⡠⠒⠁          ⠈⠢⠤⣀⣀⡀ ⣀⠤⠃        ⠱",
+                "10┤⠉                      ⠈⠉",
                 "",
-                "aabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccaaaa",
-                "ddbaaaaaaaaaaaccccaaaaaaaaaaaaaaacacaaaa",
-                "aabaaaaaaaaaaacaaacaaaaaaaaaaaaaccaacaaa",
-                "eebeeeeeeeeeeceeeecceeeeeeeeeeecceeeccee",
+                "aabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaa",
+                "ddbaaaaaaaaaaaacccaaaaaaaaaaaaaaacccaaaa",
+                "aabaaaaaaaaaaacaaccaaaaaaaaaaaaaccaccaaa",
+                "eebeeeeeeeeeecceeecceeeeeeeeeeeeceeeccee",
                 "aabaaaaaaaaaccaaaaaccaaaaaaaaaacaaaaacca",
-                "ddbaaaaaaaaccaaaaaaaccaaaaaaaaccaaaaaaca",
-                "aabaaccacccaaaaaaaaaacccaaaaaccaaaaaaaac",
-                "ddbccaaccaaaaaaaaaaaaaaacccccaaaaaaaaaaa",
+                "ddbaaaaaaaccaaaaaaaaccaaaaaaaaccaaaaaacc",
+                "aabacccccccaaaaaaaaaaccccccacccaaaaaaaac",
+                "ddbcaaaaaaaaaaaaaaaaaaaaaaccaaaaaaaaaaaa",
                 "",
                 "a = - on ground",
                 "b = axis on ground",
@@ -2526,13 +2735,13 @@ mod tests {
         let series = [Series::new("p99", &LAT), Series::new("p50", &P50).color(Rgb(1, 2, 3))];
         LinePlot::new(&series).x(XAxis::Ends("-15m", "now")).draw(&mut g, a, &s, BG, a);
         let rows: Vec<&str> = [
-            "  │                               ⢀",
-            "40┤           ⢠⠒⠢⠤⡀              ⢠⠃⢣",
-            "  │          ⢠⠃   ⠱⡀            ⡰⠁  ⢣",
-            "  │        ⢀⡠⠃     ⠱⡀          ⡜     ⠱⡀",
-            "20┤  ⣀⣀ ⢀⡠⠔⠁  ⢀⣀⣀⣀⡀ ⠈⠒⢄⣀     ⣀⠜  ⢀⡠⣀  ⠈⢆",
-            "  │⣒⡩⠤⠤⣉⣁⡠⠤⠔⠒⠊⠁   ⠈⠑⠒⠢⠤⠤⣉⣉⣑⣒⣉⠤⠤⠒⠊⠁  ⠉⠒⠢⠤",
-            " 0┤",
+            "  │                               ⣠",
+            "40┤           ⢀⠤⢄⣀               ⡰⠁⢣",
+            "  │          ⢀⠎   ⢣             ⡰⠁  ⢣",
+            "  │         ⡠⠃     ⢣           ⡰⠁    ⢣",
+            "20┤       ⢀⠜        ⠑⢄        ⡰⠁      ⠱⡀",
+            "  │⠤⠔⠒⠒⠤⠔⠊⠁⣀⠤⠤⠒⠒⠒⠒⠢⢄⣀⡀⠑⠒⠤⠤⠤⠤⠔⠊⢁⡠⠤⠒⠉⠑⠢⠤⣀⠑",
+            "  │⠒⠊⠉⠉⠒⠒⠊⠉          ⠈⠉⠉⠒⠒⠒⠒⠒⠉⠁        ⠉",
             "  └┬───────────────────────────────────┬",
             "   -15m                              now",
             "   ● p99  ● p50",
@@ -2550,9 +2759,9 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "40┤            ⣀⡀                ⢀⠔⢄",
-                "  │          ⡠⠊ ⠈⠉⠢⢄           ⢀⠔⠁  ⠣⡀",
-                "20┤⣀⣀⣀⣀⣀⣀⡠⠤⠒⠉       ⠑⠢⢄⣀⣀⣀⣀⣀⣀⠤⠔⠁     ⠈⠒⢄",
+                "50┤                               ⢀",
+                "  │          ⡠⠔⠉⠉⠉⠢⢄           ⢀⠔⠊⠁⠑⠢⡀",
+                "  │⣀⡠⠤⠤⠤⠤⠔⠒⠊⠉       ⠉⠒⠤⠤⠤⠤⢄⣀⣀⠤⠔⠁     ⠈⠑⠢",
                 " 0┤",
                 "  └┬───────────┬───────────┬───────────┬",
                 "   00:00     05:00       10:00     15:00",
@@ -2567,10 +2776,10 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "  │                               ⣠⡀",
-                "40┤           ⣴⣿⣷⣶⣄             ⢀⣼⣿⣿⣆",
-                "20┤        ⣀⣤⣾⣿⣿⣿⣿⣿⣧⣀          ⣴⣿⣿⣿⣿⣿⣷⣄",
-                "  │⣤⣤⣤⣤⣤⣤⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣤⣤⣤⣤⣤⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣦",
+                "50┤                               ⢀",
+                "  │           ⣠⣶⣶⣶⣄             ⢀⣴⣿⣷⡄",
+                "25┤        ⣀⣤⣾⣿⣿⣿⣿⣿⣷⣄⡀        ⢀⣴⣿⣿⣿⣿⣿⣦⣀",
+                "  │⣤⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣶⣶⣶⣦⣤⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷",
                 " 0┤⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿",
             ]
         );
@@ -2583,16 +2792,16 @@ mod tests {
         let a = g.area();
         LinePlot::new(&[Series::new("p99", &LAT), Series::new("p50", &P50)]).threshold(30.0).draw(&mut g, a, &s, BG, a);
         let rows: Vec<&str> = [
-            "  │                              ▃▃▃",
-            "40┤           ▆▆▆▄▄              ███",
-            "30┤╌╌╌╌╌╌╌╌╌╌╌█████╌╌╌╌╌╌╌╌╌╌╌╌▅▅███▃▃╌╌",
-            "20┤      ▁▁▁███████▅▅          ███████",
-            "  │▄▄▅▅▄▄████████████▆▆▆▄▄▄▄▄▇▇███████▅▅",
-            " 0┤█████████████████████████████████████",
+            "60┤",
+            "  │                              ▄▄▄",
+            "40┤           ███▆▆              ███",
+            "30┤╌╌╌╌╌╌╌╌╌▄▄█████▂▂╌╌╌╌╌╌╌╌╌╌█████▆▆╌╌",
+            "20┤▂▂▃▃▂▂▆▆▆█████████▄▄▄▂▂▂▂▂▅▅███████▃▃",
+            "  │█████████████████████████████████████",
         ]
         .to_vec();
         assert_eq!(g.to_text().lines().collect::<Vec<_>>(), rows, "the first series only, and no legend");
-        assert_eq!((g.get(14, 1).unwrap().style.fg, g.get(3, 5).unwrap().style.fg), (Some(s.over), Some(s.series[0])));
+        assert_eq!((g.get(14, 2).unwrap().style.fg, g.get(3, 5).unwrap().style.fg), (Some(s.over), Some(s.series[0])));
     }
 
     #[test]
@@ -2602,18 +2811,18 @@ mod tests {
         // a gap breaks the line; the lone 4 between two gaps is a dot
         assert_eq!(
             render(20, 4, |g, a| LinePlot::new(&[Series::new("", &gappy)]).draw(g, a, &s, BG, a)),
-            [" │              ⢀⠎⠢⡀", "4┤      ⠈      ⢠⠊  ⠈", "2┤  ⡀          ⠁", " │⡠⠊"]
+            ["5.0┤             ⡠⡀", "   │      ⠂     ⡔⠁⠈⠑", "2.5┤  ⡀        ⠈", "   │⠔⠉"]
         );
-        assert_eq!(render(12, 3, |g, a| LinePlot::new(&[Series::new("", &[7.0])]).draw(g, a, &s, BG, a)), ["8┤", " │⠄", "6┤"]);
+        assert_eq!(render(12, 3, |g, a| LinePlot::new(&[Series::new("", &[7.0])]).draw(g, a, &s, BG, a)), ["8┤", "7┤⠄", "6┤"]);
         assert_eq!(
             render(16, 4, |g, a| LinePlot::new(&[Series::new("", &[250.0; 5])]).draw(g, a, &s, BG, a)),
-            ["   │", "   │", "250┤⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉", "   │"]
+            ["280┤", "260┤", "240┤⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉", "220┤"]
         );
-        assert_eq!(render(16, 3, |g, a| LinePlot::new(&[Series::new("", &[0.0; 5])]).draw(g, a, &s, BG, a)), ["1┤", " │", "0┤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀"]);
+        assert_eq!(render(16, 3, |g, a| LinePlot::new(&[Series::new("", &[0.0; 5])]).draw(g, a, &s, BG, a)), ["1.0┤", "0.5┤", "0.0┤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤"]);
         // thousands and fractions label themselves compactly
         assert_eq!(
             render(30, 4, |g, a| LinePlot::new(&[Series::new("", &[1200.0, 18000.0, 26000.0, 9000.0])]).draw(g, a, &s, BG, a)),
-            ["   │              ⣀⣀⠤⢄⡀", "20k┤       ⣀⠤⠤⠒⠒⠉⠉    ⠈⠑⠢⢄⡀", "   │   ⣀⠤⠒⠉               ⠈⠑⠢⢄", "  0┤⠤⠒⠉"]
+            ["25k┤            ⣀⣀⠤⠤⠒⠒⠤⣀", "   │      ⣀⠤⠒⠒⠉⠉        ⠉⠒⠤⣀", "   │  ⣀⠤⠒⠉                  ⠉⠒", "  0┤⠒⠉"]
         );
         // a value outside a fixed range rides the edge
         let rows = render(10, 2, |g, a| {
@@ -2633,7 +2842,7 @@ mod tests {
         let both = [Series::new("a", &[f64::NAN]), Series::new("b", &LAT)];
         assert_eq!(render(16, 1, |g, a| LinePlot::new(&both).threshold(30.0).x(XAxis::Index).draw(g, a, &s, BG, a)), ["▁▁▁▂▄▇▇▃▂▁▁▂▅█▄▁"]);
         // too narrow for labels, too short for an x axis: the bare curve
-        assert_eq!(render(5, 3, |g, a| LinePlot::new(&one).x(XAxis::Index).draw(g, a, &s, BG, a)), ["    ⡀", " ⡜⡇⢰⢇", "⠚⠁⠘⠊⠈"]);
+        assert_eq!(render(5, 3, |g, a| LinePlot::new(&one).x(XAxis::Index).draw(g, a, &s, BG, a)), [" ⢰⡄⢀⡇", " ⡎⡇⢸⡇", "⣀⠇⢱⡸⢱"]);
         // the x axis needs four rows, the legend five
         let two = [Series::new("p99", &LAT), Series::new("p50", &P50)];
         let rows = |h: u16| render(30, h, |g, a| LinePlot::new(&two).x(XAxis::Index).draw(g, a, &s, BG, a)).concat();
@@ -2693,14 +2902,7 @@ mod tests {
         let bars = days();
         assert_eq!(
             render(32, 6, |g, a| ColumnChart::new(&bars).draw(g, a, &s, BG, a)),
-            [
-                "  │                ███",
-                "10┤        ███     ███",
-                "  │    ▃▃▃ ███ ███ ███",
-                "  │    ███ ███ ███ ███",
-                " 0┤███ ███ ███ ███ ███ ▃▃▃",
-                "   Mon Tue Wed Thu Fri Sat Sun",
-            ]
+            ["  │", "20┤", "  │        ▃▃▃     ███", "10┤    ▃▃▃ ███ ▆▆▆ ███", "  │▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
         );
         // a threshold: a line behind the columns, and the columns over it change color
         let mut g = Grid::new(32, 6);
@@ -2709,24 +2911,24 @@ mod tests {
         assert_lines(
             &g.to_styled_text(&roles(&s)),
             &[
-                "  │                ███",
-                "10┤╌╌╌╌╌╌╌╌███╌╌╌╌╌███╌╌╌╌╌╌╌╌╌╌",
-                "  │    ▃▃▃ ███ ███ ███",
-                "  │    ███ ███ ███ ███",
-                " 0┤███ ███ ███ ███ ███ ▃▃▃",
+                "  │",
+                "20┤",
+                "  │        ▃▃▃     ███",
+                "10┤╌╌╌╌▃▃▃╌███╌▆▆▆╌███╌╌╌╌╌╌╌╌╌╌",
+                "  │▅▅▅ ███ ███ ███ ███ ▂▂▂",
                 "   Mon Tue Wed Thu Fri Sat Sun",
                 "",
-                "aabaaaaaaaaaaaaaaaacccaaaaaaaaaa",
-                "ddbeeeeeeeeccceeeeeccceeeeeeeeee",
-                "aabaaaafffacccafffacccaaaaaaaaaa",
-                "aabaaaafffacccafffacccaaaaaaaaaa",
-                "adbfffafffacccafffacccafffaaaaaa",
-                "aaadddadddadddadddadddadddadddaa",
+                "aabaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "ccbaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "aabaaaaaaaadddaaaaadddaaaaaaaaaa",
+                "ccbeeeefffedddefffedddeeeeeeeeee",
+                "aabfffafffadddafffadddafffaaaaaa",
+                "aaacccacccacccacccacccacccacccaa",
                 "",
                 "a = - on ground",
                 "b = axis on ground",
-                "c = over on ground",
-                "d = label on ground",
+                "c = label on ground",
+                "d = over on ground",
                 "e = threshold on ground",
                 "f = series on ground",
             ],
@@ -2738,11 +2940,11 @@ mod tests {
         );
         // more columns than cells: one cell each, no gap, the newest kept
         let many: Vec<Bar> = (0..30).map(|i| Bar::new("", (i % 7) as f64)).collect();
-        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["5┤ ▄█     ▄█", " │███   ▄███", "0┤███ ▄█████ ▄"]);
+        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["6┤ ▄█     ▄█", "4┤███   ▄███", "2┤███ ▄█████ ▄"]);
         // one row: a sparkline; nothing finite: says so; negatives draw nothing
         assert_eq!(render(14, 1, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["▂▅▇█▃▆█▃▆█▂▅▇█"]);
         assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("a", f64::NAN)]).draw(g, a, &s, BG, a)), [" no data", ""]);
-        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(g, a, &s, BG, a)), ["1┤", "0┤"]);
+        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(g, a, &s, BG, a)), ["1.0┤", "0.5┤"]);
     }
 
     #[test]
@@ -2771,14 +2973,14 @@ mod tests {
                 "  │         ▇▇▇█████████▂▂▂",
                 "20┤      ▆▆▆███████████████▁▁▁",
                 "  │   ▄▄▄█████████████████████",
-                " 0┤▅▅▅████████████████████████▇▇▇",
+                "  │▅▅▅████████████████████████▇▇▇",
                 "   0              ▲4.95       9.5",
             ]
         );
         let samples = [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 9.0];
         assert_eq!(
             render(24, 5, |g, a| Histogram::new(&samples).bins(9).marker(Marker::Median).draw(g, a, &s, BG, a)),
-            ["4┤    ██", " │  ████", "2┤████████", "0┤██████████      ██", "  1   ▲3           9"]
+            ["4┤    ██", "3┤  ████", "2┤████████", "1┤██████████      ██", "  1   ▲3           9"]
         );
         // a marker near the right end keeps its glyph on its column: the value moves left of it
         let skew = [0.0, 10.0, 10.0, 10.0];
@@ -2787,7 +2989,7 @@ mod tests {
         // one distinct value, one row, no samples
         assert_eq!(
             render(24, 4, |g, a| Histogram::new(&[5.0; 3]).marker(Marker::Mean).draw(g, a, &s, BG, a)),
-            [" │       ███████", "2┤       ███████", "0┤       ███████", "  4.5       ▲5      5.5"]
+            ["3┤       ███████", "2┤       ███████", "1┤       ███████", "  4.5       ▲5      5.5"]
         );
         assert_eq!(render(24, 1, |g, a| Histogram::new(&samples).bins(8).draw(g, a, &s, BG, a)), ["▅▅▅▆▆▆███▅▅▅▃▃▃▁▁▁▁▁▁▃▃▃"]);
         assert_eq!(render(12, 2, |g, a| Histogram::new(&[f64::NAN]).draw(g, a, &s, BG, a)), ["  no data", ""]);
@@ -2799,12 +3001,12 @@ mod tests {
         assert_eq!(
             render(36, 8, |g, a| Scatter::new(&pts).draw(g, a, &st(), BG, a)),
             [
-                "40┤                               ⡀",
-                "  │                   ⢀  ⡀ ⠐     ⡀⢀",
-                "  │          ⠠      ⠁  ⠈⠁ ⠠ ⠂   ⠠",
-                "20┤   ⠐ ⠈⠐⠐⠁ ⡀⠠   ⢀⠈ ⢁    ⠄  ⠁⠒⠈",
-                "  │  ⠐ ⠂    ⡀  ⠁⠄⠔",
-                " 0┤⡀⠌   ⠁",
+                "  │                        ⢀      ⠂",
+                "  │                 ⠄ ⠐⠠⠄⠁  ⡀    ⠂⠐",
+                "20┤   ⢀ ⠠⢀⢀⠄ ⠈     ⠠ ⠄    ⠈  ⠄⣀⠠⠈",
+                "  │  ⢀ ⡀     ⠂⠈⡀  ⠐  ⠐    ⠁",
+                "  │ ⢀   ⡀   ⠂   ⠁⠉",
+                " 0┤⠄⠂",
                 "  └┬───────────────┬───────────────┬",
                 "   0              20              40",
             ]
@@ -2812,7 +3014,7 @@ mod tests {
         let sq: Vec<(f64, f64)> = (0..12).map(|i| (i as f64, (i * i) as f64)).collect();
         assert_eq!(
             render(20, 5, |g, a| Scatter::new(&sq).draw(g, a, &blocks(), BG, a)),
-            ["   │           •", "100┤       ••••", "  0┤•••••••", "   └┬─────────┬─────", "    0        10"]
+            ["100┤         •••", " 50┤      •••", "  0┤••••••", "   └┬─────────┬─────", "    0        10"]
         );
         // a point outside a fixed range, or not finite, is not drawn
         let odd = [(0.0, 0.0), (1.0, 1.0), (50.0, 0.5), (f64::NAN, 0.5), (0.5, f64::INFINITY)];
@@ -3042,6 +3244,89 @@ mod tests {
                 1 => 1,
                 _ => self.below(max) as u16,
             }
+        }
+    }
+
+    /// The spec for a y axis in cells, whatever the plot. The labels read back off the grid
+    /// are consecutive multiples of one round step (1, 2, 2.5 or 5 times a power of ten), the
+    /// same number of rows apart, and never one alone when the body has two rows. Seeded: a
+    /// failure prints its case.
+    #[test]
+    fn fuzz_y_labels_are_round_evenly_spaced_and_never_alone() {
+        let mut rng = Rng(0x71c5_0a11);
+        let mut seen = [0usize; 5];
+        for case in 0..4000 {
+            let (w, h) = (14 + rng.below(50) as u16, 2 + rng.below(14) as u16);
+            // a spread and an offset over several magnitudes, small enough that no label takes a suffix
+            let spread = [0.02, 0.3, 1.0, 7.0, 44.0, 380.0][rng.below(6) as usize];
+            let base = if rng.below(3) == 0 { 0.0 } else { (rng.below(21) as f64 - 10.0) * spread / 4.0 };
+            let n = 2 + rng.below(40) as usize;
+            let mut values: Vec<f64> = (0..n).map(|_| base + rng.below(1001) as f64 / 1000.0 * spread).collect();
+            (values[0], values[1]) = (base, base + spread * (1 + rng.below(4)) as f64 / 4.0);
+            let kind = rng.below(5) as usize;
+            let bars: Vec<Bar> = values.iter().map(|v| Bar::new("b", v.abs())).collect();
+            let points: Vec<(f64, f64)> = values.iter().enumerate().map(|(i, v)| (i as f64, *v)).collect();
+            let series = [Series::new("s", &values)];
+            let rows = render(w, h, |g, a| match kind {
+                0 => LinePlot::new(&series).draw(g, a, &st(), BG, a),
+                1 => LinePlot::new(&series).draw(g, a, &blocks(), BG, a),
+                2 => ColumnChart::new(&bars).draw(g, a, &st(), BG, a),
+                3 => Histogram::new(&values).draw(g, a, &st(), BG, a),
+                _ => Scatter::new(&points).draw(g, a, &st(), BG, a),
+            });
+            let what = format!("case {case}: plot {kind} at {w}x{h} of {values:?} drew\n{}", rows.join("\n"));
+            let number = |l: &str| match l.strip_suffix('k') {
+                Some(thousands) => thousands.parse::<f64>().ok().map(|v| v * 1000.0),
+                None => l.parse::<f64>().ok(),
+            };
+            let spine = rows.iter().filter(|l| l.contains('┤') || l.trim_start().starts_with('│')).count();
+            let labels: Vec<(usize, f64)> = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| {
+                    l.split_once('┤').map(|(label, _)| (i, number(label.trim()).unwrap_or_else(|| panic!("{what}\na label that is no number"))))
+                })
+                .collect();
+            if spine == 0 {
+                continue; // no room for a gutter
+            }
+            seen[kind] += 1;
+            assert!(labels.len() >= spine.min(2), "{what}\n{} label(s) on {spine} rows", labels.len());
+            let Some((&(r0, v0), &(r1, v1))) = labels.first().zip(labels.get(1)) else { continue };
+            let (every, step) = (r1 - r0, v0 - v1);
+            assert!(step > 0.0, "{what}\nlabels do not fall as rows go down");
+            let lead = step / 10f64.powf(step.log10().floor());
+            assert!([1.0, 2.0, 2.5, 5.0, 10.0].iter().any(|m| (lead - m).abs() < 1e-6), "{what}\na step of {step} is not round");
+            for pair in labels.windows(2) {
+                assert_eq!(pair[1].0 - pair[0].0, every, "{what}\nlabels are not the same number of rows apart");
+                assert!((pair[0].1 - pair[1].1 - step).abs() < step * 1e-6, "{what}\nlabels are not one step apart");
+            }
+            for (_, v) in &labels {
+                assert!(((v / step) - (v / step).round()).abs() < 1e-6, "{what}\n{v} is no multiple of the step {step}");
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 300), "every plot kind drew a gutter often enough to count: {seen:?}");
+    }
+
+    /// An x axis's labels can sit on any column, so its spec is the count: a range never gets
+    /// one label alone (0..43 with room for two had `0` and nothing to say how far the axis ran).
+    #[test]
+    fn fuzz_an_x_axis_never_has_one_label_alone() {
+        assert_eq!(label_step(0.0, 43.0, 2), 20.0, "50 leaves one label; 20 gives 0, 20, 40");
+        assert_eq!(label_step(0.0, 100.0, 2), 100.0, "two labels fit: nothing changes");
+        let mut rng = Rng(0x0a15);
+        for case in 0..4000 {
+            let lo = (rng.below(4001) as f64 - 2000.0) / [1.0, 7.0, 130.0][rng.below(3) as usize];
+            let hi = lo + (1 + rng.below(5000)) as f64 / [1.0, 9.0, 1000.0][rng.below(3) as usize];
+            let max = rng.below(8) as usize;
+            let step = label_step(lo, hi, max);
+            let ticks = ticks_in(lo, hi, step);
+            assert!(ticks.len() >= 2, "case {case}: {lo}..{hi} with room for {max} has the labels {ticks:?}");
+            assert!(
+                ticks.len() <= max.max(2) + 1 || ticks_in(lo, hi, step * 2.5).len() < 2,
+                "case {case}: {lo}..{hi} with room for {max} has {} labels",
+                ticks.len()
+            );
         }
     }
 
