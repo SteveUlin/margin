@@ -250,7 +250,7 @@ its own id.
 | kind | the cell holds | drawn as |
 |---|---|---|
 | `text` (default) | text | the text; `**bold**`, `` `code` `` and `@[name]` work |
-| `num` | a number or text | right-aligned, and lined up on the decimal point with the column's other numbers (`0.5` sits under `0.97`, `12` under the `0`). A plain column whose every cell is a quantity (`12%`, `40ms`, `1.2 GB`) does the same |
+| `num` | a number or text | right-aligned, and lined up on the decimal point with the column's other numbers (`12` sits under the `0` of `0.97`). A JSON number with a fraction is printed to the column's longest fraction (`0.5` beside `0.97` is `0.50`), since JSON cannot carry a trailing zero; write the cell as text to print it as it is. A plain column whose every cell is a quantity (`12%`, `40ms`, `1.2 GB`) does the same |
 | `diff` | `[added, removed]`, or text such as `"+128 -41"` | the two counts, added in green and removed in red, each right-aligned so the column lines up on both; a zero is dim, and counts from 10 000 shorten (`+12k`) |
 | `who` | a name | the name's badge: a glyph and the name in that name's color |
 | `id` | a PR number, a ticket key | the id in its own stable color |

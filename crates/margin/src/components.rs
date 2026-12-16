@@ -2349,7 +2349,8 @@ pub(crate) struct TableLayout {
     /// (`summary: true`), the blank between them included; 0 for every other column.
     sum_w: Vec<u16>,
     /// Per column: what its cells are padded to so they line up inside the column. A column of
-    /// numbers: (0, the longest tail after an integer part), so the points line up
+    /// numbers: (the longest fraction of its JSON numbers, filled with zeros by `number_text`;
+    /// the longest tail after an integer part), so the points line up
     /// (`widgets::number_padded`). A `diff` column: the widest added and removed counts.
     pad: Vec<(u16, u16)>,
     /// Some row has a target: every row keeps `MARK_W` cells after the last column (after a
@@ -2376,6 +2377,25 @@ fn cell_text(v: Option<&serde_json::Value>) -> String {
         Some(serde_json::Value::Bool(b)) => b.to_string(),
         _ => String::new(),
     }
+}
+
+/// Is the cell a JSON number with a fraction (`0.5`, not `12` and not the text `"0.5"`)?
+fn is_fraction(v: Option<&serde_json::Value>) -> bool {
+    matches!(v, Some(serde_json::Value::Number(n)) if n.is_f64())
+}
+
+/// A cell of a column of numbers as text: a JSON number with a fraction gets zeros up to a
+/// tail of `frac` cells, the longest of the JSON fractions in its column (`0.5` beside `0.97`
+/// prints `0.50`). Why: JSON cannot carry a trailing zero, so the script that computed 0.50
+/// sent 0.5, and the column's right edge was ragged. Whole numbers and text are as written.
+fn number_text(v: Option<&serde_json::Value>, frac: u16) -> String {
+    let text = cell_text(v);
+    let own = widgets::number_tail(&text);
+    // (a number printed with an exponent has no tail to fill)
+    if !is_fraction(v) || own == 0 {
+        return text;
+    }
+    format!("{text}{}", "0".repeat((frac as usize).saturating_sub(own)))
 }
 
 /// A `diff` cell's two counts, added and removed: a list of two numbers, or text holding a
@@ -2429,9 +2449,9 @@ fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value
     let p = cx.p;
     match kind {
         // a column of quantities written as text: padded like numbers, so the points line up
-        ColKind::Text if pad.1 > 0 => vec![(widgets::number_padded(&cell_text(v), pad.1 as usize), Style::fg(p.fg))],
+        ColKind::Text if pad.1 > 0 => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
         ColKind::Text => markup(&cell_text(v)).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
-        ColKind::Num => vec![(widgets::number_padded(&cell_text(v), pad.1 as usize), Style::fg(p.fg))],
+        ColKind::Num => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
         ColKind::Diff => diff_counts(v).map(|(a, d)| widgets::diff_pieces(th, a, d, pad.0 as usize, pad.1 as usize)).unwrap_or_default(),
         ColKind::Who => widgets::who_pieces(th, &cell_text(v)),
         ColKind::Id => widgets::id_pieces(th, &cell_text(v)),
@@ -2581,9 +2601,11 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         } else if quantity && align == Align::Right {
             let tail = |r: &Block| widgets::number_tail(&cell_text(cell_of(r, &key)));
             let longest = t.children.iter().map(tail).max().unwrap_or(0);
+            // the longest fraction a JSON number of the column has: the others are filled to it
+            let frac = t.children.iter().filter(|r| is_fraction(cell_of(r, &key))).map(tail).max().unwrap_or(0);
             // the widest cell once every tail is as long as the longest
             natural = t.children.iter().map(|r| width(&cell_text(cell_of(r, &key))) + longest - tail(r).min(longest)).max().unwrap_or(0).min(u16::MAX as usize) as u16;
-            (0, longest.min(u16::MAX as usize) as u16)
+            (frac.min(u16::MAX as usize) as u16, longest.min(u16::MAX as usize) as u16)
         } else {
             (0, 0)
         };
@@ -3243,7 +3265,12 @@ mod dash_tests {
         assert!(render_at(&d, 100, true, 0.0).0.contains("Title") && !render_at(&d, 44, true, 0.0).0.contains("Title"), "a table at 100, cards at 44");
     }
 
-    /// Numbers line up on the point, and a diff column on both of its counts.
+    /// Numbers line up on the point, and a diff column on both of its counts. A JSON number with
+    /// a fraction is printed to the longest fraction of the JSON numbers in its column (`0.5`
+    /// under `0.97` is `0.50`): JSON cannot carry a trailing zero, so a script that computed
+    /// 0.50 can only send 0.5, and the column's right edge came out ragged (a reviewer on the
+    /// search board's scores, 2026-12-16). A whole number stays whole, and text (`3.5%`) is as
+    /// written.
     #[test]
     fn numbers_line_up_on_the_point_and_diff_counts_in_two_columns() {
         let d = doc(1, json!([{"type": "table", "id": "t", "columns": [
@@ -3257,7 +3284,7 @@ mod dash_tests {
             " Name  Score  Share        +/-",
             " ─────────────────────────────",
             " one    0.97  12%   +128   -41",
-            " two    0.5    3.5%   +2 -5310",
+            " two    0.50   3.5%   +2 -5310",
             " three 12    100%     +0    -0",
             " four",
         ], "{text}");
