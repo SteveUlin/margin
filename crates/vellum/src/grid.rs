@@ -674,10 +674,13 @@ mod tests {
 
 /// The oracle for [`diff`]: a model terminal applies the bytes `diff` emits to the screen `diff`
 /// was told the terminal shows, and must end up showing the next grid, styles and links included.
+/// The model terminal (`Vt`) also serves the tests of `term` and `run`, which feed it everything
+/// a terminal is sent from entering to leaving.
 #[cfg(test)]
-mod oracle {
+pub(crate) mod oracle {
     use super::*;
     use crate::text::grapheme_width;
+    use std::collections::BTreeSet;
     use unicode_segmentation::UnicodeSegmentation;
 
     /// What a terminal holds in one cell. `width` 0 is the right half of a wide glyph, which
@@ -702,10 +705,12 @@ mod oracle {
         }
     }
 
-    /// A terminal that knows the sequences `diff` emits and nothing else: CUP, ED 2, SGR, OSC 8
-    /// and text. It panics on any other sequence and on text whose place depends on the terminal
-    /// (after the last column, past the right edge), so a new sequence in `diff` fails here first.
-    struct Vt {
+    /// A terminal that knows the sequences vellum emits and nothing else. From `diff`: CUP, ED 2,
+    /// SGR, OSC 8 and text. From `term` and `run`: the alternate screen, the cursor's visibility,
+    /// the modes `term::Modes` names, the kitty keyboard levels, synchronized updates and kitty
+    /// graphics. It panics on any other sequence and on text whose place depends on the terminal
+    /// (after the last column, past the right edge), so a new sequence fails here first.
+    pub(crate) struct Vt {
         w: u16,
         h: u16,
         cells: Vec<Shown>,
@@ -713,13 +718,39 @@ mod oracle {
         at: Option<(u16, u16)>,
         pen: Style,
         link: String,
+        alt_screen: bool,
+        cursor_hidden: bool,
+        /// The DEC private modes that are set, of those in `REPORTING`.
+        reporting: BTreeSet<u16>,
+        /// Entries on the kitty keyboard stack.
+        key_level: u8,
+        /// Inside a synchronized update: a real terminal shows nothing of it until it ends.
+        updating: bool,
+        /// The kitty graphics commands received, in order.
+        pub(crate) graphics: Vec<String>,
     }
+
+    /// The modes an app turns on to be told things: focus, bracketed paste, the mouse.
+    const REPORTING: [u16; 6] = [1000, 1002, 1003, 1004, 1006, 2004];
 
     impl Vt {
         /// A terminal with `cells` on screen, its cursor anywhere and its pen as the last writer
         /// left it: `diff` may assume neither.
         fn with(w: u16, h: u16, cells: Vec<Shown>) -> Vt {
-            Vt { w, h, cells, at: None, pen: stale(), link: String::new() }
+            Vt {
+                w,
+                h,
+                cells,
+                at: None,
+                pen: stale(),
+                link: String::new(),
+                alt_screen: false,
+                cursor_hidden: false,
+                reporting: BTreeSet::new(),
+                key_level: 0,
+                updating: false,
+                graphics: Vec::new(),
+            }
         }
 
         fn showing(g: &Grid) -> Vt {
@@ -727,18 +758,19 @@ mod oracle {
         }
 
         /// A screen `diff` knows nothing about: the first frame, or the terminal after a resize.
-        fn junk(w: u16, h: u16) -> Vt {
-            let leftover = Shown { text: "?".into(), width: 1, style: stale(), link: "stale:".into() };
-            Vt::with(w, h, vec![leftover; w as usize * h as usize])
+        pub(crate) fn junk(w: u16, h: u16) -> Vt {
+            Vt::with(w, h, leftovers(w, h))
         }
 
-        fn feed(&mut self, bytes: &str) {
+        pub(crate) fn feed(&mut self, bytes: &str) {
             let mut rest = bytes;
             while !rest.is_empty() {
                 rest = if let Some(csi) = rest.strip_prefix("\x1b[") {
                     self.csi(csi)
                 } else if let Some(osc) = rest.strip_prefix("\x1b]") {
                     self.osc(osc)
+                } else if let Some(apc) = rest.strip_prefix("\x1b_") {
+                    self.apc(apc)
                 } else {
                     self.text(rest)
                 };
@@ -754,9 +786,51 @@ mod oracle {
                 ("H", _) => self.move_to(params),
                 ("J", "2") => self.erase_all(),
                 ("m", _) => self.sgr(params),
+                ("h", _) if params.starts_with('?') => self.set_mode(&params[1..], true),
+                ("l", _) if params.starts_with('?') => self.set_mode(&params[1..], false),
+                ("u", ">1") => self.key_level += 1,
+                // popping an empty stack does nothing, on kitty and Ghostty alike
+                ("u", "<") => self.key_level = self.key_level.saturating_sub(1),
                 (other, _) => panic!("the model terminal does not know ESC [ {params} {other}"),
             }
             rest
+        }
+
+        /// One DEC private mode, set or reset.
+        fn set_mode(&mut self, mode: &str, on: bool) {
+            match mode.parse::<u16>() {
+                Ok(25) => self.cursor_hidden = !on,
+                Ok(1049) => self.alt_screen = on,
+                Ok(2026) => self.updating = on,
+                Ok(n) if REPORTING.contains(&n) => {
+                    if on {
+                        self.reporting.insert(n);
+                    } else {
+                        self.reporting.remove(&n);
+                    }
+                }
+                _ => panic!("the model terminal does not know mode ?{mode}"),
+            }
+        }
+
+        /// One APC, `s` starting after `ESC _`: only a kitty graphics command.
+        fn apc<'a>(&mut self, s: &'a str) -> &'a str {
+            let Some((command, rest)) = s.strip_prefix('G').and_then(|s| s.split_once("\x1b\\")) else {
+                panic!("the model terminal does not know ESC _ {:?}", s.split('\x1b').next().unwrap_or(s));
+            };
+            self.graphics.push(command.to_string());
+            rest
+        }
+
+        /// Which screen, the cursor, the reporting modes and the keyboard level, as one line a
+        /// test can compare: what entering changes and leaving must put back.
+        pub(crate) fn modes(&self) -> String {
+            let screen = if self.alt_screen { "alt" } else { "main" };
+            let cursor = if self.cursor_hidden { "hidden" } else { "shown" };
+            let reporting: Vec<String> = self.reporting.iter().map(u16::to_string).collect();
+            let reporting = if reporting.is_empty() { "none".into() } else { reporting.join(" ") };
+            let updating = if self.updating { ", inside an update" } else { "" };
+            format!("{screen} screen, cursor {cursor}, modes {reporting}, key level {}{updating}", self.key_level)
         }
 
         fn move_to(&mut self, params: &str) {
@@ -853,7 +927,9 @@ mod oracle {
 
         /// Panic unless the screen is `g`'s and the pen is back to plain with no link open.
         #[track_caller]
-        fn assert_shows(&self, g: &Grid, bytes: &str) {
+        pub(crate) fn assert_shows(&self, g: &Grid, bytes: &str) {
+            assert_eq!((self.w, self.h), (g.w, g.h), "the terminal's size and the grid's");
+            assert!(!self.updating, "a synchronized update was left open: {bytes:?}");
             let want = shown(g);
             if let Some(i) = (0..want.len()).find(|&i| self.cells[i] != want[i]) {
                 let (x, y) = (i % g.w as usize, i / g.w as usize);
@@ -871,6 +947,12 @@ mod oracle {
     /// A style no frame here draws with.
     fn stale() -> Style {
         Style::fg(Rgb(255, 0, 255)).on(Rgb(0, 255, 0)).bold().italic()
+    }
+
+    /// A screenful nobody drew: every cell must be written over before a frame shows.
+    fn leftovers(w: u16, h: u16) -> Vec<Shown> {
+        let leftover = Shown { text: "?".into(), width: 1, style: stale(), link: "stale:".into() };
+        vec![leftover; w as usize * h as usize]
     }
 
     /// The colour after `38` or `48`: a `2` for 24-bit, then the channels.
@@ -910,8 +992,10 @@ mod oracle {
         };
         let mut bytes = String::new();
         diff(prev, next, &mut bytes);
+        let modes = vt.modes();
         vt.feed(&bytes);
         vt.assert_shows(next, &bytes);
+        assert_eq!((vt.modes(), vt.graphics.len()), (modes, 0), "diff writes cells: it switches no mode and sends no image");
     }
 
     /// SplitMix64, so a failing case reproduces from the seed.
