@@ -465,42 +465,43 @@ pub fn table_width(slots: &[Slot]) -> u16 {
     slots.last().map(|s| s.x + s.w).unwrap_or(0)
 }
 
-/// Draw one cell's pieces in its slot: cut to the slot's width with `…`, then aligned.
+/// Draw one cell's pieces in its slot: cut to the slot's width with `…`, then aligned. The
+/// cell owns its slot: every cell of it is on `ground`, the padding beside the text included,
+/// so a caller need not paint under a table (and a mark drawn in the slot goes on after it).
 // the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
 #[allow(clippy::too_many_arguments)]
 pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: Vec<Piece>, ground: Rgb, clip: Rect) {
+    let left = x0.saturating_add(slot.x);
+    g.fill(Rect::new(left, y, slot.w, 1).intersect(clip), Style::default().on(ground));
     let ps = truncate_pieces(ps, slot.w as usize);
-    let pad = slot.w.saturating_sub(pieces_width(&ps) as u16);
-    let x = x0
-        + slot.x
-        + match align {
-            Align::Left => 0,
-            Align::Right => pad,
-            Align::Center => pad / 2,
-        };
+    let pad = slot.w.saturating_sub(pieces_width(&ps).min(u16::MAX as usize) as u16);
+    let x = left.saturating_add(match align {
+        Align::Left => 0,
+        Align::Right => pad,
+        Align::Center => pad / 2,
+    });
     put_pieces(g, x, y, &ps, ground, clip);
 }
 
 /// A table's header: the titles in bold on row `y` (when any column has one), and a thin rule
-/// under them. Returns the rows used: 2 with titles, 1 without.
+/// under them. Returns the rows used: 2 with titles, 1 without. It owns those rows for the
+/// table's width: each cell is on `ground`, the blank between two columns included.
 // the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
 #[allow(clippy::too_many_arguments)]
 pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slot], th: &Theme, ground: Rgb, clip: Rect) -> u16 {
     let titled = slots.iter().any(|s| !cols[s.col].title.is_empty());
     let mut y = y;
+    let w = table_width(slots);
     if titled {
+        g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
         for s in slots {
-            let c = &cols[s.col];
+            let Some(c) = cols.get(s.col) else { continue };
             table_cell(g, x0, y, *s, c.align, vec![(c.title.clone(), Style::fg(th.header).bold())], ground, clip);
         }
-        y += 1;
+        y = y.saturating_add(1);
     }
-    let line = Style::fg(th.rule_color).on(ground);
-    let mut cx = x0;
-    let end = x0 + table_width(slots);
-    while cx < end {
-        cx = g.put_clipped(cx, y, &th.rule_glyph, line, clip).max(cx + 1);
-    }
+    // `rule` owns its cells and cuts a wide glyph at the table's edge
+    rule(g, x0, y, w, "", th, ground, clip);
     1 + titled as u16
 }
 
@@ -667,6 +668,73 @@ mod tests {
         );
     }
 
+    /// A table cell owns its slot and a header its rows, for any place, slot, text and clip:
+    /// no panic, every cell of its own inside the clip on the ground it was given, and
+    /// nothing drawn outside them.
+    #[test]
+    fn fuzz_table_cells_and_headers_own_their_cells() {
+        const TEXTS: [&str; 6] = ["", "7", "name", "日本語のタイトル", "a long title that cannot fit", "👩\u{200d}💻"];
+        const ALIGNS: [Align; 3] = [Align::Left, Align::Right, Align::Center];
+        let ground = EVERFOREST.bg1;
+        fn below(seed: &mut u64, n: u16) -> u16 {
+            *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*seed >> 33) % n as u64) as u16
+        }
+        fn at(seed: &mut u64, max: u16) -> u16 {
+            if below(seed, 9) == 0 {
+                u16::MAX - below(seed, 4)
+            } else {
+                below(seed, max)
+            }
+        }
+        // every cell of `own` on the ground, every other cell as it was
+        let check = |what: &str, case: usize, g: &Grid, before: &Grid, own: &[Rect]| {
+            for cy in 0..g.h {
+                for cx in 0..g.w {
+                    let (now, was) = (g.get(cx, cy).unwrap(), before.get(cx, cy).unwrap());
+                    if own.iter().any(|r| r.contains(cx, cy)) {
+                        assert_eq!(
+                            now.style.bg,
+                            Some(ground),
+                            "case {case}: ({cx},{cy}) is the {what}'s and not on its ground\n{}",
+                            g.to_styled_text(&[])
+                        );
+                    } else {
+                        assert_eq!(now, was, "case {case}: ({cx},{cy}) is outside the {what}'s cells\n{}", g.to_styled_text(&[]));
+                    }
+                }
+            }
+        };
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        for case in 0..2000 {
+            let mut g = Grid::new(1 + below(&mut s, 30), 1 + below(&mut s, 3));
+            let (x0, y) = (at(&mut s, 12), at(&mut s, 4));
+            let clip = if below(&mut s, 3) == 0 { Rect::new(at(&mut s, 20), at(&mut s, 3), at(&mut s, 30), at(&mut s, 4)) } else { g.area() };
+            let before = g.clone();
+            if below(&mut s, 2) == 0 {
+                let slot = Slot { col: 0, x: at(&mut s, 20), w: at(&mut s, 16) };
+                let ps = vec![(TEXTS[below(&mut s, 6) as usize].to_string(), Style::default())];
+                table_cell(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], ps, ground, clip);
+                check("cell", case, &g, &before, &[Rect::new(x0.saturating_add(slot.x), y, slot.w, 1).intersect(clip)]);
+            } else {
+                let cols: Vec<Column> = (0..1 + below(&mut s, 4))
+                    .map(|_| Column {
+                        title: TEXTS[below(&mut s, 6) as usize].into(),
+                        natural: 1 + below(&mut s, 12),
+                        min: 1,
+                        align: ALIGNS[below(&mut s, 3) as usize],
+                        ..Default::default()
+                    })
+                    .collect();
+                let slots = table_layout(&cols, below(&mut s, 40));
+                let rows = table_header(&mut g, x0, y, &cols, &slots, &th(), ground, clip);
+                assert_eq!(rows, 1 + cols.iter().any(|c| !c.title.is_empty()) as u16, "case {case}");
+                let own: Vec<Rect> = (0..rows).map(|r| Rect::new(x0, y.saturating_add(r), table_width(&slots), 1).intersect(clip)).collect();
+                check("header", case, &g, &before, &own);
+            }
+        }
+    }
+
     /// The conventions every component follows (the crate docs) held against `rule` for any
     /// place, width, label, glyph and clip: no panic, nothing drawn outside the clip or its own
     /// cells, and every cell of its own inside the clip on the ground it was given.
@@ -786,13 +854,13 @@ mod tests {
                 " ──────────",
                 " abcde…   7",
                 "",
-                ".aaaa.....a...",
-                ".bbbbbbbbbb...",
-                ".cccccc...c...",
+                ".aaaabbbbba...",
+                ".cccccccccc...",
+                ".bbbbbb.bbb...",
                 "",
                 "a = header on ground bold",
-                "b = line on ground",
-                "c = - on ground",
+                "b = - on ground",
+                "c = line on ground",
             ],
         );
         // no titles: the rule alone

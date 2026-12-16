@@ -2597,8 +2597,10 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     for (slot, cell) in lay.slots.iter().zip(lines) {
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
             let (align, pw) = (lay.cols[slot.col].align, widgets::pieces_width(&ps).min(slot.w as usize) as u16);
+            widgets::table_cell(&mut g, lay.ind, i as u16, *slot, align, ps, ground, a);
             // the cell after a strip's last mark: not blank, so the newest run is drawn the
-            // size of the others (widgets::SYMBOL_SPACE)
+            // size of the others (widgets::SYMBOL_SPACE). After the cell, which owns its slot
+            // and would blank a guard that falls inside it
             if lay.kinds[slot.col] == ColKind::Runs && pw > 0 {
                 let end = lay.ind + slot.x + match align {
                     Align::Left => pw,
@@ -2607,7 +2609,6 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                 };
                 widgets::symbol_guard(&mut g, end, i as u16, ground, a);
             }
-            widgets::table_cell(&mut g, lay.ind, i as u16, *slot, align, ps, ground, a);
         }
     }
     let mut buttons = Vec::new();
