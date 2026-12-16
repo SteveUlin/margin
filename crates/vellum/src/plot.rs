@@ -15,6 +15,29 @@
 //!   the rest draw into a [`Grid`] within a [`Rect`] on the ground the caller supplies
 //!   ([`LinePlot`], [`ColumnChart`], [`Histogram`], [`Scatter`], [`Heatmap`]).
 //!
+//! On a terminal that shows images the same plots draw their marks as pixels: set
+//! [`PlotStyle::marks`] to what [`Render::on`] chooses for the terminal, and `draw` returns the
+//! body as a [`Picture`], with the labels still text around it (the `pixels` submodule says
+//! what changes and why). An app hands the picture to the run loop with its frame
+//! ([`crate::run::Frame::pictures`]), and the loop keeps it on the terminal.
+//!
+//! ```
+//! use vellum::image::Reported;
+//! use vellum::plot::{LinePlot, PlotStyle, Render, Series};
+//! use vellum::run::Frame;
+//! use vellum::Grid;
+//!
+//! // what the terminal answered to `CSI 16 t` and the kitty graphics query
+//! let terminal = Reported { graphics: true, cell: (10, 20) };
+//! let style = PlotStyle::default().marks(Render::Auto.on(terminal).marks);
+//! // in `App::frame`:
+//! let mut grid = Grid::new(40, 8);
+//! let area = grid.area();
+//! let plot = LinePlot::new(&[Series::new("p99", &[12.0, 40.0, 15.0])]).draw(&mut grid, area, &style, vellum::color::EVERFOREST.bg0, area);
+//! let frame = Frame { grid, after: String::new(), pictures: plot.into_iter().map(|p| p.shown("p99")).collect() };
+//! assert_eq!(frame.pictures.len(), 1, "the body is a picture; on a terminal without images there is none and the grid holds braille");
+//! ```
+//!
 //! Conventions every plot follows:
 //!
 //! - A value that is not finite (NaN, an infinity) is a missing value: a gap in a line, a
@@ -27,6 +50,9 @@
 //! - Everything reads without color: glyph shape carries the value, color only adds the series
 //!   and the threshold.
 //! - Rectangles larger than 2048x1024 cells are plotted at that size.
+//! - With [`Marks::Pixels`] all of the above holds for the cells, and the picture is the
+//!   plot's too: it lies inside the plot's rectangle, carries the clip the plot was held to,
+//!   and is the same picture for the same input. A plot that cannot make one draws cells.
 //!
 //! ```
 //! use vellum::plot::{LinePlot, PlotStyle, Series, Sparkline};
@@ -71,12 +97,15 @@
 
 use crate::color::{Palette, Rgb, EVERFOREST};
 use crate::grid::Grid;
+use crate::image::{Picture, Reported};
 use crate::layout::Rect;
 use crate::pen::Pen;
 use crate::style::Style;
 use crate::text::{truncate, width};
 use crate::widgets::Piece;
 use std::borrow::Cow;
+
+mod pixels;
 
 /// Bottom-filled eighth blocks: index `n` fills `n` eighths of a cell from below (0 is blank).
 pub const EIGHTHS_UP: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -90,7 +119,7 @@ pub const SHADES: [char; 4] = ['░', '▒', '▓', '█'];
 /// The largest plot, in cells; larger rectangles and canvases are cut to this.
 pub const MAX_CELLS: (u16, u16) = (2048, 1024);
 
-/// Whether series draw as braille dots or as eighth-block columns.
+/// What series draw with: braille dots, eighth-block columns, or pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Marks {
     /// 2x4 dots a cell: lines, several series, scatter.
@@ -98,6 +127,96 @@ pub enum Marks {
     Braille,
     /// Eighth-block columns: for fonts without braille. A line plot shows its first series only.
     Blocks,
+    /// A picture of the plot's body at the terminal's own resolution, for a terminal that shows
+    /// images: anti-aliased lines, round points, bars to the pixel. [`LinePlot`],
+    /// [`ColumnChart`], [`Histogram`] and [`Scatter`] return it from `draw` as a [`Picture`]
+    /// and keep their labels as text; the one-row plots, [`BarChart`] and [`Heatmap`] draw as
+    /// with [`Marks::Braille`]. Get it from [`Render::on`], which knows whether the terminal
+    /// can show it.
+    Pixels(CellPx),
+}
+
+/// A cell's size in pixels, as the terminal reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellPx {
+    pub w: u16,
+    pub h: u16,
+}
+
+/// How an app asks for marks: the setting a user sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Render {
+    /// Pixels on a terminal that said it shows images and how large a cell is, else cells.
+    #[default]
+    Auto,
+    /// Pixels whether or not the terminal answered the graphics query (it may have answered too
+    /// late); cells still when the size of a cell is unknown, since a picture cannot be sized.
+    Pixels,
+    /// Braille cells, on any terminal.
+    Cells,
+}
+
+/// The marks a [`Render`] setting comes to on one terminal, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub marks: Marks,
+    pub why: Why,
+}
+
+/// Why a [`Choice`] is what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The setting named these marks.
+    Asked,
+    /// The terminal reported kitty graphics and the size of a cell.
+    ShowsImages,
+    /// The terminal did not answer the kitty graphics query.
+    NoGraphics,
+    /// The terminal did not report the size of a cell in pixels.
+    NoCellSize,
+}
+
+impl Render {
+    /// `"auto"`, `"pixels"` or `"cells"`; anything else is not a setting.
+    pub fn parse(s: &str) -> Option<Render> {
+        match s {
+            "auto" => Some(Render::Auto),
+            "pixels" => Some(Render::Pixels),
+            "cells" => Some(Render::Cells),
+            _ => None,
+        }
+    }
+
+    /// The marks to draw with on a terminal that reported `term`. Nothing is guessed: pixels
+    /// need a cell size the terminal gave, and `Auto` needs its yes to graphics as well.
+    pub fn on(self, term: Reported) -> Choice {
+        let cells = |why| Choice { marks: Marks::Braille, why };
+        let pixels = |why| Choice { marks: Marks::Pixels(CellPx { w: term.cell.0, h: term.cell.1 }), why };
+        let sized = term.cell.0 > 0 && term.cell.1 > 0;
+        match self {
+            Render::Cells => cells(Why::Asked),
+            Render::Pixels | Render::Auto if !sized => cells(Why::NoCellSize),
+            Render::Pixels => pixels(Why::Asked),
+            Render::Auto if term.graphics => pixels(Why::ShowsImages),
+            Render::Auto => cells(Why::NoGraphics),
+        }
+    }
+}
+
+/// `pixels (10x27 px cells): the terminal shows images`, for a status line or a doctor.
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.marks {
+            Marks::Pixels(c) => write!(f, "pixels ({}x{} px cells): ", c.w, c.h)?,
+            Marks::Braille | Marks::Blocks => write!(f, "cells: ")?,
+        }
+        f.write_str(match self.why {
+            Why::Asked => "asked for",
+            Why::ShowsImages => "the terminal shows images",
+            Why::NoGraphics => "the terminal reported no kitty graphics",
+            Why::NoCellSize => "the terminal reported no cell size",
+        })
+    }
 }
 
 /// Everything the plots read to decide how they look.
@@ -145,6 +264,12 @@ impl PlotStyle {
             marker_glyph: '▲',
             legend_glyph: '●',
         }
+    }
+
+    /// The same look drawn with `marks`.
+    pub fn marks(mut self, marks: Marks) -> PlotStyle {
+        self.marks = marks;
+        self
     }
 
     /// The `i`th series color, cycling; the text color when there are none.
@@ -644,25 +769,7 @@ impl Scale {
     /// is therefore often unlabeled.
     fn new(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>], max_ticks: usize, fine: usize) -> Scale {
         let (bmin, bmax) = (fixed(b.min), fixed(b.max));
-        let (mut lo, mut hi) = data.unwrap_or((0.0, 1.0));
-        for e in extra.iter().filter_map(|e| fixed(*e)) {
-            lo = lo.min(e);
-            hi = hi.max(e);
-        }
-        lo = bmin.unwrap_or(lo);
-        hi = bmax.unwrap_or(hi);
-        if !(hi > lo) {
-            let pad = |c: f64| (c.abs() * 0.1).max(1.0);
-            match (bmin, bmax) {
-                (Some(_), _) => hi = lo + pad(lo),
-                (None, Some(_)) => lo = hi - pad(hi),
-                (None, None) => {
-                    let c = lo;
-                    hi = c + pad(c);
-                    lo = if c >= 0.0 { (c - pad(c)).max(0.0) } else { c - pad(c) };
-                }
-            }
-        }
+        let (mut lo, mut hi) = extent(data, b, extra);
         let step = nice_step(lo, hi, fine.max(max_ticks));
         if bmin.is_none() {
             lo = (lo / step + 1e-9).floor() * step;
@@ -683,6 +790,34 @@ impl Scale {
     fn frac(&self, v: f64) -> f64 {
         frac(v, self.lo, self.hi)
     }
+}
+
+/// The range an axis must cover before any rounding: `data` and the `extra` values that must
+/// show (a threshold), with the ends `b` fixes put in their place. Never empty: a constant
+/// series gets a tenth of its value (at least 1) either side, not below zero when the value
+/// is not.
+fn extent(data: Option<(f64, f64)>, b: Bounds, extra: &[Option<f64>]) -> (f64, f64) {
+    let (bmin, bmax) = (fixed(b.min), fixed(b.max));
+    let (mut lo, mut hi) = data.unwrap_or((0.0, 1.0));
+    for e in extra.iter().filter_map(|e| fixed(*e)) {
+        lo = lo.min(e);
+        hi = hi.max(e);
+    }
+    lo = bmin.unwrap_or(lo);
+    hi = bmax.unwrap_or(hi);
+    if !(hi > lo) {
+        let pad = |c: f64| (c.abs() * 0.1).max(1.0);
+        match (bmin, bmax) {
+            (Some(_), _) => hi = lo + pad(lo),
+            (None, Some(_)) => lo = hi - pad(hi),
+            (None, None) => {
+                let c = lo;
+                hi = c + pad(c);
+                lo = if c >= 0.0 { (c - pad(c)).max(0.0) } else { c - pad(c) };
+            }
+        }
+    }
+    (lo, hi)
 }
 
 /// Where `v` sits in `lo..hi`, cut to 0..1; the middle when the range is empty.
@@ -860,7 +995,8 @@ fn push_cell(out: &mut Vec<Piece>, c: char, st: Style) {
 }
 
 /// The y labels and spine left of a plot body: one label a row at most, right-aligned against a
-/// `┤`, with `│` on the rows between.
+/// `┤`, with `│` on the rows between. Beside a picture the spine's column stays blank: the
+/// picture draws a grid line at each label.
 struct Gutter {
     labels: Vec<String>,
     thr_row: Option<usize>,
@@ -901,19 +1037,21 @@ impl Gutter {
         }
     }
 
-    fn draw(&self, pen: &mut Pen, x: i64, y: i64, gw: u16, st: &PlotStyle) {
+    fn draw(&self, pen: &mut Pen, x: i64, y: i64, gw: u16, st: &PlotStyle, spine: bool) {
         if gw == 0 {
             return;
         }
-        let spine = x + gw as i64 - 1;
+        let edge = x + gw as i64 - 1;
         for (i, l) in self.labels.iter().enumerate() {
             let lw = width(l) as i64;
             let shown = !l.is_empty() && lw < gw as i64;
             if shown {
                 let color = if self.thr_row == Some(i) { st.threshold } else { st.label };
-                pen.text(spine - lw, y + i as i64, l, Style::fg(color));
+                pen.text(edge - lw, y + i as i64, l, Style::fg(color));
             }
-            pen.ch(spine, y + i as i64, if shown { '┤' } else { '│' }, st.axis);
+            if spine {
+                pen.ch(edge, y + i as i64, if shown { '┤' } else { '│' }, st.axis);
+            }
         }
     }
 }
@@ -1164,16 +1302,33 @@ impl<'a> LinePlot<'a> {
         self.series[i].color.unwrap_or(st.series_color(i))
     }
 
-    /// Draw into `r` on `ground`.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) {
+    /// Whether the legend has anything to say: two or more series, one of them labeled.
+    fn labeled(&self) -> bool {
+        self.legend && self.series.len() > 1 && self.series.iter().any(|s| !s.label.is_empty())
+    }
+
+    /// The legend on row `y` from column `x`: a glyph in each labeled series' color, its label.
+    fn draw_legend(&self, pen: &mut Pen, x: i64, y: i64, st: &PlotStyle) {
+        let mut x = x;
+        let glyph = one_cell(st.legend_glyph, '●');
+        for (si, s) in self.series.iter().enumerate().filter(|(_, s)| !s.label.is_empty()) {
+            pen.ch(x, y, glyph, self.color(si, st));
+            pen.text(x + 2, y, s.label, Style::fg(st.label));
+            x += 2 + width(s.label) as i64 + 2;
+        }
+    }
+
+    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the body is the returned [`Picture`]
+    /// and its cells are left blank; `None` when everything drawn is in the grid.
+    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
         if r.is_empty() {
-            return;
+            return None;
         }
         let Some(range) = finite_range(self.series.iter().flat_map(|s| s.values.iter().copied())) else {
             no_data(&mut pen, r, st);
-            return;
+            return None;
         };
         let n = self.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
         let first = self.series.iter().position(|s| s.values.iter().any(|v| v.is_finite())).unwrap_or(0);
@@ -1186,11 +1341,16 @@ impl<'a> LinePlot<'a> {
                 threshold: self.threshold,
             };
             pen.pieces(r.x as i64, r.y as i64, &spark.pieces(r.w, st));
-            return;
+            return None;
+        }
+        if let Marks::Pixels(cell) = st.marks {
+            if let Some(picture) = self.draw_pixels(&mut pen, r, st, cell, range, n) {
+                return Some(picture);
+            }
         }
 
         let blocks = st.marks == Marks::Blocks;
-        let labeled = self.legend && !blocks && self.series.len() > 1 && self.series.iter().any(|s| !s.label.is_empty());
+        let labeled = self.labeled() && !blocks;
         let legend_h = (labeled && r.h >= 5) as u16;
         let x_h = if self.x != XAxis::None && r.h - legend_h >= 4 { 2 } else { 0 };
         let body_h = r.h - legend_h - x_h;
@@ -1213,7 +1373,7 @@ impl<'a> LinePlot<'a> {
                 pen.ch(bx + c, by + row_of(t) as i64, glyph, st.threshold);
             }
         }
-        let Ok(bx16) = u16::try_from(bx) else { return };
+        let Ok(bx16) = u16::try_from(bx) else { return None };
         if blocks {
             let s = &self.series[first];
             let mut canvas = Blocks::new(body_w, body_h);
@@ -1263,44 +1423,43 @@ impl<'a> LinePlot<'a> {
             }
             canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
         }
-        gut.draw(&mut pen, r.x as i64, by, gw, st);
+        gut.draw(&mut pen, r.x as i64, by, gw, st, true);
 
         if x_h > 0 {
             let col = |i: usize| (xdot(i) / 2).clamp(0, body_w as i64 - 1);
-            let mut ticks: Vec<(i64, Cow<str>)> = Vec::new();
-            match self.x {
-                XAxis::None => {}
-                XAxis::Ends(a, b) => {
-                    ticks.push((0, Cow::Borrowed(a)));
-                    ticks.push((body_w as i64 - 1, Cow::Borrowed(b)));
-                }
-                XAxis::Index | XAxis::Labels(_) => {
-                    let labels = if let XAxis::Labels(ls) = self.x { Some(ls) } else { None };
-                    let count = labels.map_or(n, |ls| ls.len().min(n));
-                    if count > 0 {
-                        let widest = match labels {
-                            Some(ls) => ls[..count].iter().map(|l| width(l)).max().unwrap_or(1),
-                            None => (count - 1).to_string().len(),
-                        };
-                        let target = (body_w as usize / (widest + 2)).clamp(2, 6);
-                        for i in (0..count).step_by(int_step(count - 1, target)) {
-                            ticks.push((col(i), labels.map_or_else(|| Cow::Owned(i.to_string()), |ls| Cow::Borrowed(ls[i]))));
-                        }
-                    }
-                }
-            }
+            let ticks: Vec<(i64, Cow<str>)> = match self.x {
+                XAxis::Ends(a, b) => vec![(0, Cow::Borrowed(a)), (body_w as i64 - 1, Cow::Borrowed(b))],
+                _ => self.x_ticks(n, body_w).into_iter().map(|(i, label)| (col(i), label)).collect(),
+            };
             x_axis(&mut pen, bx, by + body_h as i64, gw > 0, body_w as i64, &ticks, st);
         }
         if legend_h > 0 {
-            let y = r.y as i64 + r.h as i64 - 1;
-            let mut x = bx;
-            let glyph = one_cell(st.legend_glyph, '●');
-            for (si, s) in self.series.iter().enumerate().filter(|(_, s)| !s.label.is_empty()) {
-                pen.ch(x, y, glyph, self.color(si, st));
-                pen.text(x + 2, y, s.label, Style::fg(st.label));
-                x += 2 + width(s.label) as i64 + 2;
-            }
+            self.draw_legend(&mut pen, bx, r.y as i64 + r.h as i64 - 1, st);
         }
+        None
+    }
+
+    /// The points an [`XAxis::Index`] or [`XAxis::Labels`] axis labels on a body `body_w` cells
+    /// wide, with their labels: a few round indices, as many as would fit.
+    fn x_ticks(&self, n: usize, body_w: u16) -> Vec<(usize, Cow<'a, str>)> {
+        let labels = match self.x {
+            XAxis::Labels(ls) => Some(ls),
+            XAxis::Index => None,
+            XAxis::None | XAxis::Ends(..) => return Vec::new(),
+        };
+        let count = labels.map_or(n, |ls| ls.len().min(n));
+        if count == 0 {
+            return Vec::new();
+        }
+        let widest = match labels {
+            Some(ls) => ls[..count].iter().map(|l| width(l)).max().unwrap_or(1),
+            None => (count - 1).to_string().len(),
+        };
+        let target = (body_w as usize / (widest + 2)).clamp(2, 6);
+        (0..count)
+            .step_by(int_step(count - 1, target))
+            .map(|i| (i, labels.map_or_else(|| Cow::Owned(i.to_string()), |ls| Cow::Borrowed(ls[i]))))
+            .collect()
     }
 }
 
@@ -1532,7 +1691,7 @@ impl ColPlan {
         if let Ok(bx16) = u16::try_from(bx) {
             canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
         }
-        self.gut.draw(pen, r.x as i64, r.y as i64, gw, st);
+        self.gut.draw(pen, r.x as i64, r.y as i64, gw, st, true);
     }
 }
 
@@ -1589,17 +1748,64 @@ impl<'a> ColumnChart<'a> {
         self
     }
 
-    /// Draw into `r` on `ground`.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) {
+    /// Whether the row of labels under the columns shows in a rectangle `h` rows high.
+    fn label_row(&self, h: u16) -> bool {
+        self.x_labels && h >= 3 && self.bars.iter().any(|b| !b.label.is_empty())
+    }
+
+    /// How the columns sit in a body `body_w` cells wide: cells a column, cells between, and
+    /// the first bar shown (the rule is on the type).
+    fn columns(&self, body_w: usize) -> (usize, usize, usize) {
+        let n = self.bars.len();
+        let mut gap = self.gap as usize;
+        let mut bw = if self.bar_width > 0 { self.bar_width as usize } else { ((body_w + gap) / n.max(1)).saturating_sub(gap).clamp(1, 8) };
+        let span = |bw: usize, gap: usize| n.saturating_mul(bw.saturating_add(gap)).saturating_sub(gap);
+        if span(bw, gap) > body_w {
+            bw = 1;
+        }
+        if span(bw, gap) > body_w {
+            gap = 0;
+        }
+        let shown = n.min((body_w + gap) / (bw + gap));
+        (bw, gap, n - shown)
+    }
+
+    /// Bar `i`'s color: its own or the first series color, "over" above the threshold.
+    fn color(&self, i: usize, st: &PlotStyle) -> Rgb {
+        let b = &self.bars[i];
+        if self.threshold.is_some_and(|t| b.value > t) {
+            st.over
+        } else {
+            b.color.unwrap_or(st.series_color(0))
+        }
+    }
+
+    /// The labels on row `y`, each centered under its column; the body starts at column `bx`.
+    fn draw_labels(&self, pen: &mut Pen, bx: i64, y: i64, body_w: usize, (bw, gap, first): (usize, usize, usize), st: &PlotStyle) {
+        let mut row = LabelRow::new(body_w as i64);
+        for (k, b) in self.bars[first..].iter().enumerate() {
+            let label = truncate(b.label, body_w);
+            let lw = width(&label) as i64;
+            // centered under the column, leaning left when the widths differ in parity
+            let center = (k * (bw + gap)) as i64 + (bw as i64 - 1) / 2;
+            if let Some(start) = row.place(center, lw, (lw - 1) / 2) {
+                pen.text(bx + start, y, &label, Style::fg(st.label));
+            }
+        }
+    }
+
+    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the columns are the returned
+    /// [`Picture`]; `None` when everything drawn is in the grid.
+    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
         if r.is_empty() {
-            return;
+            return None;
         }
         let vals: Vec<f64> = self.bars.iter().map(|b| b.value).collect();
         let Some(range) = finite_range(vals.iter().copied()) else {
             no_data(&mut pen, r, st);
-            return;
+            return None;
         };
         if r.h == 1 {
             let spark = Sparkline {
@@ -1610,41 +1816,25 @@ impl<'a> ColumnChart<'a> {
                 threshold: self.threshold,
             };
             pen.pieces(r.x as i64, r.y as i64, &spark.pieces(r.w, st));
-            return;
+            return None;
         }
-        let x_h = (self.x_labels && r.h >= 3 && self.bars.iter().any(|b| !b.label.is_empty())) as u16;
+        if let Marks::Pixels(cell) = st.marks {
+            if let Some(picture) = self.draw_pixels(&mut pen, r, st, cell, range.1) {
+                return Some(picture);
+            }
+        }
+        let x_h = self.label_row(r.h) as u16;
         let body = Rect::new(r.x, r.y, r.w, r.h - x_h);
         let plan = ColPlan::new(range.1, self.max, self.threshold, body.h);
         let gw = plan.gut.fit(self.y_labels, r.w);
         let body_w = (r.w - gw) as usize;
-        let n = vals.len();
-        let mut gap = self.gap as usize;
-        let mut bw = if self.bar_width > 0 { self.bar_width as usize } else { ((body_w + gap) / n).saturating_sub(gap).clamp(1, 8) };
-        let span = |bw: usize, gap: usize| n.saturating_mul(bw.saturating_add(gap)).saturating_sub(gap);
-        if span(bw, gap) > body_w {
-            bw = 1;
-        }
-        if span(bw, gap) > body_w {
-            gap = 0;
-        }
-        let shown = n.min((body_w + gap) / (bw + gap));
-        let first = n - shown;
-        let color =
-            |k: usize, v: f64| if self.threshold.is_some_and(|t| v > t) { st.over } else { self.bars[first + k].color.unwrap_or(st.series_color(0)) };
+        let (bw, gap, first) = self.columns(body_w);
+        let color = |k: usize, _: f64| self.color(first + k, st);
         plan.draw(&mut pen, body, gw, &vals[first..], &color, bw, gap, self.threshold, st);
         if x_h > 0 {
-            let mut row = LabelRow::new(body_w as i64);
-            let (bx, y) = (r.x as i64 + gw as i64, r.y as i64 + body.h as i64);
-            for (k, b) in self.bars[first..].iter().enumerate() {
-                let label = truncate(b.label, body_w);
-                let lw = width(&label) as i64;
-                // centered under the column, leaning left when the widths differ in parity
-                let center = (k * (bw + gap)) as i64 + (bw as i64 - 1) / 2;
-                if let Some(start) = row.place(center, lw, (lw - 1) / 2) {
-                    pen.text(bx + start, y, &label, Style::fg(st.label));
-                }
-            }
+            self.draw_labels(&mut pen, r.x as i64 + gw as i64, r.y as i64 + body.h as i64, body_w, (bw, gap, first), st);
         }
+        None
     }
 }
 
@@ -1724,17 +1914,73 @@ impl<'a> Histogram<'a> {
         (body_w / bar_w, bar_w)
     }
 
-    /// Draw into `r` on `ground`.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) {
+    /// Bin the samples for a plot `w` cells wide whose y labels `plan` makes from the largest
+    /// count. The gutter's width depends on that count, which depends on the bins, which depend
+    /// on the width left of the gutter: settled in a few rounds, the gutter only growing.
+    /// Returns the bins, the cells a bin, the gutter's width and the plan.
+    fn settle<P>(&self, finite: usize, w: u16, plan: impl Fn(f64) -> P, gutter: impl Fn(&P) -> u16) -> (Bins, usize, u16, P) {
+        let mut gw = 0u16;
+        let mut rounds = 0;
+        loop {
+            let (bins, bar_w) = self.shape(finite, (w - gw) as usize);
+            let b = bin(self.samples, bins, self.range);
+            let p = plan(b.counts.iter().copied().max().unwrap_or(0) as f64);
+            let want = gutter(&p);
+            rounds += 1;
+            if want <= gw || rounds >= 4 {
+                return (b, bar_w, gw, p);
+            }
+            gw = want;
+        }
+    }
+
+    /// The row under the columns, `used` cells wide from column `bx`: the range's ends and the marker.
+    fn draw_range(&self, pen: &mut Pen, bx: i64, y: i64, used: i64, b: &Bins, st: &PlotStyle) {
+        let mut row = LabelRow::new(used);
+        let mark = match self.marker {
+            Marker::None => None,
+            Marker::Mean => mean(self.samples),
+            Marker::Median => quantile(self.samples, 0.5),
+        };
+        if let Some(m) = mark.filter(|m| *m >= b.lo && *m <= b.hi) {
+            let col = ((frac(m, b.lo, b.hi) * used as f64) as i64).clamp(0, (used - 1).max(0));
+            let glyph = one_cell(st.marker_glyph, '▲');
+            let text = format!("{glyph}{}", fmt_num(m));
+            let lw = width(&text) as i64;
+            // the glyph sits on the marked column: the value runs right of it, or left when
+            // the row ends first
+            if col + lw <= used {
+                if let Some(start) = row.place(col, lw, 0) {
+                    pen.text(bx + start, y, &text, Style::fg(st.text));
+                }
+            } else {
+                let text = format!("{}{glyph}", fmt_num(m));
+                if let Some(start) = row.place(col, lw, lw - 1) {
+                    pen.text(bx + start, y, &text, Style::fg(st.text));
+                }
+            }
+        }
+        for (anchor, v) in [(0, b.lo), (used - 1, b.hi)] {
+            let text = fmt_num(v);
+            let lw = width(&text) as i64;
+            if let Some(start) = row.place(anchor, lw, if anchor == 0 { 0 } else { lw - 1 }) {
+                pen.text(bx + start, y, &text, Style::fg(st.label));
+            }
+        }
+    }
+
+    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the columns are the returned
+    /// [`Picture`]; `None` when everything drawn is in the grid.
+    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
         if r.is_empty() {
-            return;
+            return None;
         }
         let finite = self.samples.iter().filter(|v| v.is_finite()).count();
         if finite == 0 {
             no_data(&mut pen, r, st);
-            return;
+            return None;
         }
         let color = self.color.unwrap_or(st.series_color(0));
         if r.h == 1 {
@@ -1742,64 +1988,23 @@ impl<'a> Histogram<'a> {
             let counts: Vec<f64> = bin(self.samples, bins, self.range).counts.iter().flat_map(|c| std::iter::repeat_n(*c as f64, bar_w)).collect();
             let spark = Sparkline::new(&counts).bounds(Bounds::from(0.0)).color(color);
             pen.pieces(r.x as i64, r.y as i64, &spark.pieces(r.w, st));
-            return;
+            return None;
+        }
+        if let Marks::Pixels(cell) = st.marks {
+            if let Some(picture) = self.draw_pixels(&mut pen, r, st, cell, finite, color) {
+                return Some(picture);
+            }
         }
         let x_h = (self.x_labels && r.h >= 3) as u16;
         let body = Rect::new(r.x, r.y, r.w, r.h - x_h);
-        // the gutter's width depends on the largest count, which depends on the bins, which
-        // depend on the width left of the gutter: settle it in a few rounds, the gutter only growing
-        let mut gw = 0u16;
-        let (mut b, mut plan, mut bar_w);
-        let mut rounds = 0;
-        loop {
-            let (bins, w) = self.shape(finite, (r.w - gw) as usize);
-            bar_w = w;
-            b = bin(self.samples, bins, self.range);
-            plan = ColPlan::new(b.counts.iter().copied().max().unwrap_or(0) as f64, None, None, body.h);
-            let want = plan.gut.fit(self.y_labels, r.w);
-            rounds += 1;
-            if want <= gw || rounds >= 4 {
-                break;
-            }
-            gw = want;
-        }
+        let (b, bar_w, gw, plan) = self.settle(finite, r.w, |top| ColPlan::new(top, None, None, body.h), |p| p.gut.fit(self.y_labels, r.w));
         let vals: Vec<f64> = b.counts.iter().map(|c| *c as f64).collect();
         plan.draw(&mut pen, body, gw, &vals, &|_, _| color, bar_w, 0, None, st);
         if x_h > 0 {
             let used = (b.counts.len() * bar_w).min((r.w - gw) as usize) as i64;
-            let mut row = LabelRow::new(used);
-            let (bx, y) = (r.x as i64 + gw as i64, r.y as i64 + body.h as i64);
-            let mark = match self.marker {
-                Marker::None => None,
-                Marker::Mean => mean(self.samples),
-                Marker::Median => quantile(self.samples, 0.5),
-            };
-            if let Some(m) = mark.filter(|m| *m >= b.lo && *m <= b.hi) {
-                let col = ((frac(m, b.lo, b.hi) * used as f64) as i64).clamp(0, (used - 1).max(0));
-                let glyph = one_cell(st.marker_glyph, '▲');
-                let text = format!("{glyph}{}", fmt_num(m));
-                let lw = width(&text) as i64;
-                // the glyph sits on the marked column: the value runs right of it, or left when
-                // the row ends first
-                if col + lw <= used {
-                    if let Some(start) = row.place(col, lw, 0) {
-                        pen.text(bx + start, y, &text, Style::fg(st.text));
-                    }
-                } else {
-                    let text = format!("{}{glyph}", fmt_num(m));
-                    if let Some(start) = row.place(col, lw, lw - 1) {
-                        pen.text(bx + start, y, &text, Style::fg(st.text));
-                    }
-                }
-            }
-            for (anchor, v) in [(0, b.lo), (used - 1, b.hi)] {
-                let text = fmt_num(v);
-                let lw = width(&text) as i64;
-                if let Some(start) = row.place(anchor, lw, if anchor == 0 { 0 } else { lw - 1 }) {
-                    pen.text(bx + start, y, &text, Style::fg(st.label));
-                }
-            }
+            self.draw_range(&mut pen, r.x as i64 + gw as i64, r.y as i64 + body.h as i64, used, &b, st);
         }
+        None
     }
 }
 
@@ -1847,20 +2052,26 @@ impl<'a> Scatter<'a> {
         self
     }
 
-    /// Draw into `r` on `ground`.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) {
+    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the points are the returned
+    /// [`Picture`]; `None` when everything drawn is in the grid.
+    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
         let r = cap(r);
         let mut pen = Pen::new(g, r, ground, clip);
         if r.is_empty() {
-            return;
+            return None;
         }
         let ok = |p: &&(f64, f64)| p.0.is_finite() && p.1.is_finite();
         let (Some(xr), Some(yr)) =
             (finite_range(self.points.iter().filter(ok).map(|p| p.0)), finite_range(self.points.iter().filter(ok).map(|p| p.1)))
         else {
             no_data(&mut pen, r, st);
-            return;
+            return None;
         };
+        if let Marks::Pixels(cell) = st.marks {
+            if let Some(picture) = self.draw_pixels(&mut pen, r, st, cell, xr, yr) {
+                return Some(picture);
+            }
+        }
         let x_h = if self.x_labels && r.h >= 4 { 2 } else { 0 };
         let body_h = r.h - x_h;
         let ys = Scale::new(Some(yr), self.y, &[], y_ticks(body_h), y_fine(body_h));
@@ -1887,12 +2098,13 @@ impl<'a> Scatter<'a> {
             }
             canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
         }
-        gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st);
+        gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st, true);
         if x_h > 0 {
             let ticks: Vec<(i64, Cow<str>)> =
                 xs.ticks.iter().zip(&xs.labels).map(|(v, l)| ((xdot(*v) / 2).clamp(0, body_w as i64 - 1), Cow::Borrowed(l.as_str()))).collect();
             x_axis(&mut pen, bx, r.y as i64 + body_h as i64, gw > 0, body_w as i64, &ticks, st);
         }
+        None
     }
 }
 
@@ -2051,8 +2263,9 @@ mod tests {
         ps.iter().map(|(s, _)| s.as_str()).collect()
     }
 
-    /// Draw into a fresh `w` x `h` grid and return its rows as text.
-    fn render(w: u16, h: u16, f: impl FnOnce(&mut Grid, Rect)) -> Vec<String> {
+    /// Draw into a fresh `w` x `h` grid and return its rows as text (a picture the plot
+    /// returns is dropped: with cell marks there is none).
+    fn render<T>(w: u16, h: u16, f: impl FnOnce(&mut Grid, Rect) -> T) -> Vec<String> {
         let mut g = Grid::new(w, h);
         let a = g.area();
         f(&mut g, a);
@@ -2659,7 +2872,7 @@ mod tests {
         let xl: Vec<&str> = (0..a.len().min(40)).map(|i| labels[i % 6]).collect();
         let x = [XAxis::None, XAxis::Index, XAxis::Ends("日本", "now"), XAxis::Labels(&xl)][n % 4];
         let rows: Vec<(&str, &[f64])> = vec![(labels[n % 6], a), ("db", b)];
-        type Draw<'a> = Box<dyn Fn(&mut Grid) + 'a>;
+        type Draw<'a> = Box<dyn Fn(&mut Grid) -> Option<(u32, Rect)> + 'a>;
         let plots: Vec<(&str, Draw)> = vec![
             (
                 "line",
@@ -2674,12 +2887,14 @@ mod tests {
                         legend: true,
                     }
                     .draw(g, r, s, BG, clip)
+                    .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
             (
                 "bars",
                 Box::new(|g: &mut Grid| {
                     BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip);
+                    None
                 }),
             ),
             (
@@ -2695,6 +2910,7 @@ mod tests {
                         threshold: thr,
                     }
                     .draw(g, r, s, BG, clip)
+                    .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
             (
@@ -2710,6 +2926,7 @@ mod tests {
                         color: None,
                     }
                     .draw(g, r, s, BG, clip)
+                    .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
             (
@@ -2724,30 +2941,47 @@ mod tests {
                         x_labels: !n.is_multiple_of(3),
                     }
                     .draw(g, r, s, BG, clip)
+                    .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
             (
                 "heatmap",
                 Box::new(|g: &mut Grid| {
                     Heatmap { rows: &rows, bounds }.draw(g, r, s, BG, clip);
+                    None
                 }),
             ),
             (
                 "spark",
                 Box::new(|g: &mut Grid| {
-                    Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(g, r.x, r.y, r.w, s, BG, clip)
+                    Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(g, r.x, r.y, r.w, s, BG, clip);
+                    None
                 }),
             ),
         ];
         for (name, plot) in &plots {
             let mut g1 = Grid::new(gw, gh);
-            plot(&mut g1);
+            let p1 = plot(&mut g1);
             let own = if *name == "spark" { Rect::new(r.x, r.y, r.w, 1) } else { r };
             assert_owns_rect(&g1, own, clip, name);
             let mut g2 = Grid::new(gw, gh);
-            plot(&mut g2);
+            let p2 = plot(&mut g2);
             assert_eq!(g1.cells, g2.cells, "{name} drew differently the second time");
+            assert_eq!(p1, p2, "{name} drew a different picture the second time");
         }
+    }
+
+    /// A picture a plot returned: only with pixel marks, inside the plot's rectangle, with the
+    /// pixels of exactly its cells, and held to the plot's clip. Returns the picture's content
+    /// hash and place, to compare two draws.
+    fn check_picture(p: &Picture, r: Rect, clip: Rect, s: &PlotStyle) -> (u32, Rect) {
+        let Marks::Pixels(cell) = s.marks else { panic!("a picture without pixel marks") };
+        let r = cap(r);
+        assert!(!p.rect.is_empty() && p.rect.intersect(r) == p.rect, "the picture's cells {:?} leave the plot's {r:?}", p.rect);
+        assert_eq!((p.image.w, p.image.h), (p.rect.w as u32 * cell.w as u32, p.rect.h as u32 * cell.h as u32), "pixels for {:?} at {cell:?}", p.rect);
+        assert_eq!(p.image.rgba.len(), p.image.w as usize * p.image.h as usize * 4);
+        assert_eq!(p.clip.intersect(clip).intersect(r), p.clip, "the picture's clip {:?} leaves the plot's clip {clip:?} or rectangle", p.clip);
+        (p.image.id, p.rect)
     }
 
     /// xorshift64*: a fixed seed, so a failure reproduces.
@@ -2814,6 +3048,11 @@ mod tests {
             let mut s = st();
             if n % 3 == 0 {
                 s.marks = Marks::Blocks;
+            }
+            if n % 3 == 1 {
+                // pixel marks, at cell sizes a terminal reports and ones it should not
+                let px = |rng: &mut Rng| [0, 1, 7, 10, 20, 27][rng.below(6) as usize];
+                s.marks = Marks::Pixels(CellPx { w: px(&mut rng), h: px(&mut rng) });
             }
             if n % 11 == 0 {
                 // glyphs a config could set: wide, zero-width, a control character
