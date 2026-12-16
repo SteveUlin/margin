@@ -1,0 +1,29 @@
+{
+  "title": "luna assistant",
+  "purpose": "What the AI is doing, what waits on you, what is next, what is worth knowing",
+  "hints": ["enter  open what a row points at"],
+  "actions": [{"key": "x", "name": "dismiss", "label": "dismiss"}],
+  "blocks": [
+    {"type": "rule", "id": "r-now", "text": "Now"},
+    {"type": "row", "id": "now-1", "glyph": "spin", "who": "tables", "text": "Rewriting the table's width solver", "aside": "3 of 5 specs pass", "since": "@-12m"},
+    {"type": "row", "id": "now-2", "glyph": "spin", "who": "fold", "text": "Shooting folded sections at 44 columns", "since": "@-4m"},
+    {"type": "row", "id": "now-3", "glyph": "idle", "who": "gallery", "text": "Idle since the motion pictures landed", "since": "@-2h"},
+    {"type": "meter", "id": "budget", "label": "tokens", "used": 412, "limit": 600, "unit": "k", "thresholds": [450, 540], "rate": 2.1},
+
+    {"type": "rule", "id": "r-you", "text": "Waits on you"},
+    {"type": "question", "id": "q-enter", "text": "Enter in a text area: submit, or a new line?", "options": ["submit", "new line"], "suggest": "new line", "why": "blocks 2 open specs in controls.rs"},
+    {"type": "row", "id": "you-1", "glyph": "you", "tone": "purple", "text": "Read the gallery page: 14 pictures changed", "since": "@-26h", "target": "https://example.com/lab/vellum/"},
+    {"type": "row", "id": "you-2", "glyph": "perm", "tone": "purple", "who": "tables", "text": "Wants to run `tools/gallery --bless`", "since": "@-40s"},
+
+    {"type": "rule", "id": "r-next", "text": "Next"},
+    {"type": "todo", "id": "n1", "text": "Merge the three builders' changes", "status": "next", "note": "after tables lands"},
+    {"type": "todo", "id": "n2", "text": "Hand margin a clock", "note": "unblocks board goldens"},
+    {"type": "todo", "id": "n3", "text": "Pin the new build", "owner": "you"},
+
+    {"type": "rule", "id": "r-know", "text": "Worth knowing"},
+    {"type": "row", "id": "k1", "glyph": "fail", "text": "`tools/check --shots` fails on plots-pixels under Zellij", "aside": "1 px row", "since": "@-35m"},
+    {"type": "row", "id": "k2", "glyph": "commit", "text": "5 changes landed since you last looked", "aside": "none pushed", "since": "@-3h"},
+    {"type": "row", "id": "k3", "glyph": "done", "text": "Disk cleanup freed 14 GB", "since": "@-2d"},
+    {"type": "row", "id": "k4", "glyph": "done", "text": "Nightly shots matched", "since": "@-9d"}
+  ]
+}

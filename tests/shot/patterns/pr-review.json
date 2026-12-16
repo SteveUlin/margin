@@ -1,0 +1,33 @@
+{
+  "title": "PR #482 retry budget",
+  "purpose": "One pull request: what is wrong, what the fix looks like, the comment to post and where",
+  "hints": ["a  approve a change", "p  post this comment", "enter  open the line"],
+  "blocks": [
+    {"type": "row", "id": "pr", "glyph": "fail", "tag": "#482", "who": "priya", "text": "**Cap retry backoff and add a retry budget**", "aside": "+212 -38 · 6 files", "since": "@-3h", "target": "https://example.com/pulls/482",
+     "detail": "2 blocking, 1 nit. CI is green; the overflow below is not covered by a test."},
+    {"type": "runs", "id": "ci", "label": "CI", "values": ["ok", "ok", "fail", "ok", "ok", "ok"], "summary": true},
+
+    {"type": "section", "id": "f1", "title": "1  Backoff overflows after 32 attempts", "tone": "red", "note": "blocking · src/retry.rs:88", "summary": "blocking · src/retry.rs:88", "children": [
+      {"type": "text", "id": "f1-what", "text": "`base << attempt` wraps to 0 once `attempt` reaches 32, so a job that keeps failing retries with **no delay at all**. The cap two lines below never sees the wrapped value."},
+      {"type": "diff", "id": "f1-fix", "path": "src/retry.rs", "adds": 2, "dels": 1, "text": "@@ -86,7 +86,8 @@ impl Backoff {\n     pub fn delay(&self, attempt: u32) -> Duration {\n         let base = self.base.as_millis() as u64;\n-        let ms = base << attempt;\n+        let shift = attempt.min(16);\n+        let ms = base.saturating_mul(1 << shift);\n         Duration::from_millis(ms.min(self.cap_ms))\n     }\n"},
+      {"type": "text", "id": "f1-say", "quote": 1, "text": "`base << attempt` wraps at 32 attempts and the delay drops to zero. Clamp the shift (16 is already past the 5 min cap) and use `saturating_mul`. A test at `attempt = 40` would pin it."},
+      {"type": "link", "id": "f1-at", "text": "comment on src/retry.rs:88", "target": "https://example.com/pulls/482/files#retry.rs-R88", "actions": [{"key": "p", "name": "post", "label": "post this comment"}, {"key": "e", "name": "edit", "label": "edit"}]}
+    ]},
+
+    {"type": "section", "id": "f2", "title": "2  Budget is checked after the sleep", "tone": "red", "note": "blocking · src/scheduler.rs:141", "summary": "blocking · src/scheduler.rs:141", "children": [
+      {"type": "text", "id": "f2-what", "text": "The worker sleeps for the whole backoff and only then asks the budget whether it may retry. An exhausted budget still holds a worker slot for up to 5 minutes per job."},
+      {"type": "diff", "id": "f2-fix", "path": "src/scheduler.rs", "adds": 3, "dels": 3, "text": "@@ -138,9 +138,9 @@ async fn retry(&self, job: Job, attempt: u32) -> Outcome {\n     let delay = self.backoff.delay(attempt);\n-    sleep(delay).await;\n-    if !self.budget.try_take(&job.queue) {\n-        return Outcome::Dropped(Reason::BudgetExhausted);\n-    }\n+    if !self.budget.try_take(&job.queue) {\n+        return Outcome::Dropped(Reason::BudgetExhausted);\n+    }\n+    sleep(delay).await;\n     self.run(job, attempt + 1).await\n }\n"},
+      {"type": "text", "id": "f2-say", "quote": 1, "text": "Take from the budget before sleeping: as written, a queue with no budget left still parks a worker for the full backoff before dropping the job."},
+      {"type": "link", "id": "f2-at", "text": "comment on src/scheduler.rs:141", "target": "https://example.com/pulls/482/files#scheduler.rs-R141", "actions": [{"key": "p", "name": "post", "label": "post this comment"}, {"key": "e", "name": "edit", "label": "edit"}]}
+    ]},
+
+    {"type": "section", "id": "f3", "title": "3  Metric name drifts from the others", "tone": "yellow", "note": "nit · src/metrics.rs:27", "summary": "nit · src/metrics.rs:27", "folded": true, "children": [
+      {"type": "text", "id": "f3-what", "text": "Every other counter in the file is `scheduler_<noun>_total`; this one is `retryBudgetDrops`."},
+      {"type": "diff", "id": "f3-fix", "path": "src/metrics.rs", "adds": 1, "dels": 1, "text": "@@ -27 +27 @@\n-    pub static ref DROPS: Counter = counter!(\"retryBudgetDrops\");\n+    pub static ref DROPS: Counter = counter!(\"scheduler_retry_budget_drops_total\");\n"},
+      {"type": "text", "id": "f3-say", "quote": 1, "text": "Nit: `scheduler_retry_budget_drops_total`, to match the neighbours and the dashboards' prefix query."},
+      {"type": "link", "id": "f3-at", "text": "comment on src/metrics.rs:27", "target": "https://example.com/pulls/482/files#metrics.rs-R27", "actions": [{"key": "p", "name": "post", "label": "post this comment"}, {"key": "e", "name": "edit", "label": "edit"}]}
+    ]},
+
+    {"type": "question", "id": "verdict", "text": "Post the review as", "options": ["request changes", "comment", "approve"], "suggest": "request changes", "why": "2 blocking findings; posts the 3 comments above with it"}
+  ]
+}
