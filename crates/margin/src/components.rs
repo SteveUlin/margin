@@ -2316,6 +2316,8 @@ const RUNS_MIN: usize = 5;
 const TEXT_MIN: u16 = 20;
 /// The narrowest a path column's minimum gets, whatever its file names: `…/a.rs:1`.
 const PATH_MIN: u16 = 8;
+/// The cells a table keeps at its right for the open mark `›`: a blank and the mark.
+const MARK_W: u16 = 2;
 /// The lines a column with `wrap: true` gives its text before cutting it.
 const WRAP_LINES: u16 = 3;
 /// An age column's width: "now", "59s", "23h", "999d".
@@ -2340,6 +2342,9 @@ pub(crate) struct TableLayout {
     /// numbers: (0, the longest tail after an integer part), so the points line up
     /// (`widgets::number_padded`). A `diff` column: the widest added and removed counts.
     pad: Vec<(u16, u16)>,
+    /// Some row has a target: every row keeps `MARK_W` cells after the last column (after a
+    /// card's first line) for the open mark, and a stripe runs under them.
+    mark: bool,
     /// Set when the rows draw as cards (`widgets::table_card`): the pane is too narrow for the
     /// columns, or the table asked.
     cards: Option<widgets::CardLayout>,
@@ -2603,7 +2608,10 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         keys.push(key);
         kinds.push(kind);
     }
-    let avail = w.saturating_sub(ind + 1);
+    // a row with a target ends in its open mark: the table keeps a blank and a cell for it at
+    // its right, so a table that fills the pane still shows it
+    let mark = t.children.iter().any(|r| r.opt("target").is_some());
+    let avail = w.saturating_sub(ind + 1).saturating_sub(if mark { MARK_W } else { 0 });
     let slots = widgets::table_layout(&cols, avail);
     let zebra = t.f.get("zebra").and_then(|z| z.as_bool()).unwrap_or(th.zebra);
     // cards when the columns the table must keep cannot have their minimums (a graph's lanes
@@ -2613,7 +2621,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         None => graph_w.is_none() && !t.children.is_empty() && !widgets::table_fits(&cols, avail),
     };
     let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, graph }
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -2643,6 +2651,11 @@ pub fn table_slot_at(id: &str, x: u16) -> Option<(u16, u16)> {
     TABLES.with(|c| {
         let c = c.borrow();
         let (lay, _) = c.rows.get(id)?;
+        // a card's lines hold several cells each, with no slot of their own: the caller
+        // falls back to the word under the pointer
+        if lay.cards.is_some() {
+            return None;
+        }
         lay.slots.iter().map(|s| (lay.ind + s.x, s.w)).find(|&(sx, sw)| x >= sx && x < sx + sw)
     })
 }
@@ -2760,12 +2773,16 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         let a = g.area();
         // one stripe for the whole card
         let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
-        g.tint(Rect::new(lay.ind, 0, card.w, rows), ground);
+        g.tint(Rect::new(lay.ind, 0, card.w + if lay.mark { MARK_W } else { 0 }, rows), ground);
         for (y, l) in lines.iter().enumerate().take(rows as usize) {
             widgets::put_pieces(&mut g, lay.ind, y as u16, l, ground, a);
         }
         let mut buttons = Vec::new();
         if cx.mouse && b.opt("target").is_some() {
+            // the open mark, at the right end of the card's first line
+            let mx = lay.ind + card.w + 1;
+            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(ground));
+            buttons.push((mx - 1, 0, 3, format!("mg:openmark/{}", b.id)));
             buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
         }
         return Drawn { grid: Some(g), tick, buttons, ..Default::default() };
@@ -2802,7 +2819,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let a = g.area();
     let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
     if ground != g0 {
-        g.tint(Rect::new(lay.ind, 0, widgets::table_width(&lay.slots), rows), ground);
+        g.tint(Rect::new(lay.ind, 0, widgets::table_width(&lay.slots) + if lay.mark { MARK_W } else { 0 }, rows), ground);
     }
     for (slot, cell) in lay.slots.iter().zip(lines) {
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
@@ -2824,12 +2841,12 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let mut buttons = Vec::new();
     if cx.mouse && b.opt("target").is_some() {
         // the open mark: one click on it opens the row's target, since a double click on a row
-        // selects and copies. It sits one cell after the table's last column, when the pane
-        // has that room (the table's layout has no slot for it yet); it comes first, so it wins
-        // over the row's own button under it
+        // selects and copies. It sits one cell after the table's last column, in the cells the
+        // layout kept for it (`TableLayout::mark`), on the row's stripe; it comes first, so it
+        // wins over the row's own button under it
         let mx = lay.ind + widgets::table_width(&lay.slots) + 1;
-        if mx + 1 < w {
-            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(g0));
+        if mx < w {
+            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(ground));
             buttons.push((mx - 1, 0, 3, format!("mg:openmark/{}", b.id)));
         }
         buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
@@ -3190,6 +3207,30 @@ mod dash_tests {
         assert!(text.contains(" util.rs:41 ") || text.contains(" src/util.rs:41 "), "{text}");
     }
 
+    /// A row with a target shows its open mark at any width: the layout keeps its two cells, so
+    /// a table that fills the pane cuts its text one cell sooner instead of losing the mark; a
+    /// card ends its first line in it. The mark is on the row's stripe.
+    #[test]
+    fn the_open_mark_has_a_place_in_a_full_table_and_on_a_card() {
+        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}, {"key": "note", "title": "Note"}], "children": [
+            {"type": "tr", "id": "a", "target": "https://example.com/1", "cells": {"pr": "#1", "title": "A title long enough to fill any pane it is drawn in, and then some more", "note": "a note that is long as well, so both text columns want room"}},
+            {"type": "tr", "id": "b", "target": "https://example.com/2", "cells": {"pr": "#2", "title": "Short", "note": "short"}}]}]));
+        for w in [100u16, 70, 50, 44, 40, 30] {
+            let (text, dr) = render_at(&d, w, true, 0.0);
+            for id in ["a", "b"] {
+                let g = dr[id].grid.as_ref().unwrap();
+                let first = g.to_text().lines().next().unwrap().trim_end().to_string();
+                assert!(first.ends_with(" ›") && vellum::text::width(&first) < w as usize, "width {w}, row {id}: no open mark on {first:?}\n{text}");
+                assert_eq!(dr[id].buttons[0].3, format!("mg:openmark/{id}"), "width {w}");
+            }
+            let g = dr["b"].grid.as_ref().unwrap();
+            let mark = (0..g.w).rev().find(|&x| g.get(x, 0).unwrap().style.bg == Some(EVERFOREST.bg1)).unwrap();
+            assert_eq!(g.to_text().lines().next().unwrap().chars().rev().find(|c| *c != ' '), Some('›'));
+            assert!(mark >= 3, "width {w}: the stripe runs under the mark");
+        }
+        assert!(render_at(&d, 100, true, 0.0).0.contains("Title") && !render_at(&d, 44, true, 0.0).0.contains("Title"), "a table at 100, cards at 44");
+    }
+
     /// Numbers line up on the point, and a diff column on both of its counts.
     #[test]
     fn numbers_line_up_on_the_point_and_diff_counts_in_two_columns() {
@@ -3232,15 +3273,15 @@ mod dash_tests {
     #[test]
     fn a_narrow_table_drops_optional_columns_then_cuts_text() {
         let d = reviews(1, json!({}));
-        // a grid 46 wide holds every column with the title at its 20 cells; one fewer and CI goes
+        // a grid 48 wide holds every column with the title at its 20 cells and the open mark's two; one fewer and CI goes
         let head = |w| render(&d, w).lines().next().unwrap().to_string();
-        assert!(head(46).contains("Author") && head(46).contains("CI"), "{}", render(&d, 46));
-        assert!(render(&d, 46).contains("A much longer title… "), "text is cut with an ellipsis, never wrapped:\n{}", render(&d, 46));
-        let text = render(&d, 45);
-        assert!(head(45).contains("Author") && !head(45).contains("CI"), "the rightmost optional column goes first:\n{text}");
+        assert!(head(48).contains("Author") && head(48).contains("CI"), "{}", render(&d, 48));
+        assert!(render(&d, 48).contains("A much longer title… "), "text is cut with an ellipsis, never wrapped:\n{}", render(&d, 48));
+        let text = render(&d, 47);
+        assert!(head(47).contains("Author") && !head(47).contains("CI"), "the rightmost optional column goes first:\n{text}");
         assert!(text.contains("A much longer title tha… 1500"), "and the title takes the cells it freed:\n{text}");
-        let text = render(&d, 40);
-        assert!(!head(40).contains("Author") && !head(40).contains("CI") && head(40).contains("PR") && head(40).contains("+/-"), "{text}");
+        let text = render(&d, 42);
+        assert!(!head(42).contains("Author") && !head(42).contains("CI") && head(42).contains("PR") && head(42).contains("+/-"), "{text}");
         assert_eq!(text.lines().count(), 5, "one line per row while the columns fit");
         // at 30 the kept columns no longer fit at their minimums: the rows become cards, with
         // every column back, the optional ones included
