@@ -355,7 +355,7 @@ struct Head<'a> {
 /// Fit the mark, the title and the summary into the top border of a box `w` cells wide. The
 /// corner and one border cell at each end are the border's (so the loop reads as closed), and
 /// what is left gives way in this order: the summary is cut to what the title leaves and goes
-/// whole under five cells; the title is cut and goes under two; then the mark goes.
+/// whole under eight cells; the title is cut and goes under two; then the mark goes.
 fn section_head<'a>(w: u16, s: &Section<'a>) -> Head<'a> {
     use crate::text::truncate;
     let avail = w.saturating_sub(4) as usize;
@@ -377,7 +377,7 @@ fn section_head<'a>(w: u16, s: &Section<'a>) -> Head<'a> {
     let summary = match (width(s.summary), room) {
         (0, _) => None,
         (sw, room) if sw <= room => Some(std::borrow::Cow::Borrowed(s.summary)),
-        (_, room) if room >= 5 => Some(truncate(s.summary, room)),
+        (_, room) if room >= 8 => Some(truncate(s.summary, room)),
         _ => None,
     };
     Head {
@@ -927,7 +927,7 @@ mod tests {
     }
 
     /// What the top border gives up as the box narrows, in order: the summary is cut with an
-    /// ellipsis and under five cells goes whole; then the title is cut; under two cells it
+    /// ellipsis and under eight cells goes whole (a path cut to `src/…` says nothing); then the title is cut; under two cells it
     /// goes; then the mark; a box two cells wide is its corners. One border cell stays beside
     /// each corner for as long as anything is set into the border, so the loop reads as closed.
     #[test]
@@ -936,9 +936,8 @@ mod tests {
         let want = [
             (36, "╭─ ▸ Finding ──── 3 items of note ─╮"),
             (30, "╭─ ▸ Finding ─ 3 items of … ─╮"),
-            (25, "╭─ ▸ Finding ─ 3 item… ─╮"),
-            (23, "╭─ ▸ Finding ─ 3 it… ─╮"),
-            (22, "╭─ ▸ Finding ────────╮"),
+            (26, "╭─ ▸ Finding ─ 3 items… ─╮"),
+            (25, "╭─ ▸ Finding ───────────╮"),
             (15, "╭─ ▸ Finding ─╮"),
             (14, "╭─ ▸ Findi… ─╮"),
             (10, "╭─ ▸ F… ─╮"),
