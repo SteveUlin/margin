@@ -1,0 +1,112 @@
+# The questions sulin is asked, and what he answered. tools/gallery prints the open ones at the
+# top of the gallery page ("For sulin"), each option as a picture, and the answered ones in a
+# closed "decided" list.
+#
+# Why: sessions decide looks now, and only a real fork of taste reaches sulin, as a short
+# question with a default already applied (2026-12-16: "I really don't have the time to look at
+# all 400 ish items already there and adding more is going to exacerbate the issue. Please use
+# your tpm judgement here." and "If you need some input on defaults or what I like, I would
+# rather give feedback on the vellum lab site."). He answers in chat by quoting an id and an
+# option ("Q3 b"); no answer means the applied option stays. So a question must cost him one
+# glance: plain words, two to four options, a picture for each wherever a picture can show it.
+#
+# Format. One [[question]] table each, in the order the page shows them (the page shows the
+# first 8 open ones and counts the rest, so put what matters most first):
+#
+#   id       "Q7": the next free number. Never reused or renumbered: he quotes it in chat.
+#   ask      the question, one sentence, no jargon the page does not explain
+#   why      one line: what depends on the answer
+#   applied  the key of the option the code does today (the session's default)
+#   status   "open", or "answered" with:
+#     answer    the key he chose
+#     answered  the date, "2026-12-17"
+#     said      his words, when he gave any (optional)
+#   where    the code or spec the answer lands in (optional; for the session, not printed large)
+#   pictures gallery pictures that show the thing asked about, when the options do not differ
+#            in looks (a key's behaviour, say); optional
+#   [[question.option]], two to four:
+#     key       "a", "b", ...
+#     label     the option in a few words
+#     note      one more line, optional
+#     pictures  what this option looks like; may be empty when no picture can show it
+#
+# A picture is named one of two ways:
+#   "parts.pill--default--natural"         a gallery picture of the current run (a file name in
+#                                          target/gallery/shots/ without .png). The applied
+#                                          option's usually is one, so it follows the code.
+#   "tests/shot/questions/Q3.b.NAME.png"   a stored picture, for an option the code does not do.
+#
+# Adding a question (CLAUDE.md, "The gallery", has the rule this serves):
+#   1. Apply your default in the code and run `tools/gallery --no-motion`.
+#   2. For each option that is not applied: make the alternative in the working copy (do not
+#      commit it), run `tools/gallery --no-motion`, then `tools/gallery --keep Q7.b NAME...`,
+#      which copies those pictures of the last run to tests/shot/questions/Q7.b.NAME.png and
+#      prints the lines to paste here. Restore the code (`jj restore PATH`).
+#   3. Append the [[question]] here, run `tools/gallery --questions` (it checks this file and
+#      lists it; `tools/check` runs it too), and commit the stored pictures with it.
+#
+# Recording an answer: set status = "answered", answer, answered (and said), make the code do
+# the answer if it differs from `applied` and then set `applied` to it, and republish with
+# `tools/gallery --page --publish DIR` (no shots) or with the next run.
+
+[[question]]
+id = "Q1"
+ask = "In a multi-line text box, should Enter send what you typed, or start a new line?"
+why = "It is the default for every answer box in a margin pane; an app can still set it for one box."
+applied = "a"
+status = "open"
+where = "crates/vellum/src/controls.rs: TextArea::enter, EnterKey; the ignored spec open_enter_in_a_text_area asserts option b"
+pictures = ["controls.text_area--focused--natural"]
+
+[[question.option]]
+key = "a"
+label = "Enter sends; Alt-Enter starts a new line"
+note = "What chat boxes do. A one-line answer needs one key. Shift-Enter and Ctrl-J also start a line."
+pictures = []
+
+[[question.option]]
+key = "b"
+label = "Enter starts a new line; Alt-Enter sends"
+note = "What an editor does. Safer for long answers, one more key for short ones."
+pictures = []
+
+[[question]]
+id = "Q2"
+ask = "In a form, should Enter in a one-line field move to the next field, or send the whole form?"
+why = "It decides whether a form can be sent half-filled by habit."
+applied = "a"
+status = "open"
+where = "crates/vellum/src/controls.rs: Form::handle; the ignored spec open_enter_in_a_form_field asserts option b"
+pictures = ["controls.form--focused--natural"]
+
+[[question.option]]
+key = "a"
+label = "Enter moves to the next field; only Enter on the button sends"
+note = "A form is never sent before you reach its button."
+pictures = []
+
+[[question.option]]
+key = "b"
+label = "Enter in any one-line field sends the form"
+note = "What a web form does. Faster for a form of one or two fields."
+pictures = []
+
+[[question]]
+id = "Q3"
+ask = "When a pane's status bar is too narrow for everything, which should survive: the title or the badges on the right?"
+why = "A narrow margin pane shows this row all day; the pictures are the same bars at 18 cells."
+applied = "a"
+status = "open"
+where = "crates/vellum/src/parts.rs: status_layout, STATUS_TEXT_MIN (0 gives option b)"
+
+[[question.option]]
+key = "a"
+label = "Keep the title; the badges go first"
+note = "The path goes, the title shortens to 8 cells, then badges go from the left, then the rest of the title, the key last."
+pictures = ["parts.status_bar--default--too-narrow", "parts.status_bar--overflow--too-narrow"]
+
+[[question.option]]
+key = "b"
+label = "Keep the badges; the title goes first"
+note = "The path goes, then the whole title, then badges from the left, the key last."
+pictures = ["tests/shot/questions/Q3.b.parts.status_bar--default--too-narrow.png", "tests/shot/questions/Q3.b.parts.status_bar--overflow--too-narrow.png"]

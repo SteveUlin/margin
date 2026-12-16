@@ -8,6 +8,9 @@ Run through the launcher: `tools/gallery [flags]`.
     tools/gallery --bless all         approve every new and changed picture of the last run
     tools/gallery --prune             delete goldens that no entry draws any more
     tools/gallery --publish DIR       after any of the above, copy the page and its pictures to DIR
+    tools/gallery --page              write the page again from the last run (after editing the questions)
+    tools/gallery --questions         check tools/gallery_questions.toml and list what sulin is asked
+    tools/gallery --keep Q7.b NAME... store pictures of the last run as option b of question Q7
 
 What it does: builds the `gallery` example (crates/vellum/examples/gallery.rs, the list of
 what is shown), asks it for its manifest, shoots each of its pages with tools/shot in the real
@@ -20,6 +23,10 @@ changed 14 more times, then joins each moving picture's frames into `motion/NAME
 animated PNG, shown beside the still). Why: a still of a flash at 60% cannot say whether the
 flash reads as an acknowledgement. The golden stays the still at `now`; --check and
 --no-motion skip the extra shots.
+
+The page opens with what is asked of sulin: the open questions of tools/gallery_questions.toml,
+each option a picture he answers by quoting ("Q3 b"). That file's header has the format, the
+reason, and how a session adds a question. Everything else on the page is reference, closed.
 
 Two runs never overlap: a run holds a lock on /tmp/margin-gallery.lock for the whole machine
 and a second one waits, saying so (`take_lock` has the reason).
@@ -56,6 +63,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(REPO, "target", "gallery")
 GOLD = os.path.join(REPO, "tests", "shot", "gallery")
 NOTES = os.path.join(REPO, "tools", "gallery_notes.txt")  # what each entry is, in plain words
+QUESTIONS = os.path.join(REPO, "tools", "gallery_questions.toml")  # what sulin is asked; its header has the format
+STORED = os.path.join(REPO, "tests", "shot", "questions")  # pictures of options the code does not do
+SHOWN_OPEN = 8  # open questions the page shows; more than a screen or two of them is a list nobody answers
 HEADER = "vellum gallery · page"  # the first words of a page's title row (gallery.rs draw_page)
 EXIT_FAIL, EXIT_USAGE, EXIT_DIFFERS = 1, 2, 3
 # Motion: the pages are shot again MOTION_FRAMES - 1 times, MOTION_STEP seconds apart
@@ -255,6 +265,105 @@ def select(pics: list[dict], names: list[str], status: dict) -> list[dict]:
     return out
 
 
+# -- the questions -----------------------------------------------------------------------------
+
+def load_questions() -> list[dict]:
+    """tools/gallery_questions.toml, checked: the questions in the file's order.
+
+    A mistake in the file fails here with the question named, because the page is the only
+    place sulin answers from and a question that silently dropped out is one he never sees.
+    """
+    import tomllib
+
+    rel = os.path.relpath(QUESTIONS, REPO)
+    try:
+        with open(QUESTIONS, "rb") as f:
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        return []
+    except tomllib.TOMLDecodeError as err:
+        raise Fail(f"{rel}: {err}")
+    qs = data.get("question", [])
+    seen = set()
+    for n, q in enumerate(qs, 1):
+        qid = q.get("id")
+        bad = lambda why: Fail(f"{rel}: question {n} ({qid!r}): {why}")
+        if not isinstance(qid, str) or not re.fullmatch(r"Q[1-9][0-9]*", qid):
+            raise bad("id must be Q and a number, such as Q7")
+        if qid in seen:
+            raise bad("this id is used twice")
+        seen.add(qid)
+        for field in ("ask", "why"):
+            if not isinstance(q.get(field), str) or not q[field].strip():
+                raise bad(f"`{field}` is missing")
+        opts = q.get("option", [])
+        if not 2 <= len(opts) <= 4:
+            raise bad(f"{len(opts)} options; a question has two to four")
+        keys = [o.get("key") for o in opts]
+        if any(not isinstance(k, str) or not re.fullmatch(r"[a-d]", k) for k in keys) or len(set(keys)) != len(keys):
+            raise bad(f"option keys must be distinct letters a to d, not {keys}")
+        for o in opts:
+            if not isinstance(o.get("label"), str) or not o["label"].strip():
+                raise bad(f"option {o['key']} has no label")
+        if q.get("applied") not in keys:
+            raise bad(f"`applied` must name the option the code does today, one of {keys}")
+        if q.get("status") not in ("open", "answered"):
+            raise bad('`status` must be "open" or "answered"')
+        if q["status"] == "answered":
+            if q.get("answer") not in keys:
+                raise bad(f"answered, so `answer` must be one of {keys}")
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d", str(q.get("answered", ""))):
+                raise bad('answered, so `answered` must be its date, such as "2026-12-17"')
+        for holder, name in [(q, "the question")] + [(o, f"option {o['key']}") for o in opts]:
+            refs = holder.setdefault("pictures", [])
+            if not isinstance(refs, list) or any(not isinstance(r, str) or not r for r in refs):
+                raise bad(f"`pictures` of {name} must be a list of names")
+            for r in refs:
+                if "/" in r and not os.path.isfile(os.path.join(REPO, r)):
+                    raise bad(f"{name} names the stored picture {r}, which is not in the repo")
+    return qs
+
+
+def question_gaps(qs: list[dict], status: dict) -> list[str]:
+    """Gallery pictures a question names that the run did not draw (an entry renamed or gone)."""
+    out = []
+    for q in qs:
+        for holder, name in [(q, "")] + [(o, " " + o["key"]) for o in q["option"]]:
+            out += [f"{q['id']}{name} names the picture {r}, which no entry draws" for r in holder["pictures"] if "/" not in r and r not in status]
+    return out
+
+
+def keep_option(target: str, names: list[str], pics: list[dict], status: dict) -> None:
+    """--keep Q7.b NAME...: store pictures of the last run as what option b of Q7 looks like.
+
+    Why from the last run: the option is one the code does not do, so a session makes it in
+    its working copy, runs the gallery, keeps the pictures and restores the code. The copy in
+    tests/shot/questions/ is then the only place the alternative exists.
+    """
+    if not re.fullmatch(r"Q[1-9][0-9]*\.[a-d]", target):
+        raise Fail(f"--keep {target}: name the question and the option, such as Q7.b")
+    chosen = select(pics, names, status)
+    os.makedirs(STORED, exist_ok=True)
+    refs = []
+    for p in chosen:
+        dest = os.path.join(STORED, f"{target}.{p['key']}.png")
+        shutil.copyfile(os.path.join(OUT, "shots", p["key"] + ".png"), dest)
+        refs.append(os.path.relpath(dest, REPO))
+    print(f"gallery: kept {len(refs)} picture{'s' if len(refs) != 1 else ''} for {target}. In {os.path.relpath(QUESTIONS, REPO)}, that option's line is:")
+    print("pictures = [" + ", ".join(json.dumps(r) for r in refs) + "]")
+
+
+def print_questions(qs: list[dict]) -> None:
+    for q in qs:
+        opts = {o["key"]: o["label"] for o in q["option"]}
+        state = "open" if q["status"] == "open" else f"answered {q['answer']} on {q['answered']}"
+        print(f"{q['id']}  {state}, applied {q['applied']}: {q['ask']}")
+        for k, label in opts.items():
+            print(f"      {k}{'*' if k == q['applied'] else ' '} {label}")
+    n = sum(1 for q in qs if q["status"] == "open")
+    print(f"gallery: {len(qs)} question{'s' if len(qs) != 1 else ''}, {n} open (* is applied); the page shows the first {SHOWN_OPEN} open")
+
+
 # -- the page ----------------------------------------------------------------------------------
 
 CSS = """
@@ -272,27 +381,51 @@ h2 { font-size:22px; font-weight:650; color:var(--text); margin:56px 0 0; paddin
 h3 { font:600 18px/1.3 var(--mono); color:var(--text); margin:36px 0 4px; }
 code, pre, .call { font-family:var(--mono); }
 .lede { margin:0 0 20px; color:var(--text-3); max-width:76ch; }
-.court { background:var(--chrome); border-radius:12px; padding:20px 24px; }
-.court p { margin:0 0 12px; font-size:18px; color:var(--text); max-width:70ch; }
-.readouts { display:flex; flex-wrap:wrap; gap:8px 40px; margin:0 0 4px; }
-.readouts div { display:flex; flex-direction:column; }
-.readouts b { font-size:34px; line-height:1.1; font-weight:650; color:var(--text); }
-.readouts span { font-size:14px; color:var(--text-3); }
-.readouts .is-changed.some b { color:var(--broken-word); } .readouts .is-new.some b { color:var(--attn); }
-.readouts .none b { color:var(--faint); }
-.problems { list-style:none; margin:14px 0 0; padding:0; }
-.problems a { display:grid; grid-template-columns:9.5em 1fr; gap:0 12px; padding:5px 8px; margin:0 -8px; border-radius:8px; text-decoration:none; }
+.for-sulin { margin:20px 0 0; }
+.for-sulin > h2 { margin:0; padding:0; border:0; font-size:26px; display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; }
+.for-sulin > h2 span { font-size:15px; font-weight:400; color:var(--text-3); }
+.how { margin:4px 0 0; color:var(--text-3); max-width:70ch; }
+.how code { color:var(--text); user-select:all; }
+.nothing { margin:8px 0 0; padding:14px 18px; background:var(--chrome); border-radius:12px; color:var(--text); font-size:18px; }
+.question { margin:16px 0 0; padding:16px 18px 18px; background:var(--chrome); border-radius:12px; border-left:4px solid var(--attn); }
+.question header { display:flex; gap:14px; align-items:flex-start; }
+.qid { flex:none; font:650 22px/1.2 var(--mono); color:var(--chrome); background:var(--attn); padding:3px 10px; border-radius:8px; }
+.ask { margin:0; font:650 20px/1.3 var(--ui); color:var(--text); max-width:60ch; }
+.qwhy { margin:8px 0 0; color:var(--text-3); max-width:70ch; }
+.context { margin:12px 0 0; }
+.context p { margin:0 0 4px; font-size:14px; color:var(--text-3); }
+.options { display:grid; grid-template-columns:repeat(auto-fit, minmax(0, 1fr)); gap:12px; margin:14px 0 0; }
+.option { display:flex; flex-direction:column; min-width:0; padding:12px 14px 14px; background:var(--raised); border-radius:10px; border:2px solid transparent; }
+.option.is-applied { border-color:var(--green); }
+.opt-head { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; }
+.opt-head .key { font:650 20px/1.2 var(--mono); color:var(--text); }
+.opt-head .label { font-weight:650; font-size:17px; color:var(--text); flex:1 1 12ch; }
+.applied { font-size:13px; font-weight:650; color:var(--chrome); background:var(--green); padding:1px 8px; border-radius:4px; white-space:nowrap; }
+.opt-note { margin:6px 0 0; font-size:14.5px; color:var(--text-3); }
+.pics { display:flex; flex-direction:column; gap:8px; margin:10px 0 0; overflow-x:auto; }
+.pics img { display:block; max-width:none; }
+.pics .gone { font-size:14px; color:var(--broken-word); }
+.copy { margin:12px 0 0; align-self:flex-start; font:inherit; font-size:15px; color:var(--text-2); background:var(--hover); border:1px solid var(--edge); border-radius:8px; padding:7px 14px; cursor:pointer; }
+.option .copy { margin-top:auto; } .option > :nth-last-child(2) { margin-bottom:12px; }
+.copy b { font-family:var(--mono); color:var(--text); user-select:all; }
+.copy:hover { background:var(--divider); } .copy:focus-visible { outline:2px solid #F0CF4C; outline-offset:2px; }
+.copy.did { border-color:var(--green); color:var(--green); }
+.queued { margin:12px 0 0; color:var(--text-3); }
+.decided ul { margin:6px 0 0; padding:0 0 0 2px; list-style:none; font-size:15px; color:var(--text-2); }
+.decided li { margin:6px 0 0; max-width:86ch; } .decided li b { color:var(--text); } .decided .qn { font-family:var(--mono); }
+.run { margin:28px 0 0; padding-top:14px; border-top:2px solid var(--divider); color:var(--text-3); font-size:15px; }
+.run b { color:var(--text); font-weight:650; } .run .bad { color:var(--broken-word); } .run .wait { color:var(--attn); } .run code { color:var(--text-2); }
+details.block { margin:10px 0 0; font-size:16px; color:var(--text-2); }
+details.block[open] { background:none; padding:0; }
+details.block > summary { font-size:17px; font-weight:650; color:var(--text); padding:8px 12px; margin:0; width:auto; background:var(--raised); border-radius:8px; }
+details.block > summary span { font-weight:400; font-size:14px; color:var(--text-3); margin-left:8px; }
+details.block > summary:hover { background:var(--hover); }
+details.block.has-changed > summary { background:var(--broken-wash); color:var(--broken-word); }
+.problems { list-style:none; margin:8px 0 0; padding:0; }
+.problems a { display:grid; grid-template-columns:9.5em 1fr; gap:0 12px; padding:5px 8px; border-radius:8px; text-decoration:none; }
 .problems a:hover, .problems a:focus-visible { background:var(--hover); }
 .problems .what { color:var(--text-3); } .problems code { color:var(--text); font-size:14px; }
-.show { margin:22px 0 0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:14px; color:var(--text-3); }
-.show label { position:relative; padding:5px 12px; border-radius:8px; background:var(--raised); cursor:pointer; }
-.show input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
-.show label:hover { background:var(--hover); }
-.show label:has(input:checked) { background:var(--divider); color:var(--text); }
-.show label:has(input:focus-visible) { outline:2px solid #F0CF4C; outline-offset:2px; }
-body:has(#show-look:checked) .entry.is-quiet, body:has(#show-look:checked) .component:not(:has(.entry:not(.is-quiet))),
-body:has(#show-changed:checked) .entry:not(.is-changed), body:has(#show-changed:checked) .component:not(:has(.entry.is-changed)),
-body:has(#show-look:checked) section:not(:has(.entry:not(.is-quiet))), body:has(#show-changed:checked) section:not(:has(.entry.is-changed)) { display:none; }
+h2.ref { font-size:20px; margin:40px 0 0; }
 .note { color:var(--text-3); font-size:14px; max-width:76ch; margin:4px 0 0; }
 .entry { margin:18px 0 0; padding:14px 16px 16px; background:var(--raised); border-radius:12px; }
 .entry header { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; }
@@ -325,7 +458,8 @@ pre { margin:4px 0 0; color:var(--text-2); font-size:12.5px; line-height:1.35; o
 .bless code { user-select:all; color:var(--text-2); }
 footer { margin:64px 0 0; padding-top:12px; border-top:2px solid var(--divider); font-size:14px; color:var(--text-3); max-width:76ch; }
 footer code { color:var(--text-2); }
-@media (max-width:700px) { summary { padding-block:13px; } .show label { padding:12px 14px; } }
+@media (max-width:700px) { body { padding:0 12px 72px; } summary { padding-block:13px; } .options { grid-template-columns:1fr; } .copy { padding:12px 16px; width:100%; }
+  .question { padding:14px 12px 14px; } .problems a { grid-template-columns:1fr; } }
 """
 
 def load_notes() -> tuple[dict, dict]:
@@ -367,7 +501,7 @@ def note_gaps(m: dict, notes: tuple[dict, dict]) -> list[str]:
 
 
 WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow"}
-MARKS = {"matches": "matches its golden", "new": "● new, not approved", "changed": "▲ changed"}
+MARKS = {"matches": "matches its golden", "new": "● new, no reviewer yet", "changed": "▲ changed"}
 
 
 def flags(p: dict) -> list[str]:
@@ -416,11 +550,105 @@ def figure(pic: dict, st: dict, scale: int, mark: bool) -> str:
     return out + "</figure>"
 
 
-def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
+# Two things a static page cannot do without a script. A tap on an option copies the reply
+# sulin sends ("Q3 b"); where the clipboard is refused the text is selected instead, so a long
+# press still copies it. And a link to a picture (`#name`) opens the closed sections around it.
+SCRIPT = """
+document.addEventListener('click', function (ev) {
+  var b = ev.target.closest('[data-copy]');
+  if (!b) return;
+  var text = b.dataset.copy, word = b.querySelector('b');
+  function done(ok) {
+    if (!ok) { var r = document.createRange(); r.selectNodeContents(word); var s = getSelection(); s.removeAllRanges(); s.addRange(r); return; }
+    b.classList.add('did'); b.firstChild.textContent = 'copied '; setTimeout(function () { b.classList.remove('did'); b.firstChild.textContent = 'copy '; }, 1600);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+  else done(false);
+});
+function reveal() {
+  var el = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (!el) return;
+  for (var d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+  el.scrollIntoView();
+}
+addEventListener('hashchange', reveal); addEventListener('DOMContentLoaded', reveal);
+"""
+
+
+def question_pictures(refs: list[str], status: dict, scale: int, alt: str) -> str:
+    """The pictures a question or an option names, each at the size the terminal shows it."""
+    from PIL import Image
+
+    e, out = html.escape, []
+    for r in refs:
+        if "/" in r:
+            # a stored picture: the page is one folder, so it gets a copy beside the others
+            name = os.path.basename(r)
+            os.makedirs(os.path.join(OUT, "questions"), exist_ok=True)
+            shutil.copyfile(os.path.join(REPO, r), os.path.join(OUT, "questions", name))
+            src, path = f"questions/{name}", os.path.join(REPO, r)
+        elif r in status:
+            src, path = f"shots/{r}.png", os.path.join(OUT, "shots", r + ".png")
+        else:
+            out.append(f"<span class=gone>the picture {e(r)} is no longer drawn</span>")
+            continue
+        w, h = Image.open(path).size
+        out.append(f'<img src="{e(src)}" width="{w // scale}" height="{h // scale}" alt="{e(alt)}" loading="lazy">')
+    return f"<div class=pics>{''.join(out)}</div>" if out else ""
+
+
+def for_sulin(qs: list[dict], status: dict, scale: int) -> list[str]:
+    """The top of the page: what is asked of sulin, and below it what he already decided."""
+    e = html.escape
+    waiting = [q for q in qs if q["status"] == "open"]
+    decided = [q for q in qs if q["status"] == "answered"]
+    out = ["<section class=for-sulin id=for-sulin>"]
+    if not waiting:
+        out.append("<h2>For sulin</h2><p class=nothing>No open questions. Nothing on this page needs you.</p>")
+    else:
+        n = len(waiting)
+        out.append(f"<h2>For sulin <span>{n} open question{'s' if n > 1 else ''}</span></h2>")
+        out.append(f"<p class=how>Answer in chat with an id and a letter, such as <code>{e(waiting[0]['id'])} b</code>; tapping an option's button copies that. "
+            "The option marked applied is what the code does now, and it stays if you say nothing.</p>")
+    for q in waiting[:SHOWN_OPEN]:
+        out.append(f'<article class=question id="{e(q["id"])}"><header><span class=qid>{e(q["id"])}</span><h3 class=ask>{e(q["ask"])}</h3></header><p class=qwhy>{e(q["why"])}</p>')
+        if q["pictures"]:
+            some = any(o["pictures"] for o in q["option"])
+            out.append(f"<div class=context><p>{'What it is today:' if some else 'What it looks like today. The options differ in what a key does, not in looks:'}</p>{question_pictures(q['pictures'], status, scale, q['ask'])}</div>")
+        out.append("<div class=options>")
+        for o in q["option"]:
+            on = o["key"] == q["applied"]
+            reply = f"{q['id']} {o['key']}"
+            out.append(f'<div class="option{" is-applied" if on else ""}"><div class=opt-head><span class=key>{e(o["key"])}</span><span class=label>{e(o["label"])}</span>'
+                + ("<span class=applied>applied</span>" if on else "") + "</div>"
+                + (f"<p class=opt-note>{e(o['note'])}</p>" if o.get("note") else "")
+                + question_pictures(o["pictures"], status, scale, f"{reply}: {o['label']}")
+                + f'<button type=button class=copy data-copy="{e(reply)}">copy <b>{e(reply)}</b></button></div>')
+        out.append("</div></article>")
+    if len(waiting) > SHOWN_OPEN:
+        out.append(f"<p class=queued>{len(waiting) - SHOWN_OPEN} more queued.</p>")
+    if decided:
+        out.append(f"<details class='block decided'><summary>decided <span>{len(decided)}</span></summary><ul>")
+        for q in decided:
+            label = next(o["label"] for o in q["option"] if o["key"] == q["answer"])
+            said = f" “{e(q['said'])}”" if q.get("said") else ""
+            out.append(f'<li id="{e(q["id"])}"><b class=qn>{e(q["id"])}</b> {e(q["ask"])} <b>{e(q["answer"])}: {e(label)}</b> · {e(q["answered"])}{said}</li>')
+        out.append("</ul></details>")
+    out.append("</section>")
+    return out
+
+
+def page(m: dict, pics: list[dict], status: dict, info: dict, qs: list[dict]) -> str:
+    """The page, in the order of what it asks of its reader: the questions for sulin, one line
+    on the run, what changed since it was approved, and then every picture as reference, closed.
+
+    Why that order: sulin said he has no time to read 400 pictures and that a reviewer who did
+    not write the change decides looks (2026-12-16, CLAUDE.md "The gallery"), so the only part
+    of the page that waits on him is the questions, and nothing else may stand above them.
+    """
     e = html.escape
     scale = info["scale"]
     count = lambda s: sum(1 for p in pics if status[p["key"]]["status"] == s)
-    flagged = [p for p in pics if p["host"] == "ghostty" and flags(p["picture"])]
     components = sorted({en["name"] for en in m["entries"]})
     n_zj = sum(1 for p in pics if p["host"] == "zellij")
     gone = info["orphans"]
@@ -429,92 +657,17 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
     by_entry: dict[int, list[dict]] = {}
     for p in pics:
         by_entry.setdefault(id(p["entry"]), []).append(p)
-
-    def entry_class(en: dict) -> str:
-        mine = by_entry[id(en)]
-        st = {status[p["key"]]["status"] for p in mine}
-        cls = ["entry"]
-        if "changed" in st:
-            cls.append("is-changed")
-        if "new" in st:
-            cls.append("is-new")
-        if any(flags(p["picture"]) for p in mine):
-            cls.append("is-flagged")
-        if len(cls) == 1:
-            cls.append("is-quiet")
-        return " ".join(cls)
-
+    states = lambda en: {status[p["key"]]["status"] for p in by_entry[id(en)]}
     anchor = lambda en: f"{en['name'].replace('::', '.')}--{en['state']}"
-    out = [f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>vellum gallery</title><style>{CSS}</style>"]
-    out.append("<h1>vellum gallery</h1>")
-    out.append(
-        f"<p class=lede>Every public component of vellum as Ghostty draws it, at three widths and in its notable states, at now = {m['now']}. "
-        f"Shot {e(info['when'])} from change <code>{e(info['change'])}</code>, in {info['seconds']:.0f} s.</p>"
-    )
-    # the court: what needs a look, first
-    changed, new = count("changed"), count("new")
-    if changed:
-        say = f"{changed} approved picture{'s' if changed > 1 else ''} changed. Look at each diff, then bless the ones you meant."
-    elif new:
-        say = f"Nothing approved has changed. {new} picture{'s are' if new > 1 else ' is'} waiting for a first look."
-    else:
-        say = "Every picture matches the one you approved."
-    out.append(f"<div class=court><p>{say}</p><div class=readouts>")
-    some = lambda n: "some" if n else "none"
-    out.append(f'<div class="is-changed {some(changed)}"><b>{changed}</b><span>changed</span></div><div class="is-new {some(new)}"><b>{new}</b><span>new, not approved</span></div>')
-    out.append(f'<div class="{some(count("matches"))}"><b>{count("matches")}</b><span>match their golden</span></div><div class="{some(len(flagged))}"><b>{len(flagged)}</b><span>flagged by the stage</span></div></div>')
-    rows = []
-    for en in m["entries"]:
-        mine = by_entry[id(en)]
-        st = [status[p["key"]]["status"] for p in mine]
-        shown = [p["picture"] for p in mine if p["host"] == "ghostty"]
-        bare, spill = max(p["bare"] for p in shown), max(p["spill"] for p in shown)
-        fl = ([f"up to {bare} owned cells unpainted"] if bare else []) + ([f"up to {spill} cells painted outside the clip"] if spill else []) + sorted({n for p in shown for n in p["notes"]})
-        if "changed" in st:
-            rows.append((0, "▲ changed", en, f"{st.count('changed')} of {len(st)} pictures"))
-        elif fl:
-            rows.append((1, "◆ flagged", en, "; ".join(fl)))
-    if rows or gone:
-        out.append("<ul class=problems>")
-        for _, what, en, why in sorted(rows, key=lambda r: r[0]):
-            out.append(f'<li><a href="#{e(anchor(en))}"><span class=what>{what}</span><span><code>{e(en["name"])}</code> {e(en["state"])}: {e(why)}</span></a></li>')
-        if gone:
-            names = ", ".join(g[:-4] for g in gone[:3]) + (f" and {len(gone) - 3} more" if len(gone) > 3 else "")
-            out.append(f"<li><a><span class=what>✕ no longer drawn</span><span>{len(gone)} golden{'s' if len(gone) > 1 else ''} no entry draws ({e(names)}). Delete with <code>tools/gallery --prune</code></span></a></li>")
-        out.append("</ul>")
-    out.append("</div>")
-    out.append(
-        "<div class=show><span>Show</span>"
-        "<label><input type=radio name=show id=show-all checked>everything</label>"
-        "<label><input type=radio name=show id=show-look>what needs a look</label>"
-        "<label><input type=radio name=show id=show-changed>only changed</label></div>"
-    )
-    out.append(
-        f"<p class=note>{len(components)} components, {len(m['entries'])} states, {len(pics) - n_zj} pictures in bare Ghostty and {n_zj} under Zellij. "
-        "Each picture is a component drawn through a clip, on its ground, with one cell of darker mat around it. "
-        + (f"{len(info['motion'])} pictures move, and show their motion under the still. " if info.get("motion") else "")
-        + 
-        "A magenta cell is one the component owns and did not paint; paint in the mat is a write outside the clip.</p>"
-    )
 
-    module = None
-    last = None
-    for en in m["entries"]:
-        mod = en["name"].split("::")[0]
-        if mod != module:
-            out.append(("</div></section>" if module else "") + f"<section><h2>{e(mod)}</h2>")
-            module, last = mod, None
-        if en["name"] != last:
-            out.append(("</div>" if last else "") + f'<div class=component><h3 id="{e(en["name"].replace("::", "."))}">{e(en["name"])}</h3>'
-                + (f"<p class=about>{e(about[en['name']])}</p>" if en["name"] in about else ""))
-            last = en["name"]
+    def article(en: dict) -> str:
         mine = by_entry[id(en)]
-        sts = {status[p["key"]]["status"] for p in mine}
+        sts = states(en)
         one = next(iter(sts)) if len(sts) == 1 else None
         head = f'<span class="mark {one}">{MARKS[one]}</span>' if one else ""
-        out.append(f'<article class="{entry_class(en)}" id="{e(anchor(en))}"><header><span class=state>{e(en["state"])}</span>{head}</header>'
+        out = [f'<article class=entry id="{e(anchor(en))}"><header><span class=state>{e(en["state"])}</span>{head}</header>'
             + (f"<p class=why>{e(why[(en['name'], en['state'])])}</p>" if (en["name"], en["state"]) in why else "")
-            + f'<code class=call>{e(en["call"])}</code>')
+            + f'<code class=call>{e(en["call"])}</code>']
         for host in ("ghostty", "zellij"):
             figs = [p for p in mine if p["host"] == host]
             if not figs:
@@ -522,16 +675,87 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
             if host == "zellij":
                 out.append("<p class=host>The same three under Zellij</p>")
             out.append("<div class=widths>" + "".join(figure(p, status[p["key"]], scale, one is None) for p in figs) + "</div>")
-        if any(status[p["key"]]["status"] != "matches" for p in mine):
-            out.append(f"<p class=bless><details><summary>approve these</summary><code>tools/gallery --bless '{e(anchor(en))}*'</code></details></p>")
-        out.append("</article>")
-    out.append("</div></section>")
+        if sts != {"matches"}:
+            out.append(f"<p class=bless><details><summary>for a reviewer: approve these</summary><code>tools/gallery --bless '{e(anchor(en))}*'</code></details></p>")
+        return "".join(out) + "</article>"
+
+    out = [f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>vellum gallery</title><style>{CSS}</style>"]
+    out.append("<h1>vellum gallery</h1>")
+    out += for_sulin(qs, status, scale)
+
+    # one line on the run
+    changed, new, flagged = count("changed"), count("new"), [p for p in pics if p["host"] == "ghostty" and flags(p["picture"])]
+    cls = lambda n, c: f' class="{c}"' if n else ""
     out.append(
-        "<footer>Made by <code>tools/gallery</code> from <code>crates/vellum/examples/gallery.rs</code>. "
-        "Approve a look with <code>tools/gallery --bless NAME</code> (a picture, a glob, a component, or <code>all</code>); "
+        f"<p class=run><b>{len(pics)}</b> pictures: <b{cls(changed, 'bad')}>{changed}</b> changed, <b{cls(new, 'wait')}>{new}</b> new, <b>{count('matches')}</b> match · "
+        f"<b{cls(len(flagged), 'bad')}>{len(flagged)}</b> break a drawing rule"
+        + (f" · <b>{len(info['motion'])}</b> move" if info.get("motion") else "")
+        + (f" · <b class=bad>{len(gone)}</b> approved but no longer drawn" if gone else "")
+        + f" · shot {e(info['when'])} from change <code>{e(info['change'])}</code>. Sessions review these; none of it waits on you.</p>"
+    )
+
+    # what changed since it was approved: the pictures themselves, with their diffs
+    moved = [en for en in m["entries"] if "changed" in states(en)]
+    if moved:
+        out.append(f"<details class='block has-changed' open><summary>changed since approved <span>{changed} picture{'s' if changed > 1 else ''} in {len(moved)} state{'s' if len(moved) > 1 else ''}; each shows its diff and the approved picture</span></summary>")
+        out += [f'<h3>{e(en["name"])}</h3>' + article(en) for en in moved]
+        out.append("</details>")
+    else:
+        out.append("<details class=block><summary>changed since approved <span>none</span></summary><p class=note>No approved picture differs from this run.</p></details>")
+
+    # the two drawing rules the stage counts, and goldens nothing draws
+    rows = []
+    for en in m["entries"]:
+        shown = [p["picture"] for p in by_entry[id(en)] if p["host"] == "ghostty"]
+        bare, spill = max(p["bare"] for p in shown), max(p["spill"] for p in shown)
+        fl = ([f"up to {bare} owned cells unpainted"] if bare else []) + ([f"up to {spill} cells painted outside the clip"] if spill else []) + sorted({n for p in shown for n in p["notes"]})
+        if fl:
+            rows.append((en, "; ".join(fl)))
+    if rows or gone:
+        out.append(f"<details class=block><summary>rule breaks <span>{len(rows)} state{'s' if len(rows) != 1 else ''} the stage flagged" + (f", {len(gone)} golden{'s' if len(gone) > 1 else ''} no entry draws" if gone else "") + "</span></summary><ul class=problems>")
+        for en, what in rows:
+            out.append(f'<li><a href="#{e(anchor(en))}"><span class=what>◆ flagged</span><span><code>{e(en["name"])}</code> {e(en["state"])}: {e(what)}</span></a></li>')
+        if gone:
+            names = ", ".join(g[:-4] for g in gone[:3]) + (f" and {len(gone) - 3} more" if len(gone) > 3 else "")
+            out.append(f"<li><a><span class=what>✕ no longer drawn</span><span>{len(gone)} golden{'s' if len(gone) > 1 else ''} no entry draws ({e(names)}). Delete with <code>tools/gallery --prune</code></span></a></li>")
+        out.append("</ul></details>")
+
+    # everything, as reference: one closed block a module
+    out.append("<h2 class=ref>Reference: every picture</h2>")
+    out.append(
+        f"<p class=note>{len(components)} components, {len(m['entries'])} states, {len(pics) - n_zj} pictures in bare Ghostty and {n_zj} under Zellij, at now = {m['now']}. "
+        "Each picture is a component drawn through a clip, on its ground, with one cell of darker mat around it. "
+        + (f"{len(info['motion'])} pictures move, and show their motion under the still. " if info.get("motion") else "")
+        + "A magenta cell is one the component owns and did not paint; paint in the mat is a write outside the clip.</p>"
+    )
+    modules: dict[str, list[dict]] = {}
+    for en in m["entries"]:
+        modules.setdefault(en["name"].split("::")[0], []).append(en)
+    for mod, entries in modules.items():
+        names = list(dict.fromkeys(en["name"] for en in entries))
+        n_new = sum(1 for en in entries if "new" in states(en))
+        n_moved = sum(1 for en in entries if "changed" in states(en))
+        tail = (f", {n_new} new" if n_new else "") + (f", {n_moved} changed (above)" if n_moved else "")
+        out.append(f'<details class=block id="{e(mod)}"><summary>{e(mod)} <span>{len(names)} component{"s" if len(names) > 1 else ""}, {len(entries)} state{"s" if len(entries) > 1 else ""}{tail}</span></summary>')
+        last = None
+        for en in entries:
+            if en["name"] != last:
+                out.append(("</div>" if last else "") + f'<div class=component><h3 id="{e(en["name"].replace("::", "."))}">{e(en["name"])}</h3>'
+                    + (f"<p class=about>{e(about[en['name']])}</p>" if en["name"] in about else ""))
+                last = en["name"]
+            if "changed" in states(en):
+                # its pictures are above, once: an id may not be on the page twice
+                out.append(f'<p class=note>{e(en["state"])}: changed, shown above under <a href="#{e(anchor(en))}">changed since approved</a>.</p>')
+            else:
+                out.append(article(en))
+        out.append("</div></details>")
+    out.append(
+        "<footer>Made by <code>tools/gallery</code> from <code>crates/vellum/examples/gallery.rs</code> and <code>tools/gallery_questions.toml</code>. "
+        "A reviewer session that did not write a change reads its pictures and approves them with <code>tools/gallery --bless NAME</code>; "
         "the golden is then what <code>tools/check --gallery</code> holds every later change to. "
         "Pictures are luna's headless Ghostty with the pinned fonts, not the terminal you type at.</footer>"
     )
+    out.append(f"<script>{SCRIPT}</script>")
     return "\n".join(out) + "\n"
 
 
@@ -598,15 +822,19 @@ def write_page(m: dict, pics: list[dict], info: dict) -> tuple[dict, list[str]]:
         if key in status and os.path.exists(os.path.join(OUT, "motion", key + ".png")):
             status[key]["moves"] = True
     info["orphans"] = orphans(pics)
-    open(os.path.join(OUT, "index.html"), "w").write(page(m, pics, status, info))
+    qs = load_questions()
+    shutil.rmtree(os.path.join(OUT, "questions"), ignore_errors=True)
+    open(os.path.join(OUT, "index.html"), "w").write(page(m, pics, status, info, qs))
     json.dump({"info": info, "status": status}, open(os.path.join(OUT, "run.json"), "w"), indent=1)
+    for gap in question_gaps(qs, status):
+        print(f"gallery: QUESTION {gap}: {os.path.relpath(QUESTIONS, REPO)}", file=sys.stderr)
     for gap in note_gaps(m, load_notes()):
         print(f"gallery: NOTE {gap}: {os.path.relpath(NOTES, REPO)}", file=sys.stderr)
     return status, info["orphans"]
 
 
 PUBLISHED = "published.json"  # what marks a directory as a copy this tool may replace
-PARTS = ("shots", "diff", "golden", "motion")
+PARTS = ("shots", "diff", "golden", "motion", "questions")
 
 
 def publish_dir(dest: str) -> str:
@@ -639,7 +867,7 @@ def publish(dest: str, info: dict) -> int:
         used.append((part, name))
         return f'src="{part}/{mt.group(2)}?v={digest}"'
 
-    page = re.sub(r'src="(shots|diff|golden|motion)/([^"?]+\.png)"', stamp, page)
+    page = re.sub(r'src="(shots|diff|golden|motion|questions)/([^"?]+\.png)"', stamp, page)
     nxt, old = os.path.join(dest, ".next"), os.path.join(dest, ".old")
     for d in (nxt, old):
         shutil.rmtree(d, ignore_errors=True)
@@ -671,21 +899,31 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bless", nargs="+", metavar="NAME", help="approve pictures of the last run (no new shots): copy them to tests/shot/gallery/")
     ap.add_argument("--prune", action="store_true", help="delete the goldens no entry draws any more")
     ap.add_argument("--publish", metavar="DIR", help="copy the page and its pictures to DIR, a directory a web server serves (replaces an earlier copy)")
+    ap.add_argument("--page", action="store_true", help="write the page again from the last run, without shooting (after editing the questions or the notes)")
+    ap.add_argument("--questions", action="store_true", help="check tools/gallery_questions.toml and list its questions; shoots nothing")
+    ap.add_argument("--keep", nargs="+", metavar=("Qn.x", "NAME"), help="store pictures of the last run in tests/shot/questions/ as what option x of question Qn looks like")
     ap.add_argument("--no-motion", action="store_true", help="skip the extra shots that find and animate the pictures that move (--check alone skips them too)")
     ap.add_argument("--no-build", action="store_true", help="use the gallery example as built")
     ap.add_argument("--jobs", type=int, default=6, metavar="N", help="shots side by side (default 6; each is a headless compositor and a Ghostty)")
     ap.add_argument("--scale", type=int, default=2, choices=(1, 2), help="output scale of the shots (default 2, twice the pixels a cell; goldens are only valid at one scale)")
     a = ap.parse_args(argv)
+    if a.questions:
+        print_questions(load_questions())
+        return 0
     if a.publish:
         publish_dir(a.publish)
     os.makedirs(OUT, exist_ok=True)
     mpath, rpath = os.path.join(OUT, "manifest.json"), os.path.join(OUT, "run.json")
 
-    if a.bless or a.prune:
+    if a.bless or a.prune or a.page or a.keep:
         if not (os.path.exists(mpath) and os.path.exists(rpath)):
-            raise Fail("no last run to approve from: run tools/gallery, look at target/gallery/index.html, then --bless")
+            raise Fail("no last run to work from: run tools/gallery first")
         m, last = json.load(open(mpath)), json.load(open(rpath))
         pics = pictures(m)
+        if a.keep:
+            if len(a.keep) < 2:
+                raise Fail("--keep: name the option and at least one picture, such as --keep Q7.b 'parts.pill--default*'")
+            keep_option(a.keep[0], a.keep[1:], pics, last["status"])
         if a.bless:
             os.makedirs(GOLD, exist_ok=True)
             chosen = select(pics, a.bless, last["status"])
@@ -703,7 +941,8 @@ def main(argv: list[str]) -> int:
             publish(a.publish, last["info"])
         return 0
 
-    lock = take_lock()  # held until the process ends; --bless and --prune above shoot nothing
+    load_questions()  # a mistake in the questions file fails here, not after 40 s of shots
+    lock = take_lock()  # held until the process ends; nothing above shoots
     t0 = time.monotonic()
     if not a.no_build:
         run(["cargo", "build", "-p", "vellum", "--example", "gallery"], "the build of the gallery example")
