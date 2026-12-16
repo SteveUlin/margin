@@ -107,7 +107,9 @@ pub fn help_line(pen: &mut Pen, x: u16, y: u16, keys: &[(&str, &str)], p: &Palet
 }
 
 /// Gradient progress bar, `w` cells from `x`, with an eighth-block leading edge. The pen's
-/// ground is the track: the unfilled cells are blanks on it.
+/// ground is the track: the unfilled cells are blanks on it. So hand it a pen on the track's
+/// colour (`g.pen(p.bg2, clip)`), not on the ground around the bar: on that ground an empty
+/// bar is no bar at all.
 pub fn progress_bar(pen: &mut Pen, x: u16, y: u16, w: u16, frac: f32, fill: Ramp) {
     let full = frac.clamp(0.0, 1.0) * w as f32;
     for k in visible(x, w, pen.clip.x, pen.clip.right()) {
