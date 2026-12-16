@@ -315,34 +315,80 @@ pub struct StatusBar<'a> {
     pub nuggets: Vec<(String, Rgb)>,
 }
 
+/// The cells of the text a status bar keeps before it gives up a nugget: enough to tell two
+/// boards apart.
+pub const STATUS_TEXT_MIN: usize = 8;
+
+/// What of a status bar fits a row `w` cells wide (`status_layout`).
+#[derive(Debug, PartialEq)]
+struct StatusLayout {
+    /// The key block, padding included; empty for no key. Cut with `…` in a row narrower than it.
+    key: String,
+    text: String,
+    dim: String,
+    /// The first nugget kept: this one and those after it are drawn, whole.
+    first: usize,
+    /// The cells the kept nuggets take.
+    right: usize,
+}
+
+/// A segment's cells: its text and a cell of padding each side.
+fn segment(t: &str) -> usize {
+    width(t).saturating_add(2)
+}
+
+/// Decide what a row `w` cells wide shows. Nothing overlaps and nothing but the dim text, the
+/// text and (last) the key is ever cut: a nugget is whole or absent. What gives way, in order:
+///
+/// 1. the dim text: cut with `…`, gone with fewer than three cells for it, and gone for good
+///    once a nugget has left (the room a nugget leaves is the text's);
+/// 2. the text: cut with `…`, down to [`STATUS_TEXT_MIN`] cells (or its own width, if shorter);
+/// 3. the nuggets, one at a time from the first: the last one sits at the bar's edge and is
+///    the one a caller puts its most important state in, so it goes last;
+/// 4. the rest of the text;
+/// 5. the key, cut with `…` inside its padding.
+///
+/// Why this order: the key says whose bar it is and the text which board, and half a nugget
+/// reads as another word, so a nugget leaves whole before the text shrinks to nothing.
+fn status_layout(sb: &StatusBar, w: usize) -> StatusLayout {
+    let key = if sb.key.is_empty() { String::new() } else { format!(" {} ", crate::text::truncate(sb.key, w.saturating_sub(2))) };
+    let key_w = width(&key);
+    // the text sits a cell from the key (or the bar's edge) and a cell from what follows
+    let floor = width(sb.text).min(STATUS_TEXT_MIN);
+    let middle = if floor == 0 { 0 } else { floor + 2 };
+    let n = sb.nuggets.len();
+    // right[i]: the cells of nuggets i.. ; the first i whose nuggets fit beside the key and the text's floor
+    let mut right = vec![0usize; n + 1];
+    for i in (0..n).rev() {
+        right[i] = right[i + 1].saturating_add(segment(&sb.nuggets[i].0));
+    }
+    let first = (0..=n).find(|i| key_w.saturating_add(middle).saturating_add(right[*i]) <= w).unwrap_or(n);
+    let avail = w.saturating_sub(key_w).saturating_sub(right[first]).saturating_sub(2);
+    let text = crate::text::truncate(sb.text, avail).into_owned();
+    let rest = avail.saturating_sub(width(&text).saturating_add(1));
+    // once a nugget has gone the dim text stays gone: the room a nugget leaves is the text's
+    let dim = if sb.dim_text.is_empty() || rest <= 2 || first > 0 { String::new() } else { crate::text::truncate(sb.dim_text, rest).into_owned() };
+    StatusLayout { key, text, dim, first, right: right[first] }
+}
+
 /// Draw `sb` along the top row of `r`, and nowhere else. The bar brings its own ground
-/// (`c.bar_bg`), so it takes a grid and a clip, not a pen. An empty key draws no key block. A row too narrow for all of it has
-/// no spec yet: as written, the dim text goes first, the text is cut with `…`, and the nuggets
-/// keep their place at the right, where they can cover the key. The fuzz holds only that the
-/// bar stays in its row and never panics.
+/// (`c.bar_bg`), so it takes a grid and a clip, not a pen. An empty key draws no key block. In a
+/// row too narrow for all of it the parts give way in the order `status_layout` documents: the
+/// dim text, the text down to [`STATUS_TEXT_MIN`] cells, the nuggets from the first, the rest
+/// of the text, and last the key. Nothing overlaps and no nugget is cut.
 pub fn status_bar(g: &mut Grid, r: Rect, sb: &StatusBar, c: &StatusColors, clip: Rect) {
     let y = r.y;
     let row = Rect::new(r.x, y, r.w, 1).intersect(clip);
     g.fill(row, Style::fg(c.bar_fg).on(c.bar_bg));
     let mut pen = g.pen(c.bar_bg, row);
-    let key_bg = sb.key_bg.unwrap_or(c.key_bg);
-    // a bar with no key has no key block: its text starts after the bar's own cell of padding
-    let mut x = r.x;
-    if !sb.key.is_empty() {
-        x = pen.put_own(x, y, &format!(" {} ", sb.key), Style::fg(c.key_fg).on(key_bg).bold());
-    }
+    let l = status_layout(sb, r.w as usize);
+    let mut x = pen.put_own(r.x, y, &l.key, Style::fg(c.key_fg).on(sb.key_bg.unwrap_or(c.key_bg)).bold());
     x = x.saturating_add(1); // Lip Gloss MarginRight(1)
-    let right_w = sb.nuggets.iter().fold(0u16, |sum, (t, _)| sum.saturating_add((width(t).min(u16::MAX as usize) as u16).saturating_add(2)));
-    let avail = r.right().saturating_sub(right_w).saturating_sub(x.saturating_add(1));
-    let text = crate::text::truncate(sb.text, avail as usize);
-    x = pen.put(x, y, &text, Style::fg(c.bar_fg));
-    let rest = avail.saturating_sub((width(&text) as u16).saturating_add(1));
-    if !sb.dim_text.is_empty() && rest > 2 {
-        let t = crate::text::truncate(sb.dim_text, rest as usize);
-        pen.put(x.saturating_add(1), y, &t, Style::fg(c.bar_fg.mix(c.bar_bg, 0.45)));
-    }
-    let mut rx = r.right().saturating_sub(right_w);
-    for (t, bg) in &sb.nuggets {
+    x = pen.put(x, y, &l.text, Style::fg(c.bar_fg));
+    pen.put(x.saturating_add(1), y, &l.dim, Style::fg(c.bar_fg.mix(c.bar_bg, 0.45)));
+    // `right` is at most the row's width, so it fits a u16
+    let mut rx = r.right().saturating_sub(l.right.min(r.w as usize) as u16);
+    for (t, bg) in &sb.nuggets[l.first..] {
         rx = pen.put_own(rx, y, &format!(" {t} "), Style::fg(c.nugget_fg).on(*bg));
     }
 }
@@ -614,6 +660,98 @@ mod tests {
                 "e = #fffdf5 on nugget_b",
             ],
         );
+    }
+
+    /// What gives way as the row narrows, in the order `status_layout` documents: the dim
+    /// text, the text to its floor, the nuggets from the first, the rest of the text, the key.
+    #[test]
+    fn status_bar_gives_way_in_order_as_it_narrows() {
+        let c = &LIPGLOSS_STATUS;
+        let sb = StatusBar {
+            key: "MARGIN",
+            key_bg: None,
+            text: "release-plan",
+            dim_text: "~/project",
+            nuggets: vec![("mouse".into(), c.nugget_a), ("rev 9".into(), c.nugget_a), ("1 event".into(), c.nugget_b)],
+        };
+        let at = |w: u16| {
+            let mut g = Grid::new(w, 1);
+            let a = g.area();
+            status_bar(&mut g, a, &sb, c, a);
+            g.to_text().trim_end_matches('\n').to_string()
+        };
+        assert_eq!(at(60), " MARGIN  release-plan ~/project       mouse  rev 9  1 event");
+        assert_eq!(at(52), " MARGIN  release-plan ~/pro…  mouse  rev 9  1 event", "the dim text is cut");
+        assert_eq!(at(48), " MARGIN  release-plan     mouse  rev 9  1 event", "then gone");
+        assert_eq!(at(42), " MARGIN  release-…  mouse  rev 9  1 event", "the text is cut, to eight cells at least");
+        assert_eq!(at(40), " MARGIN  release-plan    rev 9  1 event", "the first nugget goes, whole, and the text has its room again");
+        assert_eq!(at(34), " MARGIN  release…  rev 9  1 event");
+        assert_eq!(at(32), " MARGIN  release-plan   1 event", "the second");
+        assert_eq!(at(28), " MARGIN  release-…  1 event");
+        assert_eq!(at(26), " MARGIN  release-plan", "the last; the dim text does not come back");
+        assert_eq!(at(16), " MARGIN  relea…", "the rest of the text");
+        assert_eq!(at(10), " MARGIN", "the key alone");
+        assert_eq!(at(6), " MAR…", "and the key is cut last, inside its padding");
+        // the too-narrow bar as a styled snapshot: the key block, the text, and no nugget over either
+        let mut g = Grid::new(18, 1);
+        let a = g.area();
+        status_bar(&mut g, a, &StatusBar { text: "plan", ..sb }, c, a);
+        let names = [("bar_fg", c.bar_fg), ("bar_bg", c.bar_bg), ("key_bg", c.key_bg), ("nugget_a", c.nugget_a), ("nugget_b", c.nugget_b)];
+        assert_lines(
+            &g.to_styled_text(&names),
+            &[" MARGIN  plan", "", "aaaaaaaabbbbbbbbbb", "", "a = #fffdf5 on key_bg bold", "b = bar_fg on bar_bg"],
+        );
+    }
+
+    /// For any key, text, nuggets and width: the parts fit the row side by side, a nugget is
+    /// whole or absent and the kept ones are the last ones, and a part gives way only after
+    /// the ones before it in the order did.
+    #[test]
+    fn fuzz_status_layout_never_overlaps_and_gives_way_in_order() {
+        const WORDS: [&str; 7] = ["", "x", "MARGIN", "plan", "a longer board name", "日本語の名前", "👩\u{200d}💻 pair"];
+        let mut s = 0x1234_5678_9abc_def0u64;
+        let mut below = |n: usize| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) % n as u64) as usize
+        };
+        for case in 0..4000 {
+            let nuggets: Vec<(String, Rgb)> = (0..below(4)).map(|_| (WORDS[1 + below(6)].to_string(), INK)).collect();
+            let sb = StatusBar { key: WORDS[below(7)], key_bg: None, text: WORDS[below(7)], dim_text: WORDS[below(7)], nuggets };
+            let w = below(70);
+            let l = status_layout(&sb, w);
+            let what =
+                format!("case {case}: {w} cells, key {:?}, text {:?}, dim {:?}, nuggets {:?}\n{l:?}", sb.key, sb.text, sb.dim_text, sb.nuggets);
+            let kept: usize = sb.nuggets[l.first..].iter().map(|(t, _)| segment(t)).sum();
+            assert_eq!(l.right, kept, "{what}");
+            let (key_w, text_w, dim_w) = (width(&l.key), width(&l.text), width(&l.dim));
+            // side by side: the key, a cell, the text, a cell, the dim text, a cell, the nuggets
+            let middle = if text_w + dim_w == 0 { 0 } else { 1 + text_w + if dim_w > 0 { 1 + dim_w } else { 0 } + 1 };
+            if key_w + kept > 0 || middle > 0 {
+                assert!(key_w.min(w) + middle + kept <= w.max(key_w.min(w)), "{what}\nthe parts overlap");
+            }
+            // the order: a part is cut or gone only when everything before it in the order is
+            let (text_cut, dim_gone) = (l.text != sb.text, l.dim.is_empty());
+            let floor = width(sb.text).min(STATUS_TEXT_MIN);
+            if l.dim != sb.dim_text && !sb.dim_text.is_empty() && !dim_gone {
+                assert!(!text_cut, "{what}\nthe dim text is cut while the text is too");
+            }
+            if text_cut {
+                assert!(dim_gone, "{what}\nthe text is cut before the dim text went");
+            }
+            if l.first > 0 {
+                assert!(dim_gone, "{what}\na nugget went before the dim text");
+                // with the dropped nugget back, the text's floor would not fit
+                let with = key_w + if floor == 0 { 0 } else { floor + 2 } + kept + segment(&sb.nuggets[l.first - 1].0);
+                assert!(with > w, "{what}\na nugget went that had room");
+            }
+            // (a wide glyph cut by `…` can leave the text a cell short of the room it had)
+            if (w.saturating_sub(key_w + kept + 2)) < floor {
+                assert_eq!(l.first, sb.nuggets.len(), "{what}\nthe text has less than its floor while a nugget stays");
+            }
+            if !sb.key.is_empty() && l.key != format!(" {} ", sb.key) {
+                assert!(text_w == 0 && l.first == sb.nuggets.len(), "{what}\nthe key is cut before the rest went");
+            }
+        }
     }
 
     /// A bar with no key has no key block: it drew two cells of the key's colour with nothing

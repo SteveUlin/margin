@@ -118,10 +118,10 @@ Ghostty and Zellij. The run loop's rules and the recipe for testing an app on it
 
 Work a session can pick up without asking; each starts with step 1 above.
 
-- `parts::status_bar` has no too-narrow snapshot: what gives way first when the key, the text
-  and the nuggets cannot all fit is not decided (today the nuggets stay right-aligned and can
-  cover the key). `widgets::table_cell` and `table_header` have one snapshot each and no fuzz.
-  The other parts have snapshots at three sizes and a fuzz since 2026-12-15.
+- `parts::status_bar`'s order of giving way (`status_layout`: the dim text, the text to eight
+  cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
+  since 2026-12-16, and is a session's choice until sulin has looked at the gallery's
+  `parts.status_bar--*--too-narrow` pictures.
 - The pen migration. `parts` take a `Pen`; margin still makes one for each call
   (`&mut g.pen(g0, a)`) and writes everything else as `put(&mut g, x, y, s, Style::fg(c).on(g0))`,
   about 210 `.on(ground)` calls. What it takes: each component in `components.rs`, `scene.rs`,
