@@ -270,6 +270,12 @@ class Shot:
             if k in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "I3SOCK", "DBUS_SESSION_BUS_ADDRESS", "TMUX", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "NO_COLOR") or k.startswith(("ZELLIJ", "GHOSTTY_")):
                 del e[k]
         e["PATH"] = os.environ["MARGIN_SHOT_PATH"] + ":" + e.get("PATH", "")
+        # a margin the run starts (the command, or Zellij's copy_command `margin select`) never
+        # writes to the caller's real store: without a MARGIN_HOME of the caller's it gets a
+        # private one in the run directory (2026-12-16: a probe with none set appended to
+        # ~/.local/state/margin/select.log)
+        if not e.get("MARGIN_HOME"):
+            e["MARGIN_HOME"] = os.path.join(self.run, "margin-home")
         e.update({
             MARK: self.id,
             "XDG_RUNTIME_DIR": self.rt,
@@ -897,6 +903,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
   wait:MS          sleep
   shot:PATH        an extra PNG at this point
   clip:PATH        write the compositor's clipboard to PATH (what an OSC 52 copy reached; empty: none)
+
+MARGIN_HOME: when the caller sets none, the command and everything the run starts (Zellij's
+copy_command too) get a private one inside the run directory, so no run writes to the real store.
 
 exit status: 0 ok · 1 a stage failed (the message names it) · 2 usage · 3 differs from --compare
 

@@ -336,7 +336,8 @@ every flag and step. The ones that matter:
 - `--size COLSxROWS`, `--scale 2` (HiDPI: twice the pixels per cell).
 - `--zellij`: same command inside a Zellij session; the bars take 2 rows of the grid.
 - `--do STEP`, repeated, played in order: `key:ctrl+c`, `type:text`, `click:COL,ROW`,
-  `dclick:`, `scroll:COL,ROW,N`, `drag:`, `resize:COLSxROWS`, `wait:MS`, `shot:PATH`. Keys go
+  `dclick:`, `scroll:COL,ROW,N`, `drag:`, `resize:COLSxROWS`, `wait:MS`, `shot:PATH`, `clip:PATH`
+  (the private compositor's clipboard, written to PATH: what an OSC 52 copy reached). Keys go
   through a virtual keyboard and the mouse through a virtual pointer, so Ghostty encodes them
   as it does sulin's. Cells are 0-based and count the whole terminal.
 - `--crop COL,ROW,COLSxROWS[@ZOOM]`: an enlarged cell rectangle beside the PNG. A full shot is
@@ -348,7 +349,11 @@ every flag and step. The ones that matter:
 
 `target/debug` and `target/debug/examples` are on the command's PATH, so `sheet` and `margin`
 resolve by name to the dev builds. The command gets your environment (`MARGIN_HOME`,
-`MARGIN_MOTION` pass through).
+`MARGIN_MOTION` pass through). With no `MARGIN_HOME` set, the run gives the command, and the
+`margin select` Zellij's `copy_command` starts, a private one inside its run directory. Why: a
+shot must never write to the real store (2026-12-16: a probe under `--zellij` with none set
+appended to `~/.local/state/margin/select.log`). A board the shot is to show therefore needs
+the `MARGIN_HOME` it was made in.
 
 **Timing.** One shot of the sheet takes 1.0 to 1.5 s, a `margin view` 3 to 4 s (ran); add
 about 0.7 s when the launcher has to enter the dev shell itself. Shots are independent
