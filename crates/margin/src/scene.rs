@@ -166,6 +166,17 @@ fn subtab_label(c: &Block) -> &str {
     [c.s("title"), c.s("text")].into_iter().find(|s| !s.trim().is_empty()).unwrap_or(&c.id)
 }
 
+/// The status bar's word on a copy and its ground: green when it reached a clipboard or a
+/// command, red when it went nowhere (`none`) or was too long for the terminal to take.
+fn copied_nugget(how: &str, p: &vellum::color::Palette) -> (String, Rgb) {
+    let (label, ink) = match how {
+        "none" => ("not copied", p.red),
+        "too long" => ("too long to copy", p.red),
+        _ => ("copied", p.green),
+    };
+    (label.into(), ink.mix(LIPGLOSS_STATUS.bar_bg, 0.45))
+}
+
 /// Rows the artifact's reminders (`Doc::hints`) may take above the key hints.
 const HINT_ROWS: usize = 4;
 
@@ -410,6 +421,9 @@ pub struct Scene {
     /// What plots draw their series with: the config's `plots` as it came to on this terminal
     /// (the app sets it once it has heard the terminal). Cells until then, and in tests.
     pub plots: vellum::plot::Marks,
+    /// What became of a selection just copied (`select::plain`'s answer, or `too long`), while
+    /// the status bar says so; the app sets and clears it.
+    pub copied: Option<&'static str>,
     pub item_pos: HashMap<String, (i32, u16)>,
     /// Buttons on screen this frame: (x, y, width, token).
     pub hits: Vec<(u16, u16, u16, String)>,
@@ -489,6 +503,7 @@ impl Scene {
             pulse: HashMap::new(),
             images: HashMap::new(),
             plots: Default::default(),
+            copied: None,
             image_src: HashMap::new(),
             anchor: None,
             scroll: 0,
@@ -1986,6 +2001,12 @@ impl Scene {
                 if inp.unread > 0 { format!("{} {} for {}", icon::SEND, inp.unread, self.consumer) } else { format!("{} {} is current", icon::CHECK, self.consumer) },
                 LIPGLOSS_STATUS.nugget_b,
             ));
+        }
+        // what became of a copy: the last nugget, so it sits at the bar's edge whatever was
+        // selected and is the last to give way. Never beside the selection: there it covered
+        // the cell after it (a reviewer, 2026-12-16: it hid a row's author and its open mark)
+        if let Some(how) = self.copied {
+            nuggets.push(copied_nugget(how, p));
         }
         let sb = StatusBar { key: &format!("{} MARGIN", icon::LEAF), key_bg: None, text: &inp.doc.id, dim_text: &project_label(inp.project), nuggets };
         // glance mode: no status bar, the strip is the title and the head
@@ -4052,6 +4073,17 @@ mod tests {
     }
 
     /// The status bar names the project as `--project` takes it, never as a made-up path.
+    /// A copy is green, one that went nowhere red, and the words say which.
+    #[test]
+    fn the_status_bar_s_copy_note_says_what_became_of_it() {
+        let p = &EVERFOREST;
+        let (green, red) = (p.green.mix(LIPGLOSS_STATUS.bar_bg, 0.45), p.red.mix(LIPGLOSS_STATUS.bar_bg, 0.45));
+        assert_eq!(copied_nugget("osc52", p), ("copied".to_string(), green));
+        assert_eq!(copied_nugget("wl-copy", p), ("copied".to_string(), green));
+        assert_eq!(copied_nugget("none", p), ("not copied".to_string(), red));
+        assert_eq!(copied_nugget("too long", p), ("too long to copy".to_string(), red));
+    }
+
     #[test]
     fn the_status_bar_names_the_project_not_a_path() {
         assert_eq!(project_label("jobs"), "jobs");

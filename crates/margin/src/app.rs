@@ -120,7 +120,7 @@ struct Picked {
     how: &'static str,
 }
 
-/// How long the note beside a fresh selection says what became of the copy (seconds).
+/// How long the status bar says what became of a fresh copy (seconds).
 const COPIED_SECS: f64 = 1.5;
 
 /// Does a double click on a table row or a timeline span with a target open it? False (sulin,
@@ -1360,28 +1360,6 @@ impl Live {
     }
 }
 
-/// The note beside a fresh selection: what became of the copy. It sits after the range's last
-/// cell, before its first when there is no room there, else on the row under it.
-fn copied_note(g: &mut Grid, spans: &[(u16, u16, u16)], how: &str) {
-    let p = &vellum::color::EVERFOREST;
-    let (label, ink) = match how {
-        "none" => (" not copied ", p.red),
-        "too long" => (" too long to copy ", p.red),
-        _ => (" copied ", p.green),
-    };
-    let (Some(&(y0, xs, _)), Some(&(y1, _, xe))) = (spans.first(), spans.last()) else { return };
-    let (w, right) = (vellum::text::width(label) as u16, g.w.saturating_sub(1));
-    let (x, y) = if xe + 2 + w <= right {
-        (xe + 2, y1)
-    } else if xs >= w + 2 {
-        (xs - w - 1, y0)
-    } else {
-        (right.saturating_sub(w), if y1 + 1 < g.h { y1 + 1 } else { y0.saturating_sub(1) })
-    };
-    let area = g.area();
-    vellum::parts::tag(&mut g.pen(p.bg0, area), x, y, label, ink);
-}
-
 /// A selection as a quote: whitespace runs (indent, wrapped lines, right-aligned padding) become
 /// one space, and the ellipsis a truncated row ends in goes.
 fn clean_quote(s: &str) -> String {
@@ -2123,6 +2101,8 @@ impl PaneApp {
     fn draw_scene(&mut self, size: Size, t: f64, wall: f64) -> crate::scene::Frame {
         let lv = self.pn.lv();
         lv.scene.plots = self.plots;
+        // what became of a fresh copy, said in the status bar for `COPIED_SECS`
+        lv.scene.copied = lv.picked.as_ref().filter(|p| t < p.at + COPIED_SECS).map(|p| p.how);
         lv.scene.frame(&Input {
             doc: &lv.doc,
             state: &lv.state,
@@ -2157,8 +2137,8 @@ impl PaneApp {
             lv.picked = None;
         } else if let Some(p) = &lv.picked {
             vellum::select::highlight(grid, &p.range, clip, look);
+            // the note itself is the status bar's (`Scene::copied`, set in `draw_scene`)
             if t < p.at + COPIED_SECS {
-                copied_note(grid, &p.range.spans(grid, clip), p.how);
                 wake.at(p.at + COPIED_SECS);
             }
         }
@@ -3844,11 +3824,16 @@ mod copy_tests {
         assert_eq!(s.copies(), [""; 0], "and nothing is copied yet");
         s.release((x + 16, y));
         assert_eq!(s.copies(), ["See src/run.rs:42"]);
-        assert!(s.grid().to_text().contains(" copied "), "the pane says so:\n{}", s.grid().to_text());
+        // the status bar says so, and no row of the board does: the note never sits on data
+        let text = s.grid().to_text();
+        let said: Vec<usize> = text.lines().enumerate().filter(|(_, l)| l.contains(" copied")).map(|(i, _)| i).collect();
+        assert_eq!(said, [text.lines().count() - 1], "the note is in the status bar only:\n{text}");
+        assert!(text.lines().last().unwrap().trim_end().ends_with(" copied"), "at the bar's right edge:\n{text}");
+        assert_eq!(s.lit(), "See src/run.rs:42", "and the selection reads whole under no note");
         // later frames: the range stays, nothing is copied again, and the note goes
         s.send("", 5.0);
         assert_eq!((s.lit().as_str(), s.copies().len()), ("See src/run.rs:42", 0));
-        assert!(!s.grid().to_text().contains(" copied "));
+        assert!(!s.grid().to_text().contains(" copied"));
         // Esc lets go of it, and does nothing else
         s.send("\x1b[27u", 0.5);
         assert_eq!(s.lit(), "");
