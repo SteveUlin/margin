@@ -61,6 +61,54 @@ pub fn compute(id: &str, old: &str, new: &str, path: Option<&str>, context: usiz
     Ok(build(id, &v, &lt, &rt, path.unwrap_or(new), context))
 }
 
+/// A `diff` block for two texts with no program run: a plain unified diff in the block's `text`
+/// form, `context` unchanged lines around each change. What the demo shows where difftastic is
+/// not installed; it has no structure and no changed-token tint, only the lines.
+pub fn plain(id: &str, old: &str, new: &str, path: &str, context: usize) -> Block {
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    // the longest common subsequence of lines, by the table of suffix lengths
+    let mut lcs = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    // each line with its sign and the old and new line numbers it stands at
+    let mut ops: Vec<(char, &str, usize, usize)> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            ops.push((' ', a[i], i, j));
+            (i, j) = (i + 1, j + 1);
+        } else if j == b.len() || (i < a.len() && lcs[i + 1][j] >= lcs[i][j + 1]) {
+            ops.push(('-', a[i], i, j));
+            i += 1;
+        } else {
+            ops.push(('+', b[j], i, j));
+            j += 1;
+        }
+    }
+    let changed: Vec<usize> = ops.iter().enumerate().filter(|(_, o)| o.0 != ' ').map(|(k, _)| k).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut k = 0;
+    while k < changed.len() {
+        // a hunk: this change and every later one whose context reaches it
+        let from = changed[k].saturating_sub(context);
+        let mut to = (changed[k] + context).min(ops.len() - 1);
+        while k + 1 < changed.len() && changed[k + 1] <= to + context + 1 {
+            k += 1;
+            to = (changed[k] + context).min(ops.len() - 1);
+        }
+        k += 1;
+        let hunk = &ops[from..=to];
+        let (olds, news) = (hunk.iter().filter(|o| o.0 != '+').count(), hunk.iter().filter(|o| o.0 != '-').count());
+        out.push(format!("@@ -{},{olds} +{},{news} @@", hunk[0].2 + 1, hunk[0].3 + 1));
+        out.extend(hunk.iter().map(|o| format!("{}{}", o.0, o.1)));
+    }
+    let count = |c: char| ops.iter().filter(|o| o.0 == c).count();
+    serde_json::from_value(json!({"type": "diff", "id": id, "path": path, "adds": count('+'), "dels": count('-'), "text": out.join("\n")})).expect("a diff block")
+}
+
 /// The block for difftastic's JSON `v` and the two files' lines.
 pub fn build(id: &str, v: &Value, lt: &[String], rt: &[String], path: &str, context: usize) -> Block {
     // changed spans per line, per side: byte ranges with difftastic's highlight class
@@ -451,6 +499,25 @@ mod tests {
         };
         let g = draw(&cx, b, w, 1).grid.unwrap();
         (g.to_text().lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>().join("\n"), g)
+    }
+
+    /// `plain` is a unified diff of two texts with no program run: hunks with their line
+    /// numbers, `context` unchanged lines around each change, and two changes far apart as
+    /// two hunks.
+    #[test]
+    fn a_plain_diff_is_unified_hunks_with_context() {
+        let old: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+        let mut new = old.clone();
+        new[2] = "line three".into();
+        new.insert(15, "added".into());
+        new.remove(19);
+        let b = plain("d1", &old.join("\n"), &new.join("\n"), "x.txt", 1);
+        assert_eq!(
+            b.s("text"),
+            "@@ -2,3 +2,3 @@\n line 2\n-line 3\n+line three\n line 4\n@@ -15,2 +15,3 @@\n line 15\n+added\n line 16\n@@ -18,3 +19,2 @@\n line 18\n-line 19\n line 20"
+        );
+        assert_eq!((b.f["adds"].as_u64(), b.f["dels"].as_u64(), b.s("path")), (Some(2), Some(2), "x.txt"));
+        assert_eq!(plain("d1", "same\n", "same\n", "x", 2).s("text"), "", "no change, no hunk");
     }
 
     #[test]

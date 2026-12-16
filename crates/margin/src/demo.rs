@@ -40,12 +40,32 @@ pub fn doc() -> Result<Doc, String> {
         &a.join("recs.ts").to_string_lossy(),
         Some("apps/web/recs.ts"),
         2,
-    )?;
+    );
+    let (d, why) = doc_with(diff)?;
+    if let Some(why) = why {
+        eprintln!("margin demo: {why}\n  the demo's diff block is a plain diff without it");
+    }
+    Ok(d)
+}
+
+/// The showcase around its diff block. Where difftastic could not make one (a dev build, a
+/// machine without it: `margin demo` failed there until 2026-12-16), the block is the same
+/// change as a plain unified diff, and the reason comes back for the caller to say.
+fn doc_with(diff: Result<Block, String>) -> Result<(Doc, Option<String>), String> {
+    let a = assets();
+    let a = a.canonicalize().unwrap_or(a);
+    let (diff, why) = match diff {
+        Ok(b) => (b, None),
+        Err(why) => {
+            let read = |name: &str| std::fs::read_to_string(a.join(name)).map_err(|e| format!("{}: {e}", a.join(name).display()));
+            (crate::diffblock::plain("d1", &read("recs.before.ts")?, &read("recs.ts")?, "apps/web/recs.ts", 2), Some(why))
+        }
+    };
     let mut d = plan(&a)?;
     if let Some(sec) = d.blocks.iter_mut().find(|b| b.id == "changed") {
         sec.children.push(diff);
     }
-    Ok(d)
+    Ok((d, why))
 }
 
 /// The showcase without its diff block, which needs difftastic (absent in the nix build's
@@ -177,6 +197,21 @@ pub fn live(st: &Store, speed: f64) {
 mod tests {
     use super::*;
     use crate::doc::walk;
+
+    /// Without difftastic the demo still opens: its diff block is the same change as a plain
+    /// unified diff (the block's `text` form), with its counts, and the reason is kept.
+    #[test]
+    fn the_demo_falls_back_to_a_plain_diff_without_difftastic() {
+        let (d, why) = doc_with(Err("difft (difftastic) not found".into())).unwrap();
+        assert_eq!(why.as_deref(), Some("difft (difftastic) not found"));
+        let diff = d.find("d1").expect("the diff block");
+        let text = diff.s("text");
+        assert_eq!((diff.kind.as_str(), diff.s("path")), ("diff", "apps/web/recs.ts"));
+        assert!(text.starts_with("@@ -") && text.lines().any(|l| l.starts_with('+')) && text.lines().any(|l| l.starts_with('-')), "{text}");
+        let count = |c: char| text.lines().filter(|l| l.starts_with(c)).count() as u64;
+        assert_eq!((diff.f["adds"].as_u64(), diff.f["dels"].as_u64()), (Some(count('+')), Some(count('-'))));
+        walk(&d.blocks, &mut |b, _, _| crate::doc::check_block(b).expect("a block margin accepts"));
+    }
 
     /// The showcase teaches the current question model: no default, no "applies", an optional
     /// `suggest` that is one of the options.
