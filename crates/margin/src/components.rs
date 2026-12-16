@@ -204,6 +204,8 @@ pub struct Ctx<'a> {
     /// What sulin is typing into the cards that take text (entry.rs); `None` where nothing can
     /// be typed (a render, a test).
     pub entry: Option<&'a crate::entry::Entry>,
+    /// What plots draw their series with (config `plots`, resolved on this terminal).
+    pub plots: vellum::plot::Marks,
 }
 
 /// What a drawn block wants beyond its cells.
@@ -212,6 +214,9 @@ pub struct Drawn {
     pub grid: Option<Grid>,
     /// Kitty image placements: (image id key, x, y, cols, rows) relative to the block grid.
     pub images: Vec<(String, u16, u16, u16, u16)>,
+    /// A picture the block drew over some of its cells, which it left blank (a plot's body in
+    /// pixels), in the block grid's coordinates.
+    pub picture: Option<vellum::image::Picture>,
     /// The block keeps moving on its own (spinner, timer): ask for frames at this period.
     pub tick: Option<f64>,
     /// A card ring that pulses: ask for frames while it breathes.
@@ -384,8 +389,10 @@ fn fl(cx: &Ctx, id: &str) -> f32 {
 fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     use vellum::plot::{Bar, BarChart, ColumnChart, Heatmap, Histogram, LinePlot, Marker, PlotStyle, Series, Sparkline, XAxis};
     let p = cx.p;
-    let g0 = p.bg0;
-    let st = PlotStyle::new(p);
+    // a picture can't be tinted afterwards as cells are, so the focused plot is drawn on the
+    // ground the scene's focus highlight gives its rows
+    let g0 = if cx.focused == Some(b.id.as_str()) { p.bg1 } else { p.bg0 };
+    let st = PlotStyle::new(p).marks(cx.plots);
     let kind = if b.s("kind").is_empty() { "line" } else { b.s("kind") };
     let pw = w.saturating_sub(ind + 1);
     // what the series entries say: label, values (null is a gap), color
@@ -462,9 +469,27 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         "bars" => raw.first().map(|s| s.1.len()).unwrap_or(1).max(1) as u16,
         _ => rows,
     };
+    // a picture takes most of a millisecond to paint and the scene draws every block on every
+    // frame, so a plot in pixels is kept until something it is drawn from changes (ran
+    // 2026-12-15: 0.7 ms for 90x8 cells; cells take 0.06 ms and are not kept)
+    let drawn_from = matches!(st.marks, vellum::plot::Marks::Pixels(_)).then(|| {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        (kind, w, ind, h, g0, b.flag("legend"), b.num("threshold").map(f64::to_bits), &ends, &labels, format!("{st:?}")).hash(&mut hash);
+        for (label, values, color) in &raw {
+            (label, color, values.len()).hash(&mut hash);
+            values.iter().for_each(|v| v.to_bits().hash(&mut hash));
+        }
+        hash.finish()
+    });
+    let kept = drawn_from.and_then(|from| PLOTS.with_borrow(|kept| kept.get(&b.id).filter(|k| k.0 == from).map(|k| (k.1.clone(), k.2.clone()))));
+    if let Some((grid, picture)) = kept {
+        return Drawn { grid: Some(grid), tick, picture, ..Default::default() };
+    }
     let mut g = new_grid(w, h, g0);
     let r = Rect::new(ind, 0, pw, h);
     let clip = g.area();
+    let mut picture = None;
     match kind {
         "spark" => {
             // label, then the strip: one row a series
@@ -487,13 +512,13 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if kind == "bars" {
                 BarChart::new(&bars).draw(&mut g, r, &st, g0, clip);
             } else {
-                ColumnChart::new(&bars).draw(&mut g, r, &st, g0, clip);
+                picture = ColumnChart::new(&bars).draw(&mut g, r, &st, g0, clip);
             }
         }
         "hist" => {
             let empty = Vec::new();
             let samples = raw.first().map(|s| &s.1).unwrap_or(&empty);
-            Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut g, r, &st, g0, clip);
+            picture = Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut g, r, &st, g0, clip);
         }
         _ => {
             let series: Vec<Series> = raw.iter().enumerate().map(|(i, s)| Series::new(&s.0, &s.1).color(color_of(i))).collect();
@@ -504,10 +529,25 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if let Some(t) = b.num("threshold") {
                 lp = lp.threshold(t);
             }
-            lp.draw(&mut g, r, &st, g0, clip);
+            picture = lp.draw(&mut g, r, &st, g0, clip);
         }
     }
-    Drawn { grid: Some(g), tick, ..Default::default() }
+    if let Some(from) = drawn_from {
+        PLOTS.with_borrow_mut(|kept| {
+            // one a block; blocks that left a long-lived pane's boards go when there are many
+            if kept.len() >= 64 && !kept.contains_key(&b.id) {
+                kept.clear();
+            }
+            kept.insert(b.id.clone(), (from, g.clone(), picture.clone()));
+        });
+    }
+    Drawn { grid: Some(g), tick, picture, ..Default::default() }
+}
+
+thread_local! {
+    /// The last plot drawn in pixels for each block id: a hash of everything it was drawn
+    /// from, its cells and its picture (whose pixels a clone shares).
+    static PLOTS: RefCell<HashMap<String, (u64, Grid, Option<vellum::image::Picture>)>> = RefCell::new(HashMap::new());
 }
 
 /// What a component bound to a dataset draws when there is nothing to draw from: one dim line
@@ -2782,7 +2822,7 @@ mod dash_tests {
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), images: &images, focused: None, pulse: &pulse, pulse_period: 2.4,
+            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: None, pulse: &pulse, pulse_period: 2.4,
             pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let (mut text, mut drawn, mut first) = (String::new(), HashMap::new(), true);
@@ -3313,7 +3353,7 @@ mod note_tests {
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
+            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
             pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
         };
         let (mut text, mut grids) = (String::new(), HashMap::new());

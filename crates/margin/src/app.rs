@@ -15,7 +15,8 @@ use std::os::fd::RawFd;
 use std::time::Instant;
 use vellum::anim::Wake;
 use vellum::grid::Grid;
-use vellum::image::{kitty_delete, kitty_place, kitty_probe};
+use vellum::image::{kitty_delete, kitty_place, kitty_probe, Reported};
+use vellum::plot::{Marks, Render};
 use vellum::input::{Event, Key, MouseKind, Parser};
 use vellum::run::{App, Next, Redraw, Screen};
 use vellum::term::{self, Modes, Size, Terminal};
@@ -1825,6 +1826,8 @@ struct PaneApp {
     /// Whether kitty graphics reach the screen, and a cell's size in pixels.
     kitty: bool,
     cell: (u16, u16),
+    /// What plots draw their series with: the config's `plots` on this terminal.
+    plots: Marks,
     data_files: Vec<std::path::PathBuf>,
     ino: Inotify,
     /// Frames drawn because a dataset changed: 10 a second at most (data.rs `Pace`).
@@ -1868,17 +1871,20 @@ fn watch(pn: &Pane, reload: &Reload, files: &[std::path::PathBuf]) -> Inotify {
 }
 
 impl PaneApp {
-    /// `images`: whether kitty graphics reach the screen, and a cell's size in pixels.
+    /// `told`: what the terminal said about pictures (`probe_images`).
     /// `cols`: the terminal's width as the pane starts.
-    fn start(mut pn: Pane, cfg: Config, host: Box<dyn Host>, reload: Reload, until: Option<(u32, crate::watch::PidFd)>, images: (bool, (u16, u16)), cols: u16) -> PaneApp {
-        let (kitty, cell) = images;
+    fn start(mut pn: Pane, cfg: Config, host: Box<dyn Host>, reload: Reload, until: Option<(u32, crate::watch::PidFd)>, told: Reported, cols: u16) -> PaneApp {
+        // images need some cell size and take a guess. Plots are drawn for the exact cell, so
+        // they go by what the terminal told and draw cells without it (vellum::plot::Render)
+        let (kitty, cell) = (told.graphics, if told.cell.0 > 0 { told.cell } else { (10, 20) });
+        let plots = Render::parse(&cfg.plots).unwrap_or(Render::Auto).on(told);
         let data_files = pn.data_files();
         let ino = watch(&pn, &reload, &data_files);
         pn.on_screen(cols);
         pn.reload(0.0);
         pn.take_rewatch();
         for l in &pn.tabs {
-            l.view_log("view", json!({"pane": l.pane, "kitty": kitty}));
+            l.view_log("view", json!({"pane": l.pane, "kitty": kitty, "plots": plots.to_string()}));
         }
         PaneApp {
             pn,
@@ -1889,6 +1895,7 @@ impl PaneApp {
             until_ended: false,
             kitty,
             cell,
+            plots: plots.marks,
             data_files,
             ino,
             pace: crate::data::Pace::new(),
@@ -1984,6 +1991,7 @@ impl PaneApp {
     /// The scene of the tab on screen, drawn at `size`.
     fn draw_scene(&mut self, size: Size, t: f64, wall: f64) -> crate::scene::Frame {
         let lv = self.pn.lv();
+        lv.scene.plots = self.plots;
         lv.scene.frame(&Input {
             doc: &lv.doc,
             state: &lv.state,
@@ -2225,7 +2233,7 @@ impl App for PaneApp {
         let (images, image_due) = self.sync_images(&mut frame, screen.shown().is_none(), size, t);
         self.wake.merge(frame.wake);
         self.wake.merge(image_due);
-        vellum::run::Frame { grid: frame.grid, after: images, pictures: Vec::new() }
+        vellum::run::Frame { grid: frame.grid, after: images, pictures: frame.pictures }
     }
 
     fn next(&mut self, t: f64, screen: &mut Screen) -> Next<Leave> {
@@ -2351,10 +2359,11 @@ impl App for PaneApp {
     }
 }
 
-/// Whether kitty graphics reach the screen and a cell's size in pixels: as the config says, or
-/// as the terminal answers.
-fn probe_images(cfg: &Config, term: &mut Terminal, parser: &mut Parser, clock: &Instant) -> (bool, (u16, u16)) {
-    let (kitty, probed_cell) = match cfg.images.as_str() {
+/// Whether kitty graphics reach the screen, as the config says or as the terminal answers, and
+/// a cell's size in pixels as the terminal gave it: its reply to the query, else the window
+/// size it set, (0, 0) when it gave neither.
+fn probe_images(cfg: &Config, term: &mut Terminal, parser: &mut Parser, clock: &Instant) -> Reported {
+    let (graphics, probed_cell) = match cfg.images.as_str() {
         "blocks" => (false, (0, 0)),
         "kitty" => (true, (0, 0)),
         _ => detect_kitty(term, parser, clock),
@@ -2365,9 +2374,9 @@ fn probe_images(cfg: &Config, term: &mut Terminal, parser: &mut Parser, clock: &
     } else if sz.px_w > 0 {
         (sz.px_w / sz.cols.max(1), sz.px_h / sz.rows.max(1))
     } else {
-        (10, 20)
+        (0, 0)
     };
-    (kitty, cell)
+    Reported { graphics, cell }
 }
 
 /// `art` is the pane's own artifact; `more` the other artifacts to show as tabs beside it (none:
@@ -3419,7 +3428,7 @@ mod typing_tests {
         st.put(doc, None).unwrap();
         let cfg = Config { motion: "off".into(), ..Config::default() };
         let pn = Pane::open(&st, "ask", &[], &cfg, "tty", false, true).unwrap();
-        let app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, (false, (10, 20)), 70);
+        let app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, Reported::default(), 70);
         let mut s = Stage { st, app, lp: Loop::new(Parser::new(), Size { cols: 70, rows: 30, px_w: 0, px_h: 0 }), t: 1.0 };
         assert!(s.lp.frame(&mut s.app, s.t).is_none());
         s

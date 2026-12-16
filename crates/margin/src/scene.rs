@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use vellum::anim::{Easing, Motion, Spring, SpringCfg, Tween, Wake};
 use vellum::color::{Rgb, EVERFOREST, LIPGLOSS_STATUS};
 use vellum::grid::Grid;
-use vellum::image::Image;
+use vellum::image::{Image, Shown};
 use vellum::layout::Rect;
 use vellum::parts::{self, Ring, StatusBar};
 use vellum::retained::{Retained, Timings};
@@ -57,8 +57,13 @@ pub struct Placement {
 pub struct Frame {
     pub grid: Grid,
     pub images: Vec<Placement>,
+    /// The pictures blocks drew over their own blank cells (plots in pixels), each under its
+    /// block's id, moving with its block and cut to the block's rows in view. The run loop
+    /// keeps them on the terminal (`vellum::run::Frame::pictures`).
+    pub pictures: Vec<Shown>,
     pub wake: Wake,
 }
+
 
 struct Ghost {
     block: Block,
@@ -379,6 +384,9 @@ pub struct Scene {
     pub agents_open: HashSet<String>,
     /// Toasts to draw, each with how much of its time is left (toast.rs; the app runs the clock).
     pub toasts: Vec<(crate::toast::Toast, f32)>,
+    /// What plots draw their series with: the config's `plots` as it came to on this terminal
+    /// (the app sets it once it has heard the terminal). Cells until then, and in tests.
+    pub plots: vellum::plot::Marks,
     pub item_pos: HashMap<String, (i32, u16)>,
     /// Buttons on screen this frame: (x, y, width, token).
     pub hits: Vec<(u16, u16, u16, String)>,
@@ -457,6 +465,7 @@ impl Scene {
             rev: None,
             pulse: HashMap::new(),
             images: HashMap::new(),
+            plots: Default::default(),
             image_src: HashMap::new(),
             anchor: None,
             scroll: 0,
@@ -922,7 +931,12 @@ impl Scene {
             }
         });
         for it in &items {
-            let cx = self.ctx(inp, p, &flash, &prog);
+            let mut cx = self.ctx(inp, p, &flash, &prog);
+            // a row with a note at its right edge (drawn in the composite below) keeps its plot
+            // in cells: a picture would have to give up its top row for the note to show
+            if self.show_ids || self.sent.contains_key(&it.id) || self.stale_data.contains_key(&it.id) || self.stale.iter().any(|(pre, _)| crate::store::owns(pre, &it.id)) {
+                cx.plots = Default::default();
+            }
             let d = match &it.kind {
                 Kind::Block { depth, .. } if inp.doc.find(&it.id).map(|b| b.kind == "tabs").unwrap_or(false) => {
                     let d = self.draw_subtabs(inp, inp.doc.find(&it.id).unwrap(), iw, *depth, first_top);
@@ -1379,11 +1393,12 @@ impl Scene {
         // composite
         let focus_on = inp.focused_pane;
         let mut images = Vec::new();
+        let mut pictures = Vec::new();
         let mut stale_said: HashSet<String> = HashSet::new();
-        for (it, d, iy, rows) in &drawn {
+        for (it, d, iy, rows) in &mut drawn {
             let Some(src) = &d.grid else { continue };
             let off = self.retained.get(&it.id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32;
-            let sy = vtop as i32 + iy + off - self.scroll;
+            let sy = vtop as i32 + *iy + off - self.scroll;
             g.blit(src, 0, *rows, ix, sy, clip);
             for (bx, by, bw, tok) in &d.buttons {
                 let yy = sy + *by as i32;
@@ -1459,6 +1474,12 @@ impl Scene {
                 let scr_y = sy + *y0 as i32;
                 if *y0 + *rws <= *rows && scr_y >= vtop as i32 && scr_y + *rws as i32 <= vbot as i32 {
                     images.push(Placement { key: key.clone(), x: ix + x, y: scr_y as u16, cols: *cols, rows: *rws });
+                }
+            }
+            if let Some(picture) = d.picture.take() {
+                let (top, bottom) = (sy.max(vtop as i32), (sy + *rows as i32).min(vbot as i32));
+                if top < bottom {
+                    pictures.push(picture.shown_through(it.id.as_str(), ix as i32, sy, Rect::new(ix, top as u16, iw, (bottom - top) as u16)));
                 }
             }
         }
@@ -1807,7 +1828,7 @@ impl Scene {
             parts::status_bar(&mut g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
         }
         let _ = self.loaded_at;
-        Frame { grid: g, images, wake }
+        Frame { grid: g, images, pictures, wake }
     }
 
     fn ctx<'a>(&'a self, inp: &'a Input, p: &'a vellum::color::Palette, flash: &'a HashMap<String, f32>, prog: &'a HashMap<String, f32>) -> Ctx<'a> {
@@ -1834,6 +1855,7 @@ impl Scene {
             hover: self.hover.as_deref(),
             flog: inp.cfg.graph_glyphs == "flog",
             entry: Some(&self.entry),
+            plots: self.plots,
         }
     }
 
@@ -2190,6 +2212,7 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
         mouse: false,
         hover: None,
         flog: false,
+        plots: Default::default(),
         entry: None,
     };
     components::question_resolved(&cx, b)
@@ -2370,6 +2393,46 @@ mod tests {
             cell: (10, 20), focused_pane: false, mouse: false, project: "p", w, h: 16, activity: &[],
         };
         sc.frame(&inp).grid.to_text()
+    }
+
+    /// A plot in pixels (`Scene::plots`, which the app sets from what the terminal reported)
+    /// hands the frame a picture under its block's id, over cells the block left blank on the
+    /// picture's ground, so nothing of it is given up (`Placed::uncovered`). The focused plot
+    /// draws on the focus highlight's ground. A row that carries a note keeps its cells.
+    #[test]
+    fn a_plot_in_pixels_hands_the_frame_a_picture_over_its_blank_cells() {
+        use vellum::plot::{CellPx, Marks};
+        let cfg = Config::default();
+        let (state, view) = (State::default(), View::default());
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "plot", "id": "p", "height": 6, "series": [{"label": "rps", "values": [1, 4, 2, 8, 5, 9, 3]}]}]}))
+        .unwrap();
+        let frame = |sc: &mut Scene, focused_pane: bool| {
+            sc.frame(&Input {
+                doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: true,
+                cell: (10, 27), focused_pane, mouse: false, project: "p", w: 60, h: 16, activity: &[],
+            })
+        };
+        let mut sc = Scene::new(&cfg);
+        assert!(frame(&mut sc, false).pictures.is_empty(), "cells until the app says pixels");
+        sc.plots = Marks::Pixels(CellPx { w: 10, h: 27 });
+        for (focused, ground) in [(false, EVERFOREST.bg0), (true, EVERFOREST.bg1)] {
+            sc.focus = focused.then(|| "p".to_string());
+            let f = frame(&mut sc, focused);
+            let [shown] = &f.pictures[..] else { panic!("one plot, one picture: {}", f.pictures.len()) };
+            let (placed, image) = (shown.placed(), &shown.picture.image);
+            assert_eq!((shown.key.as_str(), shown.picture.ground), ("p", ground), "focused: {focused}");
+            assert_eq!((image.w, image.h), (placed.cols as u32 * 10, placed.rows as u32 * 27), "drawn for its cells");
+            assert_eq!((placed.cols, placed.rows), (54, 6), "the body: every row, every column right of the labels");
+            let kept = shown.uncovered(&f.grid).expect("its cells are blank");
+            assert_eq!(kept.clip, Rect::new(placed.x as u16, placed.y as u16, placed.cols, placed.rows), "focused: {focused}\n{}", f.grid.to_text());
+        }
+        // a frame whose plot has nothing new is not painted again: the same pixels, shared
+        let (a, b) = (frame(&mut sc, true), frame(&mut sc, true));
+        assert!(std::rc::Rc::ptr_eq(&a.pictures[0].picture.image, &b.pictures[0].picture.image));
+        sc.show_ids = true;
+        let noted = frame(&mut sc, false);
+        assert!(noted.pictures.is_empty() && noted.grid.to_text().chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "a noted row draws braille");
     }
 
     /// A proposal shows under its component with accept and decline until sulin answers that

@@ -371,6 +371,11 @@ A component binds to a dataset by name:
   is late).
 - A plot may instead carry its values in the document (`"series": [{"label": "p50", "values":
   [41, 40, 44]}]`): right for numbers that are part of what was written, such as a benchmark result.
+- Lines, areas, columns and histograms draw as a picture at the screen's own resolution where
+  the terminal shows images (Ghostty, also under Zellij), with their labels still text, and in
+  braille cells elsewhere. The config key `plots` (`auto`, `pixels`, `cells`) chooses; nothing
+  in the document changes. A row showing a note at its right edge (stale data, `i` for ids)
+  draws its plot in cells while the note is there, so the note stays readable.
 
 **table** rows from a dataset: `rows` names it, `key` names the record field that identifies a
 row (default `id`). Each record is a row: its fields are the cells by column key, its `target`

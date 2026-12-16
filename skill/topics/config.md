@@ -23,6 +23,7 @@
 | `float_height` | string | `60%` | A float's height. | |
 | `mouse` | bool | `true` | Start with mouse reporting on: the wheel scrolls, a click folds a header or acts on a token. `false` hands the mouse to Zellij (double-click selection); headers then show a fold token. | |
 | `images` | string | `auto` | How a picture is drawn: `auto` (probe for kitty graphics), `kitty`, `blocks` (half blocks). | `MARGIN_IMAGES` |
+| `plots` | string | `auto` | What a plot's lines, columns and points are drawn with: `auto` (a picture at the screen's own resolution when the terminal reported kitty graphics and the pixel size of a cell, else braille cells), `pixels` (a picture whenever the cell size is known), `cells`. Labels and legends are text in all three. The pane's view log says which it came to and why. | `MARGIN_PLOTS` |
 | `graph_glyphs` | string | `box` | The dependency graph's glyphs: `box` (box-drawing, any font) or `flog` (Flog symbols; the font must have them). | |
 | `toast_countdown` | string | `bar` | How a toast shows its time running out: `bar`, `number`, `dots`, `pie`, `edge`, `fade`. | |
 | `toast_border` | string | `double` | A toast's frame: `double`, `round`, `light`, `heavy`, `none`. | |

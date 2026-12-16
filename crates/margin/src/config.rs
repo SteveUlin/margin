@@ -2,7 +2,7 @@
 //! default is one line of JSON away from changing.
 //!
 //! File: `$MARGIN_CONFIG`, else `~/.config/margin/config.json`. Env overrides win over the file:
-//! `MARGIN_MOTION=off`, `MARGIN_IMAGES=blocks`, `MARGIN_HOST=plain`, `MARGIN_SELECT_COMMAND=<shell
+//! `MARGIN_MOTION=off`, `MARGIN_IMAGES=blocks`, `MARGIN_PLOTS=cells`, `MARGIN_HOST=plain`, `MARGIN_SELECT_COMMAND=<shell
 //! command>`, `MARGIN_HOME=<store dir>`.
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,11 @@ pub struct Config {
     pub float_height: String,
     /// "auto" (probe for kitty graphics), "kitty", "blocks" (halfblock fallback).
     pub images: String,
+    /// What a plot's lines, columns and points are drawn with: "auto" (a picture at the screen's
+    /// own resolution when the terminal reported kitty graphics and the pixel size of a cell,
+    /// else braille cells), "pixels" (a picture whenever the cell size is known, for a terminal
+    /// whose yes to graphics came late), "cells". Labels and legends are text in all three.
+    pub plots: String,
     /// Focused-panel border: "static" (the gradient, still), "flow" (it travels around the panel:
     /// about 40 KB/s of redraw for decoration, measured 2026-11-06), "plain".
     pub ring: String,
@@ -100,6 +105,7 @@ impl Default for Config {
             float_width: "37%".into(),
             float_height: "60%".into(),
             images: "auto".into(),
+            plots: "auto".into(),
             ring: "static".into(),
             ring_period: 6.0,
             pulse_breaths: 3.0,
@@ -153,6 +159,14 @@ impl Config {
         }
         if let Ok(m) = std::env::var("MARGIN_IMAGES") {
             c.images = m;
+        }
+        if let Ok(m) = std::env::var("MARGIN_PLOTS") {
+            c.plots = m;
+        }
+        // said here, before the pane takes the terminal: a typo must not pass for a choice
+        if vellum::plot::Render::parse(&c.plots).is_none() {
+            eprintln!("margin: plots = {:?} is not auto, pixels or cells; using auto", c.plots);
+            c.plots = "auto".into();
         }
         if let Ok(h) = std::env::var("MARGIN_HOST") {
             c.host = h;
@@ -242,7 +256,7 @@ mod tests {
             }
         }
         assert!(topic.contains("\"glyph\"") && topic.contains("\"color\""), "a mark's two keys");
-        for env in ["MARGIN_CONFIG", "MARGIN_MOTION", "MARGIN_IMAGES", "MARGIN_HOST", "MARGIN_SELECT_COMMAND", "MARGIN_DIFFT"] {
+        for env in ["MARGIN_CONFIG", "MARGIN_MOTION", "MARGIN_IMAGES", "MARGIN_PLOTS", "MARGIN_HOST", "MARGIN_SELECT_COMMAND", "MARGIN_DIFFT"] {
             assert!(topic.contains(&format!("`{env}`")), "margin help config doesn't name ${env}");
         }
     }
