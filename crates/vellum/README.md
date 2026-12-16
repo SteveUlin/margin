@@ -28,6 +28,7 @@ Bottom up; each file's `//!` header says more.
 | `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table. |
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter: on braille or blocks, or with the marks as a picture. |
 | `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |
+| `timeline` | Who ran when: lanes of spans on one time axis, to the eighth of a cell, with a now line and a shape for each status. |
 | `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
 | `edit` | The text editing model: a buffer that stays NFC and on grapheme boundaries, a cursor, a selection, a kill buffer, the readline key table, and a soft wrap that maps offsets to rows and columns. |
