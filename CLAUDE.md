@@ -117,8 +117,9 @@ Work a session can pick up without asking; each starts with step 1 above.
   seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
   tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
 - `image::halfblocks` takes no `clip`; it stops at the grid's edge only.
-- No open question waits as an ignored spec today (sulin answered the first five on
-  2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph).
+- Two questions wait as ignored specs, both in `controls.rs`: what Enter does in a text area
+  (submit, or a new line) and in a form's field (the next field, or submit). sulin answered the
+  first five on 2026-12-15: widths, the soft hyphen, key names, the tab, the badge glyph.
 
 ## The gate: `tools/check`
 
@@ -223,6 +224,9 @@ match the terminal), and add the case to its spec
 `tests/shot/` holds the shots of 2026-12-15: `sheet.png` and `sheet-zellij.png` (goldens),
 the text of `sheet --widths` bare and under Zellij, and `demo-zellij.png`, the demo board in
 `margin view` under Zellij with its image unfolded (a look, not a golden: it shows a clock).
+`input-*.png` are looks too: typed answers in the pane (a line with CJK and an emoji under the
+cursor, a box of several rows, a form, the cards once sent), which `tests/shot/input.sh`
+reshoots from the board in `input.json`. Read them after changing the controls or `entry.rs`.
 After changing vellum, compare:
 
 ```sh

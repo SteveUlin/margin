@@ -1,0 +1,10 @@
+{"title": "Typed answers", "blocks": [
+  {"type": "question", "id": "name", "text": "What should the release be called?", "why": "It goes on the tag and the changelog", "placeholder": "a short name"},
+  {"type": "question", "id": "notes", "text": "Anything the reviewers should know?", "lines": 4, "placeholder": "context, caveats, links"},
+  {"type": "question", "id": "deploy", "text": "Deploy settings", "submit": "Deploy", "fields": [
+    {"key": "env", "label": "Environment", "kind": "choice", "options": ["staging", "production"], "other": true, "placeholder": "another target", "required": true},
+    {"key": "replicas", "label": "Replicas", "kind": "slider", "min": 1, "max": 12, "value": 3},
+    {"key": "migrate", "label": "Run migrations", "kind": "toggle"},
+    {"key": "owner", "label": "On call", "required": true, "placeholder": "who watches it"},
+    {"key": "note", "label": "Note", "kind": "area", "rows": 3}]}
+]}
