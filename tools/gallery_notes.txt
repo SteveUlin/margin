@@ -121,6 +121,11 @@ with-line: A path cut to three widths. Wide shows all of it; narrower drops dire
 wide-glyphs: A path with CJK names and a line and column. No glyph may be cut in half, and the line and column stay.
 no-directory: A bare file name. It is all bright, and too narrow it ends in "…".
 
+[widgets::diff_pieces] The size of a change as two counts: lines added in green, lines removed in red.
+both: +128 and -41, each right-aligned in five cells so a column of them lines up twice. Check the two colours and the one blank between.
+nothing-removed: A zero count. It is dim, so the eye skips it.
+large: Counts from 10 000 shorten to thousands and millions (+12k, -1M) so the column stays narrow.
+
 [widgets::table_header] A table's header row: bold column titles over a thin rule.
 with-rows: The header above a few rows, striped as every table is unless it says otherwise. Check titles line up with their columns, the stripes are visible at a glance but never fight the text, the header stays on the plain ground, and which columns drop when it is too narrow.
 unstriped: The same table with its stripes turned off. Every row is on the one ground.

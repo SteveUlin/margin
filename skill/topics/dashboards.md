@@ -236,7 +236,8 @@ its own id.
 | kind | the cell holds | drawn as |
 |---|---|---|
 | `text` (default) | text | the text; `**bold**`, `` `code` `` and `@[name]` work |
-| `num` | a number or text | right-aligned |
+| `num` | a number or text | right-aligned, and lined up on the decimal point with the column's other numbers (`0.5` sits under `0.97`, `12` under the `0`). A plain column whose every cell is a quantity (`12%`, `40ms`, `1.2 GB`) does the same |
+| `diff` | `[added, removed]`, or text such as `"+128 -41"` | the two counts, added in green and removed in red, each right-aligned so the column lines up on both; a zero is dim, and counts from 10 000 shorten (`+12k`) |
 | `who` | a name | the name's badge: a glyph and the name in that name's color |
 | `id` | a PR number, a ticket key | the id in its own stable color |
 | `runs` | a list of `"ok"` `"fail"` `"skip"` `"running"` or `null` | a run strip, newest at the right (at most the newest 20); with `"summary": true` on the column, then failed/ran such as `1/6` (dim; red when the newest run failed), inside the column's width |

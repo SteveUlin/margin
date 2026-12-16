@@ -2303,6 +2303,8 @@ enum ColKind {
     Graph,
     /// A file path with an optional `:line`: `widgets::path_pieces`.
     Path,
+    /// A change's size, lines added and removed: `widgets::diff_pieces`.
+    Diff,
 }
 
 /// The most runs a strip column shows unless its `width` says otherwise, and the fewest it keeps
@@ -2332,6 +2334,10 @@ pub(crate) struct TableLayout {
     /// Per column: the cells a `runs` column keeps after its strip for the failure count
     /// (`summary: true`), the blank between them included; 0 for every other column.
     sum_w: Vec<u16>,
+    /// Per column: what its cells are padded to so they line up inside the column. A column of
+    /// numbers: (0, the longest tail after an integer part), so the points line up
+    /// (`widgets::number_padded`). A `diff` column: the widest added and removed counts.
+    pad: Vec<(u16, u16)>,
     /// With a graph column: each row's lanes, by row id. Empty when no row names another.
     graph: HashMap<String, crate::graph::Row>,
 }
@@ -2349,6 +2355,22 @@ fn cell_text(v: Option<&serde_json::Value>) -> String {
         Some(serde_json::Value::Number(n)) => n.to_string(),
         Some(serde_json::Value::Bool(b)) => b.to_string(),
         _ => String::new(),
+    }
+}
+
+/// A `diff` cell's two counts, added and removed: a list of two numbers, or text holding a
+/// `+N` and a `-N` in either order (`+128 -41`, `+128/-41`). A count that is not there is 0;
+/// None for an empty cell.
+fn diff_counts(v: Option<&serde_json::Value>) -> Option<(u64, u64)> {
+    match v? {
+        serde_json::Value::Array(a) if !a.is_empty() => Some((a[0].as_u64().unwrap_or(0), a.get(1).and_then(|n| n.as_u64()).unwrap_or(0))),
+        serde_json::Value::String(s) if !s.trim().is_empty() => {
+            let after = |sign: &[char]| -> u64 {
+                s.char_indices().find(|(_, c)| sign.contains(c)).map_or(0, |(i, c)| s[i + c.len_utf8()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+            };
+            Some((after(&['+']), after(&['-', '−'])))
+        }
+        _ => None,
     }
 }
 
@@ -2373,19 +2395,24 @@ fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16
         ColKind::Age => AGE_W as usize,
         // an icon and a blank: nerd-font icons draw wider than their cell
         ColKind::State => 2,
-        // the lanes belong to the whole table: `table_layout_of` measures them
-        ColKind::Graph => 0,
+        // the lanes belong to the whole table: `table_layout_of` measures them, and a diff
+        // column's two widths
+        ColKind::Graph | ColKind::Diff => 0,
     };
     w.min(u16::MAX as usize) as u16
 }
 
 /// A cell's pieces for a slot `w` cells wide. A live cell (an age, a spinner) asks for its
 /// redraw through `tick`.
-fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value>, w: u16, sum_w: u16, tick: &mut Option<f64>) -> Vec<Piece> {
+#[allow(clippy::too_many_arguments)]
+fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value>, w: u16, sum_w: u16, pad: (u16, u16), tick: &mut Option<f64>) -> Vec<Piece> {
     let p = cx.p;
     match kind {
+        // a column of quantities written as text: padded like numbers, so the points line up
+        ColKind::Text if pad.1 > 0 => vec![(widgets::number_padded(&cell_text(v), pad.1 as usize), Style::fg(p.fg))],
         ColKind::Text => markup(&cell_text(v)).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
-        ColKind::Num => vec![(cell_text(v), Style::fg(p.fg))],
+        ColKind::Num => vec![(widgets::number_padded(&cell_text(v), pad.1 as usize), Style::fg(p.fg))],
+        ColKind::Diff => diff_counts(v).map(|(a, d)| widgets::diff_pieces(th, a, d, pad.0 as usize, pad.1 as usize)).unwrap_or_default(),
         ColKind::Who => widgets::who_pieces(th, &cell_text(v)),
         ColKind::Id => widgets::id_pieces(th, &cell_text(v)),
         ColKind::Path => widgets::path_pieces(th, &cell_text(v), w as usize),
@@ -2478,13 +2505,18 @@ fn quantities<'a>(cells: impl Iterator<Item = Option<&'a serde_json::Value>>) ->
     any
 }
 
+/// A row's cell in the column `key`.
+fn cell_of<'a>(row: &'a Block, key: &str) -> Option<&'a serde_json::Value> {
+    row.f.get("cells").and_then(|cs| cs.get(key))
+}
+
 /// Lay a table out for a grid `w` wide: read its columns, measure every row's cells once, and
 /// let vellum place the columns.
 fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
     LAYOUTS.with(|n| n.set(n.get() + 1));
     let ind: u16 = indent(depth);
     let specs = t.f.get("columns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let (mut keys, mut kinds, mut cols, mut sum_w) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut keys, mut kinds, mut cols, mut sum_w, mut pad) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut graph, mut graph_w) = (HashMap::new(), None::<u16>);
     for c in &specs {
         let key = c["key"].as_str().unwrap_or("").to_string();
@@ -2497,6 +2529,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
             "state" => ColKind::State,
             "graph" => ColKind::Graph,
             "path" => ColKind::Path,
+            "diff" => ColKind::Diff,
             _ => ColKind::Text,
         };
         if kind == ColKind::Graph && graph_w.is_none() {
@@ -2511,12 +2544,30 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
             Some("left") => Align::Left,
             Some("right") => Align::Right,
             Some("center") => Align::Center,
-            _ if matches!(kind, ColKind::Num | ColKind::Age | ColKind::Runs) => Align::Right,
+            _ if matches!(kind, ColKind::Num | ColKind::Age | ColKind::Runs | ColKind::Diff) => Align::Right,
             // a plain column whose every cell is a number or a quantity (12, 3.5%, 40ms, 1.2 GB)
             _ if kind == ColKind::Text && quantities(t.children.iter().map(|r| r.f.get("cells").and_then(|cs| cs.get(&key)))) => Align::Right,
             _ => Align::Left,
         };
-        let natural = t.children.iter().map(|r| cell_natural(kind, r.f.get("cells").and_then(|cs| cs.get(&key)), th)).max().unwrap_or(0);
+        let mut natural = t.children.iter().map(|r| cell_natural(kind, cell_of(r, &key), th)).max().unwrap_or(0);
+        // what the column's cells are padded to: a right-aligned column of numbers lines up on
+        // the point, a diff column on both of its counts
+        let quantity = kind == ColKind::Num || (kind == ColKind::Text && quantities(t.children.iter().map(|r| cell_of(r, &key))));
+        let col_pad = if kind == ColKind::Diff {
+            let widest = |f: fn((u64, u64)) -> u64| t.children.iter().filter_map(|r| diff_counts(cell_of(r, &key))).map(|c| widgets::diff_count_width(f(c)) as u16).max().unwrap_or(0);
+            let (a, d) = (widest(|c| c.0), widest(|c| c.1));
+            natural = if a + d > 0 { a + 1 + d } else { 0 };
+            (a, d)
+        } else if quantity && align == Align::Right {
+            let tail = |r: &Block| widgets::number_tail(&cell_text(cell_of(r, &key)));
+            let longest = t.children.iter().map(tail).max().unwrap_or(0);
+            // the widest cell once every tail is as long as the longest
+            natural = t.children.iter().map(|r| width(&cell_text(cell_of(r, &key))) + longest - tail(r).min(longest)).max().unwrap_or(0).min(u16::MAX as usize) as u16;
+            (0, longest.min(u16::MAX as usize) as u16)
+        } else {
+            (0, 0)
+        };
+        pad.push(col_pad);
         let fixed = c["width"].as_u64().map(|n| n.clamp(1, 500) as u16);
         // a runs column's failure count: as wide as the widest count of any row, plus a blank
         let count = if kind == ColKind::Runs && c["summary"].as_bool().unwrap_or(false) {
@@ -2544,7 +2595,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
     }
     let slots = widgets::table_layout(&cols, w.saturating_sub(ind + 1));
     let zebra = t.f.get("zebra").and_then(|z| z.as_bool()).unwrap_or(th.zebra);
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, graph }
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, graph }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -2676,7 +2727,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             let cell = cells.and_then(|c| c.get(&lay.keys[slot.col]));
             // a focused path is whole: every directory, wrapped in its column
             let room = if full && kind == ColKind::Path { u16::MAX } else { slot.w };
-            let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], &mut tick);
+            let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], lay.pad[slot.col], &mut tick);
             if full && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
                 wrap_runs(&ps, slot.w.max(1) as usize)
             } else {
@@ -3053,6 +3104,26 @@ mod dash_tests {
         assert!(mid.contains(" …/src/util.rs:41 ") && mid.contains("Note") && mid.contains("tools/shot:88"), "the directories go before the optional column:\n{mid}");
         let narrow = render(&d, 36);
         assert!(narrow.contains("util.rs:41") && !narrow.contains("Note"), "{narrow}");
+    }
+
+    /// Numbers line up on the point, and a diff column on both of its counts.
+    #[test]
+    fn numbers_line_up_on_the_point_and_diff_counts_in_two_columns() {
+        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [
+            {"key": "n", "title": "Name"}, {"key": "s", "title": "Score", "kind": "num"}, {"key": "p", "title": "Share"}, {"key": "d", "title": "+/-", "kind": "diff"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"n": "one", "s": 0.97, "p": "12%", "d": [128, 41]}},
+            {"type": "tr", "id": "b", "cells": {"n": "two", "s": 0.5, "p": "3.5%", "d": "+2 -5310"}},
+            {"type": "tr", "id": "c", "cells": {"n": "three", "s": 12, "p": "100%", "d": [0, 0]}},
+            {"type": "tr", "id": "e", "cells": {"n": "four"}}]}]));
+        let text = render(&d, 60);
+        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
+            " Name  Score  Share        +/-",
+            " ─────────────────────────────",
+            " one    0.97  12%   +128   -41",
+            " two    0.5    3.5%   +2 -5310",
+            " three 12    100%     +0    -0",
+            " four",
+        ], "{text}");
     }
 
     #[test]

@@ -13,18 +13,17 @@
         {"key": "by", "title": "Author", "kind": "who", "optional": true},
         {"key": "age", "title": "Age", "align": "right"},
         {"key": "ci", "title": "CI", "kind": "runs", "optional": true},
-        {"key": "add", "title": "+", "optional": true},
-        {"key": "del", "title": "-", "optional": true}
+        {"key": "diff", "title": "+/-", "kind": "diff", "optional": true}
        ],
        "children": [
-        {"type": "tr", "id": "pr-1482", "target": "https://example.com/pr/1482", "detail": "Review finished: two comments, both nits. Safe to approve once CI is green on the retry.", "cells": {"st": "done", "pr": "#1482", "title": "Cut the retry storm in checkout", "by": "ana", "age": "2h", "ci": ["ok", "ok", "fail", "ok", "ok"], "add": "+128", "del": "-41"}},
-        {"type": "tr", "id": "pr-1479", "target": "https://example.com/pr/1479", "cells": {"st": "spin", "pr": "#1479", "title": "Move the **layout** cache behind a trait so the pane and the CLI share one implementation of it", "by": "jess", "age": "35m", "ci": ["ok", "skip", "ok", "ok", "running"], "add": "+1204", "del": "-388"}},
-        {"type": "tr", "id": "pr-1466", "target": "https://example.com/pr/1466", "cells": {"st": "done", "pr": "#1466", "title": "Bump png to 0.17", "by": "bot", "age": "1d", "ci": ["ok", "ok", "ok", "ok", "ok"], "add": "+2", "del": "-2"}},
-        {"type": "tr", "id": "pr-1451", "target": "https://example.com/pr/1451", "cells": {"st": "fail", "pr": "#1451", "title": "Draft: pager rotation", "by": "sulin", "age": "3d", "ci": [null, null, "fail", "fail", "fail"], "add": "+67", "del": "-0"}},
-        {"type": "tr", "id": "pr-1440", "target": "https://example.com/pr/1440", "cells": {"st": "you", "pr": "#1440", "title": "日本語のタイトルも切れる: wide glyphs in a title", "by": "kenji", "age": "4d", "ci": ["ok", "ok", "ok", "fail", "ok"], "add": "+311", "del": "-96"}},
-        {"type": "tr", "id": "pr-1432", "target": "https://example.com/pr/1432", "cells": {"st": "idle", "pr": "#1432", "title": "Fix `grid::diff` when a wide glyph is cut by the clip", "by": "ana", "age": "6d", "ci": ["ok", "ok", "ok", "ok", "ok"], "add": "+19", "del": "-7"}},
-        {"type": "tr", "id": "pr-1398", "target": "https://example.com/pr/1398", "cells": {"st": "perm", "pr": "#1398", "title": "Rotate the signing key", "by": "ops-bot", "age": "12d", "ci": ["ok", "fail", "fail", "ok", "skip"], "add": "+4", "del": "-4"}},
-        {"type": "tr", "id": "pr-977", "target": "https://example.com/pr/977", "cells": {"st": "idle", "pr": "#977", "title": "Old: remove the legacy exporter and everything that still imports it", "by": "grace", "age": "41d", "ci": ["ok", "ok", "ok", "ok", "ok"], "add": "+0", "del": "-5310"}}
+        {"type": "tr", "id": "pr-1482", "target": "https://example.com/pr/1482", "detail": "Review finished: two comments, both nits. Safe to approve once CI is green on the retry.", "cells": {"st": "done", "pr": "#1482", "title": "Cut the retry storm in checkout", "by": "ana", "age": "2h", "ci": ["ok", "ok", "fail", "ok", "ok"], "diff": [128, 41]}},
+        {"type": "tr", "id": "pr-1479", "target": "https://example.com/pr/1479", "cells": {"st": "spin", "pr": "#1479", "title": "Move the **layout** cache behind a trait so the pane and the CLI share one implementation of it", "by": "jess", "age": "35m", "ci": ["ok", "skip", "ok", "ok", "running"], "diff": [1204, 388]}},
+        {"type": "tr", "id": "pr-1466", "target": "https://example.com/pr/1466", "cells": {"st": "done", "pr": "#1466", "title": "Bump png to 0.17", "by": "bot", "age": "1d", "ci": ["ok", "ok", "ok", "ok", "ok"], "diff": [2, 2]}},
+        {"type": "tr", "id": "pr-1451", "target": "https://example.com/pr/1451", "cells": {"st": "fail", "pr": "#1451", "title": "Draft: pager rotation", "by": "sulin", "age": "3d", "ci": [null, null, "fail", "fail", "fail"], "diff": [67, 0]}},
+        {"type": "tr", "id": "pr-1440", "target": "https://example.com/pr/1440", "cells": {"st": "you", "pr": "#1440", "title": "日本語のタイトルも切れる: wide glyphs in a title", "by": "kenji", "age": "4d", "ci": ["ok", "ok", "ok", "fail", "ok"], "diff": [311, 96]}},
+        {"type": "tr", "id": "pr-1432", "target": "https://example.com/pr/1432", "cells": {"st": "idle", "pr": "#1432", "title": "Fix `grid::diff` when a wide glyph is cut by the clip", "by": "ana", "age": "6d", "ci": ["ok", "ok", "ok", "ok", "ok"], "diff": [19, 7]}},
+        {"type": "tr", "id": "pr-1398", "target": "https://example.com/pr/1398", "cells": {"st": "perm", "pr": "#1398", "title": "Rotate the signing key", "by": "ops-bot", "age": "12d", "ci": ["ok", "fail", "fail", "ok", "skip"], "diff": [4, 4]}},
+        {"type": "tr", "id": "pr-977", "target": "https://example.com/pr/977", "cells": {"st": "idle", "pr": "#977", "title": "Old: remove the legacy exporter and everything that still imports it", "by": "grace", "age": "41d", "ci": ["ok", "ok", "ok", "ok", "ok"], "diff": [0, 5310]}}
        ]}
     ]}
   ]

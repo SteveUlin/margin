@@ -66,6 +66,12 @@ pub struct Theme {
     pub path_file: Rgb,
     /// A path's `:line` (and `:column`).
     pub path_line: Rgb,
+    /// Lines added, in a change's two counts ([`diff_pieces`]).
+    pub diff_add: Rgb,
+    /// Lines removed.
+    pub diff_del: Rgb,
+    /// A count of zero: nothing added, or nothing removed.
+    pub diff_zero: Rgb,
     /// The glyph a rule repeats (one cell wide).
     pub rule_glyph: String,
     pub rule_color: Rgb,
@@ -110,6 +116,9 @@ impl Theme {
             path_dir: p.grey1,
             path_file: p.fg,
             path_line: p.blue,
+            diff_add: p.green,
+            diff_del: p.red,
+            diff_zero: p.grey0,
             rule_glyph: "─".into(),
             rule_color: p.bg4,
             rule_label: p.grey1,
@@ -285,6 +294,66 @@ pub fn path_pieces(th: &Theme, path: &str, max: usize) -> Vec<Piece> {
         return build(String::new(), &crate::text::truncate(file, max - width(line)));
     }
     truncate_pieces(build(String::new(), file), max)
+}
+
+/// The cells of `s` after its integer part when `s` reads as a number: the fraction and the
+/// unit of `0.97`, `3.5%`, `40ms`, `1.2 GB`. 0 for an integer and for text that is no number.
+/// A column of numbers lines up on the point when each is padded to the column's longest tail
+/// ([`number_padded`]) and right-aligned.
+pub fn number_tail(s: &str) -> usize {
+    let body = s.trim_start_matches(['+', '-', '−', '$', '€', '£', '~', '<', '>']);
+    let int = body.chars().take_while(|c| c.is_ascii_digit() || *c == ',').count();
+    let tail = &body[int..];
+    let frac = tail.strip_prefix('.').map_or(0, |f| f.chars().take_while(|c| c.is_ascii_digit()).count());
+    let unit = &tail[if tail.starts_with('.') { 1 + frac } else { 0 }..];
+    // a number: digits first, then at most a fraction and a short unit with no digit in it
+    if int == 0 || unit.chars().count() > 4 || unit.chars().any(|c| c.is_ascii_digit() || c == '.') {
+        return 0;
+    }
+    width(tail)
+}
+
+/// `s` with blanks after it up to a tail of `tail` cells, when it reads as a number; text that
+/// is no number is returned as it is.
+pub fn number_padded(s: &str, tail: usize) -> String {
+    let is_number = s.trim_start_matches(['+', '-', '−', '$', '€', '£', '~', '<', '>']).starts_with(|c: char| c.is_ascii_digit());
+    let own = number_tail(s);
+    if !is_number || (own == 0 && !s.ends_with(|c: char| c.is_ascii_digit())) {
+        return s.to_string();
+    }
+    format!("{s}{}", " ".repeat(tail.saturating_sub(own)))
+}
+
+/// A count as a change's size prints it: whole under 10 000, then in thousands and up (`12k`,
+/// `1M`), cut not rounded.
+fn count_short(n: u64) -> String {
+    if n < 10_000 {
+        return n.to_string();
+    }
+    let (mut n, mut unit) = (n / 1000, 0);
+    while n >= 1000 && unit < 5 {
+        n /= 1000;
+        unit += 1;
+    }
+    format!("{n}{}", ["k", "M", "G", "T", "P", "E"][unit])
+}
+
+/// The cells one count of [`diff_pieces`] takes, its sign included.
+pub fn diff_count_width(n: u64) -> usize {
+    1 + count_short(n).len()
+}
+
+/// The size of a change as two counts, `+128 -41`: lines added in [`Theme::diff_add`], lines
+/// removed in [`Theme::diff_del`], a zero dim. Each count is right-aligned in its own cells
+/// (`add_w`, `del_w`, the widest of the column by [`diff_count_width`]) with one blank
+/// between, so a column of them lines up on both. The width is `add_w + 1 + del_w`; a count
+/// wider than its cells takes what it needs.
+pub fn diff_pieces(th: &Theme, added: u64, removed: u64, add_w: usize, del_w: usize) -> Vec<Piece> {
+    let one = |sign: char, n: u64, w: usize, color: Rgb| -> Piece {
+        let s = format!("{sign}{}", count_short(n));
+        (format!("{}{s}", " ".repeat(w.saturating_sub(s.len()))), Style::fg(if n == 0 { th.diff_zero } else { color }))
+    };
+    vec![one('+', added, add_w, th.diff_add), (" ".into(), Style::default()), one('-', removed, del_w, th.diff_del)]
 }
 
 /// Draw pieces from `x` on `ground`; returns the x after the last cell.
@@ -917,6 +986,56 @@ mod tests {
                 if pieces_width(&path_pieces(&t, p, usize::MAX)) <= max {
                     assert_eq!(text(&ps), p, "a path that fits is drawn whole");
                 }
+            }
+        }
+    }
+
+    /// Numbers in a column line up on the point: each is padded after its last digit to the
+    /// longest tail (the fraction and the unit) of the column, then right-aligned as before.
+    #[test]
+    fn numbers_pad_their_tails_so_the_points_line_up() {
+        for (s, tail) in [
+            ("0.97", 3),
+            ("12", 0),
+            ("3.5%", 3),
+            ("40ms", 2),
+            ("-1,204.50", 3),
+            ("1.2 GB", 5),
+            ("+7", 0),
+            ("$3", 0),
+            ("", 0),
+            ("abc", 0),
+            ("v1.2.3", 0),
+            ("5.", 1),
+            ("日本", 0),
+        ] {
+            assert_eq!(number_tail(s), tail, "{s:?}");
+        }
+        let col = ["0.97", "0.5", "12", "3.25", "n/a"];
+        let w = col.iter().map(|s| number_tail(s)).max().unwrap();
+        let padded: Vec<String> = col.iter().map(|s| number_padded(s, w)).collect();
+        assert_eq!(padded, ["0.97", "0.5 ", "12   ", "3.25", "n/a"], "text that is no number is left as it is");
+    }
+
+    /// A change's size as two counts: added in green, removed in red, each right-aligned in
+    /// its own cells so a column of them lines up twice; a zero is dim.
+    #[test]
+    fn diff_counts_are_two_right_aligned_numbers_in_their_colours() {
+        let t = th();
+        let ps = diff_pieces(&t, 128, 41, 5, 5);
+        assert_eq!(text(&ps), " +128   -41");
+        let color = |ps: &[Piece], what: &str| ps.iter().find(|(s, _)| s.contains(what)).map(|(_, st)| st.fg).unwrap();
+        assert_eq!((color(&ps, "+128"), color(&ps, "-41")), (Some(t.diff_add), Some(t.diff_del)));
+        let none = diff_pieces(&t, 0, 7, 2, 2);
+        assert_eq!((text(&none), color(&none, "+0")), ("+0 -7".to_string(), Some(t.diff_zero)));
+        // big counts shorten: a column of them stays narrow
+        assert_eq!(text(&diff_pieces(&t, 12_345, 1_999_999, 4, 3)), "+12k -1M");
+        assert_eq!((diff_count_width(128), diff_count_width(0), diff_count_width(12_345), diff_count_width(u64::MAX)), (4, 2, 4, 4));
+        // any counts in any cells: exactly the width asked for when they fit, never a panic
+        for (a, d) in [(0, 0), (9, 99), (1234, 5), (u64::MAX, u64::MAX)] {
+            for (wa, wd) in [(0, 0), (1, 1), (3, 6), (8, 8)] {
+                let ps = diff_pieces(&t, a, d, wa, wd);
+                assert_eq!(pieces_width(&ps), wa.max(diff_count_width(a)) + 1 + wd.max(diff_count_width(d)), "{a} {d} in {wa}+{wd}");
             }
         }
     }
