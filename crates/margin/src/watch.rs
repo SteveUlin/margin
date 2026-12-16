@@ -133,8 +133,8 @@ fn read_events(fd: i32, mut f: impl FnMut(i32, u32, &str)) {
 // --- the pane's watch ---
 
 /// The pane's watches: the directories of the boards it shows, its own view directory, the
-/// project directory and the datasets. The pane polls `fd` beside its terminal (vellum's
-/// `Terminal::poll`) and asks `drain` what fired.
+/// project directory and the datasets. The pane names `fd` to vellum's run loop
+/// (`App::watch`), which polls it beside the terminal, and asks `drain` what fired.
 pub struct Inotify {
     pub fd: i32,
     /// The watch on the pane's own view directory: a write there is this pane saving its view, or

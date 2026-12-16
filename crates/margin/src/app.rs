@@ -1,6 +1,7 @@
-//! `margin view`: the live pane. Sleeps in `poll()` on stdin, SIGWINCH and an inotify fd on the
-//! artifact's files; wakes for input, a file change, or the frame clock when something animates.
-//! With nothing live it never wakes on its own (0 fps).
+//! `margin view`: the live pane, an app on vellum's run loop (`vellum::run`, `PaneApp` below).
+//! The loop sleeps on the terminal, SIGWINCH and an inotify fd on the artifact's files; it wakes
+//! for input, a file change, or the frame clock when something animates. With nothing live it
+//! never wakes on its own (0 fps).
 
 use crate::config::Config;
 use crate::host::{Host, Selection};
@@ -10,11 +11,14 @@ use crate::store::{Store, View};
 use crate::util::{epoch_now, now_rfc3339};
 use crate::watch::{Fired, Inotify};
 use serde_json::json;
+use std::os::fd::RawFd;
 use std::time::Instant;
-use vellum::grid::{diff, synchronized, Grid};
+use vellum::anim::Wake;
+use vellum::grid::Grid;
 use vellum::image::{kitty_delete, kitty_place, kitty_probe};
 use vellum::input::{Event, Key, MouseKind, Parser};
-use vellum::term::{self, Modes, Terminal};
+use vellum::run::{App, Next, Redraw, Screen};
+use vellum::term::{self, Modes, Size, Terminal};
 
 struct Live {
     /// The store of the project this tab's board is in: the pane's own, or another project's
@@ -762,7 +766,7 @@ impl Live {
         waiting.then_some(a.at + ASKED_SECS)
     }
 
-    fn key(&mut self, k: Key, ctrl: bool, now: f64, term: &mut Terminal) {
+    fn key(&mut self, k: Key, ctrl: bool, now: f64, screen: &mut Screen) {
         // a tab whose board is missing has nothing to act on: only the pane's keys work
         if self.gone.is_some() {
             let counted = self.keys.pending().starts_with(|c: char| c.is_ascii_digit());
@@ -913,7 +917,7 @@ impl Live {
             Act::Help => self.scene.help_open = !self.scene.help_open,
             Act::Mouse => {
                 self.mouse = !self.mouse;
-                let _ = term.write(&Modes { mouse: true, ..Default::default() }.switch(self.mouse));
+                screen.mouse(self.mouse);
             }
             Act::Quit => self.quit = true,
             Act::Review => self.set_review(!self.review),
@@ -1715,151 +1719,230 @@ fn take_down(imgs: &ImgSync, lv: &Live, fitted: &std::collections::HashMap<(u32,
     out
 }
 
-/// `art` is the pane's own artifact; `more` the other artifacts to show as tabs beside it (none:
-/// the tabs its view file remembers).
-/// Run the pane. Returns the binary the caller should exec in this same pane, when there is a
-/// newer one to become: the pinned build once the pin moves (pin.rs), or, with no pin, the
-/// pane's own executable once it is rebuilt. A new build then reaches every open pane without
-/// anyone closing, reopening or restacking panes in sulin's Zellij layout.
-pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn Host>, while_pid: Option<u32>) -> Result<Option<std::path::PathBuf>, String> {
-    let home = st.home.clone();
-    let pin0 = crate::pin::target(&home);
-    // --while-pid: the pane lives as long as that process. Its pid fd wakes the loop when it
-    // ends; without one (an old kernel) the loop's other wakes ask whether it is still there
-    let until = while_pid.map(|p| (p, crate::watch::PidFd::open(p)));
-    let until_fd: Vec<i32> = until.iter().map(|(_, f)| f.fd()).filter(|fd| *fd >= 0).collect();
-    // the pid fd read as ready: the process ended (it may stay a zombie, which `alive` counts)
-    let mut until_ended = false;
-    let exe = std::env::current_exe().ok();
-    let exe_t0 = exe.as_deref().and_then(exe_mtime);
-    let mut rebuilt: Option<(std::time::SystemTime, f64)> = None;
-    let pane = std::env::var("ZELLIJ_PANE_ID").map(|p| format!("zj-{p}")).unwrap_or_else(|_| "tty".into());
-    // without a copy_command route (plain host), a click on a token is the only pointer input
-    let mouse0 = cfg.mouse || host.selection() == Selection::InPane;
-    let mut pn = Pane::open(&st, &art, &more, &cfg, &pane, mouse0, host.is_visible().is_none())?;
-    crate::consumer::pane_started(&st);
-    let modes = Modes { mouse: mouse0, kitty_keys: true, focus: true, paste: true };
-    let mut term = Terminal::enter(modes).map_err(|e| e.to_string())?;
-    let mut parser = Parser::new();
-    // one clock for the parser's deadlines, here and in the loop
-    let clock = Instant::now();
-    let (probe_kitty, probe_cell) = match cfg.images.as_str() {
-        "blocks" => (false, (0, 0)),
-        "kitty" => (true, (0, 0)),
-        _ => detect_kitty(&mut term, &mut parser, &clock),
-    };
-    let sz = term.size();
-    let cell = if probe_cell.0 > 0 {
-        probe_cell
-    } else if sz.px_w > 0 {
-        (sz.px_w / sz.cols.max(1), sz.px_h / sz.rows.max(1))
-    } else {
-        (10, 20)
-    };
+/// Reloading in place: the build this pane should become once a newer one is there.
+struct Reload {
+    home: std::path::PathBuf,
+    /// The pin's target when the pane started.
+    pin0: Option<std::path::PathBuf>,
+    /// The pane's own binary, and when it was last changed as the pane started.
+    exe: Option<std::path::PathBuf>,
+    exe_t0: Option<std::time::SystemTime>,
+    /// A rebuild seen in progress: the binary's new mtime, and since when (pane clock) it has
+    /// had it.
+    rebuilt: Option<(std::time::SystemTime, f64)>,
+}
+
+impl Reload {
+    fn from_now(home: &std::path::Path) -> Reload {
+        let exe = std::env::current_exe().ok();
+        let exe_t0 = exe.as_deref().and_then(exe_mtime);
+        Reload { home: home.to_path_buf(), pin0: crate::pin::target(home), exe, exe_t0, rebuilt: None }
+    }
+
+    /// The binary to become at `t`, if it is time.
+    /// With a pin the pane follows the pin and nothing else: a rebuild of the binary it was
+    /// started from changes nothing. The pinned copy is whole before the link moves, so there
+    /// is nothing to wait out. Without one, it reloads once its own binary has stopped changing
+    /// for a second (the linker writes it in pieces); a file mid-write would fail to exec.
+    fn due(&mut self, t: f64) -> Option<std::path::PathBuf> {
+        let following = follow(&self.pin0, &crate::pin::target(&self.home));
+        if following == Follow::Pin {
+            return Some(crate::pin::link(&self.home));
+        }
+        let (Some(exe), Some(t0), Follow::Own) = (self.exe.as_deref(), self.exe_t0, &following) else { return None };
+        let changed = exe_mtime(exe).filter(|m| *m != t0)?;
+        match self.rebuilt {
+            Some((seen, since)) if seen == changed && t - since >= 1.0 => return Some(exe.to_path_buf()),
+            Some((seen, _)) if seen == changed => {}
+            _ => self.rebuilt = Some((changed, t)),
+        }
+        None
+    }
+}
+
+/// How the pane's loop ends.
+enum Leave {
+    /// q, the `--while-pid` process ended, or SIGTERM or SIGHUP (the tab or terminal closed).
+    Close,
+    /// There is a newer build: the caller execs it in this pane.
+    Become(std::path::PathBuf),
+}
+
+/// The pane as vellum's run loop drives it (`vellum::run::App`): the tabs, and what one turn of
+/// the loop leaves for the next.
+struct PaneApp {
+    pn: Pane,
+    cfg: Config,
+    host: Box<dyn Host>,
+    reload: Reload,
+    /// `--while-pid`: the pane lives as long as that process. Its pid fd wakes the loop when it
+    /// ends; without one (an old kernel) every other wake asks whether it is still there.
+    until: Option<(u32, crate::watch::PidFd)>,
+    /// The pid fd read as ready: the process ended (it may stay a zombie, which `alive` counts).
+    until_ended: bool,
+    /// Whether kitty graphics reach the screen, and a cell's size in pixels.
+    kitty: bool,
+    cell: (u16, u16),
+    data_files: Vec<std::path::PathBuf>,
+    ino: Inotify,
+    /// Frames drawn because a dataset changed: 10 a second at most (data.rs `Pace`).
+    pace: crate::data::Pace,
+    imgs: ImgSync,
+    /// Keyed by the source image's content id and the slot, so an edited PNG gets a fresh fit.
+    fitted: std::collections::HashMap<(u32, u16, u16), vellum::image::Image>,
+    /// Toasts: is the pane on screen (their clocks start then), checked at most once a second.
+    toast_vis: bool,
+    toast_vis_t: f64,
+    /// The seam to a consumer of the person's events (consumer.rs): what an adapter keeps for
+    /// this pane, if one is installed. Marking the terminal tab and waking an idle session are
+    /// the adapter's manners, not the pane's: the loop only hands it each frame.
+    consumer: Option<Box<dyn crate::consumer::PaneWatch>>,
+    /// Whether the last frame had a session's activity to hand over (the frame after gets one
+    /// more call, so the adapter can take down what it put up).
+    consumer_on: bool,
+    /// When the frame just drawn needs its successor, for `next` to add to and hand the loop.
+    wake: Wake,
+}
+
+/// The pane's watches: its boards' directories, the datasets in `files`, and where a newer
+/// build would appear.
+fn watch(pn: &Pane, reload: &Reload, files: &[std::path::PathBuf]) -> Inotify {
+    let mut w = pn.watch();
     // the binary's directory: a build replacing it is how the pane learns to reload
-    let exe_dir = exe.as_deref().and_then(|e| e.parent()).map(|d| d.to_path_buf());
-    let watch = |pn: &Pane, files: &[std::path::PathBuf]| {
-        let mut w = pn.watch();
-        w.extend(exe_dir.clone());
-        let st = &pn.tabs[0].st;
-        let mut ino = Inotify::new(&w, &pn.view_dir(), &st.dir(), &st.data_dir(), files);
-        for (dir, data) in pn.foreign_projects() {
-            ino.project(&dir, &data);
-        }
-        for p in pn.watch_missing() {
-            ino.also(&p);
-        }
-        // the pin: its directory, where the link is replaced; before there is one, the home it
-        // will appear in
-        let bin = crate::pin::dir(&home);
-        ino.also(if bin.is_dir() { &bin } else { &home });
-        ino
-    };
-    let mut data_files = pn.data_files();
-    let mut ino = watch(&pn, &data_files);
-    // frames drawn because a dataset changed: 10 a second at most (data.rs `Pace`)
-    let mut pace = crate::data::Pace::new();
-    let now = || clock.elapsed().as_secs_f64();
-    pn.on_screen(term.size().cols);
-    pn.reload(0.0);
-    pn.take_rewatch();
-    for l in &pn.tabs {
-        l.view_log("view", json!({"pane": l.pane, "kitty": probe_kitty}));
+    w.extend(reload.exe.as_deref().and_then(|e| e.parent()).map(|d| d.to_path_buf()));
+    let st = &pn.tabs[0].st;
+    let mut ino = Inotify::new(&w, &pn.view_dir(), &st.dir(), &st.data_dir(), files);
+    for (dir, data) in pn.foreign_projects() {
+        ino.project(&dir, &data);
     }
-    let mut prev: Option<Grid> = None;
-    let mut imgs = ImgSync::default();
-    // toasts: is the pane on screen (their clocks start then), checked at most once a second
-    let (mut toast_vis, mut toast_vis_t) = (false, -10.0f64);
-    // the seam to a consumer of the person's events (consumer.rs): what an adapter keeps for
-    // this pane, if one is installed. Marking the terminal tab and waking an idle session are
-    // the adapter's manners, not the pane's: the loop only hands it each frame
-    let mut consumer = crate::consumer::pane();
-    // whether the last frame had a session's activity to hand over (the frame after gets one
-    // more call, so the adapter can take down what it put up)
-    let mut consumer_on = false;
-    // keyed by the source image's content id and the slot, so an edited PNG gets a fresh fit
-    let mut fitted: std::collections::HashMap<(u32, u16, u16), vellum::image::Image> = Default::default();
-    let mut size = term.size();
-    // take up what `margin tab` wrote to the view file: the tab set, or the tab on screen
-    macro_rules! follow {
-        () => {
-            let down = take_down(&imgs, pn.lv(), &fitted);
-            if pn.sync(&cfg, now()) {
-                if !down.is_empty() {
-                    term.write(&down).map_err(|e| e.to_string())?;
-                }
-                imgs = ImgSync::default();
-                ino = watch(&pn, &data_files);
-                prev = None;
-            }
-        };
+    for p in pn.watch_missing() {
+        ino.also(&p);
     }
-    loop {
-        let t = now();
-        let wall = epoch_now();
-        // the tab bar's badges, from every tab; then this iteration is the tab on screen's
-        let infos = pn.infos();
-        pn.on_screen(size.cols);
+    // the pin: its directory, where the link is replaced; before there is one, the home it
+    // will appear in
+    let bin = crate::pin::dir(&reload.home);
+    ino.also(if bin.is_dir() { &bin } else { &reload.home });
+    ino
+}
+
+impl PaneApp {
+    /// `images`: whether kitty graphics reach the screen, and a cell's size in pixels.
+    /// `cols`: the terminal's width as the pane starts.
+    fn start(mut pn: Pane, cfg: Config, host: Box<dyn Host>, reload: Reload, until: Option<(u32, crate::watch::PidFd)>, images: (bool, (u16, u16)), cols: u16) -> PaneApp {
+        let (kitty, cell) = images;
+        let data_files = pn.data_files();
+        let ino = watch(&pn, &reload, &data_files);
+        pn.on_screen(cols);
+        pn.reload(0.0);
+        pn.take_rewatch();
+        for l in &pn.tabs {
+            l.view_log("view", json!({"pane": l.pane, "kitty": kitty}));
+        }
+        PaneApp {
+            pn,
+            cfg,
+            host,
+            reload,
+            until,
+            until_ended: false,
+            kitty,
+            cell,
+            data_files,
+            ino,
+            pace: crate::data::Pace::new(),
+            imgs: ImgSync::default(),
+            fitted: Default::default(),
+            toast_vis: false,
+            toast_vis_t: -10.0,
+            consumer: crate::consumer::pane(),
+            consumer_on: false,
+            wake: Wake::default(),
+        }
+    }
+
+    /// Take up what `margin tab` wrote to the view file: the tab set, or the tab on screen.
+    fn follow_view_file(&mut self, t: f64, screen: &mut Screen) {
+        let down = take_down(&self.imgs, self.pn.lv(), &self.fitted);
+        if self.pn.sync(&self.cfg, t) {
+            screen.send(&down);
+            self.imgs = ImgSync::default();
+            self.ino = watch(&self.pn, &self.reload, &self.data_files);
+            screen.repaint();
+        }
+    }
+
+    /// The clocks of the tab on screen, before it is drawn: its datasets, its detail panel, its
+    /// notes, whether its owner went stale. Returns when the earliest of them is next due.
+    fn step_tab(&mut self, cols: u16, t: f64, wall: f64) -> Wake {
+        // the tab bar's badges, from every tab; then this frame is the tab on screen's
+        let infos = self.pn.infos();
+        self.pn.on_screen(cols);
         // the view events: which board is on screen, and the block the detail panel rests on
-        pn.view_step(wall);
-        let active = pn.active;
-        let lv = &mut pn.tabs[active];
+        self.pn.view_step(wall);
+        let active = self.pn.active;
+        let lv = &mut self.pn.tabs[active];
         lv.scene.tabs = infos;
         lv.scene.tab = active;
-        let data_due = lv.data_step(&mut pace, t, wall);
+        let data_due = lv.data_step(&mut self.pace, t, wall);
         let detail_due = lv.detail_step(t, wall);
         let asked_due = lv.asked_note(wall);
-        // an owner goes stale by the clock alone: looked at on every frame, with a wake-up
-        // (below) for the moment the next one would
+        // an owner goes stale by the clock alone: looked at on every frame, with a wake-up for
+        // the moment the next one would
         lv.scene.stale = crate::owner::stale_on(&lv.st, &lv.art, wall);
         let sent_wait = lv.sent_notes(wall).then(|| lv.sent_pace(wall));
         let next_stale = [crate::owner::next_stale(&lv.st, &lv.art, wall), lv.data.next_stale(wall)].into_iter().flatten().min_by(|a, b| a.total_cmp(b));
-        // toasts: start each one's clock when the pane is first on screen, drop the ones run out
-        if !lv.toasts.is_empty() {
-            if lv.toasts.iter().any(|x| !lv.toast_seen.contains_key(&x.id)) && t - toast_vis_t >= 1.0 {
-                toast_vis_t = t;
-                toast_vis = lv.focused || host.is_visible().unwrap_or(true);
-            }
-            let mut shown = Vec::new();
-            let mut gone = Vec::new();
-            for x in &lv.toasts {
-                if toast_vis || lv.focused {
-                    lv.toast_seen.entry(x.id.clone()).or_insert(wall);
-                }
-                match crate::toast::left(x, lv.toast_seen.get(&x.id).copied(), wall) {
-                    Some(f) => shown.push((x.clone(), f)),
-                    None => gone.push(x.id.clone()),
-                }
-            }
-            for id in gone {
-                crate::toast::dismiss(&lv.st, &lv.art, &id);
-                lv.toasts.retain(|x| x.id != id);
-            }
-            lv.scene.toasts = shown;
-        } else {
-            lv.scene.toasts.clear();
+
+        let mut wake = Wake::default();
+        if let Some(at) = next_stale {
+            wake.at(t + (at - wall).max(0.0) + 0.5);
         }
-        let mut frame = lv.scene.frame(&Input {
+        if let Some(at) = data_due.into_iter().chain(detail_due).reduce(f64::min) {
+            wake.at(at);
+        }
+        // "asked for more" becomes "no answer yet"
+        if let Some(at) = asked_due {
+            wake.at(t + (at - wall).max(0.0) + 0.05);
+        }
+        // a row saying `sent` is looked at again until its note goes
+        if let Some(pace) = sent_wait {
+            wake.at(t + pace);
+        }
+        wake
+    }
+
+    /// Toasts: start each one's clock when the pane is first on screen, drop the ones run out.
+    fn step_toasts(&mut self, t: f64, wall: f64) {
+        let lv = self.pn.lv();
+        if lv.toasts.is_empty() {
+            lv.scene.toasts.clear();
+            return;
+        }
+        if lv.toasts.iter().any(|x| !lv.toast_seen.contains_key(&x.id)) && t - self.toast_vis_t >= 1.0 {
+            self.toast_vis_t = t;
+            self.toast_vis = lv.focused || self.host.is_visible().unwrap_or(true);
+        }
+        let mut shown = Vec::new();
+        let mut gone = Vec::new();
+        for x in &lv.toasts {
+            if self.toast_vis || lv.focused {
+                lv.toast_seen.entry(x.id.clone()).or_insert(wall);
+            }
+            match crate::toast::left(x, lv.toast_seen.get(&x.id).copied(), wall) {
+                Some(f) => shown.push((x.clone(), f)),
+                None => gone.push(x.id.clone()),
+            }
+        }
+        for id in gone {
+            crate::toast::dismiss(&lv.st, &lv.art, &id);
+            lv.toasts.retain(|x| x.id != id);
+        }
+        lv.scene.toasts = shown;
+    }
+
+    /// The scene of the tab on screen, drawn at `size`.
+    fn draw_scene(&mut self, size: Size, t: f64, wall: f64) -> crate::scene::Frame {
+        let lv = self.pn.lv();
+        lv.scene.frame(&Input {
             doc: &lv.doc,
             state: &lv.state,
             view: &lv.view,
@@ -1868,19 +1951,25 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
             now: t,
             wall,
             cfg: &lv.cfg,
-            kitty: probe_kitty,
-            cell,
+            kitty: self.kitty,
+            cell: self.cell,
             focused_pane: lv.focused,
             mouse: lv.mouse,
             project: &lv.st.project,
             w: size.cols,
             h: size.rows,
             activity: &lv.activity,
-        });
+        })
+    }
+
+    /// What the pointer left on the frame: the selection being dragged, and in review mode the
+    /// target with its reaction pills.
+    fn draw_pointer_marks(&mut self, grid: &mut Grid, size: Size) {
+        let lv = self.pn.lv();
         // the selection highlight, Everforest's visual-mode ground
         if let Some((a, b, true)) = lv.drag {
             for (y, xs, xe) in sel_rows(a, b, size.cols) {
-                frame.grid.tint(vellum::layout::Rect::new(xs, y, xe - xs + 1, 1), vellum::color::Rgb::hex("#543a48"));
+                grid.tint(vellum::layout::Rect::new(xs, y, xe - xs + 1, 1), vellum::color::Rgb::hex("#543a48"));
             }
         }
         // review mode: the target stays tinted, and its reaction pills sit under it (above it
@@ -1888,44 +1977,49 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
         if let Some(tg) = lv.target.as_mut() {
             let p = &vellum::color::EVERFOREST;
             for &(y, xs, xe) in &tg.cells {
-                frame.grid.tint(vellum::layout::Rect::new(xs, y, xe.saturating_sub(xs) + 1, 1), p.purple.mix(p.bg0, 0.75));
+                grid.tint(vellum::layout::Rect::new(xs, y, xe.saturating_sub(xs) + 1, 1), p.purple.mix(p.bg0, 0.75));
             }
             let last = tg.cells.iter().map(|c| c.0).max().unwrap_or(0);
             let first = tg.cells.iter().map(|c| c.0).min().unwrap_or(0);
             let py = if last + 1 < size.rows.saturating_sub(3) { last + 1 } else { first.saturating_sub(1) };
             let kind = lv.doc.find(&tg.row).map(|b| b.kind.clone()).unwrap_or_default();
-            let area = frame.grid.area();
-            frame.grid.fill(vellum::layout::Rect::new(1, py, size.cols.saturating_sub(2), 1), vellum::style::Style::default().on(p.bg0));
+            let area = grid.area();
+            grid.fill(vellum::layout::Rect::new(1, py, size.cols.saturating_sub(2), 1), vellum::style::Style::default().on(p.bg0));
             let mut x = 2u16;
             tg.pills.clear();
             for (label, r) in reactions(&kind) {
                 let x0 = x;
-                x = vellum::parts::tag(&mut frame.grid.pen(p.bg0, area), x, py, &format!(" {label} "), p.purple) + 1;
+                x = vellum::parts::tag(&mut grid.pen(p.bg0, area), x, py, &format!(" {label} "), p.purple) + 1;
                 tg.pills.push((x0, py, x - 1 - x0, r));
             }
         }
+    }
+
+    /// Bring the kitty placements in step with the frame (see ImgSync for when a placement is
+    /// taken down, held back and sent), and draw a placeholder in each slot still waiting.
+    /// `whole`: the frame is drawn from scratch, which wipes placements. Returns the bytes that
+    /// go out after the frame's cells, and when a waiting image is due.
+    fn sync_images(&mut self, frame: &mut crate::scene::Frame, whole: bool, size: Size, t: f64) -> (String, Wake) {
+        let lv = self.pn.lv();
+        let cell = self.cell;
+        let mut wake = Wake::default();
         let mut out = String::new();
-        // images: see ImgSync for when a placement is taken down, held back and sent
-        let mut img_wake = None;
-        let mut img_out = String::new();
-        let plan = imgs.step(&frame.images, t, prev.is_none());
+        let plan = self.imgs.step(&frame.images, t, whole);
         for p in &plan.delete {
             if let Some(Some(img)) = lv.scene.images.get(&p.key) {
-                img_out.push_str(&kitty_delete(fitted.get(&(img.id, p.cols, p.rows)).map(|f| f.id).unwrap_or(img.id)));
+                out.push_str(&kitty_delete(self.fitted.get(&(img.id, p.cols, p.rows)).map(|f| f.id).unwrap_or(img.id)));
             }
         }
         for p in &plan.send {
             if let Some(Some(img)) = lv.scene.images.get(&p.key) {
                 // sent at the slot's pixel size, cached per slot
-                let f = fitted
-                    .entry((img.id, p.cols, p.rows))
-                    .or_insert_with(|| img.fit(p.cols as u32 * cell.0 as u32, p.rows as u32 * cell.1 as u32));
-                img_out.push_str(&format!("\x1b[{};{}H", p.y + 1, p.x + 1));
-                img_out.push_str(&kitty_place(f, p.cols, p.rows));
+                let f = self.fitted.entry((img.id, p.cols, p.rows)).or_insert_with(|| img.fit(p.cols as u32 * cell.0 as u32, p.rows as u32 * cell.1 as u32));
+                out.push_str(&format!("\x1b[{};{}H", p.y + 1, p.x + 1));
+                out.push_str(&kitty_place(f, p.cols, p.rows));
             }
         }
-        if let Some(w) = plan.wake {
-            img_wake = Some(w);
+        if let Some(at) = plan.wake {
+            wake.at(at);
         }
         // while an image waits to be sent, its slot shows a placeholder: a raised ground and a
         // spinner. Kitty images draw above the cells, and once sent the next frame repaints the
@@ -1944,16 +2038,156 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
                 }
             }
             if m.on {
-                img_wake = Some(img_wake.map_or(t + 0.1, |w: f64| w.min(t + 0.1)));
+                wake.at(t + 0.1);
             }
         }
-        diff(prev.as_ref(), &frame.grid, &mut out);
-        out.push_str(&img_out);
-        if out.len() > 8 {
-            term.write(&synchronized(&out)).map_err(|e| e.to_string())?;
-        }
-        prev = Some(frame.grid);
+        (out, wake)
+    }
 
+    /// The board's consumer, for every tab's sessions: a pane none of whose boards a session
+    /// keeps has no activity and takes none of this path. Returns when the consumer wants the
+    /// pane awake next.
+    fn step_consumer(&mut self, t: f64) -> Option<f64> {
+        let pn = &self.pn;
+        let acts = pn.activity();
+        let consumer = self.consumer.as_mut().filter(|_| !acts.is_empty() || self.consumer_on)?;
+        self.consumer_on = !acts.is_empty();
+        // the pane's own project's boards: another project's log has its own seqs
+        let boards: Vec<(&crate::doc::Doc, &crate::store::State)> = pn.tabs.iter().filter(|l| !l.foreign).map(|l| (&l.doc, &l.state)).collect();
+        let host = &self.host;
+        let tick = crate::consumer::Tick {
+            activity: &acts,
+            t,
+            wall: epoch_now(),
+            cfg: &self.cfg,
+            store: &pn.tabs[0].st,
+            last_seq: pn.tabs.iter().filter(|l| !l.foreign).map(|l| l.last_seq).max().unwrap_or(0),
+            review: pn.tabs.iter().any(|l| l.review && !l.foreign),
+            boards: &boards,
+            visible: &|| host.is_visible(),
+        };
+        consumer.step(&tick)
+    }
+
+    /// Seen: an unseen change on the tab on screen waits until the pane is actually on screen
+    /// for 1.5 s (a tab out of view keeps its changes unseen: they are its badge). True once
+    /// the changes were marked seen just now; until then `wake` is asked to look again.
+    fn see_changes(&mut self, t: f64, wake: &mut Wake) -> bool {
+        let lv = self.pn.lv();
+        if !lv.scene.retained.any_unseen() {
+            return false;
+        }
+        // the host knows whether this pane is on screen (Zellij: is its tab the active one)
+        let visible = if t - lv.last_seen_poll >= 1.0 {
+            lv.last_seen_poll = t;
+            self.host.is_visible().unwrap_or(true)
+        } else {
+            lv.visible_since.is_some()
+        };
+        if visible || lv.focused {
+            let since = *lv.visible_since.get_or_insert(t);
+            if lv.focused || t - since >= 1.5 {
+                lv.visible_since = None;
+                self.pn.mark_seen(t);
+                return true;
+            }
+        } else {
+            lv.visible_since = None;
+        }
+        wake.at(t + 0.5);
+        false
+    }
+
+    /// The boards' files changed: read them again, and watch where they are now. A dataset
+    /// registered on a file of its own is watched where that file is; a board of another
+    /// project that appeared (or went) is watched where it is now. Arm, then read: whatever
+    /// was written before the new watches is read.
+    fn reload_boards(&mut self, t: f64) {
+        self.pn.reload(t);
+        for _ in 0..3 {
+            let files = self.pn.data_files();
+            if files == self.data_files && !self.pn.take_rewatch() {
+                break;
+            }
+            self.data_files = files;
+            self.ino = watch(&self.pn, &self.reload, &self.data_files);
+            self.pn.reload(t);
+        }
+    }
+
+    /// A mouse button came up at (x, y): the end of a drag, or a click (a release without
+    /// movement, so a selection that starts on a button doesn't press it).
+    fn release(&mut self, x: u16, y: u16, t: f64, screen: &mut Screen) {
+        let lv = self.pn.lv();
+        let cols = screen.size().cols;
+        // a click on the tab bar is the pane's, in review mode too
+        let tab = lv.scene.hit_at(x, y).and_then(tab_act).filter(|_| matches!(lv.drag, Some((_, _, false))));
+        if tab.is_some() {
+            lv.drag = None;
+            lv.pane_act = tab;
+        } else if let (true, Some((a, _, moved)), Some(g)) = (lv.review, lv.drag, screen.shown().cloned()) {
+            lv.drag = None;
+            lv.review_release(&g, a, (x, y), moved, cols, t);
+            screen.repaint();
+        } else if let (Some((a, b, moved)), Some(g)) = (lv.drag.take(), screen.shown().cloned()) {
+            if moved {
+                let text = sel_text(&g, &sel_rows(a, b, cols));
+                if !text.is_empty() {
+                    let how = select::plain(&text, &lv.cfg);
+                    select::log_line(&format!("pane copy {} chars via {how}", text.chars().count()));
+                }
+                screen.repaint(); // without the highlight
+            } else {
+                lv.click(&g, x, y, t);
+            }
+        }
+    }
+
+    /// The keyboard focus and mouse reporting are the pane's, so every tab holds the same; and
+    /// what the event asked of the pane itself (another tab) is done.
+    fn settle_pane(&mut self, screen: &mut Screen) {
+        let lv = self.pn.lv();
+        let (mouse, focused, act) = (lv.mouse, lv.focused, lv.pane_act.take());
+        for l in &mut self.pn.tabs {
+            (l.mouse, l.focused) = (mouse, focused);
+        }
+        if let Some(a) = act {
+            // the images on screen belong to the tab being left
+            let down = take_down(&self.imgs, self.pn.lv(), &self.fitted);
+            if self.pn.act(a) {
+                screen.send(&down);
+                self.imgs = ImgSync::default();
+            }
+        }
+    }
+
+    /// The pane is leaving for good (q, the `--while-pid` process ended, SIGTERM, SIGHUP: the
+    /// tab or terminal closed): the view is kept, this pane's own marks go, and its images come
+    /// down. The terminal itself (raw mode, mouse reporting, the alternate screen, the cursor)
+    /// is restored when `term` drops, on a panic too (vellum's term.rs).
+    fn close(&mut self, term: &mut Terminal) {
+        let _ = term.write(&take_down(&self.imgs, self.pn.lv(), &self.fitted));
+        leave(&mut self.pn);
+    }
+}
+
+impl App for PaneApp {
+    type End = Leave;
+
+    fn frame(&mut self, t: f64, screen: &Screen) -> vellum::run::Frame {
+        let (size, wall) = (screen.size(), epoch_now());
+        self.wake = self.step_tab(size.cols, t, wall);
+        self.step_toasts(t, wall);
+        let mut frame = self.draw_scene(size, t, wall);
+        self.draw_pointer_marks(&mut frame.grid, size);
+        let (images, image_due) = self.sync_images(&mut frame, screen.shown().is_none(), size, t);
+        self.wake.merge(frame.wake);
+        self.wake.merge(image_due);
+        vellum::run::Frame { grid: frame.grid, after: images }
+    }
+
+    fn next(&mut self, t: f64, screen: &mut Screen) -> Next<Leave> {
+        let lv = self.pn.lv();
         // once the change bars have faded, this look becomes the new "since you looked"
         if lv.fresh_look && !lv.scene.retained.nodes.values().any(|n| n.change.is_some()) {
             lv.view.seen_at = now_rfc3339();
@@ -1961,263 +2195,165 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
         }
         // `margin tab` may have written the view file since this pane last read it: follow it
         // before saving over it
-        if pn.edited_outside() {
-            follow!();
+        if self.pn.edited_outside() {
+            self.follow_view_file(t, screen);
         }
-        pn.persist();
+        self.pn.persist();
 
-        // seen: an unseen change waits until the pane is actually on screen for 1.5 s
-        let mut wake = frame.wake;
-        if let Some(at) = next_stale {
-            wake.at(t + (at - wall).max(0.0) + 0.5);
-        }
-        if let Some(at) = data_due.into_iter().chain(detail_due).reduce(f64::min) {
+        let mut wake = self.wake;
+        if let Some(at) = self.step_consumer(t) {
             wake.at(at);
         }
-        // "asked for more" becomes "no answer yet"
-        if let Some(at) = asked_due {
-            wake.at(t + (at - wall).max(0.0) + 0.05);
-        }
-        // a row saying `sent` is looked at again until its note goes
-        if let Some(pace) = sent_wait {
-            wake.at(t + pace);
-        }
-        // the board's consumer, for every tab's sessions: a pane none of whose boards a session
-        // keeps has no activity and takes none of this path
-        let acts = pn.activity();
-        if let Some(c) = consumer.as_mut().filter(|_| !acts.is_empty() || consumer_on) {
-            consumer_on = !acts.is_empty();
-            // the pane's own project's boards: another project's log has its own seqs
-            let boards: Vec<(&crate::doc::Doc, &crate::store::State)> = pn.tabs.iter().filter(|l| !l.foreign).map(|l| (&l.doc, &l.state)).collect();
-            let tick = crate::consumer::Tick {
-                activity: &acts,
-                t,
-                wall: epoch_now(),
-                cfg: &cfg,
-                store: &pn.tabs[0].st,
-                last_seq: pn.tabs.iter().filter(|l| !l.foreign).map(|l| l.last_seq).max().unwrap_or(0),
-                review: pn.tabs.iter().any(|l| l.review && !l.foreign),
-                boards: &boards,
-                visible: &|| host.is_visible(),
-            };
-            if let Some(at) = c.step(&tick) {
-                wake.at(at);
-            }
-        }
-        let lv = pn.lv();
+        let lv = self.pn.lv();
         // a half-typed `z` or count clears itself after the keymap's timeout
         if !lv.scene.pending_keys.is_empty() {
             if lv.keys.expire(t) {
                 lv.scene.pending_keys.clear();
-                prev = None;
+                screen.repaint();
             } else {
                 wake.at(t + lv.keys.timeout);
             }
         }
-        if let Some(at) = img_wake {
-            wake.at(at);
+        if self.see_changes(t, &mut wake) {
+            // the frame that shows them seen comes at once, before anything below is asked
+            return Next::Sleep(Wake { at: Some(t) });
         }
-        // only the tab on screen: a tab out of view keeps its changes unseen (they are its badge)
-        if lv.scene.retained.any_unseen() {
-            // the host knows whether this pane is on screen (Zellij: is its tab the active one)
-            let visible = if t - lv.last_seen_poll >= 1.0 {
-                lv.last_seen_poll = t;
-                host.is_visible().unwrap_or(true)
-            } else {
-                lv.visible_since.is_some()
-            };
-            if visible || lv.focused {
-                let since = *lv.visible_since.get_or_insert(t);
-                if lv.focused || t - since >= 1.5 {
-                    lv.visible_since = None;
-                    pn.mark_seen(t);
-                    continue;
-                }
-            } else {
-                lv.visible_since = None;
-            }
-            wake.at(t + 0.5);
+        let until_gone = self.until_ended || self.until.as_ref().is_some_and(|(p, _)| !crate::watch::alive(*p));
+        // SIGTERM and SIGHUP are asked about here, not left to the loop: they come before a reload
+        if self.pn.tabs.iter().any(|l| l.quit) || term::terminated() || until_gone {
+            return Next::End(Leave::Close);
         }
-        if pn.tabs.iter().any(|l| l.quit) || term::terminated() || until_ended || until.as_ref().is_some_and(|(p, _)| !crate::watch::alive(*p)) {
-            break;
-        }
-        // reload once the new binary has stopped changing for a second (the linker writes it in
-        // pieces); a file mid-write would fail to exec
-        // with a pin the pane follows the pin and nothing else: a rebuild of the binary it was
-        // started from changes nothing. The pinned copy is whole before the link moves, so
-        // there is nothing to wait out
-        let following = follow(&pin0, &crate::pin::target(&home));
-        if following == Follow::Pin {
-            pn.hide(epoch_now());
-            for l in &mut pn.tabs {
+        if let Some(exe) = self.reload.due(t) {
+            // the new binary's pane says `shown` when it starts
+            self.pn.hide(epoch_now());
+            for l in &mut self.pn.tabs {
                 l.save_view();
             }
-            return Ok(Some(crate::pin::link(&home)));
+            return Next::End(Leave::Become(exe));
         }
-        if let (Some(e), Some(t0), Follow::Own) = (exe.as_deref(), exe_t0, &following) {
-            if let Some(m) = exe_mtime(e).filter(|m| *m != t0) {
-                match rebuilt {
-                    Some((pm, since)) if pm == m && t - since >= 1.0 => {
-                        // the new binary's pane says `shown` when it starts
-                        pn.hide(epoch_now());
-                        for l in &mut pn.tabs {
-                            l.save_view();
-                        }
-                        return Ok(Some(e.to_path_buf()));
-                    }
-                    Some((pm, _)) if pm == m => {}
-                    _ => rebuilt = Some((m, t)),
-                }
-            }
+        // a rebuild in progress is looked at again until it holds still
+        if self.reload.rebuilt.is_some() {
+            wake.at(t + 0.25);
         }
-        let mut timeout = wake.timeout_ms(now());
-        if rebuilt.is_some() {
-            timeout = if timeout < 0 { 250 } else { timeout.min(250) };
+        Next::Sleep(wake)
+    }
+
+    fn input(&mut self, event: Event, t: f64, screen: &mut Screen) {
+        let lv = self.pn.lv();
+        match event {
+            Event::Key(k, mods) => lv.key(k, mods.ctrl, t, screen),
+            Event::Focus(f) => {
+                lv.focused = f;
+                if f && lv.scene.retained.any_unseen() {
+                    self.pn.mark_seen(t);
+                }
+                self.pn.focus_changed(f, epoch_now());
+            }
+            Event::Mouse { kind: MouseKind::Move, x, y, .. } => lv.scene.hover = lv.scene.row_at(x, y).map(String::from),
+            // the wheel scrolls what it is over: the detail panel, or the list
+            Event::Mouse { kind: MouseKind::WheelDown, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(3),
+            Event::Mouse { kind: MouseKind::WheelUp, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(-3),
+            Event::Mouse { kind: MouseKind::WheelDown, .. } => lv.scene.scroll_by(3),
+            Event::Mouse { kind: MouseKind::WheelUp, .. } => lv.scene.scroll_by(-3),
+            Event::Mouse { kind: MouseKind::Press(0), x, y, .. } => lv.drag = Some(((x, y), (x, y), false)),
+            Event::Mouse { kind: MouseKind::Drag(0), x, y, .. } => {
+                if let Some(d) = &mut lv.drag {
+                    d.1 = (x, y);
+                    d.2 |= d.1 != d.0;
+                }
+            }
+            Event::Mouse { kind: MouseKind::Release(_), x, y, .. } => self.release(x, y, t, screen),
+            // kitty graphics replies Zellij writes into the pane are never keystrokes, and
+            // nothing else the terminal says is the pane's
+            _ => {}
         }
-        // wake when the parser's quiet period is up; it decides whether that has really passed
-        if let Some(d) = parser.deadline() {
-            let ms = ((d - now()) * 1000.0).ceil().max(0.0) as i32;
-            timeout = if timeout < 0 { ms } else { timeout.min(ms) };
+        self.settle_pane(screen);
+    }
+
+    fn watch(&self) -> Vec<RawFd> {
+        std::iter::once(self.ino.fd).chain(self.until.iter().map(|(_, pidfd)| pidfd.fd()).filter(|fd| *fd >= 0)).collect()
+    }
+
+    fn woke(&mut self, fd: RawFd, t: f64, screen: &mut Screen) -> Redraw {
+        if fd != self.ino.fd {
+            self.until_ended = true;
+            return Redraw::Now;
         }
-        // sleep until something happens. A dataset changing is held to the pace: while the
-        // last data frame is less than `Pace::GAP` old and nothing else happened, the pane goes
-        // back to sleep until the gap is up, so a burst of appends draws a bounded number of frames
-        let deadline = (timeout >= 0).then(|| now() + timeout as f64 / 1000.0);
-        let (bytes, resized) = loop {
-            let fds: Vec<i32> = std::iter::once(ino.fd).chain(until_fd.iter().copied()).collect();
-            let polled = term.poll(&fds, timeout).map_err(|e| e.to_string())?;
-            let (bytes, resized) = (polled.input, polled.resized.is_some());
-            let ready: Vec<usize> = (0..fds.len()).filter(|&i| polled.ready.contains(&fds[i])).collect();
-            let t = now();
-            let mut only_data = false;
-            until_ended |= ready.contains(&1);
-            if ready.contains(&0) {
-                let fired = ino.drain();
-                if fired.other {
-                    pn.reload(t);
-                    // a dataset registered on a file of its own is watched where that file is; a
-                    // board of another project that appeared (or went) is watched where it is
-                    // now. Arm, then read: whatever was written before the new watches is read
-                    for _ in 0..3 {
-                        let files = pn.data_files();
-                        if files == data_files && !pn.take_rewatch() {
-                            break;
-                        }
-                        data_files = files;
-                        ino = watch(&pn, &data_files);
-                        pn.reload(t);
-                    }
-                }
-                // the view directory: this pane's own saves, or `margin tab` changing the set
-                if fired.views {
-                    follow!();
-                }
-                if fired.data {
-                    pn.data_changed();
-                }
-                only_data = fired == Fired { data: true, ..Default::default() };
-            }
-            // a board that reads no dataset has nothing to draw for one; a board that does
-            // waits out the pace
-            let (hold, idle) = (pace.hold(t), !pn.lv().binds && !pn.lv().data_dirty_first());
-            if only_data && bytes.is_empty() && !resized && (idle || hold > 0.0) {
-                let rest = deadline.map(|d| ((d - t) * 1000.0).ceil().max(0.0) as i32);
-                timeout = match (idle, rest) {
-                    (true, r) => r.unwrap_or(-1),
-                    (false, Some(r)) => r.min((hold * 1000.0).ceil() as i32),
-                    (false, None) => (hold * 1000.0).ceil() as i32,
-                };
-                continue;
-            }
-            break (bytes, resized);
-        };
-        let t = now();
-        if resized {
-            size = term.size();
-            prev = None;
+        let fired = self.ino.drain();
+        if fired.other {
+            self.reload_boards(t);
         }
-        let mut evs = parser.feed(&bytes, t);
-        evs.extend(parser.flush(t));
-        for ev in evs {
-            let lv = pn.lv();
-            match ev {
-                Event::Key(k, mods) => lv.key(k, mods.ctrl, t, &mut term),
-                Event::Focus(f) => {
-                    lv.focused = f;
-                    if f && lv.scene.retained.any_unseen() {
-                        pn.mark_seen(t);
-                    }
-                    pn.focus_changed(f, epoch_now());
-                }
-                Event::Mouse { kind: MouseKind::Move, x, y, .. } => lv.scene.hover = lv.scene.row_at(x, y).map(String::from),
-                // the wheel scrolls what it is over: the detail panel, or the list
-                Event::Mouse { kind: MouseKind::WheelDown, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(3),
-                Event::Mouse { kind: MouseKind::WheelUp, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(-3),
-                Event::Mouse { kind: MouseKind::WheelDown, .. } => lv.scene.scroll_by(3),
-                Event::Mouse { kind: MouseKind::WheelUp, .. } => lv.scene.scroll_by(-3),
-                // press starts a drag; a release without movement is the click, so a selection
-                // that starts on a button doesn't press it
-                Event::Mouse { kind: MouseKind::Press(0), x, y, .. } => lv.drag = Some(((x, y), (x, y), false)),
-                Event::Mouse { kind: MouseKind::Drag(0), x, y, .. } => {
-                    if let Some(d) = &mut lv.drag {
-                        d.1 = (x, y);
-                        d.2 |= d.1 != d.0;
-                    }
-                }
-                Event::Mouse { kind: MouseKind::Release(_), x, y, .. } => {
-                    // a click on the tab bar is the pane's, in review mode too
-                    let tab = lv.scene.hit_at(x, y).and_then(tab_act).filter(|_| matches!(lv.drag, Some((_, _, false))));
-                    if tab.is_some() {
-                        lv.drag = None;
-                        lv.pane_act = tab;
-                    } else if let (true, Some((a, _, moved)), Some(g)) = (lv.review, lv.drag, prev.clone()) {
-                        lv.drag = None;
-                        lv.review_release(&g, a, (x, y), moved, size.cols, t);
-                        prev = None;
-                    } else if let (Some((a, b, moved)), Some(g)) = (lv.drag.take(), prev.clone()) {
-                        if moved {
-                            let text = sel_text(&g, &sel_rows(a, b, size.cols));
-                            if !text.is_empty() {
-                                let how = select::plain(&text, &lv.cfg);
-                                select::log_line(&format!("pane copy {} chars via {how}", text.chars().count()));
-                            }
-                            prev = None; // repaint without the highlight
-                        } else {
-                            lv.click(&g, x, y, t);
-                        }
-                    }
-                }
-                // kitty graphics replies Zellij writes into the pane: never keystrokes
-                Event::KittyReply(_) => {}
-                _ => {}
-            }
-            // the keyboard focus and mouse reporting are the pane's: every tab holds the same
-            let lv = pn.lv();
-            let (mouse, focused, act) = (lv.mouse, lv.focused, lv.pane_act.take());
-            for l in &mut pn.tabs {
-                (l.mouse, l.focused) = (mouse, focused);
-            }
-            if let Some(a) = act {
-                // the images on screen belong to the tab being left
-                let down = take_down(&imgs, pn.lv(), &fitted);
-                if pn.act(a) {
-                    if !down.is_empty() {
-                        term.write(&down).map_err(|e| e.to_string())?;
-                    }
-                    imgs = ImgSync::default();
-                }
-            }
+        // the view directory: this pane's own saves, or `margin tab` changing the set
+        if fired.views {
+            self.follow_view_file(t, screen);
+        }
+        if fired.data {
+            self.pn.data_changed();
+        }
+        if fired != (Fired { data: true, ..Default::default() }) {
+            return Redraw::Now;
+        }
+        // only a dataset changed. A board that reads none has nothing to draw for it; a board
+        // that does waits out the pace: while the last data frame is less than `Pace::GAP` old
+        // the pane sleeps on, so a burst of appends draws a bounded number of frames
+        let lv = self.pn.lv();
+        if !lv.binds && !lv.data_dirty_first() {
+            return Redraw::No;
+        }
+        match self.pace.hold(t) {
+            hold if hold > 0.0 => Redraw::By(t + hold),
+            _ => Redraw::Now,
         }
     }
-    // leaving (q, SIGTERM, SIGHUP: the tab or terminal closed): the view is kept, this pane's
-    // own marks go, and its images come down. The terminal itself (raw mode, mouse reporting,
-    // the alternate screen, the cursor) is restored when `term` drops, on a panic too (term.rs)
-    let down = take_down(&imgs, pn.lv(), &fitted);
-    if !down.is_empty() {
-        let _ = term.write(&down);
+}
+
+/// Whether kitty graphics reach the screen and a cell's size in pixels: as the config says, or
+/// as the terminal answers.
+fn probe_images(cfg: &Config, term: &mut Terminal, parser: &mut Parser, clock: &Instant) -> (bool, (u16, u16)) {
+    let (kitty, probed_cell) = match cfg.images.as_str() {
+        "blocks" => (false, (0, 0)),
+        "kitty" => (true, (0, 0)),
+        _ => detect_kitty(term, parser, clock),
+    };
+    let sz = term.size();
+    let cell = if probed_cell.0 > 0 {
+        probed_cell
+    } else if sz.px_w > 0 {
+        (sz.px_w / sz.cols.max(1), sz.px_h / sz.rows.max(1))
+    } else {
+        (10, 20)
+    };
+    (kitty, cell)
+}
+
+/// `art` is the pane's own artifact; `more` the other artifacts to show as tabs beside it (none:
+/// the tabs its view file remembers).
+/// Run the pane. Returns the binary the caller should exec in this same pane, when there is a
+/// newer one to become: the pinned build once the pin moves (pin.rs), or, with no pin, the
+/// pane's own executable once it is rebuilt. A new build then reaches every open pane without
+/// anyone closing, reopening or restacking panes in sulin's Zellij layout.
+pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn Host>, while_pid: Option<u32>) -> Result<Option<std::path::PathBuf>, String> {
+    let reload = Reload::from_now(&st.home);
+    let until = while_pid.map(|p| (p, crate::watch::PidFd::open(p)));
+    let pane = std::env::var("ZELLIJ_PANE_ID").map(|p| format!("zj-{p}")).unwrap_or_else(|_| "tty".into());
+    // without a copy_command route (plain host), a click on a token is the only pointer input
+    let mouse = cfg.mouse || host.selection() == Selection::InPane;
+    let pn = Pane::open(&st, &art, &more, &cfg, &pane, mouse, host.is_visible().is_none())?;
+    crate::consumer::pane_started(&st);
+    let mut term = Terminal::enter(Modes { mouse, kitty_keys: true, focus: true, paste: true }).map_err(|e| e.to_string())?;
+    // one clock and one parser, for the probe's replies and then the loop's input
+    let clock = Instant::now();
+    let mut parser = Parser::new();
+    let images = probe_images(&cfg, &mut term, &mut parser, &clock);
+    let mut app = PaneApp::start(pn, cfg, host, reload, until, images, term.size().cols);
+    let left = vellum::run::run(&mut term, parser, &mut app, || clock.elapsed().as_secs_f64()).map_err(|e| e.to_string())?;
+    match left {
+        Some(Leave::Become(exe)) => Ok(Some(exe)),
+        Some(Leave::Close) | None => {
+            app.close(&mut term);
+            Ok(None)
+        }
     }
-    leave(&mut pn);
-    Ok(None)
 }
 
 #[cfg(test)]
