@@ -316,7 +316,7 @@ pub struct StatusBar<'a> {
 }
 
 /// Draw `sb` along the top row of `r`, and nowhere else. The bar brings its own ground
-/// (`c.bar_bg`), so it takes a grid and a clip, not a pen. A row too narrow for all of it has
+/// (`c.bar_bg`), so it takes a grid and a clip, not a pen. An empty key draws no key block. A row too narrow for all of it has
 /// no spec yet: as written, the dim text goes first, the text is cut with `…`, and the nuggets
 /// keep their place at the right, where they can cover the key. The fuzz holds only that the
 /// bar stays in its row and never panics.
@@ -326,7 +326,11 @@ pub fn status_bar(g: &mut Grid, r: Rect, sb: &StatusBar, c: &StatusColors, clip:
     g.fill(row, Style::fg(c.bar_fg).on(c.bar_bg));
     let mut pen = g.pen(c.bar_bg, row);
     let key_bg = sb.key_bg.unwrap_or(c.key_bg);
-    let mut x = pen.put_own(r.x, y, &format!(" {} ", sb.key), Style::fg(c.key_fg).on(key_bg).bold());
+    // a bar with no key has no key block: its text starts after the bar's own cell of padding
+    let mut x = r.x;
+    if !sb.key.is_empty() {
+        x = pen.put_own(x, y, &format!(" {} ", sb.key), Style::fg(c.key_fg).on(key_bg).bold());
+    }
     x = x.saturating_add(1); // Lip Gloss MarginRight(1)
     let right_w = sb.nuggets.iter().fold(0u16, |sum, (t, _)| sum.saturating_add((width(t).min(u16::MAX as usize) as u16).saturating_add(2)));
     let avail = r.right().saturating_sub(right_w).saturating_sub(x.saturating_add(1));
@@ -609,6 +613,22 @@ mod tests {
                 "d = #fffdf5 on nugget_a",
                 "e = #fffdf5 on nugget_b",
             ],
+        );
+    }
+
+    /// A bar with no key has no key block: it drew two cells of the key's colour with nothing
+    /// in them. The text starts after one cell of the bar's own ground.
+    #[test]
+    fn status_bar_without_a_key_has_no_key_block() {
+        let c = &LIPGLOSS_STATUS;
+        let mut g = Grid::new(24, 1);
+        let a = g.area();
+        let sb = StatusBar { key: "", key_bg: None, text: "plan", dim_text: "", nuggets: vec![("rev 9".into(), c.nugget_a)] };
+        status_bar(&mut g, a, &sb, c, a);
+        let names = [("bar_fg", c.bar_fg), ("bar_bg", c.bar_bg), ("key_bg", c.key_bg), ("nugget_a", c.nugget_a)];
+        assert_lines(
+            &g.to_styled_text(&names),
+            &[" plan             rev 9", "", "aaaaaaaaaaaaaaaaabbbbbbb", "", "a = bar_fg on bar_bg", "b = #fffdf5 on nugget_a"],
         );
     }
 
