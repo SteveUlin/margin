@@ -147,7 +147,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "rule", about: "a horizontal line: a break between parts of a dashboard", children: false, action: "",
         fields: &[("text", Ty::Text, "a label inset at the left")] },
     Kind { name: "table", about: "a table: a header and aligned columns; its children are tr rows", children: true, action: "",
-        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red), align?: left right center, width?: cells, optional?: true to drop it first when the pane is narrow, summary?: true on a runs column to end each strip with its failure count such as 1/6}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red), align?: left right center, width?: cells, optional?: true to drop it first when the pane is narrow, wrap?: true to wrap its text in the column over up to 3 lines instead of cutting it to one (a number: that many lines; the focused row always shows all of it), summary?: true on a runs column to end each strip with its failure count such as 1/6}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("cards", Ty::Bool, "true: draw each row as a card of a few lines (the title, the short cells, long text under them) at any width; false: never. Default: cards only when the pane is too narrow for the columns at their minimum widths"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "tr", about: "one table row, only inside a table; give it a stable id so a rewrite reconciles", children: false, action: "open (enter, or a click on the › a table row with a target ends in)",
         fields: &[("cells", Ty::Any, "object keyed by column key: text (**bold** `code` @[name]), a number, a name (who), an id, a list of ok fail skip running or null (runs), an RFC 3339 time (age), a row glyph name (state), a file path such as src/util.rs:41 (path), a list of two counts [added, removed] or text such as +128 -41 (diff)"), ("target", Ty::Text, "URL or mg: token, opened on click"), ("detail", Ty::Text, "longer text about the row, shown in the detail panel (d)"), ("after", Ty::Any, LINKS_NOTE), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "runs", about: "a run strip: the last n outcomes as small squares, oldest left, a cross for a failure", children: false, action: "",
@@ -289,7 +289,7 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
             return Err(format!("{id}: two columns share the key {key:?}"));
         }
         for f in o.keys() {
-            let known = ["key", "title", "kind", "align", "width", "optional", "summary"];
+            let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap"];
             if !known.contains(&f.as_str()) {
                 return Err(format!("{id}: column {key:?} has an unknown field {f:?}{}; its fields: {}", did_you_mean(f, known.iter().copied()), known.join(" ")));
             }
@@ -314,6 +314,11 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
         }
         if let Some(x) = o.get("optional").filter(|x| !x.is_null() && !x.is_boolean()) {
             return Err(format!("{id}: column {key:?} optional must be true or false, got {x}"));
+        }
+        match o.get("wrap") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(n) if n.as_u64().is_some_and(|n| (1..=40).contains(&n)) => {}
+            Some(x) => return Err(format!("{id}: column {key:?} wrap must be true, false or a number of lines from 1 to 40, got {x}")),
         }
         match o.get("summary") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => {}

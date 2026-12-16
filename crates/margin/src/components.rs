@@ -2316,6 +2316,8 @@ const RUNS_MIN: usize = 5;
 const TEXT_MIN: u16 = 20;
 /// The narrowest a path column's minimum gets, whatever its file names: `…/a.rs:1`.
 const PATH_MIN: u16 = 8;
+/// The lines a column with `wrap: true` gives its text before cutting it.
+const WRAP_LINES: u16 = 3;
 /// An age column's width: "now", "59s", "23h", "999d".
 const AGE_W: u16 = 4;
 /// The most lanes a graph column shows; a wider graph draws the lanes that fit.
@@ -2338,6 +2340,9 @@ pub(crate) struct TableLayout {
     /// numbers: (0, the longest tail after an integer part), so the points line up
     /// (`widgets::number_padded`). A `diff` column: the widest added and removed counts.
     pad: Vec<(u16, u16)>,
+    /// Set when the rows draw as cards (`widgets::table_card`): the pane is too narrow for the
+    /// columns, or the table asked.
+    cards: Option<widgets::CardLayout>,
     /// With a graph column: each row's lanes, by row id. Empty when no row names another.
     graph: HashMap<String, crate::graph::Row>,
 }
@@ -2577,6 +2582,8 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         };
         let (natural, min, flex) = match (fixed, kind) {
             (Some(n), _) => (n, n, false),
+            // a column of quantities written as text (2h, 12%) is as fixed as a number
+            (None, ColKind::Text) if quantity => (natural, natural, false),
             (None, ColKind::Text) => (natural, TEXT_MIN, true),
             // a path gives up its directories before any optional column goes: its minimum is
             // the longest file name and line, within reason
@@ -2589,13 +2596,24 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
             (None, _) => (natural, natural, false),
         };
         sum_w.push(count);
-        cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs });
+        cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs, label: kind == ColKind::Num, lines: match &c["wrap"] {
+            serde_json::Value::Bool(true) => WRAP_LINES,
+            n => n.as_u64().map_or(1, |n| n.clamp(1, 40) as u16),
+        } });
         keys.push(key);
         kinds.push(kind);
     }
-    let slots = widgets::table_layout(&cols, w.saturating_sub(ind + 1));
+    let avail = w.saturating_sub(ind + 1);
+    let slots = widgets::table_layout(&cols, avail);
     let zebra = t.f.get("zebra").and_then(|z| z.as_bool()).unwrap_or(th.zebra);
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, graph }
+    // cards when the columns the table must keep cannot have their minimums (a graph's lanes
+    // need their rows one line apart, so a table with one stays a table), or when it asks
+    let as_cards = match t.f.get("cards").and_then(|c| c.as_bool()) {
+        Some(asked) => asked,
+        None => graph_w.is_none() && !t.children.is_empty() && !widgets::table_fits(&cols, avail),
+    };
+    let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, graph }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -2673,7 +2691,14 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     let empty = b.opt("empty").filter(|_| b.children.is_empty());
     let mut g = new_grid(w, 2 + empty.is_some() as u16, g0);
     let a = g.area();
-    let used = widgets::table_header(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &th, g0, a);
+    let used = match &lay.cards {
+        // cards carry no column titles: the rule alone, as wide as the cards
+        Some(c) => {
+            widgets::rule(&mut g, lay.ind, 0, c.w, "", &th, g0, a);
+            1
+        }
+        None => widgets::table_header(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &th, g0, a),
+    };
     let mut rows = used;
     if let Some(e) = empty {
         put(&mut g, lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1).on(g0).italic());
@@ -2716,6 +2741,35 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     // columns stay on the first line
     let full = in_full(cx, b);
     let mut tick = None;
+    if let Some(card) = &lay.cards {
+        // every column's cell, whole; a path is cut by its own rule to the room it will have
+        let cells: Vec<Vec<Piece>> = (0..lay.cols.len())
+            .map(|i| {
+                let room = match (lay.kinds[i], card.parts.get(i)) {
+                    (ColKind::Path, _) if full => u16::MAX,
+                    (ColKind::Path, Some(widgets::CardPart::Title)) => card.title_room,
+                    (ColKind::Path, Some(widgets::CardPart::Body)) => card.body_room,
+                    _ => lay.cols[i].natural,
+                };
+                cell_pieces(cx, &th, lay.kinds[i], cells.and_then(|c| c.get(&lay.keys[i])), room, lay.sum_w[i], lay.pad[i], &mut tick)
+            })
+            .collect();
+        let lines = widgets::table_card(&th, &lay.cols, card, &cells, full);
+        let rows = lines.len().clamp(1, 40) as u16;
+        let mut g = new_grid(w, rows, g0);
+        let a = g.area();
+        // one stripe for the whole card
+        let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
+        g.tint(Rect::new(lay.ind, 0, card.w, rows), ground);
+        for (y, l) in lines.iter().enumerate().take(rows as usize) {
+            widgets::put_pieces(&mut g, lay.ind, y as u16, l, ground, a);
+        }
+        let mut buttons = Vec::new();
+        if cx.mouse && b.opt("target").is_some() {
+            buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
+        }
+        return Drawn { grid: Some(g), tick, buttons, ..Default::default() };
+    }
     let mut lines: Vec<Vec<Vec<Piece>>> = lay
         .slots
         .iter()
@@ -2730,8 +2784,10 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], lay.pad[slot.col], &mut tick);
             // only a cell whose slot is on the grid: text past the edge would grow the row unseen
             let seen = lay.ind as u32 + slot.x as u32 + slot.w as u32 <= w as u32;
-            if full && seen && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
-                wrap_runs(&ps, slot.w.max(1) as usize)
+            // the focused row shows all of its text; a column that wraps, the lines it allows
+            let lines = if full { 40 } else { lay.cols[slot.col].lines.max(1) as usize };
+            if lines > 1 && seen && matches!(kind, ColKind::Text | ColKind::Path) && widgets::pieces_width(&ps) > slot.w as usize {
+                widgets::wrap_pieces(&ps, slot.w.max(1) as usize, lines)
             } else {
                 vec![ps]
             }
@@ -3113,6 +3169,27 @@ mod dash_tests {
         assert!(narrow.contains("util.rs:41") && !narrow.contains("Note"), "{narrow}");
     }
 
+    /// A column marked `wrap` shows its text over up to three lines in place; the others stay
+    /// one line, and the focused row breaks a path after a `/`.
+    #[test]
+    fn a_wrap_column_takes_lines_and_a_focused_path_breaks_after_a_slash() {
+        let d = doc(1, json!([{"type": "table", "id": "hits", "columns": [
+            {"key": "at", "title": "Where", "kind": "path"}, {"key": "note", "title": "Note", "wrap": true}, {"key": "n", "title": "N", "kind": "num"}], "children": [
+            {"type": "tr", "id": "h1", "cells": {"at": "crates/margin/src/util.rs:41", "n": 3,
+                "note": "The wall clock every board age reads. Hand it in through the context and the gallery can hold a board as a golden, which it cannot today because the title shows an age."}},
+            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "note": "Harness.", "n": 12}}]}]));
+        let (text, dr) = render_at(&d, 60, false, 0.0);
+        assert_eq!(dr["h1"].grid.as_ref().unwrap().h, 3, "three lines, then cut:\n{text}");
+        assert_eq!(dr["h2"].grid.as_ref().unwrap().h, 1, "a short note is one line:\n{text}");
+        assert!(text.lines().nth(4).unwrap().trim_end().ends_with('…'), "{text}");
+        let stripe = |id: &str, y: u16| dr[id].grid.as_ref().unwrap().get(30, y).unwrap().style.bg;
+        assert_eq!((stripe("h1", 0), stripe("h1", 2), stripe("h2", 0)), (Some(EVERFOREST.bg0), Some(EVERFOREST.bg0), Some(EVERFOREST.bg1)), "a wrapped row is one stripe");
+        let (text, dr) = render_with(&d, 44, false, 0.0, Some("h1"));
+        assert!(dr["h1"].grid.as_ref().unwrap().h > 3, "focused: all of it\n{text}");
+        assert!(text.contains(" crates/margin/src/ ") || text.contains(" crates/margin/ "), "the path breaks after a slash:\n{text}");
+        assert!(text.contains(" util.rs:41 ") || text.contains(" src/util.rs:41 "), "{text}");
+    }
+
     /// Numbers line up on the point, and a diff column on both of its counts.
     #[test]
     fn numbers_line_up_on_the_point_and_diff_counts_in_two_columns() {
@@ -3164,12 +3241,14 @@ mod dash_tests {
         assert!(text.contains("A much longer title tha… 1500"), "and the title takes the cells it freed:\n{text}");
         let text = render(&d, 40);
         assert!(!head(40).contains("Author") && !head(40).contains("CI") && head(40).contains("PR") && head(40).contains("+/-"), "{text}");
-        // nothing optional is left at 24: now the text gives, and the fixed columns hold
-        let text = render(&d, 24);
-        assert!(text.contains("#1024 A much lon… 1500"), "{text}");
-        assert_eq!(text.lines().count(), 5, "one line per row at any width");
-        for w in 4..40 {
-            assert_eq!(render(&d, w).lines().count(), 5, "width {w}");
+        assert_eq!(text.lines().count(), 5, "one line per row while the columns fit");
+        // at 30 the kept columns no longer fit at their minimums: the rows become cards, with
+        // every column back, the optional ones included
+        let text = render(&d, 30);
+        assert!(!text.contains("Title") && text.contains("grace") && text.contains("▪▪✗▪"), "{text}");
+        assert!(text.lines().count() > 5, "{text}");
+        for w in 0..60 {
+            render(&d, w);
         }
     }
 

@@ -363,7 +363,7 @@ impl Entry {
 /// the component returns and so what it owns:
 /// `run` the x after a run on one row · `pieces` pieces as wide as they are · `exact` pieces of
 /// the width asked for · `rows` rows of them · `rect` nothing, it fills its rectangle (the clip)
-/// · `picture` the same, and it may return its marks as a picture
+/// · `lines` rows of pieces, each as wide as its text · `picture` the same, and it may return its marks as a picture
 /// · `over` nothing, it draws over a ground the caller painted · `owns(r)` nothing, it claims `r`
 /// · `text` a string · `kitty` an escape sequence for the slot · `after_strip` and
 /// `table(cols, theme, selected)` are `over` with the neighbours the component is seen beside.
@@ -382,6 +382,14 @@ macro_rules! entry {
     (@exact $s:ident, $call:expr) => {{
         let ps: Vec<Piece> = $call;
         $s.put_pieces(0, &ps, true);
+    }};
+    (@lines $s:ident, $call:expr) => {{
+        // lines are as wide as their text: the caller paints the column under them
+        $s.ground();
+        let rows: Vec<Vec<Piece>> = $call;
+        for (i, ps) in rows.iter().enumerate() {
+            $s.put_pieces(i as u16, ps, false);
+        }
     }};
     (@rows $s:ident, $call:expr) => {{
         let rows: Vec<Vec<Piece>> = $call;
@@ -574,6 +582,52 @@ fn cols() -> Vec<Column> {
         Column { title: "title".into(), natural: 31, min: 10, flex: true, ..Default::default() },
         Column { title: "who".into(), natural: 7, min: 7, optional: true, ..Default::default() },
         Column { title: "runs".into(), align: Align::Right, natural: 5, min: 3, optional: true, strip: true, ..Default::default() },
+    ]
+}
+
+/// The columns of a table of pull requests drawn as cards: a mark and an id lead, the title, then
+/// the short cells (an author, an age with its title, a run strip).
+fn card_cols() -> Vec<Column> {
+    vec![
+        Column { natural: 2, min: 2, ..Default::default() },
+        Column { title: "PR".into(), natural: 5, min: 5, ..Default::default() },
+        Column { title: "Title".into(), natural: 44, min: 20, flex: true, ..Default::default() },
+        Column { title: "Author".into(), natural: 6, min: 6, ..Default::default() },
+        Column { title: "Age".into(), align: Align::Right, natural: 3, min: 3, label: true, ..Default::default() },
+        Column { title: "CI".into(), align: Align::Right, natural: 5, min: 3, strip: true, ..Default::default() },
+    ]
+}
+
+fn card_cells() -> Vec<Vec<Piece>> {
+    let th = th();
+    vec![
+        vec![("●".into(), Style::fg(P.green))],
+        widgets::id_pieces(&th, "#1479"),
+        vec![("Move the layout cache behind a trait".into(), Style::fg(P.fg))],
+        widgets::who_pieces(&th, "jess"),
+        vec![("35m".into(), Style::fg(P.fg))],
+        widgets::run_pieces(&th, TABLE[0].3, 5),
+    ]
+}
+
+/// The columns of a table of search hits: a path, a snippet, a long note, a score.
+fn hit_cols() -> Vec<Column> {
+    vec![
+        Column { title: "Where".into(), natural: 28, min: 12, flex: true, ..Default::default() },
+        Column { title: "Code".into(), natural: 44, min: 20, flex: true, ..Default::default() },
+        Column { title: "Note".into(), natural: 70, min: 20, flex: true, ..Default::default() },
+        Column { title: "Score".into(), align: Align::Right, natural: 4, min: 4, label: true, ..Default::default() },
+    ]
+}
+
+/// A hit's cells for a card `w` wide: the path is cut by its own rule to the title's room.
+fn hit_cells(w: u16) -> Vec<Vec<Piece>> {
+    let room = widgets::card_layout(&hit_cols(), w).title_room;
+    vec![
+        widgets::path_pieces(&th(), "crates/margin/src/util.rs:41", room as usize),
+        vec![("SystemTime::now().duration_since(UNIX_EPOCH)".into(), Style::fg(P.green))],
+        vec![("The wall clock every board age reads. Hand it in and a board can be a golden.".into(), Style::fg(P.fg))],
+        vec![("0.97".into(), Style::fg(P.fg))],
     ]
 }
 
@@ -883,6 +937,9 @@ fn entries() -> Vec<Entry> {
         entry!(pieces, "widgets::diff_pieces", "both", Auto, |s| widgets::diff_pieces(&th(), 128, 41, 5, 5)),
         entry!(pieces, "widgets::diff_pieces", "nothing-removed", Auto, |s| widgets::diff_pieces(&th(), 67, 0, 5, 5)),
         entry!(pieces, "widgets::diff_pieces", "large", Auto, |s| widgets::diff_pieces(&th(), 12_345, 1_999_999, 5, 5)),
+        entry!(lines, "widgets::wrap_pieces", "three-lines", Fixed([(48, 3), (30, 3), (12, 3)]), |s| widgets::wrap_pieces(&[("A handler's timeout. ".into(), Style::fg(P.fg).bold()), ("Not drawn, so it does not break a snapshot, but a test of it sleeps.".into(), Style::fg(P.fg))], s.w as usize, 3)),
+        entry!(lines, "widgets::wrap_pieces", "path", Fixed([(40, 3), (20, 3), (9, 3)]), |s| widgets::wrap_pieces(&widgets::path_pieces(&th(), "crates/margin/src/components.rs:2147", usize::MAX), s.w as usize, 3)),
+        entry!(lines, "widgets::wrap_pieces", "wide-glyphs", Fixed([(40, 2), (14, 2), (5, 2)]), |s| widgets::wrap_pieces(&[("日本語のタイトルも折り返す and Latin".into(), Style::fg(P.fg))], s.w as usize, 2)),
         entry!(pieces, "widgets::truncate_pieces", "two-pieces", Fixed([(30, 1), (22, 1), (9, 1)]), |s| widgets::truncate_pieces(vec![("checkout-service".into(), Style::fg(P.fg)), (" 184 ms".into(), Style::fg(P.grey1))], s.w as usize)),
         entry!(pieces, "widgets::truncate_pieces", "wide-glyphs", Fixed([(30, 1), (18, 1), (7, 1)]), |s| widgets::truncate_pieces(vec![("日本語のテキスト 🚀".into(), Style::fg(P.fg))], s.w as usize)).zellij(),
         entry!(run, "widgets::put_pieces", "default", Auto, |s| widgets::put_pieces(&mut s.g, s.x, s.y, &[("build ".into(), Style::fg(P.fg)), ("passed".into(), Style::fg(P.green).bold())], GROUND, s.clip)),
@@ -896,6 +953,10 @@ fn entries() -> Vec<Entry> {
         entry!(table(cols(), th(), Some(2)), "widgets::table_header", "selected-on-the-ground", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(rows, "widgets::table_card", "review", Fixed([(76, 1), (36, 2), (16, 4)]), |s| widgets::table_card(&th(), &card_cols(), &widgets::card_layout(&card_cols(), s.w), &card_cells(), false)).zellij(),
+        entry!(rows, "widgets::table_card", "focused", Fixed([(76, 1), (36, 3), (16, 7)]), |s| widgets::table_card(&th(), &card_cols(), &widgets::card_layout(&card_cols(), s.w), &card_cells(), true)),
+        entry!(rows, "widgets::table_card", "search-hit", Fixed([(64, 3), (40, 3), (18, 3)]), |s| widgets::table_card(&th(), &hit_cols(), &widgets::card_layout(&hit_cols(), s.w), &hit_cells(s.w), false)),
+        entry!(rows, "widgets::table_card", "empty-cells", Fixed([(76, 1), (36, 1), (16, 2)]), |s| widgets::table_card(&th(), &card_cols(), &widgets::card_layout(&card_cols(), s.w), &[Vec::new(), widgets::id_pieces(&th(), "#1466"), vec![("Bump png to 0.17".into(), Style::fg(P.fg))]], false)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))], GROUND, s.clip)),

@@ -356,6 +356,70 @@ pub fn diff_pieces(th: &Theme, added: u64, removed: u64, add_w: usize, del_w: us
     vec![one('+', added, add_w, th.diff_add), (" ".into(), Style::default()), one('-', removed, del_w, th.diff_del)]
 }
 
+/// Wrap pieces to lines of at most `w` cells, at most `max_lines` of them (each at least 1).
+/// A line breaks at a blank; a word too long for the line breaks after a `/`, so a path keeps
+/// its file name whole; only a word with neither breaks inside. When lines are left over, the
+/// last one kept ends in `…`. Lines are as wide as their text, not padded; empty pieces give
+/// one empty line.
+pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> {
+    let (w, max_lines) = (w.max(1), max_lines.max(1));
+    let gs: Vec<(&str, usize, Style)> = ps.iter().flat_map(|(s, st)| graphemes(s).map(move |(g, gw)| (g, gw, *st))).collect();
+    let line_of = |from: usize, to: usize| -> Vec<Piece> {
+        let mut out: Vec<Piece> = Vec::new();
+        for (g, _, st) in &gs[from..to] {
+            match out.last_mut() {
+                Some((s, last)) if last == st => s.push_str(g),
+                _ => out.push((g.to_string(), *st)),
+            }
+        }
+        out
+    };
+    let blank = |i: usize| gs[i].0 == " ";
+    let mut lines: Vec<Vec<Piece>> = Vec::new();
+    let mut start = 0;
+    let mut more = false;
+    while start < gs.len() {
+        if lines.len() == max_lines {
+            more = true;
+            break;
+        }
+        // as many graphemes as fit; one too wide for any line is left out
+        let (mut end, mut used) = (start, 0);
+        while end < gs.len() && used + gs[end].1 <= w {
+            used += gs[end].1;
+            end += 1;
+        }
+        if end == start {
+            start += 1;
+            continue;
+        }
+        let mut brk = end;
+        if end < gs.len() && !blank(end) {
+            // the last blank, else the last `/`, else where the line is full
+            let at_blank = (start + 1..end).rev().find(|&i| blank(i));
+            let after_slash = (start + 1..=end).rev().find(|&i| gs[i - 1].0 == "/");
+            brk = at_blank.or(after_slash).unwrap_or(end);
+        }
+        let text_end = (start..brk).rev().find(|&i| !blank(i)).map_or(start, |i| i + 1);
+        lines.push(line_of(start, text_end));
+        start = brk;
+        while start < gs.len() && blank(start) {
+            start += 1;
+        }
+    }
+    if lines.is_empty() {
+        return vec![Vec::new()];
+    }
+    if more {
+        let mut last = lines.pop().unwrap_or_default();
+        let st = last.last().map_or(Style::default(), |(_, st)| *st);
+        last.push(("…".into(), st));
+        // a full line: the cut takes its last grapheme and ends in the one `…`
+        lines.push(truncate_pieces(last, w));
+    }
+    lines
+}
+
 /// Draw pieces from `x` on `ground`; returns the x after the last cell.
 pub fn put_pieces(g: &mut Grid, x: u16, y: u16, ps: &[Piece], ground: Rgb, clip: Rect) -> u16 {
     let mut x = x;
@@ -501,6 +565,12 @@ pub struct Column {
     /// side stand [`STRIP_GAP`] cells apart: at the usual one cell the gap between the columns
     /// equals the gap between two marks, and the two strips read as one.
     pub strip: bool,
+    /// In a card ([`table_card`]) its title is printed before the cell when the cell stands on
+    /// the card's second line: a bare number there means nothing without its name.
+    pub label: bool,
+    /// The lines its text may take in a row before it is cut with `…`: a column of notes or
+    /// snippets worth reading without moving onto the row. 0 and 1 are one line.
+    pub lines: u16,
 }
 
 /// Blank cells between two neighboring strip columns.
@@ -600,6 +670,219 @@ pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
 /// The cells a laid-out table spans.
 pub fn table_width(slots: &[Slot]) -> u16 {
     slots.last().map(|s| s.x + s.w).unwrap_or(0)
+}
+
+/// Do the columns a table must keep fit in `avail` cells at their minimums, one blank between?
+/// When they do not, [`table_layout`] can only cut every column to a few cells, and rows read
+/// better as cards ([`card_layout`]).
+pub fn table_fits(cols: &[Column], avail: u16) -> bool {
+    let kept: Vec<&Column> = cols.iter().filter(|c| !c.optional).collect();
+    let nat = |c: &Column| c.natural.max(width(&c.title) as u16).max(1) as u32;
+    let cells: u32 = kept.iter().map(|c| if c.flex { nat(c).min(c.min.max(1) as u32) } else { nat(c) }).sum();
+    cells + kept.len().saturating_sub(1) as u32 <= avail as u32
+}
+
+/// What a column's cell is in a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardPart {
+    /// Before the title on the first line: a status mark, an id.
+    Lead,
+    /// The row's name: the first text column. It takes the rest of the first line.
+    Title,
+    /// A short cell: at the right of the first line when all of them fit there, else together
+    /// on the second line.
+    Meta,
+    /// Long text: a line of its own under the others.
+    Body,
+    /// A column with nothing in any row: not drawn.
+    Empty,
+}
+
+/// A text column this wide or narrower is a card's short cell, not a line of its own.
+pub const CARD_META_MAX: u16 = 16;
+/// The indent of a card's lines under its first.
+pub const CARD_INDENT: u16 = 2;
+
+/// A table laid out as cards for `w` cells: one row is a few lines, every column on them, so
+/// nothing is dropped and the long text has the whole width. Made by [`card_layout`] once for a
+/// table; [`table_card`] draws each row from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardLayout {
+    /// The cells every line of a card spans.
+    pub w: u16,
+    /// Per column.
+    pub parts: Vec<CardPart>,
+    /// The short cells sit at the right of the first line (they fit beside the title's
+    /// minimum in every row); otherwise they share the second line.
+    pub inline: bool,
+    /// The cells the title has on the first line.
+    pub title_room: u16,
+    /// The cells a line under the first has, after [`CARD_INDENT`].
+    pub body_room: u16,
+    lead_w: u16,
+    meta_w: u16,
+}
+
+/// Lay a table's rows out as cards `w` cells wide. The columns before the first text column
+/// lead the first line (a status mark, an id), that text column is the title, short columns
+/// after it are the card's short cells and long text columns its body lines.
+pub fn card_layout(cols: &[Column], w: u16) -> CardLayout {
+    let title = cols.iter().position(|c| c.flex && c.natural > 0).or_else(|| cols.iter().position(|c| c.natural > 0));
+    let mut parts: Vec<CardPart> = cols
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match title {
+            _ if c.natural == 0 => CardPart::Empty,
+            Some(t) if i == t => CardPart::Title,
+            Some(t) if i < t => CardPart::Lead,
+            _ if c.flex && c.natural > CARD_META_MAX => CardPart::Body,
+            _ => CardPart::Meta,
+        })
+        .collect();
+    // what leads may take half of the line: past that, the last of them (an author before
+    // the title) is a short cell like the others
+    let lead_of =
+        |parts: &[CardPart]| -> u32 { cols.iter().zip(parts).filter(|(_, p)| **p == CardPart::Lead).map(|(c, _)| c.natural as u32 + 1).sum() };
+    while lead_of(&parts) > w as u32 / 2 {
+        let Some(last) = parts.iter().rposition(|p| *p == CardPart::Lead) else { break };
+        parts[last] = CardPart::Meta;
+    }
+    let sum = |part: CardPart, gap: u32| -> u32 {
+        cols.iter().zip(&parts).filter(|(_, p)| **p == part).map(|(c, _)| c.natural as u32 + c.strip as u32 + gap).sum()
+    };
+    let lead_w = sum(CardPart::Lead, 1) as u16;
+    let meta_w = sum(CardPart::Meta, 2).saturating_sub(2).min(u16::MAX as u32) as u16;
+    let title_min = title.map_or(0, |t| cols[t].min.clamp(1, cols[t].natural.max(1)));
+    let inline = meta_w > 0 && lead_w as u32 + title_min as u32 + 2 + meta_w as u32 <= w as u32;
+    let title_room = w.saturating_sub(lead_w).saturating_sub(if inline { meta_w + 2 } else { 0 });
+    CardLayout { w, parts, inline, title_room, body_room: w.saturating_sub(CARD_INDENT), lead_w, meta_w }
+}
+
+/// One row as a card: `cells` are the row's cells by column, whole (a path cut to
+/// [`CardLayout::title_room`] by its own rule may be handed in cut). Each line returned is
+/// exactly `lay.w` cells. The title and the body lines are cut to one line with `…`, or
+/// wrapped when `full` (the row has the focus). Short cells keep their column's width, so
+/// they line up from card to card as a table's columns do.
+pub fn table_card(th: &Theme, cols: &[Column], lay: &CardLayout, cells: &[Vec<Piece>], full: bool) -> Vec<Vec<Piece>> {
+    const MAX_LINES: usize = 40;
+    let blank = |n: usize| -> Piece { (" ".repeat(n), Style::default()) };
+    let cell = |i: usize| -> Vec<Piece> { cells.get(i).cloned().unwrap_or_default() };
+    // a cell in its column's width, aligned; a strip takes one cell more, for the cell after
+    // its last mark that must not be blank (see `SYMBOL_SPACE`)
+    let boxed = |i: usize, label: bool| -> Vec<Piece> {
+        let c = &cols[i];
+        let ps = truncate_pieces(cell(i), c.natural as usize);
+        let pad = (c.natural as usize).saturating_sub(pieces_width(&ps));
+        let (before, after) = match c.align {
+            Align::Left => (0, pad),
+            Align::Right => (pad, 0),
+            Align::Center => (pad / 2, pad - pad / 2),
+        };
+        let mut out = Vec::new();
+        if label && c.label && !c.title.is_empty() {
+            out.push((format!("{} ", c.title), Style::fg(th.header)));
+        }
+        out.push(blank(before));
+        let marks = !ps.is_empty();
+        out.extend(ps);
+        if c.strip {
+            out.push(if marks { (SYMBOL_SPACE.to_string(), Style::default()) } else { blank(1) });
+        }
+        out.push(blank(after));
+        out.retain(|(s, _)| !s.is_empty());
+        out
+    };
+    let of = |part: CardPart| -> Vec<usize> { (0..cols.len().min(lay.parts.len())).filter(|&i| lay.parts[i] == part).collect() };
+    // a column's text in `room` cells: all of it when the row has the focus, else the lines the
+    // column allows, one line cut wherever it is full
+    let fit = |i: usize, room: usize| -> Vec<Vec<Piece>> {
+        match (full, cols[i].lines) {
+            (true, _) => wrap_pieces(&cell(i), room, MAX_LINES),
+            (false, 0 | 1) => vec![truncate_pieces(cell(i), room)],
+            (false, n) => wrap_pieces(&cell(i), room, n as usize),
+        }
+    };
+    let mut lines: Vec<Vec<Piece>> = Vec::new();
+    // the first line: what leads, the title, and the short cells when they fit beside it
+    let mut lead: Vec<Piece> = Vec::new();
+    for i in of(CardPart::Lead) {
+        lead.extend(boxed(i, false));
+        lead.push(blank(1));
+    }
+    let lead = truncate_pieces(lead, lay.lead_w as usize);
+    let lead_pad = (lay.lead_w as usize).saturating_sub(pieces_width(&lead));
+    let title = of(CardPart::Title).first().map(|&i| fit(i, lay.title_room as usize)).unwrap_or_default();
+    let metas = of(CardPart::Meta);
+    // every short cell keeps its place, an empty one as blanks, so they line up from card to
+    // card; a row with none of them has no such line
+    let meta_line = |label: bool| -> Vec<Vec<Piece>> {
+        if metas.iter().all(|&i| pieces_width(&cell(i)) == 0) {
+            return Vec::new();
+        }
+        metas.iter().map(|&i| boxed(i, label)).collect()
+    };
+    let title = if title.is_empty() { vec![Vec::new()] } else { title };
+    for (n, t) in title.iter().enumerate().take(MAX_LINES) {
+        let mut line = if n == 0 { lead.clone() } else { vec![blank(lay.lead_w as usize)] };
+        if n == 0 {
+            line.push(blank(lead_pad));
+        }
+        line.extend(t.iter().cloned());
+        if n == 0 && lay.inline {
+            let boxes: Vec<Vec<Piece>> = metas.iter().map(|&i| boxed(i, false)).collect();
+            let used = pieces_width(&line);
+            line.push(blank((lay.w as usize).saturating_sub(used + lay.meta_w as usize)));
+            for (k, b) in boxes.into_iter().enumerate() {
+                if k > 0 {
+                    line.push(blank(2));
+                }
+                line.extend(b);
+            }
+        }
+        lines.push(line);
+    }
+    // the short cells on a line of their own, wrapped by whole cells
+    if !lay.inline {
+        let boxes = meta_line(true);
+        // two blanks between the cells, or one when that keeps them all on one line
+        let cells: usize = boxes.iter().map(|b| pieces_width(b)).sum();
+        let room = (lay.w as usize).saturating_sub(CARD_INDENT as usize);
+        let gap = if cells + 2 * boxes.len().saturating_sub(1) > room && cells + boxes.len().saturating_sub(1) <= room { 1 } else { 2 };
+        let mut line: Vec<Piece> = Vec::new();
+        for b in boxes {
+            let (used, bw) = (pieces_width(&line), pieces_width(&b));
+            if used > 0 && CARD_INDENT as usize + used + gap + bw > lay.w as usize {
+                lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(std::mem::take(&mut line)).collect());
+            }
+            if !line.is_empty() {
+                line.push(blank(gap));
+            }
+            line.extend(b);
+        }
+        if !line.is_empty() {
+            lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(line).collect());
+        }
+    }
+    for i in of(CardPart::Body) {
+        if pieces_width(&cell(i)) == 0 {
+            continue;
+        }
+        for l in fit(i, lay.body_room as usize) {
+            lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(l).collect());
+        }
+    }
+    lines.truncate(MAX_LINES);
+    // every line exactly the card's width
+    lines
+        .into_iter()
+        .map(|l| {
+            let mut l = truncate_pieces(l, lay.w as usize);
+            let used = pieces_width(&l);
+            l.push(blank((lay.w as usize).saturating_sub(used)));
+            l.retain(|(s, _)| !s.is_empty());
+            l
+        })
+        .collect()
 }
 
 /// The ground of a table's row `row` (0 is the first under the header) on a table drawn on
@@ -1044,6 +1327,152 @@ mod tests {
             for (wa, wd) in [(0, 0), (1, 1), (3, 6), (8, 8)] {
                 let ps = diff_pieces(&t, a, d, wa, wd);
                 assert_eq!(pieces_width(&ps), wa.max(diff_count_width(a)) + 1 + wd.max(diff_count_width(d)), "{a} {d} in {wa}+{wd}");
+            }
+        }
+    }
+
+    /// The columns of a table of pull requests: a mark, an id, a title, an author, an age, runs.
+    fn review_cols() -> Vec<Column> {
+        vec![
+            col("", 2),
+            col("PR", 5),
+            Column { title: "Title".into(), natural: 31, min: 20, flex: true, ..Default::default() },
+            col("Author", 6),
+            Column { title: "Age".into(), natural: 3, min: 3, align: Align::Right, label: true, ..Default::default() },
+            Column { title: "CI".into(), natural: 5, min: 3, strip: true, ..Default::default() },
+        ]
+    }
+
+    fn review_cells(title: &str) -> Vec<Vec<Piece>> {
+        ["ok", "#1482", title, "ana", "2h", "▪▪✗▪▪"].iter().map(|s| vec![(s.to_string(), Style::default())]).collect()
+    }
+
+    fn card_text(lines: &[Vec<Piece>]) -> Vec<String> {
+        lines.iter().map(|l| text(l).replace(SYMBOL_SPACE, " ").trim_end().to_string()).collect()
+    }
+
+    /// A table whose kept columns cannot have their minimums draws its rows as cards: the mark
+    /// and the id lead the first line, the title takes the rest of it, the short cells share
+    /// the second line in their columns' widths (a number with its title), and long text has
+    /// lines of its own. Wide enough, the short cells sit at the right of the first line.
+    #[test]
+    fn a_row_too_wide_for_its_columns_is_a_card() {
+        let (t, cols) = (th(), review_cols());
+        assert!(table_fits(&cols, 60) && table_fits(&cols, 46) && !table_fits(&cols, 45), "2+5+20+6+3+5 and five blanks");
+        let lay = card_layout(&cols, 34);
+        use CardPart::*;
+        assert_eq!(lay.parts, [Lead, Lead, Title, Meta, Meta, Meta]);
+        assert!(!lay.inline && lay.title_room == 34 - 9);
+        let card = table_card(&t, &cols, &lay, &review_cells("Cut the retry storm in checkout"), false);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "  ana     Age  2h  ▪▪✗▪▪"]);
+        // focused: the title wraps under itself
+        let card = table_card(&t, &cols, &lay, &review_cells("Cut the retry storm in checkout"), true);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in", "         checkout", "  ana     Age  2h  ▪▪✗▪▪"]);
+        // room for the short cells beside the title's minimum: one line a row, no labels
+        let lay = card_layout(&cols, 50);
+        assert!(lay.inline);
+        let card = table_card(&t, &cols, &lay, &review_cells("Bump png"), false);
+        assert_eq!(card_text(&card), ["ok #1482 Bump png              ana      2h  ▪▪✗▪▪"]);
+        // long text after the title is a line of its own; an empty cell leaves no line
+        let hits = vec![
+            Column { title: "Where".into(), natural: 28, min: 12, flex: true, ..Default::default() },
+            Column { title: "Code".into(), natural: 40, min: 20, flex: true, ..Default::default() },
+            Column { title: "Note".into(), natural: 60, min: 20, flex: true, ..Default::default() },
+            Column { title: "Score".into(), natural: 4, min: 4, align: Align::Right, label: true, ..Default::default() },
+        ];
+        let lay = card_layout(&hits, 30);
+        assert_eq!((lay.parts.clone(), lay.inline), (vec![Title, Body, Body, Meta], true));
+        let cells: Vec<Vec<Piece>> = ["src/util.rs:41", "SystemTime::now().duration_since(UNIX_EPOCH)", "", "0.97"]
+            .iter()
+            .map(|s| vec![(s.to_string(), Style::default())])
+            .collect();
+        assert_eq!(card_text(&table_card(&t, &hits, &lay, &cells, false)), ["src/util.rs:41            0.97", "  SystemTime::now().duration_…"]);
+        // short cells one cell too wide for a line at two blanks apart close up to one
+        let lay = card_layout(&cols, 23);
+        let card = table_card(&t, &cols, &lay, &review_cells("Bump png"), false);
+        assert_eq!(card_text(&card), ["ok #1482 Bump png", "  ana    Age  2h ▪▪✗▪▪"]);
+    }
+
+    /// Any columns, cells and width: every line of a card is exactly the card's width, and
+    /// nothing panics.
+    #[test]
+    fn fuzz_every_line_of_a_card_is_exactly_its_width() {
+        const TEXTS: [&str; 6] = ["", "7", "name", "日本語のタイトル", "a long title that cannot fit in any narrow card at all", "👩\u{200d}💻"];
+        let t = th();
+        let mut seed = 0x7f4a_7c15_9e37_79b9u64;
+        let mut below = |n: u16| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as u16
+        };
+        for case in 0..800 {
+            let cols: Vec<Column> = (0..below(7))
+                .map(|_| Column {
+                    title: TEXTS[below(4) as usize].into(),
+                    natural: if below(20) == 0 { u16::MAX } else { below(40) },
+                    min: below(30),
+                    flex: below(2) == 0,
+                    strip: below(5) == 0,
+                    label: below(2) == 0,
+                    align: [Align::Left, Align::Right, Align::Center][below(3) as usize],
+                    ..Default::default()
+                })
+                .collect();
+            let w = if below(60) == 0 { u16::MAX } else { below(60) };
+            let lay = card_layout(&cols, w);
+            let cells: Vec<Vec<Piece>> = (0..below(8)).map(|_| vec![(TEXTS[below(6) as usize].to_string(), Style::default())]).collect();
+            for full in [false, true] {
+                let card = table_card(&t, &cols, &lay, &cells, full);
+                assert!(!card.is_empty() && card.len() <= 40, "case {case}");
+                for l in &card {
+                    assert_eq!(pieces_width(l), w as usize, "case {case} (full: {full}): {:?}", text(l));
+                }
+            }
+        }
+    }
+
+    /// Text wrapped in a column breaks at a blank, a word too long for the line after a `/`
+    /// (a path keeps its file name whole), and only then inside a word; past `max_lines` the
+    /// last line ends in `…`.
+    #[test]
+    fn pieces_wrap_at_blanks_then_after_a_slash_and_end_in_an_ellipsis() {
+        let plain = |s: &str| vec![(s.to_string(), Style::default())];
+        let lines = |ps: &[Piece], w, n| wrap_pieces(ps, w, n).iter().map(|l| text(l)).collect::<Vec<_>>();
+        let note = plain("The run loop itself: the one place allowed.");
+        assert_eq!(lines(&note, 20, 9), ["The run loop itself:", "the one place", "allowed."]);
+        assert_eq!(lines(&note, 20, 2), ["The run loop itself:", "the one place…"]);
+        assert_eq!(lines(&note, 20, 1), ["The run loop itself…"]);
+        assert_eq!(lines(&note, 80, 3), ["The run loop itself: the one place allowed."]);
+        assert_eq!(lines(&plain("crates/vellum/src/run.rs:310"), 18, 9), ["crates/vellum/src/", "run.rs:310"]);
+        assert_eq!(lines(&plain("see crates/vellum/src/run.rs"), 12, 9), ["see", "crates/", "vellum/src/", "run.rs"]);
+        assert_eq!(lines(&plain("abcdefghij"), 4, 9), ["abcd", "efgh", "ij"]);
+        assert_eq!(lines(&plain("日本語のタイトル"), 5, 9), ["日本", "語の", "タイ", "トル"]);
+        assert_eq!(lines(&plain(""), 5, 3), [""]);
+        // styles carry over the break
+        let two = vec![("bold words ".to_string(), Style::default().bold()), ("then plain ones".to_string(), Style::default())];
+        let w = wrap_pieces(&two, 12, 9);
+        assert_eq!(w[0], vec![("bold words".to_string(), Style::default().bold())]);
+        assert_eq!(w[1], vec![("then plain".to_string(), Style::default())]);
+        // any text in any width: no line wider than asked, no more lines than asked, and with
+        // lines to spare nothing but blanks is lost
+        const TEXTS: [&str; 6] = [
+            "",
+            "a b  c",
+            "crates/margin/src/util.rs:41 and more",
+            "日本語 のタイトル",
+            "👩\u{200d}💻 pair x",
+            "a-very-long-word-with-no-break-in-it",
+        ];
+        for (i, t) in TEXTS.iter().enumerate() {
+            for w in 0..24 {
+                for n in 0..5 {
+                    let out = wrap_pieces(&plain(t), w, n);
+                    assert!(!out.is_empty() && out.len() <= n.max(1), "text {i} at {w}x{n}");
+                    assert!(out.iter().all(|l| pieces_width(l) <= w.max(1)), "text {i} at {w}x{n}: {:?}", lines(&plain(t), w, n));
+                }
+                if w >= 2 {
+                    let all: String = wrap_pieces(&plain(t), w, usize::MAX).iter().map(|l| text(l)).collect();
+                    assert_eq!(all.replace(' ', ""), t.replace(' ', ""), "text {i} at {w}");
+                }
             }
         }
     }

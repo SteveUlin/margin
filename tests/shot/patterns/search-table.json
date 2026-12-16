@@ -8,7 +8,7 @@
        "columns": [
         {"key": "at", "title": "Where", "kind": "path"},
         {"key": "code", "title": "Code"},
-        {"key": "note", "title": "Note", "optional": true},
+        {"key": "note", "title": "Note", "optional": true, "wrap": true},
         {"key": "score", "title": "Score", "kind": "num"}
        ],
        "children": [

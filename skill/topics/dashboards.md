@@ -224,9 +224,20 @@ its own id.
 - Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (`false` turns off
   the stripes on alternate rows; they are on by default, from the config). The focused row takes
   a ground a step past the stripe, so it reads on a striped row and on a plain one.
-- A column is `{key, title?, kind?, align?, width?, optional?, summary?}`. `align`: `left` `right`
+- **Narrow panes: rows become cards.** When the pane is too narrow for the columns a table must
+  keep (every column not marked `optional`, text at 20 cells), each row draws as a card of a few
+  lines instead of a cut-down line: the columns before the first text column lead the first line
+  (a state mark, an id), that text column is the title, the short cells (author, age, runs, a
+  number with its column title) share the second line, and every further long text column gets
+  a line of its own. Nothing is dropped, optional columns included, and each card is one stripe.
+  So put the column a row is known by first among the text columns. `"cards": true` draws cards
+  at any width, `"cards": false` never does. A table with a `graph` column stays a table.
+- A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?}`. `align`: `left` `right`
   `center` (`num`, `age` and `runs` default to right). `width`: fix it at this many cells.
-  `optional: true`: drop this column first when the pane is narrow. `summary: true` (a `runs`
+  `optional: true`: drop this column first when the pane is narrow. `wrap: true`: wrap this
+  column's text inside the column over up to 3 lines, then cut it (a number sets the lines); use
+  it for the one column worth reading in place, a note or a snippet. Without it text is one line
+  cut with `…`, and the focused row shows all of it either way (a path breaks after a `/`). `summary: true` (a `runs`
   column only): each strip ends with its failure count.
 - Row fields: `cells` (an object keyed by column key; a missing key is a blank cell), `target` (a
   URL or `mg:` token: enter or a click on the row's `›` appends `<board>.open` for the `open` handler), `detail`

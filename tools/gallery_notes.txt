@@ -126,6 +126,11 @@ both: +128 and -41, each right-aligned in five cells so a column of them lines u
 nothing-removed: A zero count. It is dim, so the eye skips it.
 large: Counts from 10 000 shorten to thousands and millions (+12k, -1M) so the column stays narrow.
 
+[widgets::wrap_pieces] Text wrapped inside a column: at blanks, a long word after a "/", and cut with "…" past the lines it is allowed.
+three-lines: A note of two styles in three lines. Wide it needs two; narrower it fills three; too narrow the third ends in "…". No word is split while a blank could break the line.
+path: A whole path wrapped. It must break after a "/" so the file name and line stay together, and only split the name when a line cannot hold it.
+wide-glyphs: CJK text in two lines. No glyph is cut in half, and the second line ends in "…" when text is left.
+
 [widgets::table_header] A table's header row: column titles in dim bold over a thin rule.
 with-rows: The header above a few rows, striped as every table is unless it says otherwise. Check titles line up with their columns, the stripes are visible at a glance but never fight the text, the header stays on the plain ground, and which columns drop when it is too narrow.
 unstriped: The same table with its stripes turned off. Every row is on the one ground.
@@ -133,6 +138,12 @@ selected-on-a-stripe: The second row, a striped one, is selected. Its ground mus
 selected-on-the-ground: The third row, a plain one, is selected. It should look the same as the selected stripe does, and differ from the stripes beside it.
 untitled: Columns with no titles. Only the rule should show, with no empty title row.
 alone: A header with no rows under it. It should still look finished.
+
+[widgets::table_card] One table row drawn as a card, for a pane too narrow for the columns: nothing is dropped, and long text gets the whole width.
+review: A pull request. Wide, everything is one line with the short cells at the right. Narrower, the mark, the id and the title are the first line and the author, the age (with its title, since a bare number says nothing) and the run strip share the second, indented. Too narrow, the short cells wrap by whole cells. Check no cell is cut in half and the title ends in "…".
+focused: The same card when its row has the focus: the title wraps under itself instead of being cut.
+search-hit: A search hit. The path is the title with the score at its right; the snippet and the note each get a line of their own, cut with "…". Too narrow, the score moves to a line of its own with its title.
+empty-cells: A row with only an id and a title. There must be no blank second line; too narrow, the id moves under the title.
 
 [widgets::table_cell] One cell of a table: its text cut to the column's width with "…", then aligned.
 left: Left aligned, as for a name. Check the "…" when the text does not fit.
