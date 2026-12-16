@@ -664,8 +664,15 @@ class Shot:
                 self.settle()
             self.save_png(arg)
             return
+        elif kind == "clip":
+            # what the private compositor's clipboard holds: the text of an OSC 52 that Ghostty
+            # (and Zellij before it) let through. An empty file: nothing was ever copied.
+            r = subprocess.run(["wl-paste", "--no-newline"], env=self.env, capture_output=True, timeout=self.left(5))
+            with open(arg, "wb") as f:
+                f.write(r.stdout if r.returncode == 0 else b"")
+            return
         else:
-            raise Fail(f"unknown step {s!r}: key: type: click: dclick: rclick: mclick: move: drag: scroll: resize: wait: shot:")
+            raise Fail(f"unknown step {s!r}: key: type: click: dclick: rclick: mclick: move: drag: scroll: resize: wait: shot: clip:")
         if not self.a.no_settle:
             self.settle(f"the screen after {s!r}")
 
@@ -889,6 +896,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
   resize:COLSxROWS resize the terminal
   wait:MS          sleep
   shot:PATH        an extra PNG at this point
+  clip:PATH        write the compositor's clipboard to PATH (what an OSC 52 copy reached; empty: none)
 
 exit status: 0 ok · 1 a stage failed (the message names it) · 2 usage · 3 differs from --compare
 

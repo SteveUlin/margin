@@ -57,6 +57,9 @@
             pkgs.sway
             pkgs.grim
             pkgs.wtype
+            # wl-paste: the `clip:` step reads the private compositor's clipboard, which is
+            # where an OSC 52 the terminal accepted ends up
+            pkgs.wl-clipboard
             ghostty.packages.${system}.default
           ];
           # written out whole, not makeFontsConf: that one also reads ~/.local/share/fonts and
