@@ -44,6 +44,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(REPO, "target", "gallery")
 GOLD = os.path.join(REPO, "tests", "shot", "gallery")
+NOTES = os.path.join(REPO, "tools", "gallery_notes.txt")  # what each entry is, in plain words
 HEADER = "vellum gallery · page"  # the first words of a page's title row (gallery.rs draw_page)
 EXIT_FAIL, EXIT_USAGE, EXIT_DIFFERS = 1, 2, 3
 
@@ -233,7 +234,9 @@ body:has(#show-look:checked) section:not(:has(.entry:not(.is-quiet))), body:has(
 .entry { margin:18px 0 0; padding:14px 16px 16px; background:var(--raised); border-radius:12px; }
 .entry header { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; }
 .entry .state { font-weight:650; font-size:17px; color:var(--text); }
-.call { display:block; margin:4px 0 12px; font-size:13.5px; color:var(--text-3); overflow-wrap:anywhere; }
+.about { margin:2px 0 0; color:var(--text-2); max-width:76ch; }
+.why { margin:4px 0 0; color:var(--text-2); max-width:76ch; }
+.call { display:block; margin:6px 0 12px; font-size:13.5px; color:var(--text-3); overflow-wrap:anywhere; }
 .mark { font-size:14px; white-space:nowrap; }
 .mark.matches { color:var(--faint); }
 .mark.new { color:var(--attn); }
@@ -258,6 +261,44 @@ footer { margin:64px 0 0; padding-top:12px; border-top:2px solid var(--divider);
 footer code { color:var(--text-2); }
 @media (max-width:700px) { summary { padding-block:13px; } .show label { padding:12px 14px; } }
 """
+
+def load_notes() -> tuple[dict, dict]:
+    """tools/gallery_notes.txt as ({component: line}, {(component, state): line}).
+
+    The page prints them so that a reviewer who does not read the code knows what a picture
+    is for and what would make it wrong. The file's header has the format and the reason.
+    """
+    about, why, name = {}, {}, None
+    try:
+        lines = open(NOTES, encoding="utf-8").read().splitlines()
+    except OSError:
+        return about, why
+    for n, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            name, _, text = line[1:].partition("]")
+            about[name] = text.strip()
+        elif name and ":" in line:
+            state, _, text = line.partition(":")
+            why[(name, state.strip())] = text.strip()
+        else:
+            raise Fail(f"{os.path.relpath(NOTES, REPO)}:{n}: neither `[component] line` nor `state: line`")
+    return about, why
+
+
+def note_gaps(m: dict, notes: tuple[dict, dict]) -> list[str]:
+    """Entries with no line in the notes, and lines no entry uses."""
+    about, why = notes
+    names = {e["name"] for e in m["entries"]}
+    states = {(e["name"], e["state"]) for e in m["entries"]}
+    out = [f"no note for the component {n}" for n in sorted(names - set(about))]
+    out += [f"no note for {n} {s}" for n, s in sorted(states - set(why))]
+    out += [f"a note for {n}, which no entry draws" for n in sorted(set(about) - names)]
+    out += [f"a note for {n} {s}, which no entry draws" for n, s in sorted(set(why) - states)]
+    return out
+
 
 WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow"}
 MARKS = {"matches": "matches its golden", "new": "● new, not approved", "changed": "▲ changed"}
@@ -314,6 +355,7 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
     n_zj = sum(1 for p in pics if p["host"] == "zellij")
     gone = info["orphans"]
 
+    about, why = load_notes()
     by_entry: dict[int, list[dict]] = {}
     for p in pics:
         by_entry.setdefault(id(p["entry"]), []).append(p)
@@ -391,13 +433,16 @@ def page(m: dict, pics: list[dict], status: dict, info: dict) -> str:
             out.append(("</div></section>" if module else "") + f"<section><h2>{e(mod)}</h2>")
             module, last = mod, None
         if en["name"] != last:
-            out.append(("</div>" if last else "") + f'<div class=component><h3 id="{e(en["name"].replace("::", "."))}">{e(en["name"])}</h3>')
+            out.append(("</div>" if last else "") + f'<div class=component><h3 id="{e(en["name"].replace("::", "."))}">{e(en["name"])}</h3>'
+                + (f"<p class=about>{e(about[en['name']])}</p>" if en["name"] in about else ""))
             last = en["name"]
         mine = by_entry[id(en)]
         sts = {status[p["key"]]["status"] for p in mine}
         one = next(iter(sts)) if len(sts) == 1 else None
         head = f'<span class="mark {one}">{MARKS[one]}</span>' if one else ""
-        out.append(f'<article class="{entry_class(en)}" id="{e(anchor(en))}"><header><span class=state>{e(en["state"])}</span>{head}</header><code class=call>{e(en["call"])}</code>')
+        out.append(f'<article class="{entry_class(en)}" id="{e(anchor(en))}"><header><span class=state>{e(en["state"])}</span>{head}</header>'
+            + (f"<p class=why>{e(why[(en['name'], en['state'])])}</p>" if (en["name"], en["state"]) in why else "")
+            + f'<code class=call>{e(en["call"])}</code>')
         for host in ("ghostty", "zellij"):
             figs = [p for p in mine if p["host"] == host]
             if not figs:
@@ -433,6 +478,8 @@ def write_page(m: dict, pics: list[dict], info: dict) -> tuple[dict, list[str]]:
     info["orphans"] = orphans(pics)
     open(os.path.join(OUT, "index.html"), "w").write(page(m, pics, status, info))
     json.dump({"info": info, "status": status}, open(os.path.join(OUT, "run.json"), "w"), indent=1)
+    for gap in note_gaps(m, load_notes()):
+        print(f"gallery: NOTE {gap}: {os.path.relpath(NOTES, REPO)}", file=sys.stderr)
     return status, info["orphans"]
 
 

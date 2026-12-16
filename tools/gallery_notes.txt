@@ -1,0 +1,253 @@
+# What a reviewer is approving, in plain words. tools/gallery prints these on the page:
+# a component's line under its name, a state's line under the state.
+#
+# Why: sulin approves looks from pictures and does not read vellum's code (CLAUDE.md, "The
+# gallery"). A state named `resting` or `pixels-gaps` over a Rust callsite did not tell him what
+# the picture is for or what would make it wrong (2026-12-16: "add a line or two to each entry
+# to help me understand what I am approving").
+#
+# Format. `[component] what it is and where it is used`, then one `state: line` for each of
+# its states in crates/vellum/examples/gallery.rs. A state's line says what the picture shows
+# and what to check. One sentence or two, no jargon the page does not explain. tools/gallery
+# warns about an entry with no line here and about a line no entry uses.
+
+[parts::pill] A rounded label: a word on a coloured body with half-circle ends. Used for a status such as "merged".
+default: The ordinary pill. Check the round caps join the body with no gap or seam, and what is left when the clip is too narrow for the word.
+empty: A pill with no text. It should be two caps and nothing else, not a stray blank or a broken shape.
+wide-glyphs: Japanese text and an emoji, which take two cells each. Check nothing overlaps, and that the too-narrow cut never leaves half a character.
+
+[parts::tag] A soft pill: coloured text on a faint wash of the same colour. Used for counts and kinds, quieter than a pill.
+default: An aqua count, "12 open". Check the wash is visible but calm, and the text stays readable on it.
+warning: The same shape in yellow, saying "stale". Check it reads as a caution without shouting.
+
+[parts::token] A clickable token: aqua text with a dotted underline, the thing you double-click in margin.
+default: At rest. Check the dotted underline is visible and the token reads as something you can act on.
+flash: Just after a double-click, partway through the flash toward an inverted purple block. Check it reads as "received", still legible.
+
+[parts::help_line] The row of keyboard hints at the bottom of a pane: bold key, grey description, a dim dot between pairs.
+default: A few key and description pairs. Check keys stand out from descriptions, and which pairs survive when the row is too narrow.
+empty: No hints at all. It should draw nothing.
+
+[parts::progress_bar] A gradient bar that fills left to right over a darker track, with a fine leading edge.
+empty: At 0%. You should still see the track, so an empty bar reads as a bar.
+partial: At 42%. Check the gradient, the leading edge, and that the fill is the same share of the bar at every width.
+full: At 100%. The whole track is covered, to the last cell.
+
+[parts::spinner] The one-character "working" mark, as text a caller places itself.
+at-now: The frame it shows at the gallery's fixed moment, with motion on. Check the glyph looks like part of a spin.
+motion-off: The same with motion turned off. It should be a still mark that still says "working".
+
+[parts::clock_text] A duration in seconds written as a clock.
+minutes: 754 seconds. Check the format reads naturally for under an hour.
+hours: 3723 seconds, just over an hour. Check how the hour is added.
+negative: Minus five seconds, an input that should not happen. Check it shows something sane, not garbage.
+
+[parts::sparkline] A tiny one-row chart, one cell a value: taller and warmer means higher.
+default: Eight ordinary values. Check both height and colour rise with the value.
+flat: Every value the same. It should sit at mid height, neither empty nor full.
+nan: Two values are missing. Each should be a gap, and the rest keep their scale.
+empty: No values. It should draw nothing.
+
+[parts::rule] A one-row coloured line: the top edge of a panel that has no side borders.
+plain: One grey colour. Check it is an even line from end to end.
+flow: The animated gradient that marks a focused panel, caught mid-travel. Check the colours blend smoothly along the row.
+
+[parts::frame] A box border around a panel. The inside is left as the caller drew it.
+round: Rounded corners, the default look. Check corners meet the sides cleanly.
+light: Square corners in thin lines.
+heavy: Thick lines. Check the weight is even on all four sides.
+double: Double lines. Check the corners join both lines.
+focused-flow: The focused panel: a gradient travelling around the border, caught mid-lap. Check the colour runs smoothly round the corners.
+pulse: A border that breathes between two colours, caught partway. Check the colour is even all the way round.
+cut-by-its-clip: A frame bigger than the room it is given. Only the part inside should be drawn, cut cleanly, with nothing painted outside.
+
+[parts::status_bar] The bar along the top of a pane: a coloured key block, a title, dim detail text, and small "nuggets" on the right.
+default: Everything present. Too narrow shows the order parts give way: dim text first, then the title shortens, then nuggets, the key last.
+no-nuggets: Without the right-hand nuggets. The title and dim text should use the room.
+overflow: A title and a path far too long for the row. Check what is cut and that nothing overlaps.
+error-key: The key block in red saying FAILED. Check it reads as an alarm at a glance.
+empty: No key and no text. It should be a plain bar with no leftover block.
+
+[widgets::rule] A horizontal divider with an optional section label set into it, like "── Reviews ────".
+labelled: With the label "Reviews". Check the spacing each side of the label, and what happens when the label has no room.
+unlabelled: A bare line. It should run the full width.
+overflow: A label longer than the rule. Check how it is cut.
+
+[widgets::who_pieces] A person's name as a badge: a glyph, a space, the name, all in that person's colour.
+default: "jess" with the glyph and colour worked out from the name. Check the glyph and name sit together as one thing.
+override: "Ana" with a glyph and colour set by hand in the theme. Check the override is what shows.
+empty: A blank name. Check it draws nothing odd.
+
+[widgets::id_pieces] An id such as "pr-1482" in a colour worked out from the id, so the same id is the same colour everywhere.
+default: One id. Check the colour is readable on the ground.
+
+[widgets::truncate_pieces] Cuts a row of styled text to a width and ends it with a dim "…" when anything was dropped.
+two-pieces: A name and a dim timing. Check the "…" appears only when something was cut, and which part gives way.
+wide-glyphs: Japanese text and an emoji. The cut must never split a two-cell character.
+
+[widgets::put_pieces] Draws a row of styled text pieces. The basic way anything gets text on screen.
+default: "build passed" with "passed" in bold green. Check the two styles sit on one baseline with normal spacing.
+
+[widgets::run_pieces] A strip of recent runs, oldest left and newest right: one glyph and colour for each outcome.
+mixed: Passed, failed and other outcomes together. Check each outcome is told apart at a glance; too narrow must keep the newest.
+gapped: The same with a space between marks. Check the rhythm is even.
+empty: No runs. It should draw nothing.
+
+[widgets::symbol_guard] A spacer cell after a strip's last mark, so the terminal draws the newest symbol the same size as the others.
+after-a-strip: A run strip followed by the guard. Check the last mark is the same size as the rest.
+
+[widgets::table_header] A table's header row: bold column titles over a thin rule.
+with-rows: The header above a few rows. Check titles line up with their columns, and which columns drop when it is too narrow.
+zebra: The same table with alternating row shading. Check the stripes are visible but quiet, and the header stays distinct.
+untitled: Columns with no titles. Only the rule should show, with no empty title row.
+alone: A header with no rows under it. It should still look finished.
+
+[widgets::table_cell] One cell of a table: its text cut to the column's width with "…", then aligned.
+left: Left aligned, as for a name. Check the "…" when the text does not fit.
+right: Right aligned, as for a number. The text should end at the cell's right edge.
+center: Centred, as for a short status. Check it sits in the middle, including in an odd width.
+
+[controls::text_field] A one-line text input.
+empty: Focused with nothing typed. Check the cursor and the field's edges are clear.
+placeholder: Unfocused and empty, showing a dim hint. The hint must not look like typed text.
+focused: Text typed and the keyboard here. The cursor is a block.
+resting: This field would get the keys, but the terminal window lost focus. The cursor becomes an underline.
+unfocused: Text typed, keys going elsewhere. No cursor.
+wide-glyphs: Japanese, an emoji and accented letters. Check the cursor sits on a whole character.
+scrolled: A sentence longer than the field. It should scroll to keep the cursor in view, with a sign that text is hidden.
+selection: Part of the text selected. Check the selection is obvious and still readable.
+
+[controls::text_area] A multi-line text input that wraps and scrolls.
+placeholder: Unfocused and empty, with a dim hint.
+focused: Two lines typed. Check wrapping at the narrower widths and where the cursor sits.
+wide-glyphs: Japanese beside Latin words. A wrap must never split a two-cell character.
+scrolled: More lines than fit. It should scroll to the cursor's row and show that lines are hidden above.
+
+[controls::toggle] An on/off switch.
+off: Off and unfocused.
+on: On and unfocused. On and off must be told apart without relying on colour alone.
+focused: On, with the labels "no" and "yes" and the keyboard here. Check the focus is visible.
+
+[controls::slider] A number between two bounds, moved a step at a time.
+default: 40 of 100, unfocused. Check the knob's place matches the number shown.
+focused: The same with the keyboard here. Check what lights up.
+at-min: At 0. The knob sits at the far left with no fill.
+at-max: At 100. The knob sits at the far right.
+decimals: 0.35 on a 0 to 1 scale in steps of 0.05. Check the number shows the right decimals.
+
+[controls::choice] Pick one from a list, a row each, with an optional "other…" row for a typed answer.
+none-chosen: Focused, nothing picked yet. Check the highlighted row is clear.
+chosen: "medium" is picked. Picked and highlighted should be told apart.
+unfocused: "medium" picked, keys elsewhere. The pick stays visible and the highlight goes quiet.
+other-typing: The "other…" row open with an answer being typed. Check the field fits in the row.
+
+[controls::form] Labelled controls stacked in a column, with a submit button under them.
+focused: The first field has the keyboard. Its label is lit. Narrow widths put each label above its control.
+invalid: Submitted with required fields blank. Check the blank ones are marked, with their message under them.
+on-submit: Focus is on the submit button. Check the button reads as focused.
+unfocused: A filled form with keys elsewhere. Everything calm, nothing lit.
+
+[timeline::Timeline::draw] Lanes of bars on one time axis: who ran when. One row for each lane, a bar for each span of work.
+running-failed-waiting: The last 45 minutes with a running span, a failed one (ends in ✗) and a waiting one (shaded). Each status should read by shape as well as colour. Too narrow, each lane becomes one summary line.
+selected: The same with one span selected. Check the selection stands out without hiding its neighbours.
+at-rest: The same with motion off. Running spans must still read as running.
+finished-run: A run that already ended. Ticks count from its start (0, 10m), with no "now" line.
+many-lanes: More lanes than rows. Lanes with work still going keep their rows and the last row counts the rest.
+max-lanes: Capped at three lanes on purpose. Check the "and N more" row.
+no-spans: Nothing to show. Check it is a tidy empty state.
+
+[meter::draw_group] A budget meter: a label, a bar of what is used against a limit, and the amounts. Several stack in shared columns.
+plain: 412k of 1M tokens. Check the bar's fill matches the numbers beside it.
+thresholds-ahead: Soft thresholds at 750k and 900k, not yet reached. They should show as marks on the bar ahead of the fill.
+one-threshold-crossed: 820k, past the first threshold. The bar should change to warn.
+both-thresholds-crossed: 960k, past both. A stronger warning than one crossed.
+over-the-limit: 1.08M of 1M. Check it clearly says "over" and the bar does not just look full.
+projection: Burning 245 tokens a second with 80 minutes to the reset. It says when the budget will be full and when it resets; check that line reads clearly and where it goes when narrow.
+segmented: The fill split by who used it. Check segments are told apart and add up to the fill.
+no-limit: Usage with no limit set. There is no bar to fill, so check it shows the amount without implying a share.
+group: Several budgets stacked. Labels, bars and amounts should line up in shared columns.
+
+[meter::Meter::draw] One meter drawn into columns that a group worked out, for a caller that lays out rows itself.
+in-shared-columns: One budget from the group above. It should line up exactly as it does inside the group.
+
+[plot::Sparkline::pieces] A one-row trend in block characters, oldest left and newest right, as text pieces a caller places in a row.
+default: Latency over time. A spike should survive at every width; too narrow resamples, it does not cut the newest.
+threshold: Values above 30 are coloured as over the line. Check they stand out.
+missing: Some samples are missing. Each is a gap, never a zero.
+constant: Every value the same. Check it draws a level line, not empty and not full.
+empty: No values. Blank.
+
+[plot::Sparkline::draw] The same sparkline drawn straight onto the screen.
+default: Should look identical to the pieces version above.
+
+[plot::LinePlot::draw] A line chart in braille dots with a labelled y axis.
+one-series: One line. Check the y labels are round numbers, evenly spaced, and the line is continuous.
+two-series: Two lines in two colours with a legend. Check they are told apart where they cross.
+threshold: A horizontal threshold line at 30. Check it is distinct from the data line.
+area: The line with the area under it filled.
+x-ends: Labels at the two ends of the x axis ("-24h", "now").
+x-labels: A label under several points along the x axis (hours). Check they do not collide when narrow.
+gaps: Missing samples. The line should break there, not drop to zero or bridge across.
+blocks: Drawn with block characters, for a terminal or font without braille. Coarser, but the shape and threshold should survive.
+no-data: No series. Check the empty state is tidy.
+pixels: The same chart drawn as a real image where the terminal supports it. Sharper than braille; check it lines up with the axis text.
+pixels-two-series: Two lines as an image. Also shot under Zellij, which redraws images its own way.
+pixels-threshold: The threshold line as an image.
+pixels-area: The filled area as an image.
+pixels-gaps: Missing samples as an image. The line should break.
+
+[plot::bar_pieces] One horizontal bar filled to a share of its width, in eighths of a cell, as text pieces.
+default: 184 of 240. Check the fill is about three quarters at every width.
+zero: Zero. No fill at all.
+over-its-max: 400 of 240. It should be full, and must not spill past its width.
+
+[plot::BarChart::rows] A bar chart as rows of text pieces: label left, bar, value right. For a caller that places the rows itself.
+default: A few named bars. Check labels and values line up in columns.
+
+[plot::BarChart::draw] Horizontal bars, one row each, on one shared scale from zero.
+default: A few bars. Too narrow, labels shorten first, then values go, then labels.
+threshold: A threshold at 150. Bars over it should be marked.
+no-values: Without the numbers on the right. Bars get the room.
+empty: No bars. Check the empty state.
+
+[plot::ColumnChart::draw] Vertical bars with fine tops, such as counts per day.
+default: A few columns with y labels. Labels should be round and match the column heights.
+threshold: A threshold at 150. Check the line and which columns pass it.
+pixels: The same as a real image. Check it lines up with the axis text.
+pixels-threshold: The threshold version as an image.
+
+[plot::Histogram::draw] How raw samples are spread: touching columns, with the range's ends labelled under them.
+default: The samples binned. Check the columns touch and the two end labels are right.
+median-marker: With a marker under the columns at the median.
+pixels: The same as a real image.
+pixels-median-marker: The median marker as an image.
+
+[plot::Scatter::draw] Points on x and y axes, in braille dots.
+default: A cloud of points with round axis labels.
+blocks: Each point as a "•" in its cell, for a terminal without braille. Coarser.
+pixels: Points as a real image. Check they sit where the braille version puts them.
+
+[plot::heat_pieces] A one-row heat strip: each value a shade from light to solid, as text pieces.
+default: Latency as shades. Higher should look denser and warmer.
+missing: Missing values draw a "missing" mark, not the lowest shade.
+
+[plot::Heatmap::draw] Several labelled heat strips on one shared scale, such as activity by hour for each weekday.
+default: A few rows. The same value should be the same shade in every row.
+
+[plot::box_pieces] A box plot in one row: whiskers from lowest to highest, a box for the middle half, a solid cell on the median.
+default: Real samples. Check the five parts read clearly, and what survives when too narrow.
+empty: No samples. Blank.
+
+[plot::Braille::draw] The braille dot canvas the charts are drawn on. A building block, shown so its dots can be checked.
+sine: A sine wave. Check it is smooth with no stray or missing dots. Also shot under Zellij.
+
+[plot::Blocks::draw] The block-column canvas the column charts are drawn on. A building block.
+ramp: A ramp from low to high. Check each step is one eighth taller, with no jumps. Also shot under Zellij.
+
+[image::halfblocks] The fallback for showing an image where the terminal has no image support: two pixels a cell, in half blocks.
+test-card: A test card. Check colours and proportions, and the dim "image: blocks" tag that says it is a fallback.
+no-pixels: An image with no pixels. A plain background, no crash and no garbage.
+cut-by-its-clip: An image bigger than its room. It should be cropped, not squashed.
+
+[image::kitty_place] A real image placed in the terminal with the kitty graphics protocol.
+test-card: The same test card as a real image. Check it is sharp and fills its rectangle exactly. Also shot under Zellij.
