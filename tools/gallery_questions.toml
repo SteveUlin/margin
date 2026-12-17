@@ -127,7 +127,10 @@ id = "Q4"
 ask = "On a table row that can be opened, should a double click copy the cell under the pointer, or open the row?"
 why = "You asked for double click to select and copy by default; rows used to open on a double click, so one of the two had to move."
 applied = "a"
-status = "open"
+status = "answered"
+answer = "a"
+answered = "2026-12-16"
+said = "Q4 a makes sense"
 where = "crates/margin/src/app.rs: DOUBLE_CLICK_OPENS_ROWS (true gives option b)"
 pictures = ["tests/shot/questions/Q4.select-100-dclick.png@1"]
 
@@ -148,7 +151,10 @@ id = "Q5"
 ask = "When a table is too narrow for all its columns, should its rows become cards, or should it stay a table and hide columns?"
 why = "A margin pane is often about 44 columns wide, so this is how most of your tables will look there."
 applied = "a"
-status = "open"
+status = "answered"
+answer = "a"
+answered = "2026-12-16"
+said = "Q5 i like A"
 where = "crates/margin/src/components.rs: CARDS_BEFORE_DROPPING (false gives option b); a table can set \"cards\": true or false itself"
 
 [[question.option]]

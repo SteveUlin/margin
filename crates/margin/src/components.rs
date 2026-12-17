@@ -2409,7 +2409,7 @@ const RUNS_MIN: usize = 5;
 /// behaviour before that day, optional columns drop from the right and cards come only when
 /// the columns the table must keep no longer fit at their minimums (`widgets::table_fits`).
 /// A table says `"cards": false` to get the second for itself, `"cards": true` for cards at
-/// any width. Which of the two is the default goes on sulin's question list.
+/// any width. sulin chose true on 2026-12-16 ("Q5 i like A").
 const CARDS_BEFORE_DROPPING: bool = true;
 
 /// The narrowest a text column gets while an optional column is still showing: under this, the
