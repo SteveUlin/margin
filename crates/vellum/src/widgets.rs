@@ -472,11 +472,11 @@ pub fn wrap_pieces(ps: &[Piece], w: usize, max_lines: usize) -> Vec<Vec<Piece>> 
     lines
 }
 
-/// Draw pieces from `x` on `ground`; returns the x after the last cell.
-pub fn put_pieces(g: &mut Grid, x: u16, y: u16, ps: &[Piece], ground: Rgb, clip: Rect) -> u16 {
+/// Draw pieces from `x` on the pen's ground; returns the x after the last cell.
+pub fn put_pieces(pen: &mut Pen, x: u16, y: u16, ps: &[Piece]) -> u16 {
     let mut x = x;
     for (s, st) in ps {
-        x = g.put_clipped(x, y, s, st.on(ground), clip);
+        x = pen.put(x, y, s, *st);
     }
     x
 }
@@ -1122,7 +1122,7 @@ pub fn table_cell(pen: &mut Pen, x0: u16, y: u16, slot: Slot, align: Align, ps: 
         Align::Right => pad,
         Align::Center => pad / 2,
     });
-    put_pieces(pen.g, x, y, &ps, pen.ground, pen.clip);
+    put_pieces(pen, x, y, &ps);
 }
 
 /// A column's title as the header prints it in `w` cells: the title in bold, and for the
@@ -1529,6 +1529,21 @@ mod tests {
         assert_eq!(Outcome::parse(Some("flaky")), None);
     }
 
+    /// Pieces go on the pen's ground whatever ground their styles name, stop at its clip, and
+    /// the call returns the x after the text, cut or not, so a caller can place what follows.
+    #[test]
+    fn put_pieces_writes_on_the_pen_and_returns_the_x_after() {
+        let (ground, other) = (EVERFOREST.bg0, EVERFOREST.bg2);
+        let (ink, ok) = (EVERFOREST.fg, EVERFOREST.green);
+        let mut g = Grid::new(10, 1);
+        let ps = [("build ".to_string(), Style::fg(ink).on(other)), ("passed".to_string(), Style::fg(ok))];
+        assert_eq!(put_pieces(&mut g.pen(ground, Rect::new(0, 0, 9, 1)), 1, 0, &ps), 13);
+        assert_lines(
+            &g.to_styled_text(&[("ground", ground), ("other", other), ("ink", ink), ("ok", ok)]),
+            &[" build pa", "", ".aaaaaabb.", "", "a = ink on ground", "b = ok on ground"],
+        );
+    }
+
     #[test]
     fn rule_runs_the_width_with_its_label_inset() {
         let t = th();
@@ -1915,7 +1930,7 @@ mod tests {
         let mut g = Grid::new(16, card.len() as u16);
         let a = g.area();
         for (y, line) in card.iter().enumerate() {
-            put_pieces(&mut g, 0, y as u16, line, ground, a);
+            put_pieces(&mut g.pen(ground, a), 0, y as u16, line);
         }
         crate::grid::assert_lines(
             &g.to_styled_text(&[("ground", ground), ("header", t.header)]).replace(SYMBOL_SPACE, " "),

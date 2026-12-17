@@ -166,7 +166,7 @@ impl Stage {
     /// own all of it; the others own what they are wide.
     fn put_pieces(&mut self, row: u16, ps: &[Piece], exact: bool) {
         let got = widgets::pieces_width(ps);
-        widgets::put_pieces(&mut self.g, self.x, self.y + row, ps, GROUND, self.clip);
+        widgets::put_pieces(&mut self.g.pen(GROUND, self.clip), self.x, self.y + row, ps);
         let w = if exact { self.w } else { got.min(u16::MAX as usize) as u16 };
         let owned = Rect::new(self.x, self.y + row, w, 1);
         self.own = Some(match self.own {
@@ -227,7 +227,7 @@ impl Stage {
     /// A run strip from the clip's origin: what `symbol_guard` is drawn after.
     fn strip(&mut self) {
         let ps = widgets::run_pieces(&th(), &RUNS[..8], 8);
-        widgets::put_pieces(&mut self.g, self.x, self.y, &ps, GROUND, self.clip);
+        widgets::put_pieces(&mut self.g.pen(GROUND, self.clip), self.x, self.y, &ps);
     }
 
     /// The rows of a table under a header `rows_used` rows high: what the header heads. Each
@@ -1022,7 +1022,7 @@ fn entries() -> Vec<Entry> {
         entry!(pieces, "widgets::id_pieces", "default", Auto, |s| widgets::id_pieces(&th(), "pr-1482")),
         entry!(pieces, "widgets::truncate_pieces", "two-pieces", Fixed([(30, 1), (22, 1), (9, 1)]), |s| widgets::truncate_pieces(vec![("checkout-service".into(), Style::fg(P.fg)), (" 184 ms".into(), Style::fg(P.grey1))], s.w as usize)),
         entry!(pieces, "widgets::truncate_pieces", "wide-glyphs", Fixed([(30, 1), (18, 1), (7, 1)]), |s| widgets::truncate_pieces(vec![("日本語のテキスト 🚀".into(), Style::fg(P.fg))], s.w as usize)).zellij(),
-        entry!(run, "widgets::put_pieces", "default", Auto, |s| widgets::put_pieces(&mut s.g, s.x, s.y, &[("build ".into(), Style::fg(P.fg)), ("passed".into(), Style::fg(P.green).bold())], GROUND, s.clip)),
+        entry!(run, "widgets::put_pieces", "default", Auto, |s| widgets::put_pieces(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &[("build ".into(), Style::fg(P.fg)), ("passed".into(), Style::fg(P.green).bold())])),
         entry!(pieces, "widgets::run_pieces", "mixed", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &RUNS, s.w)).zellij(),
         entry!(pieces, "widgets::run_pieces", "gapped", Fixed([(27, 1), (23, 1), (9, 1)]), |s| widgets::run_pieces(&gapped(), &RUNS, s.w)),
         entry!(pieces, "widgets::run_pieces", "empty", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &[], s.w)),

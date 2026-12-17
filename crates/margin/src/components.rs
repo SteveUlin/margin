@@ -2503,7 +2503,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     // whose row it is: the name's badge, before the text
     if let Some(n) = b.opt("who") {
         let ps = widgets::truncate_pieces(theme::who_pieces(&theme::current(), n), 18);
-        x = widgets::put_pieces(&mut g, x, 0, &ps, g0, a) + 1;
+        x = widgets::put_pieces(&mut g.pen(g0, a), x, 0, &ps) + 1;
     }
     // right edge: a live age, else meta
     let age = b.opt("since").and_then(parse_rfc3339).map(|t| cx.wall - t);
@@ -3545,7 +3545,7 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     let a = g.area();
     widgets::rule(&mut g.pen(g0, a), lay.ind, 0, card.w, "", &th);
     for (y, l) in lines.iter().enumerate().take(rows as usize) {
-        widgets::put_pieces(&mut g, lay.ind, y as u16 + 1, l, g0, a);
+        widgets::put_pieces(&mut g.pen(g0, a), lay.ind, y as u16 + 1, l);
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
@@ -3593,7 +3593,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
         g.tint(Rect::new(lay.ind, 0, card.w + if lay.mark { MARK_W } else { 0 }, rows), ground);
         for (y, l) in lines.iter().enumerate().take(rows as usize) {
-            widgets::put_pieces(&mut g, lay.ind, y as u16, l, ground, a);
+            widgets::put_pieces(&mut g.pen(ground, a), lay.ind, y as u16, l);
         }
         let mut buttons = Vec::new();
         if cx.mouse && b.opt("target").is_some() {
@@ -3740,7 +3740,7 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let lx = put(&mut g, ind, 0, &label, Style::fg(p.fg).on(g0));
     let room = end.saturating_sub(lx + if label.is_empty() { 0 } else { 2 });
     let ps = widgets::run_pieces(&th, &vals, room);
-    widgets::put_pieces(&mut g, end.saturating_sub(widgets::pieces_width(&ps) as u16), 0, &ps, g0, a);
+    widgets::put_pieces(&mut g.pen(g0, a), end.saturating_sub(widgets::pieces_width(&ps) as u16), 0, &ps);
     if !ps.is_empty() {
         // the cell after the newest run: not blank (widgets::SYMBOL_SPACE)
         widgets::symbol_guard(&mut g, end, 0, g0, a);
