@@ -1664,7 +1664,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // the lanes that pass through, so they stay joined. The grid starts tall and is cut
             // to the rows used
             const TODO_ROWS: u16 = 16;
-            let mut g = new_grid(w, TODO_ROWS, g0);
+            let mut g = Grid::new(w, TODO_ROWS);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             let st = todo_status(cx, b);
             let mine = decision(cx, &b.id).map(|d| crate::who::is_human(&d.by)).unwrap_or(false);
             let mut tick = None;
@@ -1716,11 +1718,10 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                         // a line takes its edge's colour (the scene blends the two steps')
                         let lc = colors.get(i).copied().flatten().unwrap_or(p.grey0);
                         let c = *c;
-                        let (ch, stl) =
-                            if c == crate::graph::NODE { (node, Style::fg(col.mix(p.purple, f)).on(g0).bold()) } else { (c, Style::fg(lc).on(g0)) };
+                        let (ch, stl) = if c == crate::graph::NODE { (node, Style::fg(col.mix(p.purple, f)).bold()) } else { (c, Style::fg(lc)) };
                         let ch = crate::graph::glyph(ch, cx.flog);
                         let mut buf = [0u8; 4];
-                        put(&mut g, gx0 + i as u16, 0, ch.encode_utf8(&mut buf), stl);
+                        pen.put(gx0 + i as u16, 0, ch.encode_utf8(&mut buf), stl);
                         if crate::graph::continues_down(c) {
                             through.push((gx0 + i as u16, lc));
                         } else if c == crate::graph::NODE && row.down {
@@ -1732,7 +1733,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     (gx0 + row.cells.len() as u16).saturating_sub(TX)
                 }
                 None => {
-                    put(&mut g, ind, 0, &gl, Style::fg(col.mix(p.purple, f)).on(g0).bold());
+                    pen.put(ind, 0, &gl, Style::fg(col.mix(p.purple, f)).bold());
                     ind
                 }
             };
@@ -1743,7 +1744,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // `c9` and `c10` start their text in the same place
             let idw = id_column(cx, &b.id, &["todo"], true);
             if short_id(&b.id) {
-                put(&mut g, ind + TX, 0, &b.id, Style::fg(p.grey0).on(g0));
+                pen.put(ind + TX, 0, &b.id, Style::fg(p.grey0));
             }
             let tx = if idw > 0 { ind + TX + idw + 1 } else { ind + TX };
             // sulin's controls. With the mouse on they are buttons on every open row, always in
@@ -1811,25 +1812,25 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                             Span::Who(c) => *c,
                             _ => p.fg,
                         };
-                        x = put(&mut g, x, y, s, Style::fg(c).on(g0).bold());
+                        x = pen.put(x, y, s, Style::fg(c).bold());
                     }
                     x
                 } else if st == "skipped" {
                     let mut x = tx;
                     for (s, _) in runs {
-                        x = put(&mut g, x, y, s, Style::fg(p.grey1).on(g0).strike());
+                        x = pen.put(x, y, s, Style::fg(p.grey1).strike());
                     }
                     x
                 } else {
                     // a finished step stays dim throughout: its bold keeps the dim
-                    rich(&mut g.pen(p.bg0, g.area()), cx, tx, y, runs, base, false, st != "done")
+                    rich(&mut pen, cx, tx, y, runs, base, false, st != "done")
                 };
             }
             // an icon last on the row draws over the blank after it (two cells), so what follows
             // keeps a blank of its own past that
             let mut after_icon = false;
             if mine || own {
-                x = put(&mut g, x + 1, ly, icon::USER, Style::fg(p.purple).on(g0));
+                x = pen.put(x + 1, ly, icon::USER, Style::fg(p.purple));
                 after_icon = true;
             }
             // open questions whose default is taken when this step starts: `? Q1`, yellow, or
@@ -1847,8 +1848,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 if x + width(&t) as u16 + 4 > edge {
                     break;
                 }
-                let a = g.area();
-                x = parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, if held { p.purple } else { p.yellow });
+                x = parts::tag(&mut pen, x + 1, ly, &t, if held { p.purple } else { p.yellow });
                 after_icon = false;
             }
             // the claims it rests on: a dim id while they stand, red and crossed once struck
@@ -1858,12 +1858,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 if x + width(&t) as u16 + 4 > edge {
                     break;
                 }
-                let a = g.area();
-                x = if struck {
-                    parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, p.red)
-                } else {
-                    put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic())
-                };
+                x = if struck { parts::tag(&mut pen, x + 1, ly, &t, p.red) } else { pen.put(x + 2, ly, &t, Style::fg(p.grey0).italic()) };
                 after_icon = false;
             }
             let edge = w.saturating_sub(right_w);
@@ -1880,12 +1875,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 let room = edge.saturating_sub(x + 3) as usize;
                 if width(aside) <= room {
                     if room > 3 {
-                        put(&mut g, x + 1, ly, "·", Style::fg(p.grey0).on(g0));
-                        put(&mut g, x + 3, ly, &truncate(aside, room), Style::fg(note_ink).on(g0));
+                        pen.put(x + 1, ly, "·", Style::fg(p.grey0));
+                        pen.put(x + 3, ly, &truncate(aside, room), Style::fg(note_ink));
                     }
                 } else {
                     for l in wrap(aside, w.saturating_sub(tx + 2) as usize).iter().take(3) {
-                        put(&mut g, tx, used, l, Style::fg(note_ink).on(g0));
+                        pen.put(tx, used, l, Style::fg(note_ink));
                         used += 1;
                     }
                 }
@@ -1897,31 +1892,30 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 buttons.push((node_x, 0, 2, tokv(v)));
             }
             if !btns.is_empty() {
-                let a = g.area();
                 let mut bx = w.saturating_sub(bw + 1);
                 for (label, token, c) in btns {
                     let x0 = bx;
-                    bx = parts::tag(&mut g.pen(g0, a), bx, 0, &format!(" {label} "), c) + 1;
+                    bx = parts::tag(&mut pen, bx, 0, &format!(" {label} "), c) + 1;
                     buttons.push((x0, 0, bx - 1 - x0, token));
                 }
             } else if show_tok {
-                tok(&mut g, cx, w.saturating_sub(tw + 1), 0, &t, g0, f);
+                parts::token(&mut pen, w.saturating_sub(tw + 1), 0, &t, p, f);
             }
             if let Some(d) = &took {
                 let dc = if st == "doing" { p.grey1 } else { p.grey0 };
-                put(&mut g, w.saturating_sub(ctl_w + took_w + (ctl_w > 1) as u16 - 1), 0, d, Style::fg(dc).on(g0));
+                pen.put(w.saturating_sub(ctl_w + took_w + (ctl_w > 1) as u16 - 1), 0, d, Style::fg(dc));
             }
             // under the first row of a step in a chain: only the lanes that pass through
             for y in 1..used {
                 for (lx, lc) in &through {
                     let mut buf = [0u8; 4];
-                    put(&mut g, *lx, y, crate::graph::glyph(crate::graph::V, cx.flog).encode_utf8(&mut buf), Style::fg(*lc).on(g0));
+                    pen.put(*lx, y, crate::graph::glyph(crate::graph::V, cx.flog).encode_utf8(&mut buf), Style::fg(*lc));
                 }
             }
-            if used < g.area().h {
+            if used < a.h {
                 let mut cut = new_grid(w, used, g0);
-                let a = cut.area();
-                cut.blit(&g, 0, used, 0, 0, a);
+                let ca = cut.area();
+                cut.blit(&g, 0, used, 0, 0, ca);
                 g = cut;
             }
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
