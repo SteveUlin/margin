@@ -729,11 +729,14 @@ line; `tools/check --shots --gallery` passes at the tip.
 
 ## Status (the building coordinator ticks these)
 
-- [ ] 1 timeline fix landed, goldens approved by a reviewer
-- [ ] 2a plan note  - [ ] 2b diff tint  - [ ] 2c mixed (timers, gap, sparkline)  - [ ] 2d code wrap
-- [ ] 2 the eight pictures approved
-- [ ] 3a images through the layer  - [ ] 3b badge registry  - [ ] 3c section variants
-- [ ] 4 fmt  - [ ] 4 clippy  - [ ] 4 gate widened
-- [ ] 5 CLAUDE.md facts (one droppable change)
-- [ ] 6 flaky contract test
-- [ ] A expires  - [ ] C pen migration (pieces: ...)
+- [x] 1 timeline fix landed, goldens approved by a reviewer
+- [x] 2a plan note  - [x] 2b diff tint  - [x] 2c mixed (timers, gap, sparkline)  - [x] 2d code wrap
+- [x] 2 the eight pictures approved (plan and code--narrow after a reviewer's defects were fixed:
+  a middle dot before a step's note, Q8; a token wider than a row cut where the row ends)
+- [x] 3a images through the layer  - [x] 3b badge registry  - [x] 3c section variants (columns not started)
+- [x] 4 fmt  - [x] 4 clippy  - [x] 4 gate widened
+- [x] 5 CLAUDE.md facts (one droppable change)
+- [x] 6 flaky contract test
+- [x] A expires  - [x] D the focused diff wrap
+- [ ] C pen migration (pieces: `Pen::on`; every vellum drawer; margin's diffblock.rs, tabs.rs,
+  components.rs done; scene.rs left, 89 `.on(` calls)
