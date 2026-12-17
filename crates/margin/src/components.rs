@@ -3428,7 +3428,7 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     } else {
         let a = g.area();
         vellum::image::halfblocks(&mut g, img, Rect::new(ind, 1, cols, rows), g0, a);
-        x = parts::tag(&mut g.pen(g0, a), x + 2, 0, "image: blocks", p.grey1);
+        x = vellum::image::fallback_tag(&mut g.pen(g0, a), x + 2, 0, p.grey1);
     }
     let _ = x;
     Drawn { grid: Some(g), images, ..Default::default() }

@@ -34,7 +34,7 @@ Bottom up; each file's `//!` header says more.
 | `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |
 | `timeline` | Who ran when: lanes of spans on one time axis, to the eighth of a cell, with a now line and a shape for each status. |
 | `meter` | Budget meters: used of a limit as a slim bar with threshold zones, a projection, segments, and shared columns for a stack. |
-| `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback. |
+| `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback with the tag that names it. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
 | `edit` | The text editing model: a buffer that stays NFC and on grapheme boundaries, a cursor, a selection, a kill buffer, the readline key table, and a soft wrap that maps offsets to rows and columns. |
 | `controls` | Form controls, each a pure state machine (`handle(event, now)`) and a drawing: text field, text area, toggle, slider, choice with "other…", and a form with a focus order and validation. In a text area `Enter` starts a line and `Alt-Enter` submits (`EnterKey` swaps the two); in a form `Tab` and `Shift-Tab` move the focus both ways and `Enter` moves on, submitting on the button. `Shift-Enter` is whatever the terminal sends: one whose config maps it to `ESC CR` has made it an Alt-Enter, which `input`'s spec `enter_and_its_combinations_as_terminals_send_them` pins. |

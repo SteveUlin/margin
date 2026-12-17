@@ -18,6 +18,8 @@ use crate::color::Rgb;
 use crate::grid::{Grid, Sym};
 use crate::input::Event;
 use crate::layout::Rect;
+use crate::parts;
+use crate::pen::Pen;
 use crate::style::Style;
 use std::fmt::Write;
 use std::path::Path;
@@ -194,7 +196,8 @@ pub fn kitty_probe() -> &'static str {
 }
 
 /// The fallback: each cell shows two pixels stacked, as the upper-half block `▀` with the top colour
-/// as foreground and the bottom as background. A dim `image: blocks` tag says it's a fallback.
+/// as foreground and the bottom as background. It draws the image and nothing else: the caller
+/// says it is a fallback with [`fallback_tag`], on a row of its own choosing.
 /// The image fills `slot`; only the cells of it inside `clip` (and on the grid) are drawn, so a
 /// narrow clip cuts the image and does not rescale it. An image with no pixels draws as `bg`.
 pub fn halfblocks(g: &mut Grid, img: &Image, slot: Rect, bg: Rgb, clip: Rect) {
@@ -208,6 +211,19 @@ pub fn halfblocks(g: &mut Grid, img: &Image, slot: Rect, bg: Rgb, clip: Rect) {
             let bot = img.area(x0, y0 + sy, x0 + sx, y0 + 2.0 * sy, bg);
             g.put(x, y, "▀", Style::fg(top).on(bot));
         }
+    }
+}
+
+/// The tag that says an image is the halfblock fallback and not the picture itself: a dim
+/// `image: blocks` pill ([`parts::tag`]) at (x, y), in `ink`. Blocky colours with no word beside
+/// them read as a broken image, so whoever draws [`halfblocks`] draws this on a row beside it.
+/// It gives way whole, never cut: with no room for the words it is `blocks`, and with no room
+/// for that it is nothing. Returns the x after it (`x` when nothing was drawn).
+pub fn fallback_tag(pen: &mut Pen, x: u16, y: u16, ink: Rgb) -> u16 {
+    let room = if y >= pen.clip.y && y < pen.clip.bottom() && x >= pen.clip.x { pen.clip.right().saturating_sub(x) as usize } else { 0 };
+    match ["image: blocks", "blocks"].into_iter().find(|t| crate::text::width(t) + 2 <= room) {
+        Some(text) => parts::tag(pen, x, y, text, ink),
+        None => x,
     }
 }
 
@@ -635,6 +651,38 @@ mod tests {
                 }
             }
         }
+    }
+    /// The fallback's tag: the words on a faint body of their own colour between round caps;
+    /// in less room the one word that names the renderer; in less than that nothing, and the
+    /// x handed back is the x it was given. Never a cut word.
+    #[test]
+    fn the_fallback_tag_names_the_renderer_and_gives_way_whole() {
+        let (ground, ink) = (Rgb(10, 10, 10), Rgb(200, 200, 200));
+        let draw = |w: u16| {
+            let mut g = Grid::new(w + 2, 1);
+            let end = fallback_tag(&mut g.pen(ground, Rect::new(1, 0, w, 1)), 1, 0, ink);
+            (g.to_styled_text(&[("ground", ground), ("ink", ink), ("body", ink.mix(ground, 0.78))]), end)
+        };
+        let (l, r) = (parts::CAP_L, parts::CAP_R);
+        let (wide, end) = draw(18);
+        crate::grid::assert_lines(
+            &wide,
+            &[&format!(" {l}image: blocks{r}"), "", ".abbbbbbbbbbbbba....", "", "a = body on ground", "b = ink on body bold"],
+        );
+        assert_eq!(end, 16);
+        assert_eq!(draw(15).0.lines().next(), Some(format!(" {l}image: blocks{r}").as_str()), "natural: it fits exactly");
+        let (narrow, end) = draw(14);
+        crate::grid::assert_lines(&narrow, &[&format!(" {l}blocks{r}"), "", ".abbbbbba.......", "", "a = body on ground", "b = ink on body bold"]);
+        assert_eq!(end, 9);
+        assert_eq!(draw(8).1, 9, "the one word fits exactly");
+        assert_eq!(draw(7), ("\n\n.........\n".to_string(), 1), "no room: nothing, and no cut word");
+        // off the clip's row, past its right edge, at the far corner: nothing, no panic
+        let mut g = Grid::new(4, 2);
+        let a = g.area();
+        assert_eq!(fallback_tag(&mut g.pen(ground, a), 9, 0, ink), 9);
+        assert_eq!(fallback_tag(&mut g.pen(ground, Rect::new(0, 0, 40, 1)), 0, 1, ink), 0);
+        assert_eq!(fallback_tag(&mut g.pen(ground, a), u16::MAX, u16::MAX, ink), u16::MAX);
+        assert_eq!(g.to_text(), "\n\n", "nothing was written");
     }
     #[test]
     fn fit_downscales_and_keeps_aspect() {

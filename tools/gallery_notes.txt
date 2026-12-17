@@ -306,9 +306,12 @@ sine: A sine wave. Check it is smooth with no stray or missing dots. Also shot u
 ramp: A ramp from one step up to the full height, across the width. At natural (24 columns on 3 rows) each step is one eighth taller. Wide has more columns than eighths, so some neighbours are level; too narrow climbs two eighths a column. Check the steps are even at each width, with no jump larger than that. Also shot under Zellij.
 
 [image::halfblocks] The fallback for showing an image where the terminal has no image support: two pixels a cell, in half blocks.
-test-card: A test card. Check colours and proportions, and the dim "image: blocks" tag that says it is a fallback.
+test-card: A test card under the tag an app draws over a fallback image (image::fallback_tag). Check colours and proportions, and that the dim tag on the first row says it is a fallback: "image: blocks" wide, "blocks" alone at natural, where the words do not fit. Too narrow is one row of four cells: the image alone, since no tag fits there.
 no-pixels: An image with no pixels. A plain background, no crash and no garbage.
 cut-by-its-clip: An image bigger than its room. It should be cropped, not squashed.
+
+[image::fallback_tag] The dim tag that says an image is the halfblock fallback and not the picture itself. An app draws it on a row beside the image.
+default: Wide and natural, "image: blocks" on a faint body with round caps, with plain ground after it when there is room. Too narrow, the one word "blocks", whole. It is never a cut word.
 
 [image::kitty_place] A real image placed in the terminal with the kitty graphics protocol.
 test-card: The same test card as a real image. Check it is sharp and fills its rectangle exactly. Also shot under Zellij.

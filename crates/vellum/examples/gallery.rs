@@ -909,6 +909,18 @@ fn budgets() -> [Meter<'static>; 4] {
     ]
 }
 
+/// The slot of a fallback image under its tag: the tag on the clip's first row, where an app
+/// draws it (on the row over the image), and the rows under it for the image. A clip of one
+/// row has no room for both: the image takes it.
+fn under_tag(s: &mut Stage) -> Rect {
+    if s.h < 2 {
+        return s.clip;
+    }
+    s.g.fill(Rect::new(s.x, s.y, s.w, 1), Style::default().on(GROUND));
+    image::fallback_tag(&mut s.g.pen(GROUND, s.clip), s.x, s.y, P.grey1);
+    Rect::new(s.x, s.y + 1, s.w, s.h - 1)
+}
+
 fn card() -> Image {
     let (w, h) = (240u32, 160u32);
     let stops = [P.red, P.yellow, P.green, P.blue, P.purple];
@@ -1116,10 +1128,11 @@ fn entries() -> Vec<Entry> {
         entry!(over, "plot::Braille::draw", "sine", Fixed([(40, 4), (24, 3), (8, 2)]), |s| sine(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
         entry!(over, "plot::Blocks::draw", "ramp", Fixed([(40, 3), (24, 3), (8, 2)]), |s| ramp(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
         // image
-        entry!(rect, "image::halfblocks", "test-card", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &card(), s.clip, GROUND, s.clip)).zellij(),
+        entry!(rect, "image::halfblocks", "test-card", Fixed(PICTURE), |s| { let slot = under_tag(s); image::halfblocks(&mut s.g, &card(), slot, GROUND, s.clip) }).zellij(),
         entry!(rect, "image::halfblocks", "no-pixels", Fixed(PICTURE), |s| image::halfblocks(&mut s.g, &Image::from_rgba(0, 0, Vec::new()), s.clip, GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, 24, 6)), "image::halfblocks", "cut-by-its-clip", Fixed([(28, 6), (24, 6), (10, 3)]), |s| image::halfblocks(&mut s.g, &card(), Rect::new(s.x, s.y, 24, 6), GROUND, s.clip)),
         entry!(kitty, "image::kitty_place", "test-card", Fixed(PICTURE), |s| image::kitty_place(&card().fit(s.w as u32 * s.cell.0 as u32, s.h as u32 * s.cell.1 as u32), s.w, s.h)).zellij(),
+        entry!(run, "image::fallback_tag", "default", Fixed([(21, 1), (15, 1), (10, 1)]), |s| image::fallback_tag(&mut s.g.pen(GROUND, s.clip), s.x, s.y, P.grey1)),
         // parts::section comes last on purpose: an entry added in the middle moves every later
         // picture on its page, and a kitty placement is not pixel-identical at another row (ran
         // 2026-12-16: three blessed image.kitty_place pictures changed when it stood after frame)
