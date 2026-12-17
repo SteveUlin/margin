@@ -1579,14 +1579,18 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            let mut g = new_grid(w, rows.len().max(1) as u16 + top, g0);
+            let mut g = Grid::new(w, rows.len().max(1) as u16 + top);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             for (i, (l, n, from)) in rows.iter().enumerate() {
                 let y = i as u16 + top;
-                g.tint(Rect::new(ind, y, w.saturating_sub(ind + 1), 1), p.bg1);
-                put(&mut g, ind, y, if *from == 0 { "▏" } else { "┊" }, Style::fg(p.bg4).on(p.bg1));
+                pen.g.tint(Rect::new(ind, y, w.saturating_sub(ind + 1), 1), p.bg1);
+                // the raised ground of the row just tinted
+                let mut raised = pen.on(p.bg1);
+                raised.put(ind, y, if *from == 0 { "▏" } else { "┊" }, Style::fg(p.bg4));
                 match hl.as_ref().and_then(|h| h.get(*n)) {
                     None => {
-                        put(&mut g, ind + 2, y, l, Style::fg(p.aqua).on(p.bg1));
+                        raised.put(ind + 2, y, l, Style::fg(p.aqua));
                     }
                     Some(line) => {
                         // a row is a run of the line's characters (and the … of a cut, which
@@ -1600,13 +1604,13 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                                 _ => crate::highlight::Role::Punct,
                             };
                             if r != run_role && !run.is_empty() {
-                                x = put(&mut g, x, y, &run, Style::fg(crate::highlight::color(p, run_role)).on(p.bg1));
+                                x = raised.put(x, y, &run, Style::fg(crate::highlight::color(p, run_role)));
                                 run.clear();
                             }
                             run_role = r;
                             run.push(c);
                         }
-                        put(&mut g, x, y, &run, Style::fg(crate::highlight::color(p, run_role)).on(p.bg1));
+                        raised.put(x, y, &run, Style::fg(crate::highlight::color(p, run_role)));
                     }
                 }
             }
@@ -1614,7 +1618,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             if !lang.is_empty() && !lines.is_empty() {
                 let lw = width(lang) as u16;
                 if w > ind + lw + 12 && width(lines[0]) as u16 + lw + 4 < room as u16 {
-                    put(&mut g, w.saturating_sub(lw + 2), top, lang, Style::fg(p.grey0).on(p.bg1));
+                    pen.on(p.bg1).put(w.saturating_sub(lw + 2), top, lang, Style::fg(p.grey0));
                 }
             }
             Drawn { grid: Some(g), lead: top, ..Default::default() }
