@@ -11,7 +11,7 @@ use crate::highlight::{self, Role};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Command;
-use vellum::color::Rgb;
+use vellum::color::{Palette, Rgb};
 use vellum::grid::Grid;
 use vellum::layout::Rect;
 use vellum::parts;
@@ -247,15 +247,57 @@ fn text_rows(text: &str) -> Vec<Row> {
 /// One cell of a drawn line.
 type Cell = (char, Style);
 
+/// A comment's ink on a ground. On the pane's ground it is the language's dim grey (grey0); on
+/// a changed line's tint it is lifted to read at 3:1 or better (WCAG; the test
+/// `a_comment_on_any_diff_tint_reads_at_three_to_one` measures it): grey2 on the line's tint
+/// (4.0 red, 3.5 green), still dimmer than code. On the strong tint of a changed token grey2
+/// measures 2.9 (red) and 2.2 (green), and grey2 blended toward fg less still, so a changed
+/// comment takes the text's own ink, fg, the one palette ink that reaches 3:1 on both (4.2, 3.1).
+fn comment_ink(p: &Palette, ground: Rgb) -> Rgb {
+    if ground == p.bg0 {
+        highlight::color(p, Role::Comment)
+    } else if ground == p.hl_red || ground == p.hl_green {
+        p.fg
+    } else {
+        p.grey2
+    }
+}
+
 /// A line of code as cells: each character in its language's color (`roles`, one per character;
 /// none: plain), on the line's ground. A changed span takes the stronger tint, and the color of
 /// difftastic's class for it where it has one: its change highlighting comes first.
+///
+/// difftastic reports a changed run as one span per token, without the blanks between them, so
+/// a blank with a changed character on each side (past any other unchanged blanks) takes the
+/// stronger tint too: the run reads as one. Leading and trailing blanks, and a blank next to
+/// unchanged text, stay on the line's ground.
 fn cells(src: &str, roles: Option<&[Role]>, changed: &[Span], ground: Rgb, hl: Rgb, cx: &Ctx) -> Vec<Cell> {
+    let chars: Vec<(usize, char)> = src.char_indices().collect();
+    let spans: Vec<Option<&Span>> = chars.iter().map(|&(bi, _)| changed.iter().find(|&&(s, e, _)| bi >= s && bi < e)).collect();
+    // for each character, whether the nearest character before it (after it) that is not an
+    // unchanged blank is changed; the line's ends count as unchanged
+    let reach = |order: &mut dyn Iterator<Item = usize>| {
+        let mut seen = vec![false; chars.len()];
+        let mut last = false;
+        for j in order {
+            seen[j] = last;
+            if spans[j].is_some() {
+                last = true;
+            } else if !chars[j].1.is_whitespace() {
+                last = false;
+            }
+        }
+        seen
+    };
+    let (before, after) = (reach(&mut (0..chars.len())), reach(&mut (0..chars.len()).rev()));
     let mut out = Vec::new();
-    for (ci, (bi, ch)) in src.char_indices().enumerate() {
-        let span = changed.iter().find(|&&(s, e, _)| bi >= s && bi < e);
+    for (ci, &(_, ch)) in chars.iter().enumerate() {
+        let span = spans[ci];
+        let bridged = span.is_none() && ch.is_whitespace() && before[ci] && after[ci];
+        let bg = if span.is_some() || bridged { hl } else { ground };
         let role = span.and_then(|s| s.2).or_else(|| roles.and_then(|r| r.get(ci).copied())).unwrap_or(Role::Plain);
-        let st = Style::fg(highlight::color(cx.p, role)).on(if span.is_some() { hl } else { ground });
+        let ink = if role == Role::Comment { comment_ink(cx.p, bg) } else { highlight::color(cx.p, role) };
+        let st = Style::fg(ink).on(bg);
         if ch == '\t' {
             // an indent four cells wide, as a code block draws it (vellum's `put` alone would
             // make it one blank cell)
@@ -594,6 +636,64 @@ mod tests {
         let (wide, _) = text(&b, 120, None);
         let l: Vec<&str> = wide.lines().collect();
         assert!(l[2].trim_start().starts_with("│  5 let a = 1;") && l[3].contains("5 old(a)") && l[3].contains("│  6 new(a)"), "{wide}");
+    }
+
+    /// WCAG 2 contrast ratio of two colours: (L1 + 0.05) / (L2 + 0.05) on relative luminance.
+    fn contrast(a: Rgb, b: Rgb) -> f32 {
+        let lum = |c: Rgb| {
+            let lin = |v: u8| {
+                let v = v as f32 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// difftastic reports a changed run as one span per token and leaves the blanks between them
+    /// out, so the strong tint showed a notch of the line's tint at every blank (seen in the
+    /// first diff board pictures, 2026-12-17). A blank between two changed spans joins them; the
+    /// line's leading indent, its trailing blanks and a blank that has unchanged text on one
+    /// side stay on the line's tint.
+    #[test]
+    fn changed_tokens_read_as_one_run_and_the_indent_and_unchanged_text_keep_the_line_tint() {
+        let p = &EVERFOREST;
+        let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "adds": 1, "dels": 0, "rows": [
+            {"l": null, "r": 1, "lt": null, "rt": "    let secs = 1 ", "lc": null, "rc": [[4, 7, "keyword"], [8, 12, "normal"], [15, 16, "normal"]]},
+        ]}))
+        .unwrap();
+        let (t, g) = text(&b, 50, None);
+        // stacked at 50 cells: the line's text starts at x 7 on row 1
+        let bg: Vec<Option<Rgb>> = (0..17).map(|i| g.get(7 + i, 1).unwrap().style.bg).collect();
+        let (lo, hi) = (Some(p.bg_green), Some(p.hl_green));
+        assert_eq!(&bg[0..4], [lo; 4], "the indent stays on the line's tint\n{t}");
+        assert_eq!(&bg[4..12], [hi; 8], "`let secs` is one strong run, the blank between them included\n{t}");
+        assert_eq!(&bg[12..15], [lo; 3], "a blank between a change and unchanged text, and the unchanged `=`, keep the line's tint\n{t}");
+        assert_eq!((bg[15], bg[16]), (hi, lo), "the changed `1`, then the trailing blank on the line's tint\n{t}");
+    }
+
+    /// A comment's ink is grey0, dim against the pane's ground, and about 1.4:1 on the strong
+    /// green tint (2026-12-17). On every tint a changed line takes, it reads at 3:1 or better
+    /// (WCAG's floor for large text, measured here), and an unchanged line's comment stays dim.
+    #[test]
+    fn a_comment_on_any_diff_tint_reads_at_three_to_one() {
+        let p = &EVERFOREST;
+        let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "language": "Rust", "adds": 1, "dels": 1, "rows": [
+            {"l": 1, "r": 1, "lt": "// keep note", "rt": "// keep note", "lc": null, "rc": null},
+            {"l": 2, "r": 2, "lt": "// old note", "rt": "// new note", "lc": [[3, 6, "comment"]], "rc": [[3, 6, "comment"]]},
+        ]}))
+        .unwrap();
+        let (t, g) = text(&b, 50, None);
+        let at = |x: u16, y: u16| g.get(x, y).unwrap().style;
+        // stacked at 50 cells: text from x 7; row 1 unchanged, row 2 removed, row 3 added
+        assert_eq!((at(7, 1).fg, at(7, 1).bg), (Some(p.grey0), Some(p.bg0)), "an unchanged comment is dim\n{t}");
+        for (x, y, tint) in [(7, 2, p.bg_red), (10, 2, p.hl_red), (7, 3, p.bg_green), (10, 3, p.hl_green)] {
+            let st = at(x, y);
+            assert_eq!(st.bg, Some(tint), "cell {x},{y}\n{t}");
+            let ink = st.fg.unwrap();
+            assert!(contrast(ink, tint) >= 3.0, "comment ink {ink:?} on {tint:?} reads at {:.2}:1\n{t}", contrast(ink, tint));
+        }
     }
 
     #[test]
