@@ -1195,18 +1195,15 @@ pub fn pill_cell_width(text: &str) -> u16 {
 }
 
 /// Draw a status pill in its slot, aligned as the column is. The cell owns its slot: every
-/// cell of it is on `ground` but the pill's body, which is on its fill, so a stripe or a
-/// selection shows beside the pill and under its round caps. In a slot too narrow for the
+/// cell of it is on the pen's ground but the pill's body, which is on its fill, so a stripe or
+/// a selection shows beside the pill and under its round caps. In a slot too narrow for the
 /// whole pill it gives way in steps, each bold in the status's colour and each readable
 /// without it: the word with no body, cut with `…` while it has [`PILL_WORD_MIN`] cells
 /// (`merg…`), then one cell, the caller's mark or the word's first letter (`m`). The body goes
 /// first because its caps cost two cells of the word; the colour alone is never the signal.
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-#[allow(clippy::too_many_arguments)]
-pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell: &PillCell, ground: Rgb, clip: Rect) {
+pub fn table_pill(pen: &mut Pen, x0: u16, y: u16, slot: Slot, align: Align, cell: &PillCell) {
     let left = x0.saturating_add(slot.x);
-    let own = Rect::new(left, y, slot.w, 1).intersect(clip);
-    g.fill(own, Style::default().on(ground));
+    let mut pen = Pen::new(pen.g, Rect::new(left, y, slot.w, 1), pen.ground, pen.clip);
     let full = pill_cell_width(cell.text);
     if full == 0 || slot.w == 0 {
         return;
@@ -1228,7 +1225,6 @@ pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell:
         Align::Right => pad,
         Align::Center => pad / 2,
     });
-    let mut pen = g.pen(ground, own);
     if whole {
         parts::pill(&mut pen, x, y, &shown, cell.look);
     } else {
@@ -1640,7 +1636,7 @@ mod tests {
                             accent: body,
                             short: below(&mut s, 4) == 0,
                         };
-                        table_pill(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], &cell, ground, clip);
+                        table_pill(&mut g.pen(ground, clip), x0, y, slot, ALIGNS[below(&mut s, 3) as usize], &cell);
                         "pill"
                     }
                     _ => {
@@ -2246,7 +2242,7 @@ mod tests {
         let draw = |w: u16, align: Align, cell: &PillCell| {
             let mut g = Grid::new(12, 1);
             let a = g.area();
-            table_pill(&mut g, 1, 0, Slot { col: 0, x: 0, w }, align, cell, ground, a);
+            table_pill(&mut g.pen(ground, a), 1, 0, Slot { col: 0, x: 0, w }, align, cell);
             g.to_styled_text(&[("ground", ground), ("fill", fill), ("ink", p.bg0)])
         };
         let (l, r) = (parts::CAP_L, parts::CAP_R);

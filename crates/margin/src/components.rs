@@ -3648,14 +3648,12 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // a pill column too narrow for its widest pill is a column of bare words, every row
             let short = kind == ColKind::Pill && slot.w < lay.cols[slot.col].natural;
             widgets::table_pill(
-                &mut g,
+                &mut g.pen(ground, a),
                 lay.ind,
                 0,
                 *slot,
                 lay.cols[slot.col].align,
                 &widgets::PillCell { text: &word, mark: "", look, accent: color, short },
-                ground,
-                a,
             );
             continue;
         }
