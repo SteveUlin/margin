@@ -1109,13 +1109,12 @@ pub fn table_row_ground(th: &Theme, row: usize, selected: bool, ground: Rgb) -> 
 }
 
 /// Draw one cell's pieces in its slot: cut to the slot's width with `…`, then aligned. The
-/// cell owns its slot: every cell of it is on `ground`, the padding beside the text included,
-/// so a caller need not paint under a table (and a mark drawn in the slot goes on after it).
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-#[allow(clippy::too_many_arguments)]
-pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: Vec<Piece>, ground: Rgb, clip: Rect) {
+/// cell owns its slot: every cell of it is on the pen's ground, the padding beside the text
+/// included, so a caller need not paint under a table (and a mark drawn in the slot goes on
+/// after it).
+pub fn table_cell(pen: &mut Pen, x0: u16, y: u16, slot: Slot, align: Align, ps: Vec<Piece>) {
     let left = x0.saturating_add(slot.x);
-    g.fill(Rect::new(left, y, slot.w, 1).intersect(clip), Style::default().on(ground));
+    pen.fill(Rect::new(left, y, slot.w, 1));
     let ps = truncate_pieces(ps, slot.w as usize);
     let pad = slot.w.saturating_sub(pieces_width(&ps).min(u16::MAX as usize) as u16);
     let x = left.saturating_add(match align {
@@ -1123,7 +1122,7 @@ pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: V
         Align::Right => pad,
         Align::Center => pad / 2,
     });
-    put_pieces(g, x, y, &ps, ground, clip);
+    put_pieces(pen.g, x, y, &ps, pen.ground, pen.clip);
 }
 
 /// A column's title as the header prints it in `w` cells: the title in bold, and for the
@@ -1156,7 +1155,7 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
         g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
         for s in slots {
             let Some(c) = cols.get(s.col) else { continue };
-            table_cell(g, x0, y, *s, c.align, title_pieces(th, c, s.w), ground, clip);
+            table_cell(&mut g.pen(ground, clip), x0, y, *s, c.align, title_pieces(th, c, s.w));
         }
         y = y.saturating_add(1);
     }
@@ -1334,7 +1333,7 @@ pub fn table_footer(
     for s in slots {
         let Some(c) = cols.get(s.col) else { continue };
         let ps = cells.get(s.col).map(|ps| ps.iter().map(|(t, st)| (t.clone(), st.bold())).collect()).unwrap_or_default();
-        table_cell(g, x0, y, *s, c.align, ps, ground, clip);
+        table_cell(&mut g.pen(ground, clip), x0, y, *s, c.align, ps);
     }
     2
 }
@@ -1607,7 +1606,14 @@ mod tests {
                 let text = TEXTS[below(&mut s, 6) as usize];
                 let what = match kind {
                     0 => {
-                        table_cell(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], vec![(text.to_string(), Style::default())], ground, clip);
+                        table_cell(
+                            &mut g.pen(ground, clip),
+                            x0,
+                            y,
+                            slot,
+                            ALIGNS[below(&mut s, 3) as usize],
+                            vec![(text.to_string(), Style::default())],
+                        );
                         "cell"
                     }
                     1 => {
@@ -2183,8 +2189,8 @@ mod tests {
         let a = g.area();
         let bg = EVERFOREST.bg0;
         assert_eq!(table_header(&mut g, 1, 0, &cols, &slots, &t, bg, a), 2);
-        table_cell(&mut g, 1, 2, slots[0], Align::Left, vec![("abcdefghij".into(), Style::default())], bg, a);
-        table_cell(&mut g, 1, 2, slots[1], Align::Right, vec![("7".into(), Style::default())], bg, a);
+        table_cell(&mut g.pen(bg, a), 1, 2, slots[0], Align::Left, vec![("abcdefghij".into(), Style::default())]);
+        table_cell(&mut g.pen(bg, a), 1, 2, slots[1], Align::Right, vec![("7".into(), Style::default())]);
         assert_lines(
             &g.to_styled_text(&[("header", t.header), ("line", t.rule_color), ("ground", bg)]),
             &[

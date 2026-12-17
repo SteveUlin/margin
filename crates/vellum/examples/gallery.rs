@@ -245,7 +245,7 @@ impl Stage {
                     2 => widgets::who_pieces(th, row.2),
                     _ => widgets::run_pieces(th, row.3, s.w),
                 };
-                widgets::table_cell(&mut self.g, self.x, y, *s, cols[s.col].align, ps, ground, self.clip);
+                widgets::table_cell(&mut self.g.pen(ground, self.clip), self.x, y, *s, cols[s.col].align, ps);
             }
         }
     }
@@ -267,7 +267,9 @@ impl Stage {
             self.g.fill(Rect::new(self.x, y, widgets::table_width(&slots), 1).intersect(self.clip), Style::default().on(ground));
             for s in &slots {
                 match s.col {
-                    0 => widgets::table_cell(&mut self.g, self.x, y, *s, Align::Left, vec![(name.to_string(), Style::fg(P.fg))], ground, self.clip),
+                    0 => {
+                        widgets::table_cell(&mut self.g.pen(ground, self.clip), self.x, y, *s, Align::Left, vec![(name.to_string(), Style::fg(P.fg))])
+                    }
                     1 => widgets::table_pill(&mut self.g, self.x, y, *s, Align::Left, &soft_pill(status, *color, ground), ground, self.clip),
                     _ => widgets::table_bar(&mut self.g, self.x, y, *s, &bar_cell(*frac, &format!("{:.0}%", frac * 100.0)), ground, self.clip),
                 }
@@ -1029,9 +1031,9 @@ fn entries() -> Vec<Entry> {
         entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))], GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))], GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))], GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))])),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))])),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))])),
         // controls
         entry!(rect, "controls::text_field", "empty", Fixed(FIELD), |s| controls::text_field(&mut s.g, s.clip, &TextField::new(), &at(Focus::On), s.clip)),
         entry!(rect, "controls::text_field", "placeholder", Fixed(FIELD), |s| controls::text_field(&mut s.g, s.clip, &TextField::new().with_placeholder("who is asking"), &at(Focus::Off), s.clip)),

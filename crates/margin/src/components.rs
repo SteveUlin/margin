@@ -3674,7 +3674,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         }
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
             let (align, pw) = (lay.cols[slot.col].align, widgets::pieces_width(&ps).min(slot.w as usize) as u16);
-            widgets::table_cell(&mut g, lay.ind, i as u16, *slot, align, ps, ground, a);
+            widgets::table_cell(&mut g.pen(ground, a), lay.ind, i as u16, *slot, align, ps);
             // the cell after a strip's last mark: not blank, so the newest run is drawn the
             // size of the others (widgets::SYMBOL_SPACE). After the cell, which owns its slot
             // and would blank a guard that falls inside it
