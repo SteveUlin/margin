@@ -5,7 +5,7 @@
 //! and re-flows the same rows to any pane width. difftastic is a program margin runs, never a
 //! library: `difft_bin` finds it.
 
-use crate::components::{icon, in_full, Ctx, Drawn, TX};
+use crate::components::{code_rows, icon, in_full, Ctx, Drawn, TX};
 use crate::doc::Block;
 use crate::highlight::{self, Role};
 use serde_json::{json, Value};
@@ -312,14 +312,19 @@ fn cells(src: &str, roles: Option<&[Role]>, changed: &[Span], ground: Rgb, hl: R
     out
 }
 
-/// Cells in rows of `maxw`: wrapped when `full` (the block has the focus), else one row cut with `…`.
+/// Cells in rows of `maxw`: wrapped between tokens when `full` (the block has the focus), else one
+/// row cut with `…`.
 fn fit(mut cells: Vec<Cell>, maxw: usize, full: bool, ground: Rgb, cx: &Ctx) -> Vec<Vec<Cell>> {
     let maxw = maxw.max(1);
     if cells.len() <= maxw {
         return vec![cells];
     }
     if full {
-        return cells.chunks(maxw).map(|c| c.to_vec()).collect();
+        // between tokens, as a code block wraps (`code_rows`): the rows partition the cells, so
+        // each keeps its tint and ink
+        let chars: Vec<char> = cells.iter().map(|c| c.0).collect();
+        let mut rest = cells.into_iter();
+        return code_rows(&chars, maxw).into_iter().map(|n| rest.by_ref().take(n).collect()).collect();
     }
     cells.truncate(maxw - 1);
     cells.push(('…', Style::fg(cx.p.grey1).on(ground)));
@@ -740,6 +745,63 @@ mod tests {
             let ink = st.fg.unwrap();
             assert!(contrast(ink, tint) >= 3.0, "comment ink {ink:?} on {tint:?} reads at {:.2}:1\n{t}", contrast(ink, tint));
         }
+    }
+
+    /// A focused diff wraps a line longer than its half. It cut every `maxw` cells, inside
+    /// identifiers and `::` (2026-12-17, the diff board pictures); it breaks between tokens,
+    /// as a code block does, and the rows are the line's cells exactly, each with its style.
+    #[test]
+    fn a_focused_line_wraps_between_tokens_and_keeps_every_cell_and_style() {
+        let p = &EVERFOREST;
+        let (state, doc) = (State::default(), serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": []})).unwrap());
+        let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let cx = Ctx {
+            doc: &doc,
+            state: &state,
+            p,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: None,
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: false,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &crate::components::NO_SORTS,
+        };
+        let src = "    let total_seconds = std::time::compute(minutes) * 60; // a comment that runs on";
+        let roles: Vec<Role> = src.char_indices().map(|(i, _)| if i >= 58 { Role::Comment } else { Role::Plain }).collect();
+        // `compute(minutes)` changed, so a break inside it would show in the tint too
+        let line = cells(src, Some(&roles), &[(35, 51, None)], p.bg_green, p.hl_green, &cx);
+        for maxw in [14, 17, 20, 23, 30] {
+            let rows = fit(line.clone(), maxw, true, p.bg_green, &cx);
+            assert_eq!(rows.concat(), line, "maxw {maxw}: the rows are the line's cells, every style kept");
+            let s: Vec<String> = rows.iter().map(|r| r.iter().map(|c| c.0).collect()).collect();
+            for (r, row) in rows.iter().enumerate() {
+                assert!(row.len() <= maxw, "maxw {maxw}: row {r} is {} cells: {s:?}", row.len());
+            }
+            for w in s.windows(2) {
+                let (a, b) = (w[0].chars().last().unwrap(), w[1].chars().next().unwrap());
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                assert!(!(word(a) && word(b)), "maxw {maxw}: a break inside a word: {s:?}");
+                assert!(!(a == ':' && b == ':'), "maxw {maxw}: a break inside `::`: {s:?}");
+            }
+        }
+        // the comment split across rows keeps its ink on the next row
+        let rows = fit(line.clone(), 20, true, p.bg_green, &cx);
+        let last = rows.last().unwrap();
+        assert!(last.iter().all(|c| c.1.fg == Some(comment_ink(p, p.bg_green))), "{rows:?}");
     }
 
     #[test]
