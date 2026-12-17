@@ -3732,8 +3732,6 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let p = cx.p;
     let g0 = p.bg0;
     let th = theme::current();
-    let mut g = new_grid(w, 1, g0);
-    let a = g.area();
     let vals = match b.opt("data") {
         None => outcomes(b.f.get("values")),
         Some(name) => {
@@ -3754,16 +3752,19 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let end = if b.flag("summary") { edge.saturating_sub(SUMMARY_W + 2) } else { edge };
     // the label keeps up to half the line; the strip takes the rest, newest runs first
     let label = truncate(b.s("label"), (end.saturating_sub(ind) / 2) as usize);
-    let lx = put(&mut g, ind, 0, &label, Style::fg(p.fg).on(g0));
+    let mut g = Grid::new(w, 1);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
+    let lx = pen.put(ind, 0, &label, Style::fg(p.fg));
     let room = end.saturating_sub(lx + if label.is_empty() { 0 } else { 2 });
     let ps = widgets::run_pieces(&th, &vals, room);
-    widgets::put_pieces(&mut g.pen(g0, a), end.saturating_sub(widgets::pieces_width(&ps) as u16), 0, &ps);
+    widgets::put_pieces(&mut pen, end.saturating_sub(widgets::pieces_width(&ps) as u16), 0, &ps);
     if !ps.is_empty() {
         // the cell after the newest run: not blank (widgets::SYMBOL_SPACE)
-        widgets::symbol_guard(&mut g.pen(g0, a), end, 0);
+        widgets::symbol_guard(&mut pen, end, 0);
     }
     if let Some((text, newest_failed)) = widgets::run_summary(&vals).filter(|_| b.flag("summary")) {
-        right(&mut g.pen(g0, a), 0, &text, Style::fg(if newest_failed { p.red } else { p.grey1 }), w);
+        right(&mut pen, 0, &text, Style::fg(if newest_failed { p.red } else { p.grey1 }), w);
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
@@ -3773,9 +3774,11 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
 fn draw_feed(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let p = cx.p;
     let g0 = p.bg0;
-    let mut g = new_grid(w, 1, g0);
-    let x = put(&mut g, ind + TX, 0, "feed", Style::fg(p.grey1).on(g0));
-    put(&mut g, x + 1, 0, &truncate(b.s("name"), 16), Style::fg(p.grey1).on(g0));
+    let mut g = Grid::new(w, 1);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
+    let x = pen.put(ind + TX, 0, "feed", Style::fg(p.grey1));
+    pen.put(x + 1, 0, &truncate(b.s("name"), 16), Style::fg(p.grey1));
     Drawn { grid: Some(g), ..Default::default() }
 }
 
@@ -3805,15 +3808,11 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let img = cx.images.get(&b.id).and_then(|i| i.as_ref());
     let alt = if b.s("alt").is_empty() { b.s("path") } else { b.s("alt") };
     let Some(img) = img else {
-        let mut g = new_grid(w, 1, g0);
-        put(&mut g, ind, 0, icon::WARN, Style::fg(p.red).on(g0));
-        put(
-            &mut g,
-            ind + TX,
-            0,
-            &truncate(&format!("image missing: {}", b.s("path")), w.saturating_sub(ind + TX + 1) as usize),
-            Style::fg(p.red).on(g0),
-        );
+        let mut g = Grid::new(w, 1);
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, g0, a);
+        pen.put(ind, 0, icon::WARN, Style::fg(p.red));
+        pen.put(ind + TX, 0, &truncate(&format!("image missing: {}", b.s("path")), w.saturating_sub(ind + TX + 1) as usize), Style::fg(p.red));
         return Drawn { grid: Some(g), ..Default::default() };
     };
     let maxc = w.saturating_sub(ind + 1);
@@ -3827,14 +3826,15 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     } else {
         cols
     };
-    let mut g = new_grid(w, rows + 1, g0);
-    put(&mut g, ind, 0, icon::IMAGE, Style::fg(p.blue).on(g0));
-    let x = put(&mut g, ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2).on(g0).italic());
+    let mut g = Grid::new(w, rows + 1);
     let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
+    pen.put(ind, 0, icon::IMAGE, Style::fg(p.blue));
+    let x = pen.put(ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2).italic());
     let slot = Rect::new(ind, 1, cols, rows);
     if !cx.kitty {
-        vellum::image::halfblocks(&mut g, img, slot, g0, a);
-        vellum::image::fallback_tag(&mut g.pen(g0, a), x + 2, 0, p.grey1);
+        vellum::image::halfblocks(pen.g, img, slot, g0, a);
+        vellum::image::fallback_tag(&mut pen, x + 2, 0, p.grey1);
         return Drawn { grid: Some(g), ..Default::default() };
     }
     // sent at the slot's pixel size
