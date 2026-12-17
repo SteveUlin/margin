@@ -129,9 +129,11 @@ fn view_pids(st: &Store, art: &str) -> Vec<i32> {
         if args.len() < 3 || !args[0].ends_with("margin") || args[1] != "view" || args[2] != art {
             continue;
         }
-        let proj = args.iter().position(|a| a == "--project").and_then(|i| args.get(i + 1).cloned()).unwrap_or_else(|| {
-            std::fs::read_link(format!("/proc/{pid}/cwd")).map(|c| crate::store::project_for(&c)).unwrap_or_default()
-        });
+        let proj = args
+            .iter()
+            .position(|a| a == "--project")
+            .and_then(|i| args.get(i + 1).cloned())
+            .unwrap_or_else(|| std::fs::read_link(format!("/proc/{pid}/cwd")).map(|c| crate::store::project_for(&c)).unwrap_or_default());
         if proj == st.project {
             out.push(pid);
         }
@@ -150,7 +152,8 @@ impl Host for PlainHost {
         if let Some(pid) = view_pids(st, art).first() {
             return Ok(Opened::Pane { handle: format!("pid {pid}"), created: false });
         }
-        let bin = if crate::pin::target(&st.home).is_some() { crate::pin::stable_bin(&st.home).display().to_string() } else { crate::util::self_cmd() };
+        let bin =
+            if crate::pin::target(&st.home).is_some() { crate::pin::stable_bin(&st.home).display().to_string() } else { crate::util::self_cmd() };
         let mut cmd = format!("{bin} view {art}");
         // always named: the terminal it is pasted into may sit in another directory
         cmd += &format!(" --project {}", st.project);

@@ -55,9 +55,7 @@ fn action_as(sess: &str, as_pane: Option<u64>, args: &[&str]) -> Result<String, 
     if let Some(id) = as_pane {
         c.env("ZELLIJ_PANE_ID", id.to_string());
     }
-    let out = c
-        .output()
-        .map_err(|e| format!("zellij: {e}"))?;
+    let out = c.output().map_err(|e| format!("zellij: {e}"))?;
     if !out.status.success() && !matches!(out.status.code(), Some(2)) {
         return Err(format!("zellij action {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -150,7 +148,10 @@ pub fn open(st: &Store, art: &str, o: &OpenOpts, cfg: &Config) -> Result<(String
     // stacking onto the tab's margin pane: run the action as that pane with --near-current-pane,
     // so Zellij stacks there. Never by focusing it: focus is sulin's (it pulled him out of his work)
     let stack_on = if o.stacked && !float {
-        list_panes(&sess)?.into_iter().find(|p| !p.is_plugin && p.tab_id == tab && !p.exited && !p.is_floating && p.title.starts_with("margin:")).map(|p| p.id)
+        list_panes(&sess)?
+            .into_iter()
+            .find(|p| !p.is_plugin && p.tab_id == tab && !p.exited && !p.is_floating && p.title.starts_with("margin:"))
+            .map(|p| p.id)
     } else {
         None
     };
@@ -163,8 +164,17 @@ pub fn open(st: &Store, art: &str, o: &OpenOpts, cfg: &Config) -> Result<(String
     };
     if float {
         args.extend([
-            "--floating", "--pinned", "true", "-x", &cfg.float_x, "-y", &cfg.float_y, "--width", &cfg.float_width,
-            "--height", &cfg.float_height,
+            "--floating",
+            "--pinned",
+            "true",
+            "-x",
+            &cfg.float_x,
+            "-y",
+            &cfg.float_y,
+            "--width",
+            &cfg.float_width,
+            "--height",
+            &cfg.float_height,
         ]);
     }
     let home = st.home.to_string_lossy().into_owned();

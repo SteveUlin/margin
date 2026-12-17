@@ -34,7 +34,8 @@ pub fn difft_bin() -> Result<std::path::PathBuf, String> {
     let builtin = option_env!("MARGIN_DIFFT_BUILTIN").unwrap_or("");
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
-    let fallbacks = [format!("{home}/.nix-profile/bin/difft"), format!("/etc/profiles/per-user/{user}/bin/difft"), "/run/current-system/sw/bin/difft".into()];
+    let fallbacks =
+        [format!("{home}/.nix-profile/bin/difft"), format!("/etc/profiles/per-user/{user}/bin/difft"), "/run/current-system/sw/bin/difft".into()];
     on_path
         .or_else(|| (!cfg.is_empty()).then(|| PathBuf::from(&cfg)).filter(|p| p.is_file()))
         .or_else(|| (!builtin.is_empty()).then(|| PathBuf::from(builtin)).filter(|p| p.is_file()))
@@ -52,10 +53,11 @@ pub fn compute(id: &str, old: &str, new: &str, path: Option<&str>, context: usiz
         .output()
         .map_err(|e| format!("{}: {e}", bin.display()))?;
     // difft says what is wrong on stderr (a missing file) and prints no JSON
-    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| match String::from_utf8_lossy(&out.stderr).lines().find(|l| !l.trim().is_empty()) {
-        Some(why) => format!("difft: {}", why.trim()),
-        None => format!("difft printed no JSON ({e})"),
-    })?;
+    let v: Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| match String::from_utf8_lossy(&out.stderr).lines().find(|l| !l.trim().is_empty()) {
+            Some(why) => format!("difft: {}", why.trim()),
+            None => format!("difft printed no JSON ({e})"),
+        })?;
     let lt: Vec<String> = std::fs::read_to_string(old).unwrap_or_default().lines().map(String::from).collect();
     let rt: Vec<String> = std::fs::read_to_string(new).map_err(|e| format!("{new}: {e}"))?.lines().map(String::from).collect();
     Ok(build(id, &v, &lt, &rt, path.unwrap_or(new), context))
@@ -106,7 +108,8 @@ pub fn plain(id: &str, old: &str, new: &str, path: &str, context: usize) -> Bloc
         out.extend(hunk.iter().map(|o| format!("{}{}", o.0, o.1)));
     }
     let count = |c: char| ops.iter().filter(|o| o.0 == c).count();
-    serde_json::from_value(json!({"type": "diff", "id": id, "path": path, "adds": count('+'), "dels": count('-'), "text": out.join("\n")})).expect("a diff block")
+    serde_json::from_value(json!({"type": "diff", "id": id, "path": path, "adds": count('+'), "dels": count('-'), "text": out.join("\n")}))
+        .expect("a diff block")
 }
 
 /// The block for difftastic's JSON `v` and the two files' lines.
@@ -409,7 +412,10 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             let (rg, rn, rrows) = one(&r.rt, &rcol[i], &r.rc, false, half.saturating_sub(4) as usize);
             for k in 0..lrows.len().max(rrows.len()) {
                 let no = |n: Option<u64>| n.filter(|_| k == 0);
-                lines.push(Line::Side([(no(r.l), lg, ln, lrows.get(k).cloned().unwrap_or_default()), (no(r.r), rg, rn, rrows.get(k).cloned().unwrap_or_default())]));
+                lines.push(Line::Side([
+                    (no(r.l), lg, ln, lrows.get(k).cloned().unwrap_or_default()),
+                    (no(r.r), rg, rn, rrows.get(k).cloned().unwrap_or_default()),
+                ]));
             }
         } else {
             match (r.lc.is_some(), r.rc.is_some()) {
@@ -434,7 +440,8 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     lines.truncate(max_rows);
     let verdict = cx.state.decisions.get(&b.id).filter(|d| d.kind == "verdict").and_then(|d| d.value.as_str().map(String::from));
     // a verdict given on other content does not stand; one line under the buttons says there was one
-    let earlier = cx.state.decisions.get(&crate::store::earlier_key(&b.id)).and_then(|d| d.value.as_str().map(String::from)).filter(|_| verdict.is_none());
+    let earlier =
+        cx.state.decisions.get(&crate::store::earlier_key(&b.id)).and_then(|d| d.value.as_str().map(String::from)).filter(|_| verdict.is_none());
     let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + 1 + earlier.is_some() as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
@@ -494,7 +501,8 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 "rejected" => p.red,
                 _ => p.yellow,
             };
-            let e = parts::pill(&mut g.pen(g0, a), x0, y, &format!(" {} you {v} ", icon::USER), parts::Pill { fill: col.mix(g0, f * 0.3), ink: p.bg0 });
+            let e =
+                parts::pill(&mut g.pen(g0, a), x0, y, &format!(" {} you {v} ", icon::USER), parts::Pill { fill: col.mix(g0, f * 0.3), ink: p.bg0 });
             if cx.mouse {
                 // the verdict pill is the undo, like a todo's glyph: click it to take it back
                 buttons.push((x0, y, e - x0, crate::select::short("ask", &b.id, Some("clear"))));
@@ -551,9 +559,30 @@ mod tests {
         let state = State::default();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
-            doc: &doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse: false, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &crate::components::NO_SORTS,
+            doc: &doc,
+            state: &state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: focus,
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: false,
+            hover: None,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &crate::components::NO_SORTS,
         };
         let g = draw(&cx, b, w, 1).grid.unwrap();
         (g.to_text().lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>().join("\n"), g)
@@ -593,7 +622,11 @@ mod tests {
         let at = |x: u16, y: u16| g.get(x, y).unwrap().style;
         // context in the language's colors; a changed line tinted, its changed token stronger
         assert_eq!((at(7, 1).fg, at(7, 1).bg), (Some(p.grey0), Some(p.bg0)), "the comment is dim");
-        assert_eq!((at(7, 3).fg, at(7, 3).bg, at(17, 3).bg), (Some(p.orange), Some(p.bg_green), Some(p.hl_green)), "int on the added line; 300 is the change");
+        assert_eq!(
+            (at(7, 3).fg, at(7, 3).bg, at(17, 3).bg),
+            (Some(p.orange), Some(p.bg_green), Some(p.hl_green)),
+            "int on the added line; 300 is the change"
+        );
         assert_eq!((at(7, 5).fg, at(7, 5).bg), (Some(p.orange), Some(p.hl_green)), "difftastic's class colors a changed token");
         // focused, the long line wraps and nothing is cut
         let (full, _) = text(&b, 50, Some("d1"));
@@ -623,13 +656,23 @@ mod tests {
             row(None, Some(10), None, Some("x")),
             row(None, Some(11), None, Some("y")),
             row(Some(8), None, Some("gone"), None),
-        ]})).unwrap();
+        ]}))
+        .unwrap();
         let (t, _) = text(&b, 50, None);
         let lines: Vec<&str> = t.lines().skip(1).take(10).collect();
         assert_eq!(
             lines,
             [
-                "   4   fn f() {", "   5 - old(a)", "   5 + let a = 1;", "   6 + new(a)", "   7   }", "   8 + // added alone", "   9   end", "   8 - gone", "  10 + x", "  11 + y"
+                "   4   fn f() {",
+                "   5 - old(a)",
+                "   5 + let a = 1;",
+                "   6 + new(a)",
+                "   7   }",
+                "   8 + // added alone",
+                "   9   end",
+                "   8 - gone",
+                "  10 + x",
+                "  11 + y"
             ],
             "{t}"
         );
@@ -643,7 +686,11 @@ mod tests {
         let lum = |c: Rgb| {
             let lin = |v: u8| {
                 let v = v as f32 / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
             };
             0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
         };
@@ -704,7 +751,10 @@ mod tests {
         assert!(t.contains("+2 -0") && t.contains("  1 + a = 1") && t.contains("  2 + b = 2"), "{t}");
         let same = build("d1", &json!({"language": "Python", "status": "unchanged"}), &new, &new, "x.py", 2);
         assert!(text(&same, 40, None).0.contains("no changes"));
-        let plain: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.py", "text": "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a = 1\n-b = 2\n+b = 3"})).unwrap();
+        let plain: Block = serde_json::from_value(
+            json!({"type": "diff", "id": "d1", "path": "x.py", "text": "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a = 1\n-b = 2\n+b = 3"}),
+        )
+        .unwrap();
         let (t, _) = text(&plain, 40, None);
         assert!(t.contains("      a = 1") && t.contains("    - b = 2") && t.contains("    + b = 3"), "{t}");
     }

@@ -23,8 +23,8 @@
 //! While it lives it holds `$XDG_RUNTIME_DIR/margin/<session>.rewake` (wake.rs); the pane reads
 //! that mark and leaves the wake-up to it.
 
-use crate::store::{Event, Store};
 use super::{hook, link, wake};
+use crate::store::{Event, Store};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::SystemTime;
@@ -133,7 +133,11 @@ impl Watch {
     /// `runtime`: where wake.rs keeps `<session>.rewake`, which a later watcher replaces.
     fn files(&self, runtime: &std::path::Path) -> crate::watch::Watch {
         let dir = self.st.dir();
-        let mut w = crate::watch::Watch::new().dir(&dir, &["events.jsonl"]).dir(&self.st.activity_dir(), &[]).dir(&dir.join("delivered"), &[]).dir(&dir.join("review"), &[]);
+        let mut w = crate::watch::Watch::new()
+            .dir(&dir, &["events.jsonl"])
+            .dir(&self.st.activity_dir(), &[])
+            .dir(&dir.join("delivered"), &[])
+            .dir(&dir.join("review"), &[]);
         // made by `watch_begin`, with its own permissions: watched, never created here
         if runtime.is_dir() {
             w.add_dir(runtime, &[]);
@@ -155,7 +159,8 @@ pub fn run(home: Option<&str>, project: Option<&str>, timeout: f64) -> i32 {
     if !v["agent_id"].as_str().unwrap_or("").is_empty() {
         return 0;
     }
-    let session = v["session_id"].as_str().map(String::from).or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).unwrap_or_else(|| "default".into());
+    let session =
+        v["session_id"].as_str().map(String::from).or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).unwrap_or_else(|| "default".into());
     let cwd = v["cwd"].as_str().map(std::path::PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let mut st = crate::util::project_store_for(&cwd);
     if let Some(h) = home {

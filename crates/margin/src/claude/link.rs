@@ -106,7 +106,10 @@ pub fn liveness(st: &Store, art: &str, now: f64) -> (bool, Option<String>) {
     if links.is_empty() {
         return (false, None);
     }
-    let ended: Vec<f64> = links.iter().filter_map(|l| st.activity(&l.session).filter(|a| a.state == "ended").and_then(|a| crate::util::parse_rfc3339(&a.since))).collect();
+    let ended: Vec<f64> = links
+        .iter()
+        .filter_map(|l| st.activity(&l.session).filter(|a| a.state == "ended").and_then(|a| crate::util::parse_rfc3339(&a.since)))
+        .collect();
     if ended.len() < links.len() {
         return (true, None);
     }
@@ -140,7 +143,16 @@ pub fn set(st: &Store, session: &str, art: &str, how: &str) -> Option<Link> {
         }
     }
     let (chat_pane, zellij) = chat_here();
-    let l = Link { session: session.into(), art: art.into(), how: how.into(), chat_pane, zellij, since: crate::util::now_rfc3339(), stale: 0, transcript: String::new() };
+    let l = Link {
+        session: session.into(),
+        art: art.into(),
+        how: how.into(),
+        chat_pane,
+        zellij,
+        since: crate::util::now_rfc3339(),
+        stale: 0,
+        transcript: String::new(),
+    };
     save(st, &l);
     Some(l)
 }
@@ -165,14 +177,13 @@ pub fn is_pane_write(tool: &str, input: &serde_json::Value) -> bool {
     }
     let cmd = input["command"].as_str().unwrap_or("");
     const VERBS: &[&str] = &["set", "add", "rm", "move", "apply", "ask", "diff", "image", "title", "link", "open"];
-    cmd.split(|c: char| c == ';' || c == '&' || c == '|' || c == '\n' || c == '(')
-        .map(|part| part.split_whitespace().collect::<Vec<_>>())
-        .any(|w| {
-            // the binary by name or path, or a shell variable holding it (`M=…/margin; $M set …`)
-            let bin = |t: &str| t.rsplit('/').next() == Some("margin") || (t.starts_with('$') && cmd.contains("margin"));
-            // `margin claude link|propose` are the group's writes; `margin link` is the spelling from before it
-            w.windows(2).any(|p| bin(p[0]) && VERBS.contains(&p[1])) || w.windows(3).any(|p| bin(p[0]) && p[1] == "claude" && matches!(p[2], "link" | "propose"))
-        })
+    cmd.split(|c: char| c == ';' || c == '&' || c == '|' || c == '\n' || c == '(').map(|part| part.split_whitespace().collect::<Vec<_>>()).any(|w| {
+        // the binary by name or path, or a shell variable holding it (`M=…/margin; $M set …`)
+        let bin = |t: &str| t.rsplit('/').next() == Some("margin") || (t.starts_with('$') && cmd.contains("margin"));
+        // `margin claude link|propose` are the group's writes; `margin link` is the spelling from before it
+        w.windows(2).any(|p| bin(p[0]) && VERBS.contains(&p[1]))
+            || w.windows(3).any(|p| bin(p[0]) && p[1] == "claude" && matches!(p[2], "link" | "propose"))
+    })
 }
 
 /// Count a tool call against the link. Returns the new count.
@@ -261,7 +272,8 @@ mod tests {
             {"type": "todo", "id": "t1", "text": "first", "status": "done"},
             {"type": "todo", "id": "t2", "text": "second", "status": "doing"},
             {"type": "todo", "id": "t3", "text": "third"},
-            {"type": "todo", "id": "t4", "text": "fourth"}]})).unwrap();
+            {"type": "todo", "id": "t4", "text": "fourth"}]}))
+        .unwrap();
         st.put(doc, None).unwrap();
     }
 

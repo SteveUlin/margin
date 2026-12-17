@@ -244,7 +244,11 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
     let mut tried = std::env::var_os(PIN_EXEC).map(std::path::PathBuf::from);
     std::env::remove_var(PIN_EXEC);
     if let Some(why) = watch.fallback() {
-        eprintln!("{} margin daemon: {why}; checking the registry every {} ms instead", crate::util::now_rfc3339(), crate::watch::FALLBACK_TICK.as_millis());
+        eprintln!(
+            "{} margin daemon: {why}; checking the registry every {} ms instead",
+            crate::util::now_rfc3339(),
+            crate::watch::FALLBACK_TICK.as_millis()
+        );
     }
     // A handlers.json that won't parse (a hand edit's trailing comma) is not "every handler was
     // removed": the last registry that parsed stays in force until the file reads again, and
@@ -263,7 +267,12 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
         let target = crate::pin::target(&st.home).map(canon);
         if should_move(&own, target.as_deref(), tried.as_deref()) {
             let target = target.unwrap();
-            eprintln!("{} margin daemon {}: the pin is {}; finishing runs in flight, then becoming it", crate::util::now_rfc3339(), std::process::id(), target.display());
+            eprintln!(
+                "{} margin daemon {}: the pin is {}; finishing runs in flight, then becoming it",
+                crate::util::now_rfc3339(),
+                std::process::id(),
+                target.display()
+            );
             for w in handlers.values() {
                 w.ctl.drain();
             }
@@ -276,7 +285,13 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
             // the lock and the watches close on exec; the new image takes the lock again and
             // rewrites the pid file (the pid is the same)
             let err = Command::new(crate::pin::link(&st.home)).args(std::env::args_os().skip(1)).env(PIN_EXEC, &target).exec();
-            eprintln!("{} margin daemon {}: cannot run the pinned build {}: {err}; staying on {}", crate::util::now_rfc3339(), std::process::id(), target.display(), own.display());
+            eprintln!(
+                "{} margin daemon {}: cannot run the pinned build {}: {err}; staying on {}",
+                crate::util::now_rfc3339(),
+                std::process::id(),
+                target.display(),
+                own.display()
+            );
             tried = Some(target);
             ended.drain();
         }

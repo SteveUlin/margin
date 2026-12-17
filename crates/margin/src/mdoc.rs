@@ -221,7 +221,9 @@ fn delim_row(l: &str) -> Option<Vec<Option<&'static str>>> {
 fn numeric(s: &str) -> bool {
     let t = s.trim().trim_start_matches(['+', '-', '−', '~', '$', '€', '£', '<', '>']).trim_end_matches('%');
     let body = t.trim_end_matches(|c: char| c.is_alphabetic());
-    t.len() - body.len() <= 3 && body.starts_with(|c: char| c.is_ascii_digit()) && body.trim_end().chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+    t.len() - body.len() <= 3
+        && body.starts_with(|c: char| c.is_ascii_digit())
+        && body.trim_end().chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
 }
 
 /// Does a table start at line `i`: a row with a pipe, over a delimiter row?
@@ -359,7 +361,9 @@ impl Parser {
                     i += 1;
                     continue;
                 }
-                let end = (i + 1..lines.len()).find(|&j| !code[j] && heading(lines[j].trim()).map(|(n, _)| n <= lvl).unwrap_or(false)).unwrap_or(lines.len());
+                let end = (i + 1..lines.len())
+                    .find(|&j| !code[j] && heading(lines[j].trim()).map(|(n, _)| n <= lvl).unwrap_or(false))
+                    .unwrap_or(lines.len());
                 let id = self.id(&slug(h));
                 let title = components::unmarked(&self.inline(h));
                 let kids = self.blocks(&lines[i + 1..end], depth + 1);
@@ -377,7 +381,8 @@ impl Parser {
                 i = end;
             } else if t.starts_with('>') {
                 let end = (i..lines.len()).find(|&j| !lines[j].trim().starts_with('>')).unwrap_or(lines.len());
-                let inner: Vec<&str> = lines[i..end].iter().map(|l| l.trim().strip_prefix('>').map(|r| r.strip_prefix(' ').unwrap_or(r)).unwrap_or("")).collect();
+                let inner: Vec<&str> =
+                    lines[i..end].iter().map(|l| l.trim().strip_prefix('>').map(|r| r.strip_prefix(' ').unwrap_or(r)).unwrap_or("")).collect();
                 // (a heading inside a quote is a bold line: a quote holds no sections)
                 let quoted = self.blocks(&inner, MAX_NEST);
                 self.quote(quoted, &mut out);
@@ -389,7 +394,11 @@ impl Parser {
                         let tj = lj.trim();
                         // a list runs until a blank line followed by a non-list, unindented line
                         // (never a line of a fence indented under an item, whatever it looks like)
-                        !code[j] && !tj.is_empty() && list_item(lj).is_none() && lj.len() == lj.trim_start().len() && (j == 0 || lines[j - 1].trim().is_empty() || heading(tj).is_some() || fence_open(tj).is_some() || hr(tj))
+                        !code[j]
+                            && !tj.is_empty()
+                            && list_item(lj).is_none()
+                            && lj.len() == lj.trim_start().len()
+                            && (j == 0 || lines[j - 1].trim().is_empty() || heading(tj).is_some() || fence_open(tj).is_some() || hr(tj))
                     })
                     .unwrap_or(lines.len());
                 out.extend(self.list(&lines[i..end]));
@@ -398,7 +407,14 @@ impl Parser {
                 let end = (i + 1..lines.len())
                     .find(|&j| {
                         let tj = lines[j].trim();
-                        tj.is_empty() || hr(tj) || heading(tj).is_some() || fence_open(tj).is_some() || tj.starts_with('|') || table_at(lines, j) || tj.starts_with('>') || list_item(lines[j]).is_some()
+                        tj.is_empty()
+                            || hr(tj)
+                            || heading(tj).is_some()
+                            || fence_open(tj).is_some()
+                            || tj.starts_with('|')
+                            || table_at(lines, j)
+                            || tj.starts_with('>')
+                            || list_item(lines[j]).is_some()
                     })
                     .unwrap_or(lines.len());
                 let (m, rows) = self.prose("text", &join_lines(&lines[i..end]), &[]);
@@ -460,7 +476,10 @@ impl Parser {
                     }
                     // several: the detail panel lists them (a table holds only rows)
                     many => {
-                        row.insert("detail".into(), json!(many.iter().map(|(l, u)| if l == u { u.clone() } else { format!("{l}: {u}") }).collect::<Vec<_>>().join("\n")));
+                        row.insert(
+                            "detail".into(),
+                            json!(many.iter().map(|(l, u)| if l == u { u.clone() } else { format!("{l}: {u}") }).collect::<Vec<_>>().join("\n")),
+                        );
                     }
                 }
                 row.insert("cells".into(), Value::Object(cells));
@@ -482,7 +501,8 @@ impl Parser {
                 None if components::numbered(text).is_some() => "",
                 None => "• ",
             };
-            let mut t = json!({"type": "text", "id": b["id"], "text": format!("{}{mark}{text}", "\u{a0}\u{a0}".repeat(level)), "style": "note", "quote": 1});
+            let mut t =
+                json!({"type": "text", "id": b["id"], "text": format!("{}{mark}{text}", "\u{a0}\u{a0}".repeat(level)), "style": "note", "quote": 1});
             if !b["target"].is_null() {
                 t["target"] = b["target"].clone();
             }
@@ -647,7 +667,10 @@ mod tests {
         assert_eq!(titles, ["Setup", "Next"], "{s:#}");
         let setup = &s["children"][0];
         assert_eq!(kinds(setup), ["text", "code"]);
-        assert_eq!((setup["children"][1]["text"].as_str().unwrap(), setup["children"][1]["language"].as_str().unwrap()), ("# install the tool\ncargo install margin", "bash"));
+        assert_eq!(
+            (setup["children"][1]["text"].as_str().unwrap(), setup["children"][1]["language"].as_str().unwrap()),
+            ("# install the tool\ncargo install margin", "bash")
+        );
         assert_eq!(kinds(&s["children"][1]), ["text"]);
     }
 
@@ -661,7 +684,10 @@ mod tests {
         let a = &s["children"][0];
         assert_eq!(kinds(a), ["text", "code", "code"], "{a:#}");
         assert_eq!(a["children"][0]["text"], "lead");
-        assert_eq!((a["children"][1]["text"].as_str().unwrap(), a["children"][1]["language"].as_str().unwrap()), ("# not a heading\n```\n## nor this", "sh"));
+        assert_eq!(
+            (a["children"][1]["text"].as_str().unwrap(), a["children"][1]["language"].as_str().unwrap()),
+            ("# not a heading\n```\n## nor this", "sh")
+        );
         assert_eq!(a["children"][2]["text"], "```\n# inside\n```");
         assert_eq!(s["children"][1]["title"], "B");
     }
@@ -687,7 +713,6 @@ mod tests {
         assert_eq!(s["children"][2]["title"], "After");
     }
 
-
     fn sec(md: &str) -> Value {
         let s = to_section("t", Some("x"), md);
         // what the converter writes must be what the schema takes
@@ -702,7 +727,10 @@ mod tests {
         let s = sec("| Name | Count | Note |\n|:--|--:|:-:|\n| `a|b` | 1,204 | see [x](https://x.example) |\n| beta \\| pipe | 12 | *it* |\n\n| ragged | row |\n|---|---|\n| one |\n");
         assert_eq!(kinds(&s), ["table", "code"], "{s:#}");
         let t = &s["children"][0];
-        assert_eq!(t["columns"], json!([{"key": "c1", "title": "Name", "align": "left"}, {"key": "c2", "title": "Count", "kind": "num", "align": "right"}, {"key": "c3", "title": "Note", "align": "center"}]));
+        assert_eq!(
+            t["columns"],
+            json!([{"key": "c1", "title": "Name", "align": "left"}, {"key": "c2", "title": "Count", "kind": "num", "align": "right"}, {"key": "c3", "title": "Note", "align": "center"}])
+        );
         assert_eq!(t["children"][0]["cells"], json!({"c1": "`a|b`", "c2": "1,204", "c3": "see [x](https://x.example)"}));
         assert_eq!(t["children"][0]["target"], "https://x.example");
         assert_eq!(t["children"][1]["cells"]["c1"], "beta | pipe");
@@ -734,7 +762,12 @@ mod tests {
     #[test]
     fn a_quote_carries_its_depth() {
         let s = sec("> first\n> line\n>\n> > inner\n> - item\n");
-        let got: Vec<(&str, u64, &str)> = s["children"].as_array().unwrap().iter().map(|c| (c["text"].as_str().unwrap(), c["quote"].as_u64().unwrap(), c["style"].as_str().unwrap())).collect();
+        let got: Vec<(&str, u64, &str)> = s["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["text"].as_str().unwrap(), c["quote"].as_u64().unwrap(), c["style"].as_str().unwrap()))
+            .collect();
         assert_eq!(got, [("first line", 1, "note"), ("inner", 2, "note"), ("• item", 1, "note")]);
     }
 
@@ -742,7 +775,12 @@ mod tests {
     #[test]
     fn a_task_item_is_a_bullet_with_a_box() {
         let s = sec("- [ ] open\n- [x] done\n- plain [ ] brackets\n");
-        let got: Vec<(&str, &str, Option<&str>)> = s["children"].as_array().unwrap().iter().map(|c| (c["type"].as_str().unwrap(), c["text"].as_str().unwrap(), c["task"].as_str())).collect();
+        let got: Vec<(&str, &str, Option<&str>)> = s["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["type"].as_str().unwrap(), c["text"].as_str().unwrap(), c["task"].as_str()))
+            .collect();
         assert_eq!(got, [("bullet", "open", Some("open")), ("bullet", "done", Some("done")), ("bullet", "plain [ ] brackets", None)]);
     }
 
@@ -766,7 +804,10 @@ mod tests {
         let c = &s["children"];
         assert_eq!(kinds(&s), ["bullet", "bullet", "bullet"]);
         assert_eq!((c[0]["children"][0]["text"].as_str().unwrap(), c[0]["children"][1]["text"].as_str().unwrap()), ("1. one", "2) two"));
-        assert_eq!((c[1]["text"].as_str().unwrap(), c[1]["children"][0]["text"].as_str().unwrap(), c[2]["text"].as_str().unwrap()), ("1. first", "sub", "2. second"));
+        assert_eq!(
+            (c[1]["text"].as_str().unwrap(), c[1]["children"][0]["text"].as_str().unwrap(), c[2]["text"].as_str().unwrap()),
+            ("1. first", "sub", "2. second")
+        );
         assert!(crate::components::numbered("2) two").is_some());
     }
 

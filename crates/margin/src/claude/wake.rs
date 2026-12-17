@@ -35,7 +35,9 @@ fn dir() -> PathBuf {
     {
         // a test never reads or writes the real runtime directory: its own (`temp_runtime`),
         // else one of this test thread's, which nothing else fills
-        return TEST_DIR.with(|d| d.borrow().clone()).unwrap_or_else(|| std::env::temp_dir().join(format!("margin-test-run-{}-{:?}", std::process::id(), std::thread::current().id())));
+        return TEST_DIR
+            .with(|d| d.borrow().clone())
+            .unwrap_or_else(|| std::env::temp_dir().join(format!("margin-test-run-{}-{:?}", std::process::id(), std::thread::current().id())));
     }
     #[cfg(not(test))]
     {
@@ -138,7 +140,14 @@ pub fn dead_marks() -> Vec<PathBuf> {
         .map(|rd| {
             rd.flatten()
                 .filter(|e| e.file_name().to_string_lossy().ends_with(".rewake"))
-                .filter(|e| std::fs::read_to_string(e.path()).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| v["pid"].as_u64()).map(|p| !pid_alive(p as u32)).unwrap_or(true))
+                .filter(|e| {
+                    std::fs::read_to_string(e.path())
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                        .and_then(|v| v["pid"].as_u64())
+                        .map(|p| !pid_alive(p as u32))
+                        .unwrap_or(true)
+                })
                 .map(|e| e.path())
                 .collect()
         })
@@ -148,7 +157,12 @@ pub fn dead_marks() -> Vec<PathBuf> {
 /// Review marks of panes that died in review mode (`<store>/review/<pid>-…`, pid dead).
 pub fn dead_review_marks(st: &crate::store::Store) -> Vec<PathBuf> {
     std::fs::read_dir(review_dir(st))
-        .map(|rd| rd.flatten().filter(|e| !e.file_name().to_string_lossy().split('-').next().and_then(|p| p.parse::<u32>().ok()).map(pid_alive).unwrap_or(false)).map(|e| e.path()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| !e.file_name().to_string_lossy().split('-').next().and_then(|p| p.parse::<u32>().ok()).map(pid_alive).unwrap_or(false))
+                .map(|e| e.path())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -252,12 +266,20 @@ pub fn pane_wake(session: &str, top: u64, mode: &str, now: f64, send: impl FnOnc
     match mode {
         "hook" | "off" => Pane::Never,
         "inbox" => {
-            if claim(session, top) { Pane::Sent(send()) } else { Pane::Covered }
+            if claim(session, top) {
+                Pane::Sent(send())
+            } else {
+                Pane::Covered
+            }
         }
         _ if woke(session) >= top => Pane::Covered,
         _ if watcher_live(session, now) => Pane::Watcher,
         _ => {
-            if claim(session, top) { Pane::Sent(send()) } else { Pane::Covered }
+            if claim(session, top) {
+                Pane::Sent(send())
+            } else {
+                Pane::Covered
+            }
         }
     }
 }
@@ -310,14 +332,17 @@ pub fn open_sets(doc: &crate::doc::Doc, state: &crate::store::State, net: &[Even
         }
     });
     net.iter().filter(|e| e.kind == "pick" || e.kind == "answer").filter_map(|e| parent_of.get(&e.id)).any(|sec| {
-        doc.find(sec).map(|s| s.children.iter().any(|c| c.kind == "question" && !c.flag("applied") && !state.decisions.contains_key(&c.id))).unwrap_or(false)
+        doc.find(sec)
+            .map(|s| s.children.iter().any(|c| c.kind == "question" && !c.flag("applied") && !state.decisions.contains_key(&c.id)))
+            .unwrap_or(false)
     })
 }
 
 /// Is sulin done with this batch? `pending` is the net of his undelivered actions (hook::pending),
 /// `open_sets` whether a question set he started answering still has an open question.
 pub fn done(pending: &[Event], now: f64, reviewing: bool, open_sets: bool) -> bool {
-    let Some(last) = pending.iter().filter_map(|e| crate::util::parse_rfc3339(&e.at)).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t)))) else {
+    let Some(last) = pending.iter().filter_map(|e| crate::util::parse_rfc3339(&e.at)).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))))
+    else {
         return false;
     };
     let quiet = now - last;
@@ -331,7 +356,14 @@ pub fn done(pending: &[Event], now: f64, reviewing: bool, open_sets: bool) -> bo
 pub fn message(pending: &[Event]) -> String {
     let count = |k: &str| pending.iter().filter(|e| e.kind == k).count();
     let mut parts = Vec::new();
-    for (k, one, many) in [("note", "note", "notes"), ("pick", "pick", "picks"), ("answer", "answer", "answers"), ("tick", "todo mark", "todo marks"), ("strike", "strike", "strikes"), ("verdict", "verdict", "verdicts")] {
+    for (k, one, many) in [
+        ("note", "note", "notes"),
+        ("pick", "pick", "picks"),
+        ("answer", "answer", "answers"),
+        ("tick", "todo mark", "todo marks"),
+        ("strike", "strike", "strikes"),
+        ("verdict", "verdict", "verdicts"),
+    ] {
         match count(k) {
             0 => {}
             1 => parts.push(format!("1 {one}")),
@@ -353,7 +385,18 @@ pub mod tests {
     use super::*;
 
     fn ev(at: f64, kind: &str) -> Event {
-        Event { v: 1, seq: 1, at: crate::util::rfc3339(at), artifact: "a".into(), id: "x".into(), kind: kind.into(), value: Value::Null, by: crate::who::HUMAN.into(), via: "pane".into(), rev: 1 }
+        Event {
+            v: 1,
+            seq: 1,
+            at: crate::util::rfc3339(at),
+            artifact: "a".into(),
+            id: "x".into(),
+            kind: kind.into(),
+            value: Value::Null,
+            by: crate::who::HUMAN.into(),
+            via: "pane".into(),
+            rev: 1,
+        }
     }
 
     #[test]

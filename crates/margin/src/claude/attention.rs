@@ -98,7 +98,8 @@ impl Attention {
     }
 
     fn mark(&mut self) {
-        let (Ok(sess), Some(pane)) = (std::env::var("ZELLIJ_SESSION_NAME"), std::env::var("ZELLIJ_PANE_ID").ok().and_then(|p| p.parse::<u64>().ok())) else {
+        let (Ok(sess), Some(pane)) = (std::env::var("ZELLIJ_SESSION_NAME"), std::env::var("ZELLIJ_PANE_ID").ok().and_then(|p| p.parse::<u64>().ok()))
+        else {
             return;
         };
         // another margin pane in this tab may have marked it already: that counts as marked
@@ -155,7 +156,10 @@ mod tests {
     #[test]
     fn idle_asks_for_no_wake() {
         let looks = std::cell::Cell::new(0);
-        let seen = |v: bool| { looks.set(looks.get() + 1); Some(v) };
+        let seen = |v: bool| {
+            looks.set(looks.get() + 1);
+            Some(v)
+        };
         let idle = [act("idle", "")];
         // on screen: the header says "your turn", nothing to mark
         let mut a = Attention::default();

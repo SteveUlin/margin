@@ -31,10 +31,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Decision {
@@ -167,7 +167,10 @@ fn events_cap() -> u64 {
 /// A named event's name (`margin emit`, a job's emit line, an action): letters, digits and
 /// `. _ - :`, starting with a letter or digit, so it is one shell word and one glob target.
 pub fn valid_event_name(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.starts_with(|c: char| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+    !s.is_empty()
+        && s.len() <= 128
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
 }
 
 /// What an action's event carries about the block it was pressed on: a table row's `cells`,
@@ -216,7 +219,10 @@ pub enum Writer {
     Claude,
     /// A registered owner of a prefix: a handler (`by` is `handler:<name>`) or an outside
     /// program (`owner:<name>`). It writes only inside its prefix (`*` = the whole board).
-    Named { by: String, owns: String },
+    Named {
+        by: String,
+        owns: String,
+    },
 }
 
 impl Writer {
@@ -545,7 +551,9 @@ impl Settled {
         };
         Ok(match op {
             Op::Add { block, .. } => Op::Add { parent: e.parent.clone(), block: block.clone(), before: b, after: a },
-            Op::Move { id, .. } => Op::Move { id: id.clone(), parent: if b.is_none() && a.is_none() { e.parent.clone() } else { None }, before: b, after: a },
+            Op::Move { id, .. } => {
+                Op::Move { id: id.clone(), parent: if b.is_none() && a.is_none() { e.parent.clone() } else { None }, before: b, after: a }
+            }
             _ => unreachable!(),
         })
     }
@@ -614,7 +622,11 @@ pub fn check_owner(op: &Op, doc: &Doc, w: &Writer, claims: &[Claim]) -> Result<(
 /// What a whole-document apply says about the owners' rows it left alone (`Store::replace`):
 /// one line, or nothing when no owner holds a row.
 pub fn kept_line(kept: &[(Claim, usize)]) -> Option<String> {
-    let parts: Vec<String> = kept.iter().enumerate().map(|(i, (c, n))| format!("{}{n} row{} owned by {}", if i == 0 { "kept " } else { "" }, if *n == 1 { "" } else { "s" }, c.feed)).collect();
+    let parts: Vec<String> = kept
+        .iter()
+        .enumerate()
+        .map(|(i, (c, n))| format!("{}{n} row{} owned by {}", if i == 0 { "kept " } else { "" }, if *n == 1 { "" } else { "s" }, c.feed))
+        .collect();
     (!parts.is_empty()).then(|| format!("{}: a whole-document apply does not replace them", parts.join(", ")))
 }
 
@@ -674,7 +686,12 @@ pub fn earlier_key(id: &str) -> String {
 /// Move each verdict whose block has changed since out of the block's slot (to `earlier_key`).
 /// In memory only: state.json keeps what the person decided.
 fn set_aside_earlier_verdicts(st: &mut State, d: &Doc) {
-    let gone: Vec<String> = st.decisions.iter().filter(|(k, v)| v.kind == "verdict" && v.hash.as_ref().is_some_and(|h| d.find(k).is_some_and(|b| verdict_hash(b) != *h))).map(|(k, _)| k.clone()).collect();
+    let gone: Vec<String> = st
+        .decisions
+        .iter()
+        .filter(|(k, v)| v.kind == "verdict" && v.hash.as_ref().is_some_and(|h| d.find(k).is_some_and(|b| verdict_hash(b) != *h)))
+        .map(|(k, _)| k.clone())
+        .collect();
     for k in gone {
         if let Some(v) = st.decisions.remove(&k) {
             st.decisions.insert(earlier_key(&k), v);
@@ -752,7 +769,8 @@ fn test_guard(home: &Path, marker: &str, account_home: Option<&Path>) -> Option<
         return None;
     }
     // through links, as far as the path exists: a store reached by another name is the same store
-    let canon = |p: &Path| p.ancestors().find_map(|a| Some(fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?))).unwrap_or_else(|| p.to_path_buf());
+    let canon =
+        |p: &Path| p.ancestors().find_map(|a| Some(fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?))).unwrap_or_else(|| p.to_path_buf());
     let mut real: Vec<PathBuf> = account_home.map(|h| h.join(".local/state/margin")).into_iter().collect();
     real.extend(Some(PathBuf::from(marker.trim())).filter(|p| p.is_absolute()));
     let hit = real.iter().find(|r| home.starts_with(r) || canon(home).starts_with(canon(r)))?;
@@ -870,7 +888,18 @@ fn read_json_strict<T: for<'a> Deserialize<'a> + Default>(p: &Path) -> Result<T,
 /// use), with `.` kept for the runner's own cursors (`job.<name>`).
 fn cursor_key(name: &str) -> String {
     // `handler:open` is the file `handler.open`: no name a person can give a cursor has a dot
-    let k: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else if c == ':' { '.' } else { '_' }).collect();
+    let k: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else if c == ':' {
+                '.'
+            } else {
+                '_'
+            }
+        })
+        .collect();
     // never `.`, `..` or a hidden file
     if k.starts_with('.') || k.is_empty() {
         format!("_{k}")
@@ -992,13 +1021,7 @@ impl Store {
     /// shows, and a mistyped name points at the artifact it was probably meant to be (a typo
     /// used to create a second board: writes created what they didn't find).
     pub fn missing(&self, a: &str) -> String {
-        let near = self
-            .names()
-            .into_iter()
-            .filter(|n| n != a)
-            .map(|n| (crate::util::edit_distance(a, &n), n))
-            .filter(|(d, _)| *d <= 2)
-            .min();
+        let near = self.names().into_iter().filter(|n| n != a).map(|n| (crate::util::edit_distance(a, &n), n)).filter(|(d, _)| *d <= 2).min();
         let hint = near.map(|(_, n)| format!(" (did you mean {n:?}?)")).unwrap_or_default();
         format!("no board {a:?} in project {}: create it with margin new {a}{hint}", self.project)
     }
@@ -1006,7 +1029,12 @@ impl Store {
     /// The ids of this project's artifacts, from the directory alone (no document is parsed).
     fn names(&self) -> Vec<String> {
         let Ok(rd) = fs::read_dir(self.dir()) else { return vec![] };
-        let mut v: Vec<String> = rd.flatten().filter(|e| e.path().join("doc.json").exists()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
+        let mut v: Vec<String> = rd
+            .flatten()
+            .filter(|e| e.path().join("doc.json").exists())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
         v.sort();
         v
     }
@@ -1047,7 +1075,8 @@ impl Store {
     /// one changed). A registry that will not parse claims nothing here: the board still draws.
     fn claims_cached(&self, a: &str) -> Vec<Claim> {
         let d = self.dir();
-        let mut v = cached::<crate::handler::Registry>(&crate::handler::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default();
+        let mut v =
+            cached::<crate::handler::Registry>(&crate::handler::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default();
         v.extend(cached::<crate::owner::Registry>(&crate::owner::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default());
         v
     }
@@ -1059,7 +1088,10 @@ impl Store {
         if self.owned_files(a).is_empty() {
             return Vec::new();
         }
-        self.claims_cached(a).into_iter().filter_map(|c| cached::<Owned>(&self.owned_path(a, &c), false).ok().flatten().filter(|o| o.v == 1).map(|o| (c, o))).collect()
+        self.claims_cached(a)
+            .into_iter()
+            .filter_map(|c| cached::<Owned>(&self.owned_path(a, &c), false).ok().flatten().filter(|o| o.v == 1).map(|o| (c, o)))
+            .collect()
     }
 
     /// The board as every reader gets it (`margin show`, `render`, the pane, an action's
@@ -1240,7 +1272,8 @@ impl Store {
             let dir = self.dir().join(".archive");
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let base = format!("{a}-owned-{kind}.{name}-{}", &self.stamp()[..10]);
-            let dest = (1..).map(|n| dir.join(if n == 1 { format!("{base}.json") } else { format!("{base}-{n}.json") })).find(|p| !p.exists()).unwrap();
+            let dest =
+                (1..).map(|n| dir.join(if n == 1 { format!("{base}.json") } else { format!("{base}-{n}.json") })).find(|p| !p.exists()).unwrap();
             o.blocks = left;
             write_durable(&dest, serde_json::to_string_pretty(&o).unwrap().as_bytes()).map_err(|e| e.to_string())?;
             fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -1573,14 +1606,23 @@ impl Store {
     /// board), and its cursor moved to the last event it was given. One step, so a crash never
     /// leaves the board updated with the cursor behind it, or the reverse. Returns the new rev
     /// of the handler's own file, if its blocks changed, and what was rejected.
-    pub fn handler_commit(&self, a: &str, groups: &[Vec<Op>], w: &Writer, emits: &[(String, Value)], cursor: Option<(&str, u64)>) -> (Option<u64>, Vec<String>) {
+    pub fn handler_commit(
+        &self,
+        a: &str,
+        groups: &[Vec<Op>],
+        w: &Writer,
+        emits: &[(String, Value)],
+        cursor: Option<(&str, u64)>,
+    ) -> (Option<u64>, Vec<String>) {
         let _l = match self.lock() {
             Ok(l) => l,
             Err(e) => return (None, vec![e.to_string()]),
         };
         let (rev, mut errs) = match (groups.is_empty(), a.is_empty()) {
             (true, _) => (None, Vec::new()),
-            (false, true) => (None, vec![format!("{} line(s) write a board, and this handler has none: register it with --board B --owns PREFIX", groups.len())]),
+            (false, true) => {
+                (None, vec![format!("{} line(s) write a board, and this handler has none: register it with --board B --owns PREFIX", groups.len())])
+            }
             (false, false) => match w {
                 Writer::Named { owns: prefix, .. } => {
                     // the prefix says whose file: the one claim that holds exactly it. A writer
@@ -1670,7 +1712,11 @@ impl Store {
     /// file; with any group rejected nothing is written.
     fn owned_write_locked(&self, a: &str, c: &Claim, groups: &[Vec<Op>], replacing: bool) -> Result<(Option<u64>, Vec<String>, u64), String> {
         let st = self.settle_locked(a)?;
-        let i = st.claims.iter().position(|x| x == c).ok_or_else(|| format!("{} {} is not registered on {a} with the prefix {:?}: nothing was written", c.kind, c.feed, c.owns))?;
+        let i = st
+            .claims
+            .iter()
+            .position(|x| x == c)
+            .ok_or_else(|| format!("{} {} is not registered on {a} with the prefix {:?}: nothing was written", c.kind, c.feed, c.owns))?;
         let own = st.files[i].clone().unwrap_or_else(|| Owned::new(c));
         // the layout and this writer's blocks: all it may read or touch. Another owner's rows
         // are not here, so nothing it does can depend on them or move them
@@ -1755,7 +1801,10 @@ impl Store {
             d.apply(op)?;
             // taking a question's default records when, so the card can say "took cli at 21:40"
             if let Op::Set { id, field, value } = op {
-                if field == "applied" && value == &json!(true) && d.find(id).map(|b| b.kind == "question" && b.s("applied_at").is_empty()).unwrap_or(false) {
+                if field == "applied"
+                    && value == &json!(true)
+                    && d.find(id).map(|b| b.kind == "question" && b.s("applied_at").is_empty()).unwrap_or(false)
+                {
                     d.apply(&Op::Set { id: id.clone(), field: "applied_at".into(), value: json!(self.stamp()) })?;
                 }
             }
@@ -1798,11 +1847,34 @@ impl Store {
                     _ => {}
                 }
                 if t != was {
-                    st.decisions.insert(key, Decision { kind: "time".into(), value: t, by: self.author.clone(), at: self.stamp(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None });
+                    st.decisions.insert(
+                        key,
+                        Decision {
+                            kind: "time".into(),
+                            value: t,
+                            by: self.author.clone(),
+                            at: self.stamp(),
+                            reason: None,
+                            via: Some("cli".into()),
+                            seq: 0,
+                            under: None,
+                            hash: None,
+                        },
+                    );
                 }
                 st.decisions.insert(
                     id.clone(),
-                    Decision { kind: "status".into(), value: v, by: self.author.clone(), at: self.stamp(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None },
+                    Decision {
+                        kind: "status".into(),
+                        value: v,
+                        by: self.author.clone(),
+                        at: self.stamp(),
+                        reason: None,
+                        via: Some("cli".into()),
+                        seq: 0,
+                        under: None,
+                        hash: None,
+                    },
                 );
             }
             write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
@@ -1821,17 +1893,27 @@ impl Store {
             return Err(format!("a note is one of {}, not {reaction:?}", NOTE_REACTIONS.join(" ")));
         }
         let key = note_key(row, quote);
-        let (kind, value) = if reaction.is_empty() {
-            ("unnote", Value::Null)
-        } else {
-            ("note", json!({"r": reaction, "quote": quote, "h": row_hash(b)}))
-        };
+        let (kind, value) =
+            if reaction.is_empty() { ("unnote", Value::Null) } else { ("note", json!({"r": reaction, "quote": quote, "h": row_hash(b)})) };
         let mut st = self.state_rw(a)?;
         let ev = self.append_event_locked(a, &key, kind, value.clone(), crate::who::HUMAN, via, d.rev)?;
         if reaction.is_empty() {
             st.decisions.remove(&key);
         } else {
-            st.decisions.insert(key, Decision { kind: "note".into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None });
+            st.decisions.insert(
+                key,
+                Decision {
+                    kind: "note".into(),
+                    value,
+                    by: crate::who::HUMAN.into(),
+                    at: ev.at.clone(),
+                    reason: None,
+                    via: Some(via.into()),
+                    seq: ev.seq,
+                    under: None,
+                    hash: None,
+                },
+            );
         }
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
@@ -1851,21 +1933,52 @@ impl Store {
         let mut st = self.state_rw(a)?;
         let ev = self.append_event_locked(a, id, kind, value.clone(), crate::who::HUMAN, via, d.rev)?;
         let prev = st.decisions.get(id).cloned();
-        let mut dec = Decision { kind: kind.into(), value, by: crate::who::HUMAN.into(), at: ev.at.clone(), reason, via: Some(via.into()), seq: ev.seq, under: None, hash: None };
+        let mut dec = Decision {
+            kind: kind.into(),
+            value,
+            by: crate::who::HUMAN.into(),
+            at: ev.at.clone(),
+            reason,
+            via: Some(via.into()),
+            seq: ev.seq,
+            under: None,
+            hash: None,
+        };
         if kind == "verdict" {
             dec.hash = d.find(id).map(verdict_hash);
         }
         if kind == "tick" {
             dec.kind = "status".into();
             // keep Claude's status under the mark: his own, or the one already kept under his
-            dec.under = prev.as_ref().and_then(|p| if crate::who::is_human(&p.by) { p.under.clone() } else if p.kind == "status" { Some(p.value.clone()) } else { None });
+            dec.under = prev.as_ref().and_then(|p| {
+                if crate::who::is_human(&p.by) {
+                    p.under.clone()
+                } else if p.kind == "status" {
+                    Some(p.value.clone())
+                } else {
+                    None
+                }
+            });
         }
         let key = id.to_string();
         if kind == "untick" {
             // the step is Claude's again, at the status Claude last gave it
             match prev.and_then(|p| p.under) {
                 Some(v) => {
-                    st.decisions.insert(key, Decision { kind: "status".into(), value: v, by: "claude".into(), at: ev.at.clone(), reason: None, via: None, seq: 0, under: None, hash: None });
+                    st.decisions.insert(
+                        key,
+                        Decision {
+                            kind: "status".into(),
+                            value: v,
+                            by: "claude".into(),
+                            at: ev.at.clone(),
+                            reason: None,
+                            via: None,
+                            seq: 0,
+                            under: None,
+                            hash: None,
+                        },
+                    );
                 }
                 None => {
                     st.decisions.remove(&key);
@@ -1891,7 +2004,17 @@ impl Store {
         let mut st = self.state_rw(a)?;
         let v = json!({"accepted": accepted, "verb": proposal["verb"], "value": proposal["value"]});
         let ev = self.append_event_locked(a, id, "proposal", v, crate::who::HUMAN, via, d.rev)?;
-        let dec = Decision { kind: "proposal".into(), value: json!({"at": proposal["at"], "accepted": accepted}), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None };
+        let dec = Decision {
+            kind: "proposal".into(),
+            value: json!({"at": proposal["at"], "accepted": accepted}),
+            by: crate::who::HUMAN.into(),
+            at: ev.at.clone(),
+            reason: None,
+            via: Some(via.into()),
+            seq: ev.seq,
+            under: None,
+            hash: None,
+        };
         st.decisions.insert(format!("{id}#proposal"), dec);
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
@@ -1908,7 +2031,20 @@ impl Store {
         }
         let mut st = self.state_rw(a)?;
         let ev = self.append_event_locked(a, id, if own { "own" } else { "unown" }, json!(own), crate::who::HUMAN, via, d.rev)?;
-        st.decisions.insert(format!("{id}#own"), Decision { kind: "own".into(), value: json!(own), by: crate::who::HUMAN.into(), at: ev.at.clone(), reason: None, via: Some(via.into()), seq: ev.seq, under: None, hash: None });
+        st.decisions.insert(
+            format!("{id}#own"),
+            Decision {
+                kind: "own".into(),
+                value: json!(own),
+                by: crate::who::HUMAN.into(),
+                at: ev.at.clone(),
+                reason: None,
+                via: Some(via.into()),
+                seq: ev.seq,
+                under: None,
+                hash: None,
+            },
+        );
         write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
         Ok(ev)
     }
@@ -1925,7 +2061,8 @@ impl Store {
         // the sessions linked to this pane (and so their subagents, which share their ids); a
         // pane nobody is linked to stops the project
         let sessions = crate::consumer::sessions_on(self, a);
-        write_atomic(&self.dir().join("stop"), serde_json::to_string(&json!({"at": self.stamp(), "sessions": sessions})).unwrap().as_bytes()).map_err(|e| e.to_string())
+        write_atomic(&self.dir().join("stop"), serde_json::to_string(&json!({"at": self.stamp(), "sessions": sessions})).unwrap().as_bytes())
+            .map_err(|e| e.to_string())
     }
 
     /// Is the stop flag up for this session? (Any session, when the stop named none.)
@@ -1953,7 +2090,11 @@ impl Store {
     }
 
     pub fn agent_stopped(&self, agent: &str) -> bool {
-        fs::read(self.dir().join("stop-agents")).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).map(|v| v.iter().any(|x| x == agent)).unwrap_or(false)
+        fs::read(self.dir().join("stop-agents"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+            .map(|v| v.iter().any(|x| x == agent))
+            .unwrap_or(false)
     }
 
     pub fn stopped(&self) -> bool {
@@ -2011,7 +2152,14 @@ impl Store {
             if has_target {
                 names.insert(0, "open");
             }
-            return Err(format!("{what} offers no action {action:?}; {}", if names.is_empty() { "it declares none (an `actions` list on the block, its table or the document)".to_string() } else { format!("its actions: {}", names.join(" ")) }));
+            return Err(format!(
+                "{what} offers no action {action:?}; {}",
+                if names.is_empty() {
+                    "it declares none (an `actions` list on the block, its table or the document)".to_string()
+                } else {
+                    format!("its actions: {}", names.join(" "))
+                }
+            ));
         }
         let mut value = block.map(snapshot).unwrap_or_else(|| json!({}));
         if let Some(a) = arg {
@@ -2045,7 +2193,18 @@ impl Store {
             Some((s, _)) if trusted => s,
             _ => self.scan_seq().max(side.map(|(s, _)| s).unwrap_or(0)),
         };
-        let ev = Event { v: 1, seq: last + 1, at: self.stamp(), artifact: a.into(), id: id.into(), kind: kind.into(), value, by: by.into(), via: via.into(), rev };
+        let ev = Event {
+            v: 1,
+            seq: last + 1,
+            at: self.stamp(),
+            artifact: a.into(),
+            id: id.into(),
+            kind: kind.into(),
+            value,
+            by: by.into(),
+            via: via.into(),
+            rev,
+        };
         let mut line = serde_json::to_string(&ev).unwrap() + "\n";
         if len >= events_cap() {
             self.rotate_events_locked()?;
@@ -2060,7 +2219,8 @@ impl Store {
         f.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
         // after the line: a crash between the two leaves a sidecar that no longer matches the
         // length, which the next append takes as "scan"
-        let _ = fs::write(self.seq_path().with_extension("tmp"), format!("{} {}", ev.seq, len + line.len() as u64)).and_then(|_| fs::rename(self.seq_path().with_extension("tmp"), self.seq_path()));
+        let _ = fs::write(self.seq_path().with_extension("tmp"), format!("{} {}", ev.seq, len + line.len() as u64))
+            .and_then(|_| fs::rename(self.seq_path().with_extension("tmp"), self.seq_path()));
         // a registered handler may want this: make sure something is there to dispatch it. Not
         // in unit tests, where the "binary" a daemon would be started from is the test harness
         if !cfg!(test) && self.wants_daemon(kind) {
@@ -2160,7 +2320,11 @@ impl Store {
     /// tool following the log (`margin events --follow --cursor`): it took the event.
     pub fn outside_cursor_passed(&self, seq: u64) -> bool {
         fs::read_dir(self.dir().join("cursors"))
-            .map(|rd| rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with("handler.")).any(|e| read_cursor(&e.path()).map(|c| c >= seq).unwrap_or(false)))
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| !e.file_name().to_string_lossy().starts_with("handler."))
+                    .any(|e| read_cursor(&e.path()).map(|c| c >= seq).unwrap_or(false))
+            })
             .unwrap_or(false)
     }
 
@@ -2205,7 +2369,9 @@ impl Store {
         }
         let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(days as u64 * 86400);
         fs::read_dir(self.dir().join("delivered"))
-            .map(|rd| rd.flatten().filter(|e| e.metadata().and_then(|m| m.modified()).map(|t| t < cutoff).unwrap_or(false)).map(|e| e.path()).collect())
+            .map(|rd| {
+                rd.flatten().filter(|e| e.metadata().and_then(|m| m.modified()).map(|t| t < cutoff).unwrap_or(false)).map(|e| e.path()).collect()
+            })
             .unwrap_or_default()
     }
 
@@ -2242,12 +2408,7 @@ impl Store {
     /// Highest seq any session has been handed (for "Claude read it").
     pub fn delivered_max(&self) -> u64 {
         fs::read_dir(self.dir().join("delivered"))
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .filter_map(|e| read_cursor(&e.path()))
-                    .max()
-                    .unwrap_or(0)
-            })
+            .map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| read_cursor(&e.path())).max().unwrap_or(0))
             .unwrap_or(0)
     }
 
@@ -2361,7 +2522,13 @@ fn check_base(old: Option<&Doc>, base: Option<u64>) -> Result<(), String> {
 /// Every project directory under the store home (for resolving tokens without a known project).
 pub fn projects(home: &Path) -> Vec<String> {
     fs::read_dir(home)
-        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != crate::pin::DIR && n != crate::pin::SHARE_DIR).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n != crate::pin::DIR && n != crate::pin::SHARE_DIR)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -2397,7 +2564,11 @@ pub mod tests {
         let before = ino(&path);
         assert_eq!(st.who_register(&s(&["ADA", "grace"])).unwrap(), s(&["grace", "ada"]), "idempotent");
         assert_eq!(ino(&path), before, "nothing new: the file is not rewritten");
-        assert_eq!(st.who_register(&s(&["linus", "ada", "ken"])).unwrap(), s(&["grace", "ada", "linus", "ken"]), "new names go at the end, in the order given");
+        assert_eq!(
+            st.who_register(&s(&["linus", "ada", "ken"])).unwrap(),
+            s(&["grace", "ada", "linus", "ken"]),
+            "new names go at the end, in the order given"
+        );
         assert_eq!(st.who_names(), s(&["grace", "ada", "linus", "ken"]));
         // a file that won't parse is an error, never a reset
         fs::write(&path, "{nope").unwrap();
@@ -2561,7 +2732,12 @@ pub mod tests {
         assert_eq!(s.create(Doc::empty("board")).unwrap(), 1);
         let d = s.load("board").unwrap();
         assert_eq!((d.title.as_str(), d.rev, d.blocks.len()), ("board", 1, 0));
-        let add = |id: &str| Op::Add { parent: None, block: serde_json::from_value(json!({"type": "todo", "id": id, "text": "x"})).unwrap(), before: None, after: None };
+        let add = |id: &str| Op::Add {
+            parent: None,
+            block: serde_json::from_value(json!({"type": "todo", "id": id, "text": "x"})).unwrap(),
+            before: None,
+            after: None,
+        };
         assert_eq!(s.patch("board", &[add("t1")], None).unwrap(), 2);
         let e = s.create(Doc { title: "Other".into(), ..Doc::empty("board") }).unwrap_err();
         assert_eq!(e, "board already exists (rev 2); change it with margin apply/add/set, or remove it with margin rm board --yes");
@@ -2569,7 +2745,10 @@ pub mod tests {
         assert_eq!((d.title.as_str(), d.rev, d.find("t1").is_some()), ("board", 2, true), "the refused create changed nothing");
         // a create carries its content, checked as any write is
         assert_eq!(s.create(plan()).unwrap(), 1);
-        assert!(s.create(Doc { blocks: vec![serde_json::from_value(json!({"type": "nope", "id": "x"})).unwrap()], ..Doc::empty("bad") }).is_err() && !s.exists("bad"));
+        assert!(
+            s.create(Doc { blocks: vec![serde_json::from_value(json!({"type": "nope", "id": "x"})).unwrap()], ..Doc::empty("bad") }).is_err()
+                && !s.exists("bad")
+        );
         fs::remove_dir_all(&s.home).ok();
     }
 
@@ -2585,7 +2764,10 @@ pub mod tests {
         assert_eq!(s.missing("scratch"), plain);
         assert_eq!(s.missing("paln"), "no board \"paln\" in project proj: create it with margin new paln (did you mean \"plan\"?)");
         assert!(s.missing("review").ends_with("(did you mean \"reviews\"?)"));
-        assert!(s.missing("plans2").ends_with("(did you mean \"plan\"?)") && !s.missing("planning").contains("did you mean"), "within two edits, no further");
+        assert!(
+            s.missing("plans2").ends_with("(did you mean \"plan\"?)") && !s.missing("planning").contains("did you mean"),
+            "within two edits, no further"
+        );
         let set = Op::Set { id: "t1".into(), field: "text".into(), value: json!("x") };
         assert_eq!(s.patch("scratch", &[set.clone()], None).unwrap_err(), plain);
         assert_eq!(s.replace(Doc::empty("scratch"), None).unwrap_err(), plain);
@@ -2606,7 +2788,8 @@ pub mod tests {
     fn concurrent_new_keeps_exactly_one() {
         for round in 0..20 {
             let s = temp_store();
-            let block = |i: usize| -> crate::doc::Block { serde_json::from_value(json!({"type": "todo", "id": format!("c{i}"), "text": "mine"})).unwrap() };
+            let block =
+                |i: usize| -> crate::doc::Block { serde_json::from_value(json!({"type": "todo", "id": format!("c{i}"), "text": "mine"})).unwrap() };
             let hs: Vec<_> = (0..8)
                 .map(|i| {
                     let st = Store::new(s.home.clone(), s.project.clone());
@@ -2622,7 +2805,9 @@ pub mod tests {
             let hs: Vec<_> = (10..18)
                 .map(|i| {
                     let st = Store::new(s.home.clone(), s.project.clone());
-                    std::thread::spawn(move || st.patch("race", &[Op::Add { parent: None, block: block(i), before: None, after: None }], None).unwrap())
+                    std::thread::spawn(move || {
+                        st.patch("race", &[Op::Add { parent: None, block: block(i), before: None, after: None }], None).unwrap()
+                    })
                 })
                 .collect();
             let mut revs: Vec<u64> = hs.into_iter().map(|h| h.join().unwrap()).collect();
@@ -2674,7 +2859,10 @@ pub mod tests {
         assert!(s.resolve_proposal("plan", "t1", &json!({"verb": "skip", "at": "x"}), true, "key").is_err());
         untouched("resolve_proposal");
         // Claude's status write fails whole: the content op beside it doesn't land either
-        let ops = [Op::Set { id: "t2".into(), field: "text".into(), value: json!("reworded") }, Op::Set { id: "t1".into(), field: "status".into(), value: json!("doing") }];
+        let ops = [
+            Op::Set { id: "t2".into(), field: "text".into(), value: json!("reworded") },
+            Op::Set { id: "t1".into(), field: "status".into(), value: json!("doing") },
+        ];
         assert!(s.patch("plan", &ops, None).unwrap_err().contains("nothing was written"));
         assert_eq!(s.load("plan").unwrap().rev, 1);
         untouched("patch");
@@ -2753,7 +2941,8 @@ pub mod tests {
     fn step_status_stamps_start_and_finish_once() {
         let s = temp_store();
         let d: Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [
-            {"type": "todo", "id": "t1", "text": "a"}, {"type": "todo", "id": "t2", "text": "b"}, {"type": "todo", "id": "t3", "text": "c"}]})).unwrap();
+            {"type": "todo", "id": "t1", "text": "a"}, {"type": "todo", "id": "t2", "text": "b"}, {"type": "todo", "id": "t3", "text": "c"}]}))
+        .unwrap();
         s.put(d, None).unwrap();
         let set = |id: &str, v: &str| s.patch("plan", &[Op::Set { id: id.into(), field: "status".into(), value: json!(v) }], None).unwrap();
         let time = |id: &str| s.state("plan").decisions.get(&step_time_key(id)).map(|d| d.value.clone()).unwrap_or(Value::Null);
@@ -2837,7 +3026,10 @@ pub mod tests {
         // a line appended behind its back (an older binary, a hand edit): the log is scanned,
         // and the seq never goes below what was handed out
         let mut f = fs::OpenOptions::new().append(true).open(s.events_path()).unwrap();
-        f.write_all(b"{\"v\":1,\"seq\":90,\"at\":\"2026-11-10T10:00:00Z\",\"artifact\":\"\",\"id\":\"\",\"kind\":\"x\",\"by\":\"you\",\"via\":\"emit\"}\n").unwrap();
+        f.write_all(
+            b"{\"v\":1,\"seq\":90,\"at\":\"2026-11-10T10:00:00Z\",\"artifact\":\"\",\"id\":\"\",\"kind\":\"x\",\"by\":\"you\",\"via\":\"emit\"}\n",
+        )
+        .unwrap();
         assert_eq!(s.last_seq(), 90);
         assert_eq!(s.emit("a", "", "", Value::Null, "you", "emit").unwrap().seq, 91);
         // no sidecar at all (a store from before it existed): scanned once, then written
@@ -2936,7 +3128,18 @@ pub mod tests {
     /// like one), and an emit under such a name is passive too. Nothing else with a dot is.
     #[test]
     fn view_events_are_passive_by_name() {
-        let ev = |kind: &str, art: &str, by: &str, via: &str| Event { v: 1, seq: 1, at: String::new(), artifact: art.into(), id: String::new(), kind: kind.into(), value: Value::Null, by: by.into(), via: via.into(), rev: 0 };
+        let ev = |kind: &str, art: &str, by: &str, via: &str| Event {
+            v: 1,
+            seq: 1,
+            at: String::new(),
+            artifact: art.into(),
+            id: String::new(),
+            kind: kind.into(),
+            value: Value::Null,
+            by: by.into(),
+            via: via.into(),
+            rev: 0,
+        };
         for k in ["reviews.shown", "reviews.hidden", "reviews.detail", "a.b.detail"] {
             assert!(is_view(k) && is_passive(k), "{k}");
             let e = ev(k, k.rsplit_once('.').unwrap().0, "you", "pane");
@@ -2962,12 +3165,16 @@ pub mod tests {
             {"type": "table", "id": "pr", "columns": [{"key": "title"}], "children": [
                 {"type": "tr", "id": "pr-1", "target": "https://example.com/1", "detail": "d", "cells": {"title": "One"}}]},
             {"type": "row", "id": "note", "text": "hello", "tag": "x", "actions": [{"key": "e", "name": "ping"}]}],
-            "actions": [{"key": "u", "name": "refresh"}]})).unwrap();
+            "actions": [{"key": "u", "name": "refresh"}]}))
+        .unwrap();
         s.put(d, None).unwrap();
         fs::write(s.dir().join("owners.json"), r#"{"owners": [{"name": "reviews", "board": "reviews", "owns": "pr"}]}"#).unwrap();
         assert!(s.decide("reviews", "pr-1", "pin", json!(true), "key", None).unwrap_err().contains("read-only"));
         let e = s.act("reviews", "pr-1", "open", None, "you", "act").unwrap();
-        assert_eq!((e.kind.as_str(), e.id.as_str(), e.by.as_str(), e.via.as_str(), e.artifact.as_str()), ("reviews.open", "pr-1", "you", "act", "reviews"));
+        assert_eq!(
+            (e.kind.as_str(), e.id.as_str(), e.by.as_str(), e.via.as_str(), e.artifact.as_str()),
+            ("reviews.open", "pr-1", "you", "act", "reviews")
+        );
         assert_eq!(e.value, json!({"cells": {"title": "One"}, "target": "https://example.com/1", "detail": "d"}));
         let e = s.act("reviews", "note", "ping", Some(json!("now")), "you", "act").unwrap();
         assert_eq!(e.value, json!({"text": "hello", "tag": "x", "arg": "now"}));
@@ -2976,7 +3183,10 @@ pub mod tests {
         assert!(s.act("review", "pr-1", "open", None, "you", "act").unwrap_err().contains("did you mean \"reviews\""));
         assert!(s.act("reviews", "pr-1", "bad name", None, "you", "act").is_err());
         // only what the block offers: open (it has a target) and the board's refresh
-        assert_eq!(s.act("reviews", "pr-1", "ping", None, "you", "act").unwrap_err(), "\"pr-1\" in reviews offers no action \"ping\"; its actions: open refresh");
+        assert_eq!(
+            s.act("reviews", "pr-1", "ping", None, "you", "act").unwrap_err(),
+            "\"pr-1\" in reviews offers no action \"ping\"; its actions: open refresh"
+        );
         assert_eq!(s.act("reviews", "note", "open", None, "you", "act").unwrap_err(), "\"note\" in reviews has no target to open");
         assert_eq!(s.events().len(), 3, "a refusal logs nothing");
         assert_eq!(s.load("reviews").unwrap().rev, 1, "and an action changes no content");
@@ -2986,10 +3196,29 @@ pub mod tests {
     // ------------------------------------------------------------ one writer per file
 
     fn owner(name: &str, board: &str, owns: &str) -> crate::owner::Owner {
-        crate::owner::Owner { name: name.into(), board: board.into(), owns: owns.into(), expect_every: None, added: "2026-11-10T10:00:00Z".into(), last_write: String::new() }
+        crate::owner::Owner {
+            name: name.into(),
+            board: board.into(),
+            owns: owns.into(),
+            expect_every: None,
+            added: "2026-11-10T10:00:00Z".into(),
+            last_write: String::new(),
+        }
     }
     fn handler(name: &str, board: &str, owns: &str) -> crate::handler::Handler {
-        crate::handler::Handler { name: name.into(), cmd: vec!["true".into()], on: vec![format!("{name}.go")], board: board.into(), owns: owns.into(), paused: false, cwd: "/".into(), path: String::new(), timeout: 60.0, retries: 3, added: String::new() }
+        crate::handler::Handler {
+            name: name.into(),
+            cmd: vec!["true".into()],
+            on: vec![format!("{name}.go")],
+            board: board.into(),
+            owns: owns.into(),
+            paused: false,
+            cwd: "/".into(),
+            path: String::new(),
+            timeout: 60.0,
+            retries: 3,
+            added: String::new(),
+        }
     }
     fn line(v: Value) -> Vec<Op> {
         crate::doc::parse_line(&v.to_string()).unwrap()
@@ -3023,10 +3252,21 @@ pub mod tests {
         let s = dash();
         let layout = fs::read(s.doc_path("dash")).unwrap();
         for i in 0..25 {
-            assert_eq!(s.apply_as("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{}", i % 5), "parent": "jobs", "cells": {"name": format!("job {i}")}}))).unwrap(), 1);
+            assert_eq!(
+                s.apply_as(
+                    "dash",
+                    "queue",
+                    &line(json!({"type": "tr", "id": format!("q-{}", i % 5), "parent": "jobs", "cells": {"name": format!("job {i}")}}))
+                )
+                .unwrap(),
+                1
+            );
         }
         let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
-        assert_eq!(s.handler_commit("dash", &[line(json!({"type": "row", "id": "f-1", "text": "fetched", "parent": "top"}))], &w, &[], None), (Some(1), vec![]));
+        assert_eq!(
+            s.handler_commit("dash", &[line(json!({"type": "row", "id": "f-1", "text": "fetched", "parent": "top"}))], &w, &[], None),
+            (Some(1), vec![])
+        );
         assert_eq!(fs::read(s.doc_path("dash")).unwrap(), layout, "doc.json is byte for byte what the layout writer left");
         let d = s.load("dash").unwrap();
         assert_eq!((d.rev, d.owned["owner:queue"].rev, d.owned["handler:fetch"].rev, d.owned.len()), (1, 25, 1, 2));
@@ -3064,14 +3304,22 @@ pub mod tests {
         let acct = Path::new("/home/ada");
         for real in ["/home/ada/.local/state/margin", "/home/ada/.local/state/margin/proj/plan"] {
             let why = test_guard(Path::new(real), "1", Some(acct)).unwrap_or_else(|| panic!("{real} passed"));
-            assert!(why.contains("refusing to use the real store /home/ada/.local/state/margin") && why.contains("MARGIN_HOME") && why.contains("temp_store"), "{why}");
+            assert!(
+                why.contains("refusing to use the real store /home/ada/.local/state/margin")
+                    && why.contains("MARGIN_HOME")
+                    && why.contains("temp_store"),
+                "{why}"
+            );
         }
         for fine in ["/tmp/margin-test-1", "/home/ada/.local/state/margin-other", "/home/ada/.local/state", "/home/grace/.local/state/margin"] {
             assert_eq!(test_guard(Path::new(fine), "1", Some(acct)), None, "{fine}");
         }
         // the marker names one more store (the gate's: a real store that $XDG_STATE_HOME moved)
         assert!(test_guard(Path::new("/data/state/margin/p"), "/data/state/margin", Some(acct)).is_some());
-        assert!(test_guard(Path::new("/home/ada/.local/state/margin"), "/data/state/margin", Some(acct)).is_some(), "and the account's stays refused");
+        assert!(
+            test_guard(Path::new("/home/ada/.local/state/margin"), "/data/state/margin", Some(acct)).is_some(),
+            "and the account's stays refused"
+        );
         for off in ["off", "0", ""] {
             assert_eq!(test_guard(Path::new("/home/ada/.local/state/margin"), off, Some(acct)), None, "{off:?} lifts it");
         }
@@ -3198,17 +3446,53 @@ pub mod tests {
         assert_eq!((kids(&d, "top"), top(&d)), (vec!["intro", "q-in-top"], vec!["top", "note", "jobs", "ci-top"]));
         // the layout grows: its new blocks land where the layout writer put them, and an owned
         // block stays after the layout sibling it followed
-        let add = |id: &str, parent: Option<&str>| Op::Add { parent: parent.map(String::from), block: serde_json::from_value(json!({"type": "text", "id": id, "text": id})).unwrap(), before: None, after: None };
+        let add = |id: &str, parent: Option<&str>| Op::Add {
+            parent: parent.map(String::from),
+            block: serde_json::from_value(json!({"type": "text", "id": id, "text": id})).unwrap(),
+            before: None,
+            after: None,
+        };
         s.patch("dash", &[add("outro", Some("top")), add("foot", None)], None).unwrap();
         let d = s.load("dash").unwrap();
         assert_eq!((kids(&d, "top"), top(&d)), (vec!["intro", "q-in-top", "outro"], vec!["top", "note", "jobs", "ci-top", "foot"]));
         // an owner places a block of its own before a layout sibling, and it stays there
-        s.apply_as("dash", "ci", &[Op::Add { parent: None, block: serde_json::from_value(json!({"type": "row", "id": "ci-first", "text": "z"})).unwrap(), before: Some("top".into()), after: None }]).unwrap();
+        s.apply_as(
+            "dash",
+            "ci",
+            &[Op::Add {
+                parent: None,
+                block: serde_json::from_value(json!({"type": "row", "id": "ci-first", "text": "z"})).unwrap(),
+                before: Some("top".into()),
+                after: None,
+            }],
+        )
+        .unwrap();
         assert_eq!(top(&s.load("dash").unwrap()), ["ci-first", "top", "note", "jobs", "ci-top", "foot"]);
         // a layout block asked to go after an owner's block goes right after it
-        s.patch("dash", &[Op::Add { parent: None, block: serde_json::from_value(json!({"type": "text", "id": "under", "text": "u"})).unwrap(), before: None, after: Some("ci-top".into()) }], None).unwrap();
+        s.patch(
+            "dash",
+            &[Op::Add {
+                parent: None,
+                block: serde_json::from_value(json!({"type": "text", "id": "under", "text": "u"})).unwrap(),
+                before: None,
+                after: Some("ci-top".into()),
+            }],
+            None,
+        )
+        .unwrap();
         assert_eq!(top(&s.load("dash").unwrap()), ["ci-first", "top", "note", "jobs", "ci-top", "under", "foot"]);
-        let e = s.patch("dash", &[Op::Add { parent: None, block: serde_json::from_value(json!({"type": "text", "id": "over", "text": "o"})).unwrap(), before: Some("ci-top".into()), after: None }], None).unwrap_err();
+        let e = s
+            .patch(
+                "dash",
+                &[Op::Add {
+                    parent: None,
+                    block: serde_json::from_value(json!({"type": "text", "id": "over", "text": "o"})).unwrap(),
+                    before: Some("ci-top".into()),
+                    after: None,
+                }],
+                None,
+            )
+            .unwrap_err();
         assert!(e.contains("belongs to owner `ci`") && e.contains("--after ci-top"), "{e}");
         // composing is deterministic: the same files, the same board
         assert_eq!(s.load("dash").unwrap(), s.load("dash").unwrap());
@@ -3228,7 +3512,18 @@ pub mod tests {
         s.apply_as("dash", "queue", &[tr("q-1", "jobs"), tr("q-2", "jobs")].concat()).unwrap();
         // inside the prefix the layout writer is still refused; the container itself is its own
         assert!(s.patch("dash", &[Op::Rm { id: "q-1".into() }], None).unwrap_err().contains("belongs to owner `queue`"));
-        assert!(s.patch("dash", &[Op::Add { parent: Some("q-1".into()), block: serde_json::from_value(json!({"type": "text", "id": "x", "text": "x"})).unwrap(), before: None, after: None }], None).is_err());
+        assert!(s
+            .patch(
+                "dash",
+                &[Op::Add {
+                    parent: Some("q-1".into()),
+                    block: serde_json::from_value(json!({"type": "text", "id": "x", "text": "x"})).unwrap(),
+                    before: None,
+                    after: None
+                }],
+                None
+            )
+            .is_err());
         assert_eq!(s.patch("dash", &[Op::Rm { id: "jobs".into() }], None).unwrap(), 2);
         let d = s.load("dash").unwrap();
         assert!(d.find("jobs").is_none() && d.find("q-1").is_none(), "not drawn");
@@ -3240,7 +3535,17 @@ pub mod tests {
         // and writing under the missing container is refused, naming it
         assert!(s.apply_as("dash", "queue", &tr("q-3", "jobs")).unwrap_err().contains("\"jobs\""));
         // the container comes back: so do the rows
-        s.patch("dash", &[Op::Add { parent: None, block: serde_json::from_value(json!({"type": "table", "id": "jobs", "columns": [{"key": "name"}]})).unwrap(), before: None, after: None }], None).unwrap();
+        s.patch(
+            "dash",
+            &[Op::Add {
+                parent: None,
+                block: serde_json::from_value(json!({"type": "table", "id": "jobs", "columns": [{"key": "name"}]})).unwrap(),
+                before: None,
+                after: None,
+            }],
+            None,
+        )
+        .unwrap();
         assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["q-1", "q-2"]);
         assert!(s.inspect("dash").hidden.is_empty());
         fs::remove_dir_all(&s.home).ok();
@@ -3280,11 +3585,22 @@ pub mod tests {
         // the owner's next write, as it always wrote: one more row
         s.apply_as("old", "queue", &line(json!({"type": "tr", "id": "pr-3", "parent": "pr", "cells": {"title": "Three"}}))).unwrap();
         let layout: Doc = serde_json::from_str(&fs::read_to_string(s.doc_path("old")).unwrap()).unwrap();
-        assert_eq!((layout.rev, layout.ids()), (41, vec!["head".to_string(), "foot".into(), "jj".into(), "jj-1".into()]), "the layout: what nobody claims, at the rev it had");
+        assert_eq!(
+            (layout.rev, layout.ids()),
+            (41, vec!["head".to_string(), "foot".into(), "jj".into(), "jj-1".into()]),
+            "the layout: what nobody claims, at the rev it had"
+        );
         let q: Owned = serde_json::from_str(&fs::read_to_string(s.art("old").join("owned/owner.queue.json")).unwrap()).unwrap();
-        assert_eq!((q.rev, q.blocks.len(), q.blocks[0].parent.as_deref(), q.blocks[0].after.as_deref(), q.blocks[0].block.children.len()), (2, 1, None, Some("head"), 3));
+        assert_eq!(
+            (q.rev, q.blocks.len(), q.blocks[0].parent.as_deref(), q.blocks[0].after.as_deref(), q.blocks[0].block.children.len()),
+            (2, 1, None, Some("head"), 3)
+        );
         let d = s.load("old").unwrap();
-        assert_eq!((d.rev, top(&d), kids(&d, "pr")), (41, vec!["head", "pr", "foot", "jj"], vec!["pr-1", "pr-2", "pr-3"]), "on screen: the same board, one row more");
+        assert_eq!(
+            (d.rev, top(&d), kids(&d, "pr")),
+            (41, vec!["head", "pr", "foot", "jj"], vec!["pr-1", "pr-2", "pr-3"]),
+            "on screen: the same board, one row more"
+        );
         assert!(s.inspect("old") == Inspect::default());
         // an action on the owned row still carries its snapshot
         assert_eq!(s.act("old", "pr-3", "open", None, "you", "act").unwrap_err(), "\"pr-3\" in old has no target to open");
@@ -3348,13 +3664,27 @@ pub mod tests {
         let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
         s.handler_commit("dash", &[line(json!({"type": "row", "id": "f-1", "text": "fetched", "parent": "top"}))], &w, &[], None);
         s.apply_as("dash", "queue", &line(json!({"type": "tr", "id": "q-1", "parent": "jobs", "cells": {"name": "a"}}))).unwrap();
-        s.apply_as("dash", "ci", &[Op::Add { parent: None, block: serde_json::from_value(json!({"type": "row", "id": "ci-1", "text": "z"})).unwrap(), before: Some("note".into()), after: None }]).unwrap();
+        s.apply_as(
+            "dash",
+            "ci",
+            &[Op::Add {
+                parent: None,
+                block: serde_json::from_value(json!({"type": "row", "id": "ci-1", "text": "z"})).unwrap(),
+                before: Some("note".into()),
+                after: None,
+            }],
+        )
+        .unwrap();
         let shown = s.load("dash").unwrap();
         assert_eq!((shown.rev, top(&shown)), (1, vec!["top", "ci-1", "note", "jobs"]));
         s.remove_owner("ci").unwrap();
         crate::handler::edit_registry(&s, |r| r.remove("fetch").map(|_| ())).unwrap();
         let d = s.load("dash").unwrap();
-        assert_eq!((top(&d), kids(&d, "top"), kids(&d, "jobs")), (vec!["top", "ci-1", "note", "jobs"], vec!["intro", "f-1"], vec!["q-1"]), "where they were");
+        assert_eq!(
+            (top(&d), kids(&d, "top"), kids(&d, "jobs")),
+            (vec!["top", "ci-1", "note", "jobs"], vec!["intro", "f-1"], vec!["q-1"]),
+            "where they were"
+        );
         assert_eq!(d.owned.keys().collect::<Vec<_>>(), ["owner:queue"]);
         let layout: Doc = serde_json::from_str(&fs::read_to_string(s.doc_path("dash")).unwrap()).unwrap();
         assert!(layout.find("ci-1").is_some() && layout.find("f-1").is_some() && layout.find("q-1").is_none() && layout.rev == 3);
@@ -3364,7 +3694,10 @@ pub mod tests {
         // claimed again: the blocks under the prefix are the owner's from the registration on
         s.add_owner(owner("ci", "dash", "ci")).unwrap();
         assert!(s.art("dash").join("owned/owner.ci.json").exists());
-        assert!(s.patch("dash", &[Op::Set { id: "ci-1".into(), field: "text".into(), value: json!("no") }], None).unwrap_err().contains("belongs to owner `ci`"));
+        assert!(s
+            .patch("dash", &[Op::Set { id: "ci-1".into(), field: "text".into(), value: json!("no") }], None)
+            .unwrap_err()
+            .contains("belongs to owner `ci`"));
         assert_eq!(top(&s.load("dash").unwrap()), ["top", "ci-1", "note", "jobs"]);
         // an owner set to another prefix lets go of what it wrote under the old one
         s.set_owner(owner("queue", "dash", "qq")).unwrap();
@@ -3386,7 +3719,9 @@ pub mod tests {
         d.blocks[2].children[0].f.insert("detail".into(), json!("an edit that is not the layout's to make"));
         assert_eq!(s.replace(d, Some(1)).unwrap().0, 2);
         // a layout that names none of them
-        let bare: Doc = serde_json::from_value(json!({"id": "dash", "title": "Dash", "blocks": [{"type": "table", "id": "jobs", "columns": [{"key": "name"}]}]})).unwrap();
+        let bare: Doc =
+            serde_json::from_value(json!({"id": "dash", "title": "Dash", "blocks": [{"type": "table", "id": "jobs", "columns": [{"key": "name"}]}]}))
+                .unwrap();
         assert_eq!(s.replace(bare, Some(2)).unwrap().0, 3);
         assert_eq!(fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap(), file);
         let d = s.load("dash").unwrap();
@@ -3421,7 +3756,11 @@ pub mod tests {
         };
         let ops = tr("q-1", 2500);
         other(Box::new(move |st| drop(st.apply_as("dash", "queue", &ops).unwrap())));
-        assert_eq!(cost(&|| assert_eq!(reader.load("dash").unwrap().owned["owner:queue"].rev, 2)), (1, size("owned/owner.queue.json")), "one owner wrote: its file, alone");
+        assert_eq!(
+            cost(&|| assert_eq!(reader.load("dash").unwrap().owned["owner:queue"].rev, 2)),
+            (1, size("owned/owner.queue.json")),
+            "one owner wrote: its file, alone"
+        );
         other(Box::new(|st| drop(st.patch("dash", &[Op::Set { id: "note".into(), field: "text".into(), value: json!("edited") }], None).unwrap())));
         assert_eq!(cost(&|| assert_eq!(reader.load("dash").unwrap().rev, 2)), (1, size("doc.json")), "the layout changed: doc.json, alone");
         assert_eq!(cost(&|| drop(reader.load("dash").unwrap())), (0, 0));
@@ -3452,16 +3791,31 @@ pub mod tests {
             std::thread::spawn(move || (0..N).for_each(|i| f(&st, i)))
         };
         let hs = vec![
-            spawn(Box::new(|st, i| drop(st.apply_as("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}}))).unwrap()))),
-            spawn(Box::new(|st, i| drop(st.apply_as("dash", "ci", &line(json!({"type": "row", "id": format!("ci-{i}"), "text": "c", "parent": "top"}))).unwrap()))),
+            spawn(Box::new(|st, i| {
+                drop(
+                    st.apply_as("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}})))
+                        .unwrap(),
+                )
+            })),
+            spawn(Box::new(|st, i| {
+                drop(st.apply_as("dash", "ci", &line(json!({"type": "row", "id": format!("ci-{i}"), "text": "c", "parent": "top"}))).unwrap())
+            })),
             spawn(Box::new(|st, i| {
                 let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
-                assert_eq!(st.handler_commit("dash", &[line(json!({"type": "row", "id": format!("f-{i}"), "text": "f"}))], &w, &[], None).1, Vec::<String>::new());
+                assert_eq!(
+                    st.handler_commit("dash", &[line(json!({"type": "row", "id": format!("f-{i}"), "text": "f"}))], &w, &[], None).1,
+                    Vec::<String>::new()
+                );
             })),
             spawn(Box::new(|st, i| {
                 // read, then write against what was read: never stale, whatever the owners did
                 let rev = st.load("dash").unwrap().rev;
-                let add = Op::Add { parent: None, block: serde_json::from_value(json!({"type": "text", "id": format!("l-{i}"), "text": "l"})).unwrap(), before: None, after: None };
+                let add = Op::Add {
+                    parent: None,
+                    block: serde_json::from_value(json!({"type": "text", "id": format!("l-{i}"), "text": "l"})).unwrap(),
+                    before: None,
+                    after: None,
+                };
                 assert_eq!(st.patch("dash", &[add], Some(rev)).unwrap(), rev + 1);
             })),
         ];
@@ -3470,7 +3824,10 @@ pub mod tests {
         for pre in ["q", "ci", "f", "l"] {
             assert_eq!(d.ids().iter().filter(|id| id.starts_with(&format!("{pre}-"))).count(), N, "{pre}");
         }
-        assert_eq!((d.rev as usize, d.owned["owner:queue"].rev as usize, d.owned["owner:ci"].rev as usize, d.owned["handler:fetch"].rev as usize), (1 + N, N, N, N));
+        assert_eq!(
+            (d.rev as usize, d.owned["owner:queue"].rev as usize, d.owned["owner:ci"].rev as usize, d.owned["handler:fetch"].rev as usize),
+            (1 + N, N, N, N)
+        );
         fs::remove_dir_all(&s.home).ok();
     }
 
@@ -3501,7 +3858,12 @@ pub mod tests {
         s.create(Doc::empty("live")).unwrap();
         s.add_owner(owner("all", "live", "*")).unwrap();
         let layout = fs::read(s.doc_path("live")).unwrap();
-        s.apply_as("live", "all", &[vec![Op::Title { value: "Live now".into() }], line(json!({"type": "row", "id": "anything", "text": "x"}))].concat()).unwrap();
+        s.apply_as(
+            "live",
+            "all",
+            &[vec![Op::Title { value: "Live now".into() }], line(json!({"type": "row", "id": "anything", "text": "x"}))].concat(),
+        )
+        .unwrap();
         assert_eq!(fs::read(s.doc_path("live")).unwrap(), layout);
         let d = s.load("live").unwrap();
         assert_eq!((d.title.as_str(), top(&d), d.rev), ("Live now", vec!["anything"], 1));
@@ -3522,17 +3884,32 @@ pub mod tests {
     fn a_replacing_owner_write_removes_only_that_owners_rows_left_out() {
         let s = dash();
         let tr = |id: &str, name: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": name}}));
-        s.apply_as("dash", "queue", &[tr("q-1", "a"), tr("q-2", "b"), tr("q-3", "c"), line(json!({"type": "row", "id": "q-top", "text": "x", "parent": "top"}))].concat()).unwrap();
+        s.apply_as(
+            "dash",
+            "queue",
+            &[tr("q-1", "a"), tr("q-2", "b"), tr("q-3", "c"), line(json!({"type": "row", "id": "q-top", "text": "x", "parent": "top"}))].concat(),
+        )
+        .unwrap();
         s.apply_as("dash", "ci", &[tr("ci-1", "ci"), line(json!({"type": "row", "id": "ci-top", "text": "y", "parent": "top"}))].concat()).unwrap();
         let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
         s.handler_commit("dash", &[tr("f-1", "f")], &w, &[], None);
         // without the flag a partial write leaves the rest: today's behaviour
         s.apply_as("dash", "queue", &tr("q-2", "b2")).unwrap();
         assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["f-1", "q-1", "q-2", "q-3", "ci-1"]);
-        let others = |s: &Store| (fs::read(s.doc_path("dash")).unwrap(), fs::read(s.art("dash").join("owned/owner.ci.json")).unwrap(), fs::read(s.art("dash").join("owned/handler.fetch.json")).unwrap());
+        let others = |s: &Store| {
+            (
+                fs::read(s.doc_path("dash")).unwrap(),
+                fs::read(s.art("dash").join("owned/owner.ci.json")).unwrap(),
+                fs::read(s.art("dash").join("owned/handler.fetch.json")).unwrap(),
+            )
+        };
         let before = others(&s);
         let q_rev = s.load("dash").unwrap().owned["owner:queue"].rev;
-        assert_eq!(s.apply_as_replacing("dash", "queue", &[tr("q-4", "new"), tr("q-2", "b3")].concat()).unwrap(), 1, "the rev it returns is the layout's, unmoved");
+        assert_eq!(
+            s.apply_as_replacing("dash", "queue", &[tr("q-4", "new"), tr("q-2", "b3")].concat()).unwrap(),
+            1,
+            "the rev it returns is the layout's, unmoved"
+        );
         let d = s.load("dash").unwrap();
         assert_eq!((kids(&d, "jobs"), kids(&d, "top")), (vec!["f-1", "q-4", "q-2", "ci-1"], vec!["intro", "ci-top"]));
         assert_eq!(d.find("q-2").unwrap().f["cells"]["name"], json!("b3"));
@@ -3574,7 +3951,9 @@ pub mod tests {
         let e = s.apply_as_replacing("dash", "queue", &[tr("q-9"), tr("x-1")].concat()).unwrap_err();
         assert!(e.contains("\"x-1\" is outside its prefix"), "{e}");
         // q-1 is the owner's, and not part of the state being sent: there is nothing to set
-        let e = s.apply_as_replacing("dash", "queue", &[tr("q-9"), line(json!({"op": "set", "id": "q-1", "fields": {"detail": "d"}}))].concat()).unwrap_err();
+        let e = s
+            .apply_as_replacing("dash", "queue", &[tr("q-9"), line(json!({"op": "set", "id": "q-1", "fields": {"detail": "d"}}))].concat())
+            .unwrap_err();
         assert!(e.contains("q-1"), "{e}");
         assert!(s.apply_as_replacing("dash", "queue", &tr("ci-1")).is_err());
         assert!(s.apply_as_replacing("dash", "nobody", &[]).unwrap_err().starts_with("no owner"));
@@ -3601,7 +3980,8 @@ pub mod tests {
         s.create(Doc::empty("live")).unwrap();
         s.add_owner(owner("all", "live", "*")).unwrap();
         let layout_title = s.load("live").unwrap().title;
-        s.apply_as("live", "all", &[vec![Op::Title { value: "Live now".into() }], line(json!({"type": "row", "id": "a", "text": "x"}))].concat()).unwrap();
+        s.apply_as("live", "all", &[vec![Op::Title { value: "Live now".into() }], line(json!({"type": "row", "id": "a", "text": "x"}))].concat())
+            .unwrap();
         s.apply_as_replacing("live", "all", &line(json!({"type": "row", "id": "b", "text": "y"}))).unwrap();
         let d = s.load("live").unwrap();
         assert_eq!((d.title.as_str(), top(&d)), (layout_title.as_str(), vec!["b"]));
@@ -3620,13 +4000,31 @@ pub mod tests {
             std::thread::spawn(move || (0..N).for_each(|i| f(&st, i)))
         };
         let hs = vec![
-            spawn(Box::new(|st, i| drop(st.apply_as_replacing("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}}))).unwrap()))),
-            spawn(Box::new(|st, i| drop(st.apply_as("dash", "ci", &line(json!({"type": "tr", "id": format!("ci-{i}"), "parent": "jobs", "cells": {"name": "c"}}))).unwrap()))),
+            spawn(Box::new(|st, i| {
+                drop(
+                    st.apply_as_replacing(
+                        "dash",
+                        "queue",
+                        &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}})),
+                    )
+                    .unwrap(),
+                )
+            })),
+            spawn(Box::new(|st, i| {
+                drop(
+                    st.apply_as("dash", "ci", &line(json!({"type": "tr", "id": format!("ci-{i}"), "parent": "jobs", "cells": {"name": "c"}})))
+                        .unwrap(),
+                )
+            })),
         ];
         hs.into_iter().for_each(|h| h.join().unwrap());
         let d = s.load("dash").unwrap();
         let k = kids(&d, "jobs");
-        assert_eq!((k.iter().filter(|i| i.starts_with("q-")).collect::<Vec<_>>(), k.iter().filter(|i| i.starts_with("ci-")).count()), (vec![&"q-11"], N), "{k:?}");
+        assert_eq!(
+            (k.iter().filter(|i| i.starts_with("q-")).collect::<Vec<_>>(), k.iter().filter(|i| i.starts_with("ci-")).count()),
+            (vec![&"q-11"], N),
+            "{k:?}"
+        );
         fs::remove_dir_all(&s.home).ok();
     }
 
@@ -3657,8 +4055,16 @@ pub mod tests {
         assert_eq!(s.patch("ci", &line(json!({"type": "text", "id": "note", "text": "n"})), None).unwrap(), 3);
         assert_eq!(take_warnings(), Vec::<String>::new());
         // an op that brings a second clash is told that one alone
-        assert_eq!(s.patch("ci", &line(json!({"type": "row", "id": "pr-2", "text": "two", "actions": [{"key": "r", "name": "retry"}]})), None).unwrap(), 4);
-        assert_eq!(take_warnings(), [r#"ci: the action "retry" has different keys: 'e' on pr-1, 'r' on pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#]);
+        assert_eq!(
+            s.patch("ci", &line(json!({"type": "row", "id": "pr-2", "text": "two", "actions": [{"key": "r", "name": "retry"}]})), None).unwrap(),
+            4
+        );
+        assert_eq!(
+            take_warnings(),
+            [
+                r#"ci: the action "retry" has different keys: 'e' on pr-1, 'r' on pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#
+            ]
+        );
         // a board with nothing to say leaves nothing
         s.create(plan()).unwrap();
         assert_eq!(take_warnings(), Vec::<String>::new());
@@ -3687,14 +4093,18 @@ pub mod tests {
                     _ => Value::Array(
                         (0..rnd(3))
                             .map(|_| {
-                                let (key, name) = (["e", "r", "X", "u", "e", "r", "X", "u", "e", "r", "j", "ee"][rnd(12) as usize], ["retry", "refresh", "cancel", "drop", "retry", "refresh", "cancel", "drop", "open"][rnd(9) as usize]);
+                                let (key, name) = (
+                                    ["e", "r", "X", "u", "e", "r", "X", "u", "e", "r", "j", "ee"][rnd(12) as usize],
+                                    ["retry", "refresh", "cancel", "drop", "retry", "refresh", "cancel", "drop", "open"][rnd(9) as usize],
+                                );
                                 json!({"key": key, "name": name})
                             })
                             .collect(),
                     ),
                 }
             };
-            let rows: Vec<Value> = (0..rnd(3)).map(|i| json!({"type": "tr", "id": format!("job-{i}"), "cells": {"name": "x"}, "actions": actions(&mut rnd)})).collect();
+            let rows: Vec<Value> =
+                (0..rnd(3)).map(|i| json!({"type": "tr", "id": format!("job-{i}"), "cells": {"name": "x"}, "actions": actions(&mut rnd)})).collect();
             let v = json!({"id": format!("b{case}"), "title": "B", "actions": actions(&mut rnd), "blocks": [
                 {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": actions(&mut rnd), "children": rows},
                 {"type": "row", "id": "pr-1", "text": "one", "actions": actions(&mut rnd)},
@@ -3703,7 +4113,9 @@ pub mod tests {
             // the checks as they were before the pass (read: put_locked at uwymzxko)
             let before = {
                 let mut d = d.clone();
-                d.normalize().and_then(|_| d.blocks.iter().try_for_each(crate::doc::check_block)).and_then(|_| crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys()).map(|_| ()))
+                d.normalize()
+                    .and_then(|_| d.blocks.iter().try_for_each(crate::doc::check_block))
+                    .and_then(|_| crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys()).map(|_| ()))
             };
             let now = s.create(d);
             assert_eq!(now.as_ref().err(), before.as_ref().err(), "case {case}");

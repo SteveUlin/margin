@@ -27,7 +27,11 @@ pub fn name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
         let n = crate::config::Config::load().user_name;
-        if n.trim().is_empty() { "the user".to_string() } else { n }
+        if n.trim().is_empty() {
+            "the user".to_string()
+        } else {
+            n
+        }
     })
 }
 

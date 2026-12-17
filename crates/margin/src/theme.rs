@@ -284,7 +284,8 @@ mod tests {
             "who": {"glyphs": ["λ", "wide", "π"], "colors": ["#ff8800", "aqua", "oops"],
                     "names": {"Sulin": {"color": "purple", "glyph": "★"}, "ada": {"glyph": "too wide"}}},
             "runs": {"gap": false, "fail": {"glyph": "x", "color": "orange"}, "ok": {"color": "#00ff00"}}
-        })).unwrap();
+        }))
+        .unwrap();
         let t = build(&c, p);
         assert!(t.zebra && t.zebra_ground == Rgb(16, 16, 16) && t.rule_glyph == "═" && t.emphasis == p.aqua);
         assert_eq!(t.rule_color, Theme::new(p).rule_color, "a color that doesn't parse leaves the default");

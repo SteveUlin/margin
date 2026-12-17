@@ -122,7 +122,12 @@ pub fn attention(doc: &Doc, state: &State) -> (bool, bool) {
         "tr" => {
             // its table's columns of kind `state`, and this row's cells in them
             let cols = parent.and_then(|t| t.f.get("columns")).and_then(|c| c.as_array());
-            let fails = cols.into_iter().flatten().filter(|c| c["kind"] == "state").filter_map(|c| c["key"].as_str()).any(|k| b.f.get("cells").map(|cs| cs[k] == "fail").unwrap_or(false));
+            let fails = cols
+                .into_iter()
+                .flatten()
+                .filter(|c| c["kind"] == "state")
+                .filter_map(|c| c["key"].as_str())
+                .any(|k| b.f.get("cells").map(|cs| cs[k] == "fail").unwrap_or(false));
             if fails {
                 failed = true;
             }
@@ -138,7 +143,9 @@ pub fn short_titles(titles: &[String]) -> Vec<String> {
     let Some(first) = titles.first() else { return Vec::new() };
     let cut = first.rfind(" · ").map(|i| &first[..i + " · ".len()]);
     match cut {
-        Some(pre) if titles.len() > 1 && titles.iter().all(|t| t.starts_with(pre) && t.len() > pre.len()) => titles.iter().map(|t| t[pre.len()..].to_string()).collect(),
+        Some(pre) if titles.len() > 1 && titles.iter().all(|t| t.starts_with(pre) && t.len() > pre.len()) => {
+            titles.iter().map(|t| t[pre.len()..].to_string()).collect()
+        }
         _ => titles.to_vec(),
     }
 }
@@ -260,7 +267,11 @@ fn proj_w(t: &TabInfo) -> usize {
 fn fit(infos: &[TabInfo], room: usize) -> Option<usize> {
     (7..=28usize).rev().find(|&cap| {
         // a cap (or its blank) each side, a blank inside each, the number and its blank
-        let total: usize = infos.iter().enumerate().map(|(i, t)| 5 + width(&(i + 1).to_string()) + width(&truncate(&t.title, cap)) + proj_w(t) + badge_w(t)).sum::<usize>();
+        let total: usize = infos
+            .iter()
+            .enumerate()
+            .map(|(i, t)| 5 + width(&(i + 1).to_string()) + width(&truncate(&t.title, cap)) + proj_w(t) + badge_w(t))
+            .sum::<usize>();
         total <= room
     })
 }
@@ -442,7 +453,10 @@ mod tests {
         assert_eq!(resolve("a", &[], &old), (vec!["a".to_string(), "b".into()], 1));
         assert_eq!((split("b"), split("work:reviews")), ((None, "b"), (Some("work"), "reviews")));
         assert_eq!((entry("own", "own", "b"), entry("own", "work", "reviews")), ("b".to_string(), "work:reviews".to_string()));
-        assert_eq!((normalize("own", "own:b"), normalize("own", "work:b"), normalize("own", "b")), ("b".to_string(), "work:b".to_string(), "b".to_string()));
+        assert_eq!(
+            (normalize("own", "own:b"), normalize("own", "work:b"), normalize("own", "b")),
+            ("b".to_string(), "work:b".to_string(), "b".to_string())
+        );
         let mut v = old.clone();
         assert!(edit(&mut v, "a", "add", "work:reviews").unwrap());
         assert!(edit(&mut v, "a", "show", "work:reviews").unwrap());
@@ -495,7 +509,10 @@ mod tests {
     fn bar_shows_each_tab_and_its_badges() {
         let infos = [info("Work", 2, false, false), info("Reviews", 3, true, false), info("Services", 0, false, true)];
         let (text, hits) = bar(&infos, 0, 80);
-        assert_eq!(text, " \u{e0b6} 1 Work \u{e0b4}   2 Reviews +3 ●     3 Services ✗", "the tab on screen is a pill; the others keep a pill's cells, a cell apart");
+        assert_eq!(
+            text, " \u{e0b6} 1 Work \u{e0b4}   2 Reviews +3 ●     3 Services ✗",
+            "the tab on screen is a pill; the others keep a pill's cells, a cell apart"
+        );
         // the tab on screen carries no count: its changes are in front of him
         assert!(!text.contains("+2"), "{text}");
         assert_eq!(hits.iter().map(|h| h.2.as_str()).collect::<Vec<_>>(), ["mg:tab/0", "mg:tab/1", "mg:tab/2"]);
@@ -529,7 +546,10 @@ mod tests {
         assert_eq!(toks, ["mg:tab/prev", "mg:tab/next", "mg:tab/2", "mg:tab/4"]);
         // no room for both: an ellipsis stands in for the ones left out
         let (tight, _) = bar(&infos, 1, 48);
-        assert!(tight.starts_with("  ‹ 2/5 Incoming revi… ›  Background … +4 ✗") && tight.ends_with('…') && !tight.contains("Deploys"), "the title gives room to a tab with news: {tight}");
+        assert!(
+            tight.starts_with("  ‹ 2/5 Incoming revi… ›  Background … +4 ✗") && tight.ends_with('…') && !tight.contains("Deploys"),
+            "the title gives room to a tab with news: {tight}"
+        );
         // a strip: the chooser alone, the title cut to what is left
         let (strip, _) = bar(&infos, 1, 24);
         assert!(strip.starts_with("  ‹ 2/5 Incoming") && strip.contains('›'), "{strip}");
@@ -572,7 +592,8 @@ mod tests {
         assert_eq!(attention(&table("fail", "mailer"), &State::default()), (false, true));
         assert_eq!(attention(&table("done", "fail"), &State::default()), (false, false), "only a state column counts");
         assert_eq!(attention(&table("spin", "mailer"), &State::default()), (false, false));
-        let row: Doc = serde_json::from_value(serde_json::json!({"id": "a", "blocks": [{"type": "row", "id": "r", "glyph": "fail", "text": "x"}]})).unwrap();
+        let row: Doc =
+            serde_json::from_value(serde_json::json!({"id": "a", "blocks": [{"type": "row", "id": "r", "glyph": "fail", "text": "x"}]})).unwrap();
         assert_eq!(attention(&row, &State::default()), (false, true), "as a row with the glyph does");
     }
 

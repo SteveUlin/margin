@@ -15,18 +15,18 @@ pub const TL: char = '\u{F5D6}'; // ╭
 pub const TR: char = '\u{F5D7}'; // ╮
 pub const BL: char = '\u{F5D8}'; // ╰
 pub const BR: char = '\u{F5D9}'; // ╯
-// junctions on a horizontal run that carries on past them: a branch going down, a merge coming
-// from above, each curving toward the node's side (the font has one glyph per side)
+                                 // junctions on a horizontal run that carries on past them: a branch going down, a merge coming
+                                 // from above, each curving toward the node's side (the font has one glyph per side)
 pub const DOWN_FROM_LEFT: char = '\u{F5E0}'; // ┬, the run arrives from the left
 pub const DOWN_FROM_RIGHT: char = '\u{F5E1}'; // ┬, the run arrives from the right
 pub const UP_TO_LEFT: char = '\u{F5E3}'; // ┴, the lane from above turns left
 pub const UP_TO_RIGHT: char = '\u{F5E4}'; // ┴, the lane from above turns right
-// a lane that takes a connection from the node and carries on down: an edge ends here from above
-// and the node starts another in the same lane. One glyph per side the node is on.
+                                          // a lane that takes a connection from the node and carries on down: an edge ends here from above
+                                          // and the node starts another in the same lane. One glyph per side the node is on.
 pub const JOIN_LEFT: char = '\u{F5DD}'; // ┤, the node is to the left
 pub const JOIN_RIGHT: char = '\u{F5DA}'; // ├, the node is to the right
-// the same lane with the horizontal run carrying on past it to a farther end: all four lines are
-// the node's own
+                                         // the same lane with the horizontal run carrying on past it to a farther end: all four lines are
+                                         // the node's own
 pub const CROSS_LEFT: char = '\u{F5E8}'; // ┼, the node is to the left
 pub const CROSS_RIGHT: char = '\u{F5E9}'; // ┼, the node is to the right
 /// Where the node goes in `cells`.
@@ -95,7 +95,13 @@ pub fn glyph(c: char, flog: bool) -> char {
         0xF5E0..=0xF5E2 => '┬',
         0xF5E3..=0xF5E5 => '┴',
         0xF5E6..=0xF5ED => '┼',
-        n @ 0xF5EE..=0xF60D => if n % 2 == 0 { '●' } else { '○' },
+        n @ 0xF5EE..=0xF60D => {
+            if n % 2 == 0 {
+                '●'
+            } else {
+                '○'
+            }
+        }
         _ => c,
     }
 }
@@ -248,25 +254,22 @@ pub fn layout(nodes: &[(String, Vec<String>)]) -> HashMap<String, Row> {
             if l != k {
                 edges[l * 2] = match cells[l * 2] {
                     V => was_edge.get(l).cloned().flatten(),
-                    BR | BL | TR | TL | DOWN_FROM_LEFT | DOWN_FROM_RIGHT | UP_TO_LEFT | UP_TO_RIGHT | JOIN_LEFT | JOIN_RIGHT | CROSS_LEFT | CROSS_RIGHT => end_edge(l),
+                    BR | BL | TR | TL | DOWN_FROM_LEFT | DOWN_FROM_RIGHT | UP_TO_LEFT | UP_TO_RIGHT | JOIN_LEFT | JOIN_RIGHT | CROSS_LEFT
+                    | CROSS_RIGHT => end_edge(l),
                     H => ends.iter().filter(|&&e| if e > k { e > l } else { e < l }).min_by_key(|&&e| e.abs_diff(l)).and_then(|&e| end_edge(e)),
                     _ => None,
                 };
             }
             if cells[l * 2 + 1] == H {
                 let toward = if l >= k { l + 1 } else { l };
-                edges[l * 2 + 1] = ends.iter().filter(|&&e| if e > k { e >= toward } else { e <= toward }).min_by_key(|&&e| e.abs_diff(toward)).and_then(|&e| end_edge(e));
+                edges[l * 2 + 1] = ends
+                    .iter()
+                    .filter(|&&e| if e > k { e >= toward } else { e <= toward })
+                    .min_by_key(|&&e| e.abs_diff(toward))
+                    .and_then(|&e| end_edge(e));
             }
         }
-        let row = Row {
-            cells,
-            edges,
-            node: k * 2,
-            up: !incoming.is_empty(),
-            down: !outs.is_empty(),
-            left: lo < k,
-            right: hi > k,
-        };
+        let row = Row { cells, edges, node: k * 2, up: !incoming.is_empty(), down: !outs.is_empty(), left: lo < k, right: hi > k };
         rows.push((id.clone(), row));
     }
     // one width for the section, so the text column lines up
@@ -314,7 +317,17 @@ mod tests {
                 r.cells
                     .iter()
                     .map(|&c| match c {
-                        NODE => if r.up && r.down { '┿' } else if r.down { '┯' } else if r.up { '┷' } else { '●' },
+                        NODE => {
+                            if r.up && r.down {
+                                '┿'
+                            } else if r.down {
+                                '┯'
+                            } else if r.up {
+                                '┷'
+                            } else {
+                                '●'
+                            }
+                        }
                         V => '│',
                         H => '─',
                         TL => '╭',

@@ -96,14 +96,18 @@ fn the_fixture_board_draws_its_lanes_against_one_axis_and_its_meters_in_shared_c
     }
     assert!(row(&text, "run loop").contains('✗') && row(&text, "runloop").contains('╱'), "failed and waiting have their shapes:\n{text}");
     // the meters that follow one another share their columns
-    let pct: Vec<usize> = [("tokens", "78%"), ("lead context", "74%"), ("week", "31%")].iter().map(|(m, p)| col(&text, &format!("    {m} "), p)).collect();
+    let pct: Vec<usize> =
+        [("tokens", "78%"), ("lead context", "74%"), ("week", "31%")].iter().map(|(m, p)| col(&text, &format!("    {m} "), p)).collect();
     assert!(pct[0] == pct[1] && pct[1] == pct[2], "the percentages line up: {pct:?}\n{text}");
     assert!(row(&text, "tokens").ends_with("1.55M / 2M tok  78%  full in 14m · resets in 1h13"), "{}", row(&text, "tokens"));
     assert!(row(&text, "■\u{a0}lead 412k").contains("■\u{a0}parts-api 388k"), "the segmented meter names its parts under its bar:\n{text}");
     assert!(row(&text, "week").ends_with("$61.40 / $200  31%  resets in 5d"), "{}", row(&text, "week"));
     // in fewer columns the projection goes under the bar and the amounts go
     let narrow = t.ok(&["render", "agents", "--width", "47", "--height", "30"], "");
-    assert!(row(&narrow, "tokens").trim_end().ends_with("78%") && narrow.contains("full in 14m · resets in 1h13") && !narrow.contains("1.55M"), "{narrow}");
+    assert!(
+        row(&narrow, "tokens").trim_end().ends_with("78%") && narrow.contains("full in 14m · resets in 1h13") && !narrow.contains("1.55M"),
+        "{narrow}"
+    );
 }
 
 /// A span is a block: it takes the focus, shows in full under the chart, and the timeline's
@@ -130,7 +134,11 @@ fn a_focused_span_shows_in_full_and_the_timelines_actions_fire_with_its_id() {
     assert!(t.refused(&["act", "agents", "loop-2", "open"]).contains("no target"));
     t.ok(&["set", "agents", "loop-2", "target=https://example.com/log"], "");
     t.ok(&["act", "agents", "loop-2", "open"], "");
-    let kinds: Vec<String> = t.ok(&["events", "--name", "agents.*", "--json"], "").lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["kind"].as_str().unwrap().to_string()).collect();
+    let kinds: Vec<String> = t
+        .ok(&["events", "--name", "agents.*", "--json"], "")
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["kind"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(kinds, ["agents.stop", "agents.open"]);
 }
 
@@ -143,7 +151,10 @@ fn spans_are_added_and_ended_from_the_shell_and_wrong_ones_are_refused_with_the_
     t.ok(&["add", "work", "tl", "span", "r1", "survey", "lane=researcher", "start=2026-12-15T10:02:00Z"], "");
     t.ok(&["add", "work", "tl", "span", "b1", "scaffold", "lane=builder", "start=2026-12-15T10:10:00Z", "status=waiting"], "");
     let text = t.ok(&["render", "work", "--width", "70", "--height", "12"], "");
-    assert!(row(&text, "researcher").contains("survey") && row(&text, "researcher").trim_end().ends_with("▏ 28m"), "a span with no end is running:\n{text}");
+    assert!(
+        row(&text, "researcher").contains("survey") && row(&text, "researcher").trim_end().ends_with("▏ 28m"),
+        "a span with no end is running:\n{text}"
+    );
     assert!(row(&text, "builder").contains('╱') && row(&text, "builder").trim_end().ends_with("▏ 20m"), "{text}");
     t.ok(&["set", "work", "r1", "status=ok", "end=2026-12-15T10:20:00Z"], "");
     let text = t.ok(&["render", "work", "--width", "70", "--height", "12"], "");
@@ -232,7 +243,8 @@ fn the_timeline_provider_turns_a_session_into_spans_and_token_meters() {
 "#,
     )
     .unwrap();
-    std::fs::write(dir.join("sess1/subagents/agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Survey the parser","finished":true}"#).unwrap();
+    std::fs::write(dir.join("sess1/subagents/agent-a1.meta.json"), r#"{"agentType":"Explore","description":"Survey the parser","finished":true}"#)
+        .unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/timeline");
     let line = |env: &[(&str, &str)]| -> Value {
         let out = Command::new("bash")
@@ -250,8 +262,12 @@ fn the_timeline_provider_turns_a_session_into_spans_and_token_meters() {
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
     };
     let section = line(&[]);
-    let spans: Vec<(&str, &str, &str, &str)> =
-        section["children"][0]["children"].as_array().unwrap().iter().map(|s| (s["id"].as_str().unwrap(), s["lane"].as_str().unwrap(), s["text"].as_str().unwrap(), s["status"].as_str().unwrap())).collect();
+    let spans: Vec<(&str, &str, &str, &str)> = section["children"][0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["id"].as_str().unwrap(), s["lane"].as_str().unwrap(), s["text"].as_str().unwrap(), s["status"].as_str().unwrap()))
+        .collect();
     assert_eq!(
         spans,
         [
@@ -272,7 +288,13 @@ fn the_timeline_provider_turns_a_session_into_spans_and_token_meters() {
     // the line is a board's block as it is, and the budget comes from the environment
     t.ok(&["new", "live"], r#"{"title": "Live", "blocks": []}"#);
     t.ok(&["apply", "live"], &section.to_string());
-    let with = line(&[("TIMELINE_LIMIT", "40000"), ("TIMELINE_THRESHOLDS", "30000 36000"), ("TIMELINE_RESET", "2099-01-01T00:00:00Z"), ("TIMELINE_CONTEXT", "200000"), ("TIMELINE_CHARS", "0")]);
+    let with = line(&[
+        ("TIMELINE_LIMIT", "40000"),
+        ("TIMELINE_THRESHOLDS", "30000 36000"),
+        ("TIMELINE_RESET", "2099-01-01T00:00:00Z"),
+        ("TIMELINE_CONTEXT", "200000"),
+        ("TIMELINE_CHARS", "0"),
+    ]);
     assert_eq!(with["children"][1]["limit"].as_u64(), Some(40000));
     assert_eq!(with["children"][1]["thresholds"], serde_json::json!([30000, 36000]));
     assert_eq!(with["children"][0]["children"][0]["text"].as_str(), Some("#1"), "TIMELINE_CHARS=0 keeps the prompt out");

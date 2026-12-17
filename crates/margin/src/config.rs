@@ -234,10 +234,13 @@ mod tests {
         for (key, default) in &keys {
             if default.is_object() {
                 // a table of its own, under a heading that names the key
-                assert!(topic.lines().any(|l| l.starts_with("## ") && l.contains(&format!("`{key}`"))), "margin help config has no section for {key}");
+                assert!(
+                    topic.lines().any(|l| l.starts_with("## ") && l.contains(&format!("`{key}`"))),
+                    "margin help config has no section for {key}"
+                );
                 continue;
             }
-            let row =topic.lines().find(|l| l.starts_with(&format!("| `{key}` |")));
+            let row = topic.lines().find(|l| l.starts_with(&format!("| `{key}` |")));
             let row = row.unwrap_or_else(|| panic!("margin help config has no row for the key {key}"));
             let shown = match default {
                 serde_json::Value::String(s) if s.is_empty() => "\"\"".to_string(),

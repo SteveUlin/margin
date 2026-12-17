@@ -146,11 +146,19 @@ impl Registry {
         self.handlers.iter().filter(|h| h.on.iter().any(|g| matches(g, kind))).collect()
     }
     pub fn claims(&self, art: &str) -> Vec<crate::store::Claim> {
-        self.handlers.iter().filter(|h| h.board == art && !h.owns.is_empty()).map(|h| crate::store::Claim { feed: h.name.clone(), owns: h.owns.clone(), kind: "handler" }).collect()
+        self.handlers
+            .iter()
+            .filter(|h| h.board == art && !h.owns.is_empty())
+            .map(|h| crate::store::Claim { feed: h.name.clone(), owns: h.owns.clone(), kind: "handler" })
+            .collect()
     }
     /// Every claim in the registry, with its board.
     pub fn all_claims(&self) -> Vec<(String, crate::store::Claim)> {
-        self.handlers.iter().filter(|h| !h.owns.is_empty()).map(|h| (h.board.clone(), crate::store::Claim { feed: h.name.clone(), owns: h.owns.clone(), kind: "handler" })).collect()
+        self.handlers
+            .iter()
+            .filter(|h| !h.owns.is_empty())
+            .map(|h| (h.board.clone(), crate::store::Claim { feed: h.name.clone(), owns: h.owns.clone(), kind: "handler" }))
+            .collect()
     }
     fn check(h: &Handler) -> Result<(), String> {
         if !valid_id(&h.name) {
@@ -187,7 +195,10 @@ impl Registry {
     pub fn add(&mut self, h: Handler) -> Result<(), String> {
         Self::check(&h)?;
         if self.get(&h.name).is_some() {
-            return Err(format!("handler {:?} exists: change it with margin handler set {} …, or margin handler rm {} first", h.name, h.name, h.name));
+            return Err(format!(
+                "handler {:?} exists: change it with margin handler set {} …, or margin handler rm {} first",
+                h.name, h.name, h.name
+            ));
         }
         self.handlers.push(h);
         Ok(())
@@ -320,7 +331,15 @@ pub fn toast_line(st: &Store, art: &str, handler: &str, line: &str, log: &Log) -
     }
     let Ok(v) = serde_json::from_str::<Value>(t) else { return false };
     let Some(text) = v["toast"].as_str() else { return false };
-    if let Err(e) = crate::toast::send(st, art, text, v["level"].as_str().unwrap_or("info"), v["at"].as_str().unwrap_or(""), v["ttl"].as_f64(), &format!("handler:{handler}")) {
+    if let Err(e) = crate::toast::send(
+        st,
+        art,
+        text,
+        v["level"].as_str().unwrap_or("info"),
+        v["at"].as_str().unwrap_or(""),
+        v["ttl"].as_f64(),
+        &format!("handler:{handler}"),
+    ) {
         log.line(&format!("bad toast: {e}"));
     }
     true
@@ -790,7 +809,13 @@ impl Worker {
                         // run was given, say so in the log where a handler can react, move on
                         let v = json!({"handler": self.h.name, "error": e, "stderr": stderr, "attempts": self.status.attempts, "skipped": {"from": evs[0].seq, "to": hi, "count": evs.len()}});
                         self.st.handler_failed(&self.h.board, &self.h.by(), v, (&self.h.cursor(), hi));
-                        self.log.line(&format!("run: failed: {e}; gave up after {} attempts: passed over {} event{} (seq {} to {hi}) and appended handler.failed", self.status.attempts, evs.len(), if evs.len() == 1 { "" } else { "s" }, evs[0].seq));
+                        self.log.line(&format!(
+                            "run: failed: {e}; gave up after {} attempts: passed over {} event{} (seq {} to {hi}) and appended handler.failed",
+                            self.status.attempts,
+                            evs.len(),
+                            if evs.len() == 1 { "" } else { "s" },
+                            evs[0].seq
+                        ));
                         queue.retain(|x| x.seq > hi);
                         self.status.attempts = 0;
                         self.status.last_outcome = "skipped".into();
@@ -892,7 +917,18 @@ mod tests {
     /// `handler.*` events only when asked by that prefix, a passive kind only by its exact name.
     #[test]
     fn a_handler_wants_its_names_and_never_its_own_events() {
-        let ev = |kind: &str, by: &str| Event { v: 1, seq: 1, at: String::new(), artifact: String::new(), id: String::new(), kind: kind.into(), value: Value::Null, by: by.into(), via: "emit".into(), rev: 0 };
+        let ev = |kind: &str, by: &str| Event {
+            v: 1,
+            seq: 1,
+            at: String::new(),
+            artifact: String::new(),
+            id: String::new(),
+            kind: kind.into(),
+            value: Value::Null,
+            by: by.into(),
+            via: "emit".into(),
+            rev: 0,
+        };
         let h = handler("h", &["reviews.*", "ci.red"], "true");
         assert!(h.wants(&ev("reviews.open", "you")) && h.wants(&ev("ci.red", "cron")));
         assert!(!h.wants(&ev("ci.green", "you")) && !h.wants(&ev("reviews", "you")));
@@ -906,7 +942,10 @@ mod tests {
         // the pane's view events: by exact name, or by a glob that names their board
         for view in ["reviews.shown", "reviews.hidden", "reviews.detail"] {
             assert!(matches("reviews.*", view) && matches(view, view) && matches("reviews.d*", view) == (view == "reviews.detail"), "{view}");
-            assert!(!matches("*", view) && !matches("*.detail", view) && !matches("*.*", view) && !matches("rev*.detail", view) && !matches("ci.*", view), "{view}");
+            assert!(
+                !matches("*", view) && !matches("*.detail", view) && !matches("*.*", view) && !matches("rev*.detail", view) && !matches("ci.*", view),
+                "{view}"
+            );
         }
         assert!(matches("*.open", "reviews.open") && !matches("reviews.*", "handler.failed") && !matches("seen.*", "seen"));
     }
@@ -919,7 +958,10 @@ mod tests {
         let st = temp_store();
         st.create(crate::doc::Doc::empty("board")).unwrap();
         let seen = st.home.join("seen.jsonl");
-        let sh = format!(r#"cat >> {}; printf '%s\n' '{{"type":"text","id":"h-1","text":"handled"}}' '{{"emit":"mine.done","value":{{"n":1}}}}'"#, seen.display());
+        let sh = format!(
+            r#"cat >> {}; printf '%s\n' '{{"type":"text","id":"h-1","text":"handled"}}' '{{"emit":"mine.done","value":{{"n":1}}}}'"#,
+            seen.display()
+        );
         let h = Handler { board: "board".into(), owns: "h".into(), ..handler("h", &["mine.*"], &sh) };
         edit_registry(&st, |r| r.add(h.clone())).unwrap();
         emit(&st, "mine.old", json!(0));
@@ -931,14 +973,25 @@ mod tests {
         assert_eq!(pending(&st, &h).iter().map(|e| e.seq).collect::<Vec<_>>(), [a, b]);
         run_until(&st, &h, || st.cursor("handler:h") == Some(b));
         let got: Vec<Value> = std::fs::read_to_string(&seen).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(got.iter().map(|e| (e["seq"].as_u64().unwrap(), e["kind"].as_str().unwrap().to_string())).collect::<Vec<_>>(), [(a, "mine.one".to_string()), (b, "mine.two".to_string())], "one run, both events, nothing else");
+        assert_eq!(
+            got.iter().map(|e| (e["seq"].as_u64().unwrap(), e["kind"].as_str().unwrap().to_string())).collect::<Vec<_>>(),
+            [(a, "mine.one".to_string()), (b, "mine.two".to_string())],
+            "one run, both events, nothing else"
+        );
         assert_eq!(got[0]["value"], json!(1));
         let d = st.load("board").unwrap();
-        assert_eq!((d.find("h-1").unwrap().s("text"), d.rev, d.owned["handler:h"].rev), ("handled", 1, 1), "in the handler's own file: the layout's rev did not move");
+        assert_eq!(
+            (d.find("h-1").unwrap().s("text"), d.rev, d.owned["handler:h"].rev),
+            ("handled", 1, 1),
+            "in the handler's own file: the layout's rev did not move"
+        );
         assert!(st.art("board").join("owned/handler.h.json").exists());
         let done: Vec<Event> = st.events().into_iter().filter(|e| e.kind == "mine.done").collect();
         assert_eq!(done.len(), 1, "its own emit matches its glob and is not handed back to it");
-        assert_eq!((done[0].by.as_str(), done[0].via.as_str(), done[0].artifact.as_str(), &done[0].value), ("handler:h", "handler", "board", &json!({"n": 1})));
+        assert_eq!(
+            (done[0].by.as_str(), done[0].via.as_str(), done[0].artifact.as_str(), &done[0].value),
+            ("handler:h", "handler", "board", &json!({"n": 1}))
+        );
         assert_eq!(st.cursor("handler:h"), Some(b));
         let s = read_status(&st, "h").unwrap();
         assert_eq!((s.last_outcome.as_str(), s.last_seq, s.state.as_str(), s.attempts), ("ok", b, "stopped", 0));
@@ -991,7 +1044,10 @@ mod tests {
         st.create(crate::doc::Doc::empty("board")).unwrap();
         let tries = st.home.join("tries");
         // fails while the batch holds the poison event; its output must never land
-        let sh = format!(r#"in=$(cat); echo x >> {}; echo '{{"type":"text","id":"h-1","text":"half"}}'; case "$in" in *poison*) echo "cannot handle poison" >&2; exit 7;; esac; echo '{{"type":"text","id":"h-2","text":"good"}}'"#, tries.display());
+        let sh = format!(
+            r#"in=$(cat); echo x >> {}; echo '{{"type":"text","id":"h-1","text":"half"}}'; case "$in" in *poison*) echo "cannot handle poison" >&2; exit 7;; esac; echo '{{"type":"text","id":"h-2","text":"good"}}'"#,
+            tries.display()
+        );
         let h = Handler { board: "board".into(), owns: "h".into(), retries: 1, ..handler("h", &["job"], &sh) };
         st.cursor_or_create("handler:h");
         let bad = emit(&st, "job", json!("poison"));
@@ -1064,7 +1120,11 @@ mod tests {
     fn a_dry_run_writes_nothing() {
         let st = temp_store();
         st.create(crate::doc::Doc::empty("board")).unwrap();
-        let h = Handler { board: "board".into(), owns: "h".into(), ..handler("h", &["x"], r#"cat >/dev/null; echo '{"type":"text","id":"h-1","text":"t"}'; echo '{"emit":"y"}'"#) };
+        let h = Handler {
+            board: "board".into(),
+            owns: "h".into(),
+            ..handler("h", &["x"], r#"cat >/dev/null; echo '{"type":"text","id":"h-1","text":"t"}'; echo '{"emit":"y"}'"#)
+        };
         st.cursor_or_create("handler:h");
         emit(&st, "x", Value::Null);
         let mut w = Worker::new(Store::new(st.home.clone(), st.project.clone()), h.clone(), Arc::new(Ctl::default()), true);
@@ -1080,7 +1140,17 @@ mod tests {
     fn the_environment_and_the_timeout() {
         let st = temp_store();
         let out = st.home.join("env");
-        let h = Handler { path: "/usr/bin:/bin:/registered".into(), ..handler("envy", &["x"], &format!("cat >/dev/null; echo \"$MARGIN_HANDLER|$MARGIN_PROJECT|$MARGIN_HOME|$PATH|${{MARGIN_BIN:+bin}}|${{MARGIN_BOARD:-none}}\" > {}", out.display())) };
+        let h = Handler {
+            path: "/usr/bin:/bin:/registered".into(),
+            ..handler(
+                "envy",
+                &["x"],
+                &format!(
+                    "cat >/dev/null; echo \"$MARGIN_HANDLER|$MARGIN_PROJECT|$MARGIN_HOME|$PATH|${{MARGIN_BIN:+bin}}|${{MARGIN_BOARD:-none}}\" > {}",
+                    out.display()
+                ),
+            )
+        };
         st.cursor_or_create("handler:envy");
         emit(&st, "x", Value::Null);
         let mut w = worker(&st, &h);

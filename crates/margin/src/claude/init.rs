@@ -7,9 +7,9 @@
 //! changes and `run` writes them; a dry run stops after `plan`. Everything is decided before the
 //! first write, so a settings file that won't parse leaves the machine untouched.
 
-use crate::help;
 #[cfg(test)]
 use super::rewake;
+use crate::help;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,9 @@ impl Hook {
     }
     /// How the report names it: the event, and the kind when the event has more than one hook.
     fn name(&self) -> String {
-        if HOOKS.iter().filter(|h| h.event == self.event).count() > 1 && HOOKS.iter().find(|h| h.event == self.event).map(|h| h.kind) != Some(self.kind) {
+        if HOOKS.iter().filter(|h| h.event == self.event).count() > 1
+            && HOOKS.iter().find(|h| h.event == self.event).map(|h| h.kind) != Some(self.kind)
+        {
             format!("{} {}", self.event, self.kind)
         } else {
             self.event.to_string()
@@ -202,7 +204,11 @@ pub fn merge_hooks(settings: &mut Value, bin: &str) -> Result<(Vec<String>, Vec<
 fn has_margin_hooks(path: &Path) -> bool {
     let Some(v) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return false };
     HOOKS.iter().any(|Hook { event, kind, .. }| {
-        v["hooks"][event].as_array().into_iter().flatten().any(|g| g["hooks"].as_array().into_iter().flatten().any(|h| h["command"].as_str().map(|c| is_margin_hook(c, kind)).unwrap_or(false)))
+        v["hooks"][event]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|g| g["hooks"].as_array().into_iter().flatten().any(|h| h["command"].as_str().map(|c| is_margin_hook(c, kind)).unwrap_or(false)))
     })
 }
 
@@ -256,11 +262,14 @@ pub fn plan(o: &Opts) -> Result<Plan, String> {
     let settings_path = o.claude_dir.join("settings.json");
     let old = read(&settings_path);
     let mut settings: Value = match old.as_deref() {
-        Some(t) if !t.trim().is_empty() => serde_json::from_str(t).map_err(|e| format!("{}: not JSON ({e}); nothing was changed", settings_path.display()))?,
+        Some(t) if !t.trim().is_empty() => {
+            serde_json::from_str(t).map_err(|e| format!("{}: not JSON ({e}); nothing was changed", settings_path.display()))?
+        }
         _ => json!({}),
     };
     let respelled = old_spellings(&settings);
-    let (added, updated) = merge_hooks(&mut settings, &o.bin.display().to_string()).map_err(|e| format!("{}: {e}; nothing was changed", settings_path.display()))?;
+    let (added, updated) =
+        merge_hooks(&mut settings, &o.bin.display().to_string()).map_err(|e| format!("{}: {e}; nothing was changed", settings_path.display()))?;
     if added.is_empty() && updated.is_empty() {
         p.lines.push(format!("hooks    {}: up to date ({} hooks run {})", settings_path.display(), HOOKS.len(), o.bin.display()));
     } else {
@@ -276,7 +285,10 @@ pub fn plan(o: &Opts) -> Result<Plan, String> {
         }
         p.lines.push(format!("hooks    {}: {}", settings_path.display(), what.join("; ")));
         if respelled > 0 {
-            p.lines.push(format!("         {respelled} {} written as `margin hook …`: now `margin claude hook …`", if respelled == 1 { "entry was" } else { "entries were" }));
+            p.lines.push(format!(
+                "         {respelled} {} written as `margin hook …`: now `margin claude hook …`",
+                if respelled == 1 { "entry was" } else { "entries were" }
+            ));
         }
         if let Some(b) = &backup {
             p.lines.push(format!("         backup of the file as it was: {}", b.display()));
@@ -297,7 +309,10 @@ pub fn plan(o: &Opts) -> Result<Plan, String> {
         for f in ["settings.json", "settings.local.json"] {
             let proj = cwd.join(".claude").join(f);
             if proj != settings_path && has_margin_hooks(&proj) {
-                p.warnings.push(format!("{} also runs margin hooks: a session started here would run both sets. Remove the margin entries there.", proj.display()));
+                p.warnings.push(format!(
+                    "{} also runs margin hooks: a session started here would run both sets. Remove the margin entries there.",
+                    proj.display()
+                ));
             }
         }
     }
@@ -327,7 +342,10 @@ fn next_steps(o: &Opts) -> Vec<String> {
     let m = if on_path("margin") { "margin".to_string() } else { o.bin.display().to_string() };
     let mut v = vec!["next:".to_string()];
     if m != "margin" {
-        v.push(format!("  - `margin` isn't on PATH: add {} to it, or use the full path as below", o.bin.parent().unwrap_or(Path::new(".")).display()));
+        v.push(format!(
+            "  - `margin` isn't on PATH: add {} to it, or use the full path as below",
+            o.bin.parent().unwrap_or(Path::new(".")).display()
+        ));
     }
     v.push("  - restart running Claude Code sessions: hooks and skills load at session start".into());
     // `margin demo` draws a diff, so it needs difftastic; without it the first pane is a one-liner
@@ -353,7 +371,11 @@ fn next_steps(o: &Opts) -> Vec<String> {
 /// Plan, report, and (unless it's a dry run) write. Returns what to print.
 pub fn run(o: &Opts) -> Result<String, String> {
     let p = plan(o)?;
-    let mut out = vec![if o.dry_run { "margin claude init (dry run: nothing is written; a real run would do this)".to_string() } else { "margin claude init".to_string() }];
+    let mut out = vec![if o.dry_run {
+        "margin claude init (dry run: nothing is written; a real run would do this)".to_string()
+    } else {
+        "margin claude init".to_string()
+    }];
     out.extend(p.lines.iter().map(|l| format!("  {l}")));
     if !o.dry_run {
         for w in &p.writes {
@@ -362,7 +384,11 @@ pub fn run(o: &Opts) -> Result<String, String> {
     }
     out.push(match (o.dry_run, p.writes.len()) {
         (_, 0) => "nothing to change".to_string(),
-        (true, n) => format!("would write {n} file{}: {}", if n == 1 { "" } else { "s" }, p.writes.iter().map(|w| w.path.display().to_string()).collect::<Vec<_>>().join(", ")),
+        (true, n) => format!(
+            "would write {n} file{}: {}",
+            if n == 1 { "" } else { "s" },
+            p.writes.iter().map(|w| w.path.display().to_string()).collect::<Vec<_>>().join(", ")
+        ),
         (false, n) => format!("wrote {n} file{}", if n == 1 { "" } else { "s" }),
     });
     out.extend(p.warnings.iter().map(|w| format!("warning: {w}")));
@@ -411,22 +437,37 @@ pub fn unmerge_hooks(settings: &mut Value) -> Result<Vec<String>, String> {
 /// directory when nothing else is in it). margin's own config, `user_name` included, stays.
 /// Decided before the first write, like `run`: a settings file that won't parse changes nothing.
 pub fn undo(o: &Opts) -> Result<String, String> {
-    let mut out = vec![if o.dry_run { "margin claude init --undo (dry run: nothing is changed; a real run would do this)".to_string() } else { "margin claude init --undo".to_string() }];
+    let mut out = vec![if o.dry_run {
+        "margin claude init --undo (dry run: nothing is changed; a real run would do this)".to_string()
+    } else {
+        "margin claude init --undo".to_string()
+    }];
     let mut changes = 0;
     let settings_path = o.claude_dir.join("settings.json");
     let mut write = None;
     match std::fs::read_to_string(&settings_path).ok().filter(|t| !t.trim().is_empty()) {
         None => out.push(format!("  hooks    {}: no settings, nothing to remove", settings_path.display())),
         Some(old) => {
-            let mut settings: Value = serde_json::from_str(&old).map_err(|e| format!("{}: not JSON ({e}); nothing was changed", settings_path.display()))?;
+            let mut settings: Value =
+                serde_json::from_str(&old).map_err(|e| format!("{}: not JSON ({e}); nothing was changed", settings_path.display()))?;
             let removed = unmerge_hooks(&mut settings).map_err(|e| format!("{}: {e}; nothing was changed", settings_path.display()))?;
             if removed.is_empty() {
                 out.push(format!("  hooks    {}: no margin hooks, left as it is", settings_path.display()));
             } else {
                 let bak = settings_path.with_file_name("settings.json.undo.bak");
-                out.push(format!("  hooks    {}: removed {} ({}); every other hook and key stays", settings_path.display(), removed.len(), removed.join(", ")));
+                out.push(format!(
+                    "  hooks    {}: removed {} ({}); every other hook and key stays",
+                    settings_path.display(),
+                    removed.len(),
+                    removed.join(", ")
+                ));
                 out.push(format!("           backup of the file as it was: {}", bak.display()));
-                write = Some(Write { path: settings_path.clone(), text: serde_json::to_string_pretty(&settings).unwrap() + "\n", backup: Some(bak), unlink: false });
+                write = Some(Write {
+                    path: settings_path.clone(),
+                    text: serde_json::to_string_pretty(&settings).unwrap() + "\n",
+                    backup: Some(bak),
+                    unlink: false,
+                });
                 changes += 1;
             }
         }
@@ -438,7 +479,12 @@ pub fn undo(o: &Opts) -> Result<String, String> {
     match (has_skill, others) {
         (false, _) => out.push(format!("  skill    {}: not installed", skill.display())),
         (true, 0) => out.push(format!("  skill    {}: removed, with its directory", skill.display())),
-        (true, n) => out.push(format!("  skill    {}: removed; {} keeps {n} file{} init did not write", skill.display(), dir.display(), if n == 1 { "" } else { "s" })),
+        (true, n) => out.push(format!(
+            "  skill    {}: removed; {} keeps {n} file{} init did not write",
+            skill.display(),
+            dir.display(),
+            if n == 1 { "" } else { "s" }
+        )),
     }
     changes += has_skill as usize;
     out.push(format!("  config   {}: left as it is (margin's own settings, user_name included)", o.config.display()));
@@ -470,7 +516,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("margin-init-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Opts { claude_dir: dir.join("claude"), config: dir.join("config/margin/config.json"), bin: PathBuf::from("/opt/margin/bin/margin"), user_name: None, dry_run: false }
+        Opts {
+            claude_dir: dir.join("claude"),
+            config: dir.join("config/margin/config.json"),
+            bin: PathBuf::from("/opt/margin/bin/margin"),
+            user_name: None,
+            dry_run: false,
+        }
     }
     fn settings(o: &Opts) -> Value {
         serde_json::from_str(&std::fs::read_to_string(o.claude_dir.join("settings.json")).unwrap()).unwrap()
@@ -480,7 +532,12 @@ mod tests {
     }
     /// The group in the settings that runs `h`.
     fn group<'a>(v: &'a Value, h: &Hook) -> &'a Value {
-        v["hooks"][h.event].as_array().unwrap().iter().find(|g| g["hooks"][0]["command"].as_str().map(|c| is_margin_hook(c, h.kind)).unwrap_or(false)).unwrap_or(&Value::Null)
+        v["hooks"][h.event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["hooks"][0]["command"].as_str().map(|c| is_margin_hook(c, h.kind)).unwrap_or(false))
+            .unwrap_or(&Value::Null)
     }
     fn done(o: &Opts) {
         let _ = std::fs::remove_dir_all(o.claude_dir.parent().unwrap());
@@ -498,17 +555,26 @@ mod tests {
         // the shape Claude Code reads, the same as the hand-written one it replaces
         let v = settings(&o);
         assert_eq!(v["hooks"].as_object().unwrap().len(), 8, "eight events; Stop has two hooks");
-        assert_eq!(v["hooks"]["PostToolUse"], json!([{"matcher": "*", "hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook post-tool", "timeout": 5}]}]));
-        assert_eq!(v["hooks"]["SessionStart"], json!([{"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 5}]}]));
+        assert_eq!(
+            v["hooks"]["PostToolUse"],
+            json!([{"matcher": "*", "hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook post-tool", "timeout": 5}]}])
+        );
+        assert_eq!(
+            v["hooks"]["SessionStart"],
+            json!([{"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 5}]}])
+        );
         for h in HOOKS {
             let g = group(&v, h);
             assert_eq!(g["hooks"][0]["command"], json!(format!("/opt/margin/bin/margin claude hook {}", h.kind)));
             assert_eq!(g.get("matcher").is_some(), h.matcher, "{}", h.event);
         }
         // the hook that waits sits beside `stop`, in the background, with an hour to wait
-        assert_eq!(v["hooks"]["Stop"], json!([
+        assert_eq!(
+            v["hooks"]["Stop"],
+            json!([
             {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook stop", "timeout": 5}]},
-            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": 3600}]}]));
+            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": 3600}]}])
+        );
         assert!(rewake::DEADLINE < 3600.0, "the watcher leaves before Claude Code would kill it");
         assert!(!o.claude_dir.join("settings.json.bak").exists(), "nothing to back up on a fresh machine");
         done(&o);
@@ -556,11 +622,18 @@ mod tests {
             {"type": "command", "command": "/x/margin claude hook rewake", "timeout": 5}]}]}});
         let (added, updated) = merge_hooks(&mut v, "/x/margin").unwrap();
         assert_eq!((added.len(), updated), (7, vec!["Stop rewake".to_string()]));
-        assert_eq!(v["hooks"]["Stop"], json!([{"hooks": [
+        assert_eq!(
+            v["hooks"]["Stop"],
+            json!([{"hooks": [
             {"type": "command", "command": "/x/margin claude hook stop", "timeout": 7},
-            {"type": "command", "command": "/x/margin claude hook rewake", "timeout": 3600, "asyncRewake": true}]}]));
+            {"type": "command", "command": "/x/margin claude hook rewake", "timeout": 3600, "asyncRewake": true}]}])
+        );
         assert_eq!(merge_hooks(&mut v, "/x/margin").unwrap(), (vec![], vec![]), "a second run changes nothing");
-        assert!(is_margin_hook("/x/margin hook rewake", "rewake") && !is_margin_hook("/x/margin hook rewake", "stop") && !is_margin_hook("/x/margin hook stop", "rewake"));
+        assert!(
+            is_margin_hook("/x/margin hook rewake", "rewake")
+                && !is_margin_hook("/x/margin hook rewake", "stop")
+                && !is_margin_hook("/x/margin hook stop", "rewake")
+        );
     }
 
     #[test]
@@ -595,11 +668,17 @@ mod tests {
         // the person's own hooks keep their place; ours join them
         assert_eq!(v["hooks"]["UserPromptSubmit"][0], before["hooks"]["UserPromptSubmit"][0]);
         assert_eq!(v["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"], json!("/opt/margin/bin/margin claude hook prompt"));
-        assert_eq!(v["hooks"]["SessionStart"][0]["hooks"], json!([
+        assert_eq!(
+            v["hooks"]["SessionStart"][0]["hooks"],
+            json!([
             {"type": "command", "command": "/opt/mine/role.sh", "timeout": 10},
-            {"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 9}]));
+            {"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 9}])
+        );
         // two old copies of one hook become one
-        assert_eq!(v["hooks"]["Stop"][0], json!({"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook stop", "timeout": 5}]}));
+        assert_eq!(
+            v["hooks"]["Stop"][0],
+            json!({"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook stop", "timeout": 5}]})
+        );
         assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "and the hook that waits joins it");
         // key order is kept, so the file's diff is only what changed
         assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["model", "permissions", "hooks", "statusLine"]);
@@ -689,7 +768,12 @@ mod tests {
         std::fs::write(o.claude_dir.join("skills/margin/SKILL.md"), "x").unwrap();
         std::fs::write(o.claude_dir.join("skills/margin/notes.md"), "mine").unwrap();
         let out = undo(&o).unwrap();
-        assert!(out.contains("keeps 1 file init did not write") && o.claude_dir.join("skills/margin/notes.md").is_file() && !o.claude_dir.join("skills/margin/SKILL.md").exists(), "{out}");
+        assert!(
+            out.contains("keeps 1 file init did not write")
+                && o.claude_dir.join("skills/margin/notes.md").is_file()
+                && !o.claude_dir.join("skills/margin/SKILL.md").exists(),
+            "{out}"
+        );
         done(&o);
     }
 
@@ -761,13 +845,21 @@ mod tests {
                 g.insert("matcher".into(), json!("*"));
             }
             g.insert("hooks".into(), json!([e]));
-            before["hooks"][h.event].as_array_mut().map(|a| a.push(Value::Object(g.clone()))).unwrap_or_else(|| before["hooks"][h.event] = json!([g]));
+            before["hooks"][h.event]
+                .as_array_mut()
+                .map(|a| a.push(Value::Object(g.clone())))
+                .unwrap_or_else(|| before["hooks"][h.event] = json!([g]));
         }
         before["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] = json!(11);
         assert_eq!(old_spellings(&before), 9);
         std::fs::write(o.claude_dir.join("settings.json"), serde_json::to_string_pretty(&before).unwrap()).unwrap();
         let out = run(&o).unwrap();
-        assert!(out.contains("updated 9 to this binary") && !out.contains("added") && out.contains("9 entries were written as `margin hook …`: now `margin claude hook …`"), "{out}");
+        assert!(
+            out.contains("updated 9 to this binary")
+                && !out.contains("added")
+                && out.contains("9 entries were written as `margin hook …`: now `margin claude hook …`"),
+            "{out}"
+        );
         let v = settings(&o);
         assert_eq!(old_spellings(&v), 0);
         for h in HOOKS {

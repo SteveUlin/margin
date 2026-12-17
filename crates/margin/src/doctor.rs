@@ -118,7 +118,10 @@ fn old_feeds(st: &Store, out: &mut Vec<Finding>) {
     let text = std::fs::read_to_string(&reg).unwrap_or_default();
     let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
     if reg.is_file() && parsed.is_none() {
-        out.push(Finding { what: "feeds.json does not parse; margin no longer reads it (the feed runner was removed), so nothing depends on it".into(), fix: Fix::Note });
+        out.push(Finding {
+            what: "feeds.json does not parse; margin no longer reads it (the feed runner was removed), so nothing depends on it".into(),
+            fix: Fix::Note,
+        });
     }
     let claims = |board: &str| st.claims(board);
     for f in parsed.as_ref().and_then(|v| v["feeds"].as_array()).into_iter().flatten() {
@@ -166,7 +169,13 @@ fn old_feeds(st: &Store, out: &mut Vec<Finding>) {
             }
         };
         // the health line the runner wrote beside the feed's rows: nobody updates it now
-        let sid = if owns == "*" { format!("{name}-feed") } else if owns.ends_with(['-', '_']) { format!("{owns}feed") } else { format!("{owns}-feed") };
+        let sid = if owns == "*" {
+            format!("{name}-feed")
+        } else if owns.ends_with(['-', '_']) {
+            format!("{owns}feed")
+        } else {
+            format!("{owns}-feed")
+        };
         let health = match st.load(&board).ok().filter(|d| d.find(&sid).map(|b| b.kind == "feed").unwrap_or(false)) {
             Some(_) => format!("\n    its old health line stays as a dim line until removed: margin rm {board} {sid}"),
             None => String::new(),
@@ -175,7 +184,14 @@ fn old_feeds(st: &Store, out: &mut Vec<Finding>) {
         out.push(Finding { what: format!("old feed {name} ({was}{paused}) is no longer run (margin has no timer, file watch or stream runner); {owned}. What replaces it:\n{now}{health}"), fix: Fix::Note });
     }
     let n = files.len();
-    out.push(Finding { what: format!("{n} file{} of the removed feed runner (feeds.json, feeds/*.log, feeds/*.status.json): --fix moves {} into .archive/", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }), fix: Fix::Archive(files) });
+    out.push(Finding {
+        what: format!(
+            "{n} file{} of the removed feed runner (feeds.json, feeds/*.log, feeds/*.status.json): --fix moves {} into .archive/",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" }
+        ),
+        fix: Fix::Archive(files),
+    });
 }
 
 /// Move the removed feed runner's files into `.archive/feed-runner-<date>/`, each at its path
@@ -231,7 +247,13 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
     if !running {
         for h in &reg.handlers {
             if crate::handler::read_status(st, &h.name).map(|s| s.pid != 0 || !s.run_started.is_empty()).unwrap_or(false) {
-                out.push(Finding { what: format!("handler {} is recorded as running, and no daemon is: its run was interrupted (its events are still pending)", h.name), fix: Fix::Settle(h.name.clone()) });
+                out.push(Finding {
+                    what: format!(
+                        "handler {} is recorded as running, and no daemon is: its run was interrupted (its events are still pending)",
+                        h.name
+                    ),
+                    fix: Fix::Settle(h.name.clone()),
+                });
             }
         }
     }
@@ -256,8 +278,15 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
         });
         for (n, open) in names {
             if reg.for_kind(&n).iter().all(|h| h.paused) && !st.outside_cursor_passed(1) {
-                let how = if open { "margin handler add open --on '*.open' -- margin handle open".to_string() } else { format!("margin handler add {} --on {n} -- <your command>", n.replace('.', "-")) };
-                out.push(Finding { what: format!("board {}: nothing handles {n} (a key on its rows would do nothing): {how}", d.id), fix: Fix::Note });
+                let how = if open {
+                    "margin handler add open --on '*.open' -- margin handle open".to_string()
+                } else {
+                    format!("margin handler add {} --on {n} -- <your command>", n.replace('.', "-"))
+                };
+                out.push(Finding {
+                    what: format!("board {}: nothing handles {n} (a key on its rows would do nothing): {how}", d.id),
+                    fix: Fix::Note,
+                });
             }
         }
     }
@@ -296,7 +325,10 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
             out.push(Finding { what: format!("board {}: owned/{kind}.{name}.json holds {} and no {kind} {name} is registered on the board, so they are not drawn: --fix puts them into the layout (or register it again: its rows are still there)", d.id, n(*k, "block")), fix: Fix::Release(d.id.clone(), kind.clone(), name.clone()) });
         }
         for e in &i.corrupt {
-            out.push(Finding { what: format!("{e}: its blocks are not drawn and its owner's writes are refused; fix the file or move it aside"), fix: Fix::Note });
+            out.push(Finding {
+                what: format!("{e}: its blocks are not drawn and its owner's writes are refused; fix the file or move it aside"),
+                fix: Fix::Note,
+            });
         }
     }
     // files margin no longer writes or reads
@@ -304,7 +336,10 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
     for d in &docs {
         let p = st.art(&d.id).join("history.jsonl");
         if let Ok(m) = std::fs::metadata(&p) {
-            out.push(Finding { what: format!("{} ({} KB) is no longer written or read; it can be deleted by hand", rel(st, &p), m.len().div_ceil(1024)), fix: Fix::Note });
+            out.push(Finding {
+                what: format!("{} ({} KB) is no longer written or read; it can be deleted by hand", rel(st, &p), m.len().div_ceil(1024)),
+                fix: Fix::Note,
+            });
         }
     }
     out
@@ -339,7 +374,9 @@ pub fn run(st: &Store, fix: bool, days: u32) -> String {
                     if let Some(mut s) = crate::handler::read_status(st, name) {
                         crate::handler::settle_status(&mut s);
                         s.state = "stopped".into();
-                        if crate::store::write_atomic(&crate::handler::status_path(st, name), serde_json::to_string_pretty(&s).unwrap().as_bytes()).is_ok() {
+                        if crate::store::write_atomic(&crate::handler::status_path(st, name), serde_json::to_string_pretty(&s).unwrap().as_bytes())
+                            .is_ok()
+                        {
                             fixed += 1;
                         }
                     }
@@ -392,7 +429,9 @@ pub fn run(st: &Store, fix: bool, days: u32) -> String {
     out += &match (fix, fixable) {
         (_, 0) => String::new(),
         (true, _) => format!("{fixed} of {fixable} cleaned up\n"),
-        (false, n) => format!("{n} stale item{}: margin doctor --fix removes {}\n", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }),
+        (false, n) => {
+            format!("{n} stale item{}: margin doctor --fix removes {}\n", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" })
+        }
     };
     out
 }
@@ -414,11 +453,18 @@ mod tests {
     fn the_doctor_finds_and_removes_only_what_is_left_over() {
         let st = temp_store();
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [
-            {"type": "row", "id": "j1", "text": "build", "target": "https://example.com/1", "actions": [{"key": "e", "name": "retry"}]}]})).unwrap();
+            {"type": "row", "id": "j1", "text": "build", "target": "https://example.com/1", "actions": [{"key": "e", "name": "retry"}]}]}))
+        .unwrap();
         st.put(doc, None).unwrap();
         st.emit("x", "", "", json!(1), "you", "emit").unwrap();
-        assert!(run_text(&st, false).contains("nothing handles ci.open") && run_text(&st, false).contains("margin handler add open --on '*.open' -- margin handle open"));
-        assert!(run_text(&st, false).contains("nothing handles ci.retry") && run_text(&st, false).contains("margin handler add ci-retry --on ci.retry -- <your command>"));
+        assert!(
+            run_text(&st, false).contains("nothing handles ci.open")
+                && run_text(&st, false).contains("margin handler add open --on '*.open' -- margin handle open")
+        );
+        assert!(
+            run_text(&st, false).contains("nothing handles ci.retry")
+                && run_text(&st, false).contains("margin handler add ci-retry --on ci.retry -- <your command>")
+        );
         // leftovers: an old session's cursor, activity and view, a pid file with no daemon, a
         // handler said to be running, an old history file (a consumer's own: its adapter's tests)
         st.set_delivered("old-session", 1);
@@ -426,19 +472,48 @@ mod tests {
         age(&st.dir().join("delivered/old-session"), 40);
         st.set_cursor("mytool", 1);
         age(&st.cursor_path("mytool"), 400);
-        st.set_activity(&crate::store::Activity { session: "old-session".into(), state: "idle".into(), since: "2026-01-01T00:00:00Z".into(), ..Default::default() });
+        st.set_activity(&crate::store::Activity {
+            session: "old-session".into(),
+            state: "idle".into(),
+            since: "2026-01-01T00:00:00Z".into(),
+            ..Default::default()
+        });
         age(&st.activity_dir().join("old-session.json"), 40);
         st.save_view("ci", "zj-7", &Default::default());
         st.save_view("ci", "zj-8", &Default::default());
         age(&st.view_path("ci", "zj-7"), 40);
         std::fs::write(st.dir().join("daemon.pid"), "999999").unwrap();
-        let h = crate::handler::Handler { name: "open".into(), cmd: vec!["true".into()], on: vec!["*.open".into()], board: String::new(), owns: String::new(), paused: false, cwd: "/".into(), path: String::new(), timeout: 60.0, retries: 3, added: String::new() };
+        let h = crate::handler::Handler {
+            name: "open".into(),
+            cmd: vec!["true".into()],
+            on: vec!["*.open".into()],
+            board: String::new(),
+            owns: String::new(),
+            paused: false,
+            cwd: "/".into(),
+            path: String::new(),
+            timeout: 60.0,
+            retries: 3,
+            added: String::new(),
+        };
         crate::handler::edit_registry(&st, |r| r.add(h)).unwrap();
         std::fs::create_dir_all(crate::handler::dir(&st)).unwrap();
-        std::fs::write(crate::handler::status_path(&st, "open"), r#"{"state":"live","since":"2026-11-10T10:00:00Z","pid":999999,"run_started":"2026-11-10T10:00:00Z"}"#).unwrap();
+        std::fs::write(
+            crate::handler::status_path(&st, "open"),
+            r#"{"state":"live","since":"2026-11-10T10:00:00Z","pid":999999,"run_started":"2026-11-10T10:00:00Z"}"#,
+        )
+        .unwrap();
         std::fs::write(st.art("ci").join("history.jsonl"), "x".repeat(3000)).unwrap();
         let report = run_text(&st, false);
-        for must in ["cursor of a session not seen for 30 days: delivered/old-session", "activity of a session not seen for 30 days", "view of a pane not used for 30 days: ci/view/zj-7.json", "pid file of a daemon that is not running", "handler open is recorded as running", "ci/history.jsonl (3 KB) is no longer written or read", "5 stale items: margin doctor --fix removes them"] {
+        for must in [
+            "cursor of a session not seen for 30 days: delivered/old-session",
+            "activity of a session not seen for 30 days",
+            "view of a pane not used for 30 days: ci/view/zj-7.json",
+            "pid file of a daemon that is not running",
+            "handler open is recorded as running",
+            "ci/history.jsonl (3 KB) is no longer written or read",
+            "5 stale items: margin doctor --fix removes them",
+        ] {
             assert!(report.contains(must), "{must}:\n{report}");
         }
         assert!(!report.contains("nothing handles ci.open"), "a handler takes *.open now:\n{report}");
@@ -467,13 +542,17 @@ mod tests {
         let st = temp_store();
         assert!(!run_text(&st, false).contains("feed"), "a store that never had one");
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "showcase", "title": "S", "blocks": [
-            {"type": "section", "id": "jj", "title": "jj", "children": [{"type": "row", "id": "jj-1", "text": "a change"}]}]})).unwrap();
+            {"type": "section", "id": "jj", "title": "jj", "children": [{"type": "row", "id": "jj-1", "text": "a change"}]}]}))
+        .unwrap();
         st.put(doc, None).unwrap();
         // the health line the runner wrote is a block type the schema no longer has: it is in
         // the stored document, as it is in a store made before the runner was removed
         let path = st.art("showcase").join("doc.json");
         let mut stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        stored["blocks"].as_array_mut().unwrap().insert(0, json!({"type": "feed", "id": "jj-feed", "name": "jj", "state": "stopped", "trigger": "watch .jj/repo"}));
+        stored["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"type": "feed", "id": "jj-feed", "name": "jj", "state": "stopped", "trigger": "watch .jj/repo"}));
         std::fs::write(&path, stored.to_string()).unwrap();
         st.create(crate::doc::Doc::empty("agents")).unwrap();
         st.create(crate::doc::Doc::empty("feeds")).unwrap();
@@ -486,7 +565,15 @@ mod tests {
         }
         // the store still works with the file there: a write lands in the old prefix, unowned
         st.patch("showcase", &[crate::doc::Op::Set { id: "jj-1".into(), field: "text".into(), value: json!("mine now") }], None).unwrap();
-        st.add_owner(crate::owner::Owner { name: "agents".into(), board: "agents".into(), owns: "ag".into(), expect_every: None, added: String::new(), last_write: String::new() }).unwrap();
+        st.add_owner(crate::owner::Owner {
+            name: "agents".into(),
+            board: "agents".into(),
+            owns: "ag".into(),
+            expect_every: None,
+            added: String::new(),
+            last_write: String::new(),
+        })
+        .unwrap();
         let report = run_text(&st, false);
         for must in [
             "note  old feed jj (watch .jj/repo/op_heads, paused) is no longer run (margin has no timer, file watch or stream runner); the ids jj and jj-… in showcase are no longer owned by anyone",
@@ -509,17 +596,27 @@ mod tests {
         }
         assert!(st.dir().join("feeds.json").exists(), "listing moves nothing");
         let fixed = run_text(&st, true);
-        assert!(fixed.contains("fixed 5 files of the removed feed runner") && fixed.contains("now in .archive/feed-runner-") && fixed.contains("1 of 1 cleaned up"), "{fixed}");
+        assert!(
+            fixed.contains("fixed 5 files of the removed feed runner")
+                && fixed.contains("now in .archive/feed-runner-")
+                && fixed.contains("1 of 1 cleaned up"),
+            "{fixed}"
+        );
         let kept = std::fs::read_dir(st.dir().join(".archive")).unwrap().next().unwrap().unwrap().path();
         for f in ["feeds.json", "feeds/jj.log", "feeds/jj.log.1", "feeds/jj.status.json", "feeds/daemon.log"] {
             assert!(kept.join(f).is_file(), "{f} is in the archive");
         }
-        assert!(!st.dir().join("feeds.json").exists() && st.exists("feeds") && st.load("showcase").unwrap().find("jj-feed").is_some(), "the boards are as they were, the one named feeds too");
+        assert!(
+            !st.dir().join("feeds.json").exists() && st.exists("feeds") && st.load("showcase").unwrap().find("jj-feed").is_some(),
+            "the boards are as they were, the one named feeds too"
+        );
         assert!(!run_text(&st, true).contains("feed runner"), "nothing is left to say");
         // a feeds.json that does not parse stops nothing and is archived like any other
         std::fs::write(st.dir().join("feeds.json"), "{").unwrap();
         st.patch("showcase", &[crate::doc::Op::Set { id: "jj-1".into(), field: "text".into(), value: json!("still writable") }], None).unwrap();
-        assert!(run_text(&st, false).contains("feeds.json does not parse") && run_text(&st, true).contains("fixed 1 file of the removed feed runner"));
+        assert!(
+            run_text(&st, false).contains("feeds.json does not parse") && run_text(&st, true).contains("fixed 1 file of the removed feed runner")
+        );
         // a shipped script registered at its old place is named at its new one, when that is where it is
         let dir = st.home.join("checkout");
         std::fs::create_dir_all(dir.join("providers")).unwrap();

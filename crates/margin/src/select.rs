@@ -25,7 +25,8 @@ pub struct Token {
 }
 
 /// The token verbs. `tick` still parses, as an old spelling of `todo` (one verb per action).
-pub const VERBS: &[&str] = &["todo", "pick", "answer", "strike", "approve", "reject", "ask", "open", "pin", "fold", "accept", "decline", "hold", "talk", "toasttest"];
+pub const VERBS: &[&str] =
+    &["todo", "pick", "answer", "strike", "approve", "reject", "ask", "open", "pin", "fold", "accept", "decline", "hold", "talk", "toasttest"];
 
 /// The verbs a proposal can carry: the decisions that are sulin's to make.
 pub const PROPOSABLE: &[&str] = &["tick", "pick", "strike", "approve", "reject"];
@@ -231,7 +232,13 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
         // `=clear` takes sulin's verdict back: the diff waits for one again
         "approve" | "reject" | "ask" if tok.value.as_deref() == Some("clear") => st.decide(&art, &tok.id, "unverdict", Value::Null, via, None)?,
         "approve" | "reject" | "ask" => {
-            let v = if tok.verb == "approve" { "approved" } else if tok.verb == "reject" { "rejected" } else { "asked" };
+            let v = if tok.verb == "approve" {
+                "approved"
+            } else if tok.verb == "reject" {
+                "rejected"
+            } else {
+                "asked"
+            };
             st.decide(&art, &tok.id, "verdict", json!(v), via, None)?
         }
         // a view change, not a decision: logged as a passive event that panes on this artifact
@@ -267,7 +274,15 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
             if accepted {
                 // the change first: if it no longer applies (an option Claude since removed), the
                 // proposal stays open and he sees why
-                let t = Token { verb: match pr["verb"].as_str().unwrap_or("") { "tick" => "todo".to_string(), v => v.to_string() }, artifact: Some(art.clone()), id: tok.id.clone(), value: pr["value"].as_str().map(String::from) };
+                let t = Token {
+                    verb: match pr["verb"].as_str().unwrap_or("") {
+                        "tick" => "todo".to_string(),
+                        v => v.to_string(),
+                    },
+                    artifact: Some(art.clone()),
+                    id: tok.id.clone(),
+                    value: pr["value"].as_str().map(String::from),
+                };
                 if !PROPOSABLE.contains(&t.verb.as_str()) {
                     return Err(format!("a proposal can't carry {:?}", t.verb));
                 }
@@ -493,7 +508,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("margin-selcmd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("got");
-        let cfg = Config { select_command: format!("cat >> {}", out.display()), clipboard: "none".into(), opener: "false".into(), ..Default::default() };
+        let cfg =
+            Config { select_command: format!("cat >> {}", out.display()), clipboard: "none".into(), opener: "false".into(), ..Default::default() };
         assert_eq!(dispatch("two words\n", "select", &cfg), Outcome::Handed);
         assert_eq!(dispatch("https://example.com/x", "select", &cfg), Outcome::Handed, "a link is the command's too");
         assert_eq!(plain("dragged", &cfg), "select_command");
@@ -515,10 +531,7 @@ mod tests {
             parse_token("mg:pick/plan.Q1=mcp"),
             Some(Token { verb: "pick".into(), artifact: Some("plan".into()), id: "Q1".into(), value: Some("mcp".into()) })
         );
-        assert_eq!(
-            parse_token(" mg:todo/t3\n"),
-            Some(Token { verb: "todo".into(), artifact: None, id: "t3".into(), value: None })
-        );
+        assert_eq!(parse_token(" mg:todo/t3\n"), Some(Token { verb: "todo".into(), artifact: None, id: "t3".into(), value: None }));
         assert_eq!(parse_token("mg:strike/A2=work-laptop-is-1.1").unwrap().value.as_deref(), Some("work-laptop-is-1.1"));
         assert_eq!(parse_token("mg:tick/t3").unwrap().verb, "todo", "tick: the old spelling of todo");
         assert_eq!(parse_token("mg:explode/t3"), None);
@@ -532,7 +545,17 @@ mod tests {
     /// didn't, so a click did nothing.
     #[test]
     fn every_button_verb_parses() {
-        for t in ["mg:hold/Q1", "mg:talk/Q1", "mg:toasttest/go", "mg:todo/t1=next", "mg:strike/A1", "mg:approve/d1", "mg:ask/d1=clear", "mg:pick/Q1=cli", "mg:fold/s"] {
+        for t in [
+            "mg:hold/Q1",
+            "mg:talk/Q1",
+            "mg:toasttest/go",
+            "mg:todo/t1=next",
+            "mg:strike/A1",
+            "mg:approve/d1",
+            "mg:ask/d1=clear",
+            "mg:pick/Q1=cli",
+            "mg:fold/s",
+        ] {
             assert!(parse_token(t).is_some(), "{t} must parse");
         }
     }

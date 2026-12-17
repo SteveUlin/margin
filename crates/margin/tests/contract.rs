@@ -137,7 +137,18 @@ fn rfc3339(v: &Value) -> bool {
     s.len() == 20 && s.ends_with('Z') && s.as_bytes()[10] == b'T'
 }
 
-const EVENT: &[(&str, &str)] = &[("v", "number"), ("seq", "number"), ("at", "string"), ("artifact", "string"), ("id", "string"), ("kind", "string"), ("value", "any"), ("by", "string"), ("via", "string"), ("rev", "number")];
+const EVENT: &[(&str, &str)] = &[
+    ("v", "number"),
+    ("seq", "number"),
+    ("at", "string"),
+    ("artifact", "string"),
+    ("id", "string"),
+    ("kind", "string"),
+    ("value", "any"),
+    ("by", "string"),
+    ("via", "string"),
+    ("rev", "number"),
+];
 
 /// An event has every documented field, always: for an action, for an emit with no value and
 /// about no board, and for a decision. `margin events --json` prints the stored line.
@@ -159,11 +170,20 @@ fn an_event_has_every_documented_field() {
     assert_eq!(evs.iter().map(|e| e["seq"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3]);
     // an action: the board's name, the block, a snapshot of it, who and how
     let a = &evs[0];
-    assert_eq!((a["artifact"].as_str(), a["id"].as_str(), a["kind"].as_str(), a["by"].as_str(), a["via"].as_str(), a["rev"].as_u64()), (Some("reviews"), Some("pr-7"), Some("reviews.approve"), Some("you"), Some("act"), Some(1)));
-    assert_eq!(a["value"], json!({"target": "https://example.com/pr/7", "detail": "Fails one run in five.", "cells": {"title": "Fix the flaky test"}}));
+    assert_eq!(
+        (a["artifact"].as_str(), a["id"].as_str(), a["kind"].as_str(), a["by"].as_str(), a["via"].as_str(), a["rev"].as_u64()),
+        (Some("reviews"), Some("pr-7"), Some("reviews.approve"), Some("you"), Some("act"), Some(1))
+    );
+    assert_eq!(
+        a["value"],
+        json!({"target": "https://example.com/pr/7", "detail": "Fails one run in five.", "cells": {"title": "Fix the flaky test"}})
+    );
     // an emit about nothing: empty strings, a null value, rev 0
     let e = &evs[1];
-    assert_eq!((e["artifact"].as_str(), e["id"].as_str(), &e["value"], e["via"].as_str(), e["rev"].as_u64()), (Some(""), Some(""), &Value::Null, Some("emit"), Some(0)));
+    assert_eq!(
+        (e["artifact"].as_str(), e["id"].as_str(), &e["value"], e["via"].as_str(), e["rev"].as_u64()),
+        (Some(""), Some(""), &Value::Null, Some("emit"), Some(0))
+    );
     assert_eq!((evs[2]["artifact"].as_str(), evs[2]["id"].as_str(), &evs[2]["value"]), (Some("reviews"), Some("pr-7"), &json!({"ok": true})));
     // as printed is as stored
     let stored = std::fs::read_to_string(t.home().join("p/events.jsonl")).unwrap();
@@ -195,18 +215,28 @@ fn a_view_event_reaches_only_a_handler_that_names_it_and_starts_no_daemon_otherw
     assert!(t.events(&[]).is_empty(), "the default listing leaves the passive kinds out");
     assert_eq!(t.events(&["--name", "reviews.*"]).len(), 3, "a listing by name shows them");
     // a handler that names one exactly: the next such event starts the daemon and reaches it
-    t.ok(&["handler", "add", "more", "--on", "reviews.detail", "--board", "reviews", "--owns", "pr", "--", "sh", "-c", script, &outs, "one", "two"], "");
+    t.ok(
+        &["handler", "add", "more", "--on", "reviews.detail", "--board", "reviews", "--owns", "pr", "--", "sh", "-c", script, &outs, "one", "two"],
+        "",
+    );
     t.stop_daemon();
     t.ok(&["emit", "reviews.shown", r#"{"since":12}"#, "--board", "reviews"], "");
     std::thread::sleep(Duration::from_millis(400));
     assert!(!t.daemon_running(), "reviews.shown is not what `more` asked for");
-    let seq: u64 = t.ok(&["emit", "reviews.detail", r#"{"cells":{"title":"Fix the flaky test"}}"#, "--board", "reviews", "--id", "pr-7"], "").trim().parse().unwrap();
+    let seq: u64 = t
+        .ok(&["emit", "reviews.detail", r#"{"cells":{"title":"Fix the flaky test"}}"#, "--board", "reviews", "--id", "pr-7"], "")
+        .trim()
+        .parse()
+        .unwrap();
     wait_for("the handler to answer", || t.json(&["show", "reviews", "pr-7", "--json"])["block"]["detail"] == json!("more, from the handler"));
     // its stdin: the event line, with every documented field
     let lines: Vec<Value> = std::fs::read_to_string(out.join("more.stdin")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), 1, "only the event it named: {lines:?}");
     has(&lines[0], EVENT, "a handler's stdin line");
-    assert_eq!((lines[0]["seq"].as_u64(), lines[0]["kind"].as_str(), lines[0]["id"].as_str(), lines[0]["artifact"].as_str()), (Some(seq), Some("reviews.detail"), Some("pr-7"), Some("reviews")));
+    assert_eq!(
+        (lines[0]["seq"].as_u64(), lines[0]["kind"].as_str(), lines[0]["id"].as_str(), lines[0]["artifact"].as_str()),
+        (Some(seq), Some("reviews.detail"), Some("pr-7"), Some("reviews"))
+    );
     assert_eq!(lines[0], t.events(&["--all"]).into_iter().find(|e| e["seq"] == json!(seq)).unwrap(), "stdin carries the stored line");
     // its environment, argv and working directory
     let env = std::fs::read_to_string(out.join("more.env")).unwrap();
@@ -232,18 +262,55 @@ fn a_view_event_reaches_only_a_handler_that_names_it_and_starts_no_daemon_otherw
     let ls = t.json(&["handler", "ls", "--json"]);
     has(&ls, &[("v", "number"), ("daemon", "object"), ("handlers", "list")], "handler ls");
     let more = more_of(&ls);
-    has(&more, &[("name", "string"), ("on", "list"), ("cmd", "list"), ("paused", "bool"), ("state", "string"), ("cursor", "number"), ("pending", "number"), ("attempts", "number"), ("last_run", "string"), ("last_outcome", "string"), ("last_error", "string")], "a handler");
-    assert_eq!((more["cursor"].as_u64(), more["last_outcome"].as_str(), more["board"].as_str(), more["owns"].as_str()), (Some(seq), Some("ok"), Some("reviews"), Some("pr")));
+    has(
+        &more,
+        &[
+            ("name", "string"),
+            ("on", "list"),
+            ("cmd", "list"),
+            ("paused", "bool"),
+            ("state", "string"),
+            ("cursor", "number"),
+            ("pending", "number"),
+            ("attempts", "number"),
+            ("last_run", "string"),
+            ("last_outcome", "string"),
+            ("last_error", "string"),
+        ],
+        "a handler",
+    );
+    assert_eq!(
+        (more["cursor"].as_u64(), more["last_outcome"].as_str(), more["board"].as_str(), more["owns"].as_str()),
+        (Some(seq), Some("ok"), Some("reviews"), Some("pr"))
+    );
     // an action is not passive: both of approve's globs select it
     t.ok(&["act", "reviews", "pr-7", "approve"], "");
-    wait_for("the action's handler", || std::fs::read_to_string(out.join("approve.env")).map(|s| s.contains("MARGIN_HANDLER=approve")).unwrap_or(false));
+    wait_for("the action's handler", || {
+        std::fs::read_to_string(out.join("approve.env")).map(|s| s.contains("MARGIN_HANDLER=approve")).unwrap_or(false)
+    });
     let got: Value = serde_json::from_str(std::fs::read_to_string(out.join("approve.stdin")).unwrap().lines().next().unwrap()).unwrap();
     assert_eq!(got["kind"], json!("reviews.approve"));
-    assert_eq!(std::fs::read_to_string(out.join("approve.env")).unwrap().lines().filter(|l| l.starts_with("MARGIN_BOARD=") || l.starts_with("MARGIN_OWNS=")).count(), 0, "no board, no MARGIN_BOARD");
+    assert_eq!(
+        std::fs::read_to_string(out.join("approve.env"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("MARGIN_BOARD=") || l.starts_with("MARGIN_OWNS="))
+            .count(),
+        0,
+        "no board, no MARGIN_BOARD"
+    );
     // a glob that names the board selects its view events too: `reviews.*` is everything about reviews
     t.ok(&["handler", "add", "board", "--on", "reviews.*", "--", "sh", "-c", script, &outs], "");
     let shown: u64 = t.ok(&["emit", "reviews.shown", r#"{"since":3}"#, "--board", "reviews"], "").trim().parse().unwrap();
-    wait_for("the board-glob handler to get the view event", || std::fs::read_to_string(out.join("board.stdin")).map(|s| s.lines().any(|l| serde_json::from_str::<Value>(l).map(|e| e["seq"] == json!(shown) && e["kind"] == json!("reviews.shown")).unwrap_or(false))).unwrap_or(false));
+    wait_for("the board-glob handler to get the view event", || {
+        std::fs::read_to_string(out.join("board.stdin"))
+            .map(|s| {
+                s.lines().any(|l| {
+                    serde_json::from_str::<Value>(l).map(|e| e["seq"] == json!(shown) && e["kind"] == json!("reviews.shown")).unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    });
     assert!(!std::fs::read_to_string(out.join("approve.stdin")).unwrap().contains("reviews.shown"), "`*.*` names no board");
     t.ok(&["handler", "rm", "board"], "");
     t.ok(&["handler", "rm", "more"], "");
@@ -257,13 +324,36 @@ fn a_view_event_reaches_only_a_handler_that_names_it_and_starts_no_daemon_otherw
 fn a_failing_handler_is_passed_over_with_handler_failed() {
     let t = Tmp::new("failed");
     t.ok(&["new", "reviews"], BOARD);
-    t.ok(&["handler", "add", "bad", "--on", "work.go", "--board", "reviews", "--owns", "pr", "--retries", "0", "--", "sh", "-c", r#"echo '{"op":"set","id":"pr-7","fields":{"detail":"half"}}'; echo "cannot do it" >&2; exit 7"#], "");
+    t.ok(
+        &[
+            "handler",
+            "add",
+            "bad",
+            "--on",
+            "work.go",
+            "--board",
+            "reviews",
+            "--owns",
+            "pr",
+            "--retries",
+            "0",
+            "--",
+            "sh",
+            "-c",
+            r#"echo '{"op":"set","id":"pr-7","fields":{"detail":"half"}}'; echo "cannot do it" >&2; exit 7"#,
+        ],
+        "",
+    );
     let seq: u64 = t.ok(&["emit", "work.go"], "").trim().parse().unwrap();
     wait_for("handler.failed", || !t.events(&["--name", "handler.failed"]).is_empty());
     let f = &t.events(&["--name", "handler.failed"])[0];
     has(f, EVENT, "handler.failed");
     assert_eq!((f["by"].as_str(), f["via"].as_str()), (Some("handler:bad"), Some("handler")));
-    has(&f["value"], &[("handler", "string"), ("error", "string"), ("stderr", "string"), ("attempts", "number"), ("skipped", "object")], "handler.failed's value");
+    has(
+        &f["value"],
+        &[("handler", "string"), ("error", "string"), ("stderr", "string"), ("attempts", "number"), ("skipped", "object")],
+        "handler.failed's value",
+    );
     assert_eq!((f["value"]["stderr"].as_str(), &f["value"]["skipped"]), (Some("cannot do it"), &json!({"from": seq, "to": seq, "count": 1})));
     assert_eq!(t.json(&["show", "reviews", "pr-7", "--json"])["block"]["detail"], json!("Fails one run in five."), "a failed run applies nothing");
     t.ok(&["handler", "rm", "bad"], "");
@@ -280,7 +370,21 @@ fn a_board_and_a_block_have_the_documented_shape() {
     has(&b, &[("v", "number"), ("doc", "object"), ("state", "object")], "show");
     assert!(b["v"] == json!(1), "every JSON answer carries v: {b}");
     let doc = &b["doc"];
-    has(doc, &[("v", "number"), ("id", "string"), ("title", "string"), ("kind", "string"), ("rev", "number"), ("blocks", "list"), ("updated", "string"), ("by", "string"), ("actions", "list")], "a document");
+    has(
+        doc,
+        &[
+            ("v", "number"),
+            ("id", "string"),
+            ("title", "string"),
+            ("kind", "string"),
+            ("rev", "number"),
+            ("blocks", "list"),
+            ("updated", "string"),
+            ("by", "string"),
+            ("actions", "list"),
+        ],
+        "a document",
+    );
     assert!(doc["v"] == json!(1) && doc["id"] == json!("reviews") && doc["rev"] == json!(1) && rfc3339(&doc["updated"]), "{doc}");
     let table = &doc["blocks"][0];
     has(table, &[("type", "string"), ("id", "string"), ("children", "list"), ("columns", "list"), ("actions", "list")], "a table");
@@ -316,16 +420,54 @@ fn a_dataset_listing_and_its_records_have_the_documented_shape() {
     let ls = t.json(&["data", "ls", "--json"]);
     has(&ls, &[("v", "number"), ("datasets", "list")], "data ls");
     let e = entry(&t);
-    has(&e, &[("name", "string"), ("path", "string"), ("external", "bool"), ("owner", "null"), ("cap", "number"), ("expect_every", "number"), ("added", "string"), ("bytes", "number"), ("changed", "string"), ("stale", "bool")], "a dataset entry");
-    assert_eq!((e["name"].as_str(), e["cap"].as_u64(), e["expect_every"].as_f64(), e["stale"].as_bool(), e["external"].as_bool()), (Some("queue-depth"), Some(100), Some(120.0), Some(false), Some(false)));
+    has(
+        &e,
+        &[
+            ("name", "string"),
+            ("path", "string"),
+            ("external", "bool"),
+            ("owner", "null"),
+            ("cap", "number"),
+            ("expect_every", "number"),
+            ("added", "string"),
+            ("bytes", "number"),
+            ("changed", "string"),
+            ("stale", "bool"),
+        ],
+        "a dataset entry",
+    );
+    assert_eq!(
+        (e["name"].as_str(), e["cap"].as_u64(), e["expect_every"].as_f64(), e["stale"].as_bool(), e["external"].as_bool()),
+        (Some("queue-depth"), Some(100), Some(120.0), Some(false), Some(false))
+    );
     assert!(Path::new(e["path"].as_str().unwrap()).exists());
     let show = t.json(&["data", "show", "queue-depth", "--json"]);
-    has(&show, &[("v", "number"), ("name", "string"), ("path", "string"), ("external", "bool"), ("owner", "null"), ("cap", "number"), ("expect_every", "number"), ("stale", "bool"), ("bytes", "number"), ("bytes_read", "number"), ("records", "list")], "data show");
+    has(
+        &show,
+        &[
+            ("v", "number"),
+            ("name", "string"),
+            ("path", "string"),
+            ("external", "bool"),
+            ("owner", "null"),
+            ("cap", "number"),
+            ("expect_every", "number"),
+            ("stale", "bool"),
+            ("bytes", "number"),
+            ("bytes_read", "number"),
+            ("records", "list"),
+        ],
+        "data show",
+    );
     assert_eq!(show["records"], json!([5, {"depth": 7, "at": "2026-11-11T10:00:00Z"}]), "records come back as written, oldest first");
     assert_eq!(t.json(&["data", "show", "queue-depth", "--last", "1", "--json"])["records"], json!([{"depth": 7, "at": "2026-11-11T10:00:00Z"}]));
     // a registration without the optional settings says null, not nothing
     t.ok(&["data", "add", "bare"], "");
-    has(&t.json(&["data", "show", "bare", "--json"]), &[("cap", "null"), ("expect_every", "null"), ("owner", "null"), ("records", "list")], "a bare dataset");
+    has(
+        &t.json(&["data", "show", "bare", "--json"]),
+        &[("cap", "null"), ("expect_every", "null"), ("owner", "null"), ("records", "list")],
+        "a bare dataset",
+    );
     // a dataset write is no event
     assert!(t.events(&["--all"]).is_empty());
 }
@@ -347,7 +489,19 @@ fn an_owner_writes_its_ids_and_only_those() {
     assert_eq!(t.run(&["owner", "add", "late", "--board", "nope", "--owns", "x"], "").0, 3);
     let ls = t.json(&["owner", "ls", "--json"]);
     has(&ls, &[("v", "number"), ("owners", "list")], "owner ls");
-    has(&ls["owners"][0], &[("name", "string"), ("board", "string"), ("owns", "string"), ("expect_every", "number"), ("added", "string"), ("last_write", "string"), ("stale", "bool")], "an owner");
+    has(
+        &ls["owners"][0],
+        &[
+            ("name", "string"),
+            ("board", "string"),
+            ("owns", "string"),
+            ("expect_every", "number"),
+            ("added", "string"),
+            ("last_write", "string"),
+            ("stale", "bool"),
+        ],
+        "an owner",
+    );
     assert_eq!((ls["owners"][0]["stale"].as_bool(), ls["owners"][0]["expect_every"].as_f64()), (Some(false), Some(600.0)));
     // the owner's row still takes the person's action
     assert_eq!(t.run(&["act", "reviews", "ci-1", "refresh"], "").0, 0);
@@ -357,14 +511,20 @@ fn an_owner_writes_its_ids_and_only_those() {
     has(&doc, &[("rev", "number"), ("owned", "object"), ("updated", "string"), ("by", "string")], "a board with an owner");
     has(&doc["owned"]["owner:fetcher"], &[("rev", "number"), ("updated", "string")], "an owned entry");
     assert_eq!((doc["rev"].as_u64(), doc["owned"]["owner:fetcher"]["rev"].as_u64(), doc["by"].as_str()), (Some(1), Some(2), Some("owner:fetcher")));
-    assert!(rfc3339(&doc["owned"]["owner:fetcher"]["updated"]) && TOPIC.contains("`doc.owned`") && TOPIC.contains("\"owner:<name>\" | \"handler:<name>\""));
+    assert!(
+        rfc3339(&doc["owned"]["owner:fetcher"]["updated"])
+            && TOPIC.contains("`doc.owned`")
+            && TOPIC.contains("\"owner:<name>\" | \"handler:<name>\"")
+    );
     assert!(doc["blocks"].as_array().unwrap().iter().any(|b| b["id"] == json!("ci-1")), "a read is the composed board");
     assert_eq!(t.run(&["apply", "reviews", "--as", "fetcher"], &row("ci-1")).0, 0);
     assert_eq!(t.json(&["show", "reviews", "--json"])["doc"]["owned"]["owner:fetcher"]["rev"], json!(2), "the same again: no revision");
     // --base-rev is about the layout: it holds after any number of owner writes, and is stale
     // only after a layout write
     assert!(TOPIC.contains("the layout has not changed since N"));
-    let wrote: Value = serde_json::from_str(&t.ok(&["apply", "reviews", "--base-rev", "1", "--json"], r#"{"op":"set","id":"t1","fields":{"text":"still rev 1"}}"#)).unwrap();
+    let wrote: Value =
+        serde_json::from_str(&t.ok(&["apply", "reviews", "--base-rev", "1", "--json"], r#"{"op":"set","id":"t1","fields":{"text":"still rev 1"}}"#))
+            .unwrap();
     assert_eq!(wrote, json!({"v": 1, "artifact": "reviews", "rev": 2}));
     let (code, _, err) = t.run(&["apply", "reviews", "--base-rev", "1"], r#"{"op":"set","id":"t1","fields":{"text":"too late"}}"#);
     assert!(code == 1 && err.contains("stale base"), "{err}");
@@ -472,7 +632,10 @@ fn a_board_cannot_carry_a_field_the_schema_does_not_know() {
         (&["apply", "reviews"], r#"{"type":"text","id":"q1","text":"x","command":"ls"}"#),
         (&["apply", "reviews"], r#"{"type":"section","id":"q1","title":"s","children":[{"type":"text","id":"q2","text":"x","template":"{{a}}"}]}"#),
         (&["apply", "reviews"], r#"{"type":"table","id":"q1","columns":[{"key":"a","format":"{a}%"}],"children":[]}"#),
-        (&["apply", "reviews"], r#"{"type":"table","id":"q1","columns":[{"key":"a"}],"children":[{"type":"tr","id":"q1-1","cells":{"a":1},"compute":"a*2"}]}"#),
+        (
+            &["apply", "reviews"],
+            r#"{"type":"table","id":"q1","columns":[{"key":"a"}],"children":[{"type":"tr","id":"q1-1","cells":{"a":1},"compute":"a*2"}]}"#,
+        ),
         (&["apply", "reviews"], r#"{"type":"plot","id":"q1","data":"d","expr":"a+b"}"#),
         (&["apply", "reviews"], r#"{"type":"row","id":"q1","text":"x","actions":[{"key":"e","name":"go","cmd":"make"}]}"#),
         (&["apply", "reviews"], r#"{"op":"set","id":"t1","fields":{"script":"x"}}"#),
@@ -505,7 +668,18 @@ fn a_board_cannot_carry_a_field_the_schema_does_not_know() {
 #[test]
 fn the_topic_states_the_version_and_the_promise() {
     assert!(TOPIC.starts_with("# contract: "), "a topic's first line is `# <name>: <what>`");
-    for must in ["contract version **1**", "Ignore what you do not know", "Not part of the contract", "No logic in a board", "<board>.shown", "<board>.hidden", "<board>.detail", "There is no `<board>.focus`", "At most once", "At least once"] {
+    for must in [
+        "contract version **1**",
+        "Ignore what you do not know",
+        "Not part of the contract",
+        "No logic in a board",
+        "<board>.shown",
+        "<board>.hidden",
+        "<board>.detail",
+        "There is no `<board>.focus`",
+        "At most once",
+        "At least once",
+    ] {
         assert!(TOPIC.contains(must), "the contract topic lost: {must}");
     }
     // the endings the store reserves are the ones the topic lists

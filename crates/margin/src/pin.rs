@@ -69,7 +69,12 @@ fn has_shared(dir: &Path) -> bool {
 /// binary was built in.
 pub fn share_source() -> Option<PathBuf> {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    option_env!("MARGIN_SHARE_BUILTIN").map(PathBuf::from).into_iter().chain([checkout]).find(|d| has_shared(d)).map(|d| d.canonicalize().unwrap_or(d))
+    option_env!("MARGIN_SHARE_BUILTIN")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain([checkout])
+        .find(|d| has_shared(d))
+        .map(|d| d.canonicalize().unwrap_or(d))
 }
 
 /// Every file under `dir`, as (path relative to `root`, bytes, executable?), in name order.
@@ -167,10 +172,13 @@ pub fn pin(home: &Path, exe: &Path) -> Result<PathBuf, String> {
     let tmp = |what: &str| d.join(format!(".{what}.{}.tmp", std::process::id()));
     if !dest.is_file() {
         let t = tmp("copy");
-        std::fs::write(&t, &bytes).and_then(|_| std::fs::set_permissions(&t, std::fs::Permissions::from_mode(0o755))).and_then(|_| std::fs::rename(&t, &dest)).map_err(|e| {
-            let _ = std::fs::remove_file(&t);
-            format!("write {}: {e}", dest.display())
-        })?;
+        std::fs::write(&t, &bytes)
+            .and_then(|_| std::fs::set_permissions(&t, std::fs::Permissions::from_mode(0o755)))
+            .and_then(|_| std::fs::rename(&t, &dest))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&t);
+                format!("write {}: {e}", dest.display())
+            })?;
     }
     if before.as_deref() != Some(dest.as_path()) {
         let t = tmp("link");
@@ -221,7 +229,8 @@ pub fn report(home: &Path) -> String {
     let mut out = format!("pin: {} -> {}\n", link(home).display(), t.file_name().unwrap_or_default().to_string_lossy());
     let me = std::process::id();
     let default_home = crate::store::default_home() == home;
-    let mut pids: Vec<u32> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
+    let mut pids: Vec<u32> =
+        std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).collect();
     pids.sort();
     for pid in pids.into_iter().filter(|p| *p != me) {
         let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
@@ -299,7 +308,10 @@ mod tests {
         std::fs::write(src.join("providers/lib/session.sh"), "x=1\n").unwrap();
         std::fs::write(src.join("README.md"), "not shipped\n").unwrap();
         let home = home.join("store");
-        assert!(crate::help::providers_for(&home).starts_with('/') || crate::help::providers_for(&home) == crate::help::NO_PROVIDERS, "no pin: the build's own");
+        assert!(
+            crate::help::providers_for(&home).starts_with('/') || crate::help::providers_for(&home) == crate::help::NO_PROVIDERS,
+            "no pin: the build's own"
+        );
 
         let link = pin_share(&home, &src).unwrap();
         assert_eq!(link, home.join("share/margin"));

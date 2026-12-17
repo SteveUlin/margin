@@ -239,7 +239,8 @@ mod tests {
     use serde_json::json;
 
     fn board(st: &Store) {
-        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [{"type": "row", "id": "j1", "text": "build"}]})).unwrap();
+        let doc: crate::doc::Doc =
+            serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [{"type": "row", "id": "j1", "text": "build"}]})).unwrap();
         st.put(doc, None).unwrap();
     }
 
@@ -264,7 +265,11 @@ mod tests {
             std::fs::write(st.dir().join("review").join(format!("{pid}-tty-ci")), "").unwrap();
         }
         let found: Vec<String> = crate::doctor::check(&st, 30).into_iter().map(|f| f.what).collect();
-        assert!(found.iter().any(|w| w.starts_with("rewake mark of a watcher that is gone: ")) && found.contains(&format!("review mark of a pane that is gone: review/{dead}-tty-ci")), "{found:?}");
+        assert!(
+            found.iter().any(|w| w.starts_with("rewake mark of a watcher that is gone: "))
+                && found.contains(&format!("review mark of a pane that is gone: review/{dead}-tty-ci")),
+            "{found:?}"
+        );
         assert!(crate::doctor::run(&st, true, 30).contains("cleaned up"));
         assert!(!run.join("gone.rewake").exists() && run.join("alive.rewake").exists());
         assert!(!st.dir().join("review").join(format!("{dead}-tty-ci")).exists() && st.dir().join("review").join(format!("{me}-tty-ci")).exists());
@@ -277,7 +282,10 @@ mod tests {
     #[test]
     fn undelivered_decisions_are_counted_per_board_until_the_cursor_passes_them() {
         let st = crate::store::tests::temp_store();
-        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [{"type": "question", "id": "q1", "text": "Which?", "options": ["x", "y"]}]})).unwrap();
+        let doc: crate::doc::Doc = serde_json::from_value(
+            json!({"id": "ci", "title": "CI", "blocks": [{"type": "question", "id": "q1", "text": "Which?", "options": ["x", "y"]}]}),
+        )
+        .unwrap();
         st.put(doc, None).unwrap();
         link::set(&st, "mine", "ci", "explicit");
         st.first_seen("mine");
@@ -285,11 +293,24 @@ mod tests {
         let e = st.decide("ci", "q1", "pick", json!("x"), "key", None).unwrap();
         let u = Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.expect("one waits");
         assert_eq!((u.count, u.active_since), (1, None), "no activity recorded: nothing says why");
-        let act = |state: &str, since: f64| crate::store::Activity { session: "mine".into(), state: state.into(), since: crate::util::rfc3339(since), ..Default::default() };
+        let act = |state: &str, since: f64| crate::store::Activity {
+            session: "mine".into(),
+            state: state.into(),
+            since: crate::util::rfc3339(since),
+            ..Default::default()
+        };
         st.set_activity(&act("idle", u.oldest + 30.0));
-        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since, Some(false), "the turn ended: an idle session is normal");
+        assert_eq!(
+            Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since,
+            Some(false),
+            "the turn ended: an idle session is normal"
+        );
         st.set_activity(&act("thinking", u.oldest + 30.0));
-        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since, Some(true), "a delivering hook ran and delivered nothing");
+        assert_eq!(
+            Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since,
+            Some(true),
+            "a delivering hook ran and delivered nothing"
+        );
         // the hook hands it over: the cursor passes it and nothing waits
         st.set_delivered("mine", e.seq);
         assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered, None);
@@ -297,7 +318,11 @@ mod tests {
         let d = |by: &str, at: f64| crate::doc::Doc { by: by.into(), updated: crate::util::rfc3339(at), ..crate::doc::Doc::empty("ci") };
         let t = 1_000_000.0;
         assert_eq!(active_since(Some(&act("running", t + 30.0)), None, t), Some(false), "one call in flight: the hook after it delivers");
-        assert_eq!(active_since(Some(&act("thinking", t + 2.0)), None, t), None, "before the decision settled: no hook would have handed it over yet");
+        assert_eq!(
+            active_since(Some(&act("thinking", t + 2.0)), None, t),
+            None,
+            "before the decision settled: no hook would have handed it over yet"
+        );
         assert_eq!(active_since(None, Some(&d(AUTHOR, t + 30.0)), t), Some(true), "it wrote the board since, with no hook recording anything");
         assert_eq!(active_since(Some(&act("idle", t - 9.0)), Some(&d(AUTHOR, t + 30.0)), t), Some(true));
         assert_eq!(active_since(None, Some(&d("you", t + 30.0)), t), None, "the person's own write says nothing of the session");
@@ -311,7 +336,13 @@ mod tests {
     fn a_board_has_a_presence_only_once_a_session_keeps_it() {
         let st = crate::store::tests::temp_store();
         board(&st);
-        let act = |s: &str| crate::store::Activity { session: s.into(), state: "running".into(), text: "Build".into(), since: crate::util::now_rfc3339(), ..Default::default() };
+        let act = |s: &str| crate::store::Activity {
+            session: s.into(),
+            state: "running".into(),
+            text: "Build".into(),
+            since: crate::util::now_rfc3339(),
+            ..Default::default()
+        };
         st.set_activity(&act("other"));
         assert!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).is_none(), "a session elsewhere in the project is not on this board");
         link::set(&st, "mine", "ci", "explicit");
@@ -334,7 +365,17 @@ mod tests {
         let cfg = crate::config::Config::default();
         let mut w = Adapter.pane();
         for t in [0.0, 0.5, 2.0, 60.0] {
-            let k = Tick { activity: &[], t, wall: crate::util::epoch_now(), cfg: &cfg, store: &st, last_seq: 0, review: false, boards: &[], visible: &|| panic!("the host is not asked") };
+            let k = Tick {
+                activity: &[],
+                t,
+                wall: crate::util::epoch_now(),
+                cfg: &cfg,
+                store: &st,
+                last_seq: 0,
+                review: false,
+                boards: &[],
+                visible: &|| panic!("the host is not asked"),
+            };
             assert_eq!(w.step(&k), None, "t={t}");
         }
     }

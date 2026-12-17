@@ -171,8 +171,8 @@ impl Example {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::Doc;
     use crate::doc::parse_line;
+    use crate::doc::Doc;
     use crate::store::tests::temp_store;
     use crate::store::Writer;
 
@@ -202,8 +202,18 @@ mod tests {
             assert!(e.notes().contains(&format!("--owns {} ", e.owns)));
             // the steps teach the handler and the outside schedule: margin has no runner of its own
             let notes = e.notes();
-            assert!(notes.contains(&format!("margin handler add {0}-refresh --on {0}.refresh --board {0}", e.name)) && notes.contains(&format!("margin emit {}.refresh --project <project>", e.name)), "{notes}");
-            assert!(!notes.to_lowercase().contains("feed") && !e.script.to_lowercase().contains("feed") && e.script.contains(&format!("margin handler add {}-refresh", e.name)), "{}", e.name);
+            assert!(
+                notes.contains(&format!("margin handler add {0}-refresh --on {0}.refresh --board {0}", e.name))
+                    && notes.contains(&format!("margin emit {}.refresh --project <project>", e.name)),
+                "{notes}"
+            );
+            assert!(
+                !notes.to_lowercase().contains("feed")
+                    && !e.script.to_lowercase().contains("feed")
+                    && e.script.contains(&format!("margin handler add {}-refresh", e.name)),
+                "{}",
+                e.name
+            );
         }
         assert!(get("nope").is_none());
     }
@@ -280,8 +290,13 @@ mod tests {
         assert!(plot.f.get("series").is_none(), "its numbers are not in the document");
         let notes = e.notes();
         let lines: Vec<&str> = notes.lines().map(|l| l.trim_start_matches('#').trim()).collect();
-        let at = lines.iter().position(|l| *l == "margin data add latency --cap 600 --expect-every 30s").expect("the step that registers the dataset");
-        assert!(lines[at + 1].starts_with("while ") && lines[at + 2].starts_with("margin data append latency ") && lines[at + 3] == "done", "a three-line loop: {:?}", &lines[at + 1..at + 4]);
+        let at =
+            lines.iter().position(|l| *l == "margin data add latency --cap 600 --expect-every 30s").expect("the step that registers the dataset");
+        assert!(
+            lines[at + 1].starts_with("while ") && lines[at + 2].starts_with("margin data append latency ") && lines[at + 3] == "done",
+            "a three-line loop: {:?}",
+            &lines[at + 1..at + 4]
+        );
         for other in EXAMPLES.iter().filter(|x| x.name != "services") {
             assert!(!other.notes().contains("margin data"), "{}", other.name);
         }
@@ -295,17 +310,42 @@ mod tests {
             let shown = crate::data::expand(&raw, &snap);
             let (cfg, state, view) = (crate::config::Config::default(), crate::store::State::default(), crate::store::View::default());
             let mut sc = crate::scene::Scene::new(&cfg);
-            let inp = crate::scene::Input { doc: &shown, state: &state, view: &view, delivered: 0, unread: 0, now: 1.0, wall: 1_794_000_057.0, cfg: &cfg, kitty: false, cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 100, h: 40, activity: &[] };
+            let inp = crate::scene::Input {
+                doc: &shown,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 1.0,
+                wall: 1_794_000_057.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 100,
+                h: 40,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let before = frame(&st);
         assert!(before.contains("no dataset \"latency\" (margin data add latency)") && before.contains("Failing (2)"), "{before}");
-        st.data_add("latency", crate::data::Dataset { cap: Some(600), expect_every: Some(30.0), added: crate::util::now_rfc3339(), ..Default::default() }).unwrap();
+        st.data_add(
+            "latency",
+            crate::data::Dataset { cap: Some(600), expect_every: Some(30.0), added: crate::util::now_rfc3339(), ..Default::default() },
+        )
+        .unwrap();
         for i in 0..12 {
-            st.data_append("latency", None, &[serde_json::json!({"t": 1_794_000_000 + i * 5, "p50": 30 + i % 7, "p95": 120 + (i * 37) % 150})]).unwrap();
+            st.data_append("latency", None, &[serde_json::json!({"t": 1_794_000_000 + i * 5, "p50": 30 + i % 7, "p95": 120 + (i * 37) % 150})])
+                .unwrap();
         }
         let after = frame(&st);
-        assert!(!after.contains("no dataset") && after.contains("● p50") && after.contains("● p95") && after.contains("-57s") && after.contains("now"), "{after}");
+        assert!(
+            !after.contains("no dataset") && after.contains("● p50") && after.contains("● p95") && after.contains("-57s") && after.contains("now"),
+            "{after}"
+        );
         assert_eq!(st.load("services").unwrap().rev, 1, "twelve appends, the same revision");
         let _ = std::fs::remove_dir_all(&st.home);
     }

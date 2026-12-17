@@ -16,8 +16,8 @@ use std::time::Instant;
 use vellum::anim::Wake;
 use vellum::grid::Grid;
 use vellum::image::{kitty_probe, Reported};
-use vellum::plot::{Marks, Render};
 use vellum::input::{Event, Key, MouseKind, Parser};
+use vellum::plot::{Marks, Render};
 use vellum::run::{App, Next, Redraw, Screen};
 use vellum::term::{self, Modes, Size, Terminal};
 
@@ -187,7 +187,9 @@ fn late_note(daemon_up: bool, late: &[(String, Option<crate::handler::Status>)])
     if !daemon_up {
         return ("→ sent · nothing has picked this up · margin daemon status".to_string(), true);
     }
-    let state = |want: &str| late.iter().find(|(_, s)| s.as_ref().is_some_and(|s| if want == "running" { !s.run_started.is_empty() } else { s.state == want }));
+    let state = |want: &str| {
+        late.iter().find(|(_, s)| s.as_ref().is_some_and(|s| if want == "running" { !s.run_started.is_empty() } else { s.state == want }))
+    };
     if let Some((n, _)) = state("running") {
         return (format!("→ sent · {n} is running"), false);
     }
@@ -228,7 +230,8 @@ fn missing_line(st: &Store, art: &str) -> String {
 
 /// The document a tab shows in place of a missing board. Never written anywhere.
 fn missing_doc(art: &str, why: &str) -> crate::doc::Doc {
-    serde_json::from_value(json!({"id": art, "title": art, "blocks": [{"type": "text", "id": "missing", "text": why}]})).expect("a text block is a document")
+    serde_json::from_value(json!({"id": art, "title": art, "blocks": [{"type": "text", "id": "missing", "text": why}]}))
+        .expect("a text block is a document")
 }
 
 fn store_like(st: &Store) -> Store {
@@ -329,28 +332,68 @@ pub const RESERVED_TEXT: &str = "j k g G q ? / and the digits";
 fn bindings() -> Vec<(&'static str, Act)> {
     use Act::*;
     vec![
-        ("j", Down), ("<Down>", Down), ("k", Up), ("<Up>", Up),
-        ("gg", Top), ("<Home>", Top), ("G", Bottom), ("<End>", Bottom),
-        ("<C-d>", HalfDown), ("<C-u>", HalfUp), ("<C-f>", PageDown), ("<C-b>", PageUp), ("<PageDown>", PageDown), ("<PageUp>", PageUp),
-        ("]]", NextSection), ("[[", PrevSection), ("}", NextSection), ("{", PrevSection),
+        ("j", Down),
+        ("<Down>", Down),
+        ("k", Up),
+        ("<Up>", Up),
+        ("gg", Top),
+        ("<Home>", Top),
+        ("G", Bottom),
+        ("<End>", Bottom),
+        ("<C-d>", HalfDown),
+        ("<C-u>", HalfUp),
+        ("<C-f>", PageDown),
+        ("<C-b>", PageUp),
+        ("<PageDown>", PageDown),
+        ("<PageUp>", PageUp),
+        ("]]", NextSection),
+        ("[[", PrevSection),
+        ("}", NextSection),
+        ("{", PrevSection),
         // vim's diff-mode names: the next and previous change since he last looked
-        ("]c", NextChange), ("[c", PrevChange),
-        ("zc", FoldClose), ("h", FoldClose), ("zo", FoldOpen), ("l", FoldOpen),
-        ("za", FoldToggle), ("zM", FoldAll), ("zR", UnfoldAll),
+        ("]c", NextChange),
+        ("[c", PrevChange),
+        ("zc", FoldClose),
+        ("h", FoldClose),
+        ("zo", FoldOpen),
+        ("l", FoldOpen),
+        ("za", FoldToggle),
+        ("zM", FoldAll),
+        ("zR", UnfoldAll),
         // the pinned head: wrapped, or folded to one row a line
         ("zh", HeadFold),
         // a tabs component: the next and previous of its tabs, from its strip or anything in it
-        ("]t", SubNext), ("[t", SubPrev),
-        ("/", Search), ("n", SearchNext), ("N", SearchPrev),
-        ("<CR>", Activate), ("<Space>", Activate), ("x", Strike), ("a", Approve), ("r", Reject),
-        ("?", Help), ("m", Mouse), ("q", Quit), ("<C-c>", Quit), ("c", Review), ("i", Ids), ("S", Stop), ("o", Own),
+        ("]t", SubNext),
+        ("[t", SubPrev),
+        ("/", Search),
+        ("n", SearchNext),
+        ("N", SearchPrev),
+        ("<CR>", Activate),
+        ("<Space>", Activate),
+        ("x", Strike),
+        ("a", Approve),
+        ("r", Reject),
+        ("?", Help),
+        ("m", Mouse),
+        ("q", Quit),
+        ("<C-c>", Quit),
+        ("c", Review),
+        ("i", Ids),
+        ("S", Stop),
+        ("o", Own),
         // vim's tab pages: gt and gT step and wrap, 3gt goes to the third
         // the arrows switch top-level tabs (h and l fold, as before)
-        ("gt", TabNext), ("gT", TabPrev), ("<Right>", TabNext), ("<Left>", TabPrev),
+        ("gt", TabNext),
+        ("gT", TabPrev),
+        ("<Right>", TabNext),
+        ("<Left>", TabPrev),
         // the detail panel: d opens and closes it, J and K scroll it (j and k move the list)
-        ("d", Detail), ("J", DetailDown), ("K", DetailUp),
+        ("d", Detail),
+        ("J", DetailDown),
+        ("K", DetailUp),
         // on a table's row: sort the table by its next column, and turn the sort round
-        ("s", SortNext), ("gs", SortFlip),
+        ("s", SortNext),
+        ("gs", SortFlip),
     ]
 }
 
@@ -529,7 +572,10 @@ impl Live {
         self.scene.stale_data = if stale.is_empty() {
             Default::default()
         } else {
-            crate::data::bound_ids(&self.doc).into_iter().filter_map(|(id, set)| stale.get(&set).map(|why| (id, (set.clone(), why.clone())))).collect()
+            crate::data::bound_ids(&self.doc)
+                .into_iter()
+                .filter_map(|(id, set)| stale.get(&set).map(|why| (id, (set.clone(), why.clone()))))
+                .collect()
         };
     }
 
@@ -579,7 +625,8 @@ impl Live {
         // who is working on this board, through the seam (consumer.rs): nobody, unless a
         // consumer's session keeps it
         // (the pane's own project only: a consumer's sessions are not followed into another)
-        self.activity = self.scene.present(if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art, self.cfg.wall()) });
+        self.activity =
+            self.scene.present(if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art, self.cfg.wall()) });
         self.scene.stopped = self.st.stopped();
         self.scene.stale = crate::owner::stale_on(&self.st, &self.art, self.cfg.wall());
         self.toasts = crate::toast::load(&self.st, &self.art);
@@ -716,7 +763,8 @@ impl Live {
                 return false;
             }
             let hs: Vec<&crate::handler::Handler> = reg.for_kind(&s.kind).into_iter().filter(|h| !h.paused).collect();
-            let behind: Vec<&crate::handler::Handler> = hs.iter().copied().filter(|h| !st.cursor(&h.cursor()).map(|c| c >= s.seq).unwrap_or(false)).collect();
+            let behind: Vec<&crate::handler::Handler> =
+                hs.iter().copied().filter(|h| !st.cursor(&h.cursor()).map(|c| c >= s.seq).unwrap_or(false)).collect();
             let taken = if hs.is_empty() { st.outside_cursor_passed(s.seq) } else { behind.is_empty() };
             if taken {
                 let since = *s.taken_at.get_or_insert(wall);
@@ -748,7 +796,11 @@ impl Live {
     /// How soon to look at the notes again (seconds): often while one is young, since it is
     /// about to change; seldom once every note is waiting on a handler or the row.
     fn sent_pace(&self, wall: f64) -> f64 {
-        if self.sent.values().any(|s| wall - s.at < SENT_LATE + 1.0 || s.taken_at.is_some()) { 0.5 } else { 2.0 }
+        if self.sent.values().any(|s| wall - s.at < SENT_LATE + 1.0 || s.taken_at.is_some()) {
+            0.5
+        } else {
+            2.0
+        }
     }
 
     /// The view event `<board>.detail`: appended once the detail panel has stayed on a block for
@@ -809,7 +861,11 @@ impl Live {
     /// yet" from `ASKED_SECS` on, nothing once the panel closes. Never waits: it compares what
     /// the tab already holds. Returns when the wording changes (epoch seconds).
     fn asked_note(&mut self, wall: f64) -> Option<f64> {
-        let open = self.asked.as_ref().map(|a| self.view.detail && self.doc.find(&a.id).map(|b| b.hash() == a.hash).unwrap_or(false) && self.bound_sets(&a.id) == a.sets).unwrap_or(false);
+        let open = self
+            .asked
+            .as_ref()
+            .map(|a| self.view.detail && self.doc.find(&a.id).map(|b| b.hash() == a.hash).unwrap_or(false) && self.bound_sets(&a.id) == a.sets)
+            .unwrap_or(false);
         if !open {
             self.asked = None;
             crate::detail::set_note(None);
@@ -1022,7 +1078,11 @@ impl Live {
             Act::Detail => self.view.detail = !self.view.detail,
             Act::SortNext | Act::SortFlip => {
                 if let Some(t) = focus.as_deref().and_then(|f| self.doc.parent_of(f)).filter(|t| t.kind == "table") {
-                    let to = if act == Act::SortNext { crate::components::sort_after_step(t, &self.view.sorts) } else { crate::components::sort_flipped(t, &self.view.sorts) };
+                    let to = if act == Act::SortNext {
+                        crate::components::sort_after_step(t, &self.view.sorts)
+                    } else {
+                        crate::components::sort_flipped(t, &self.view.sorts)
+                    };
                     self.sort_table(&t.id.clone(), to);
                 }
             }
@@ -1223,7 +1283,9 @@ impl Live {
             return;
         }
         // a test never writes to the ttys of the Zellij session it happens to run in
-        let through_pane = self.cfg.select_command.trim().is_empty() && select::clipboard_mode(&self.cfg) == "osc52" && (cfg!(test) || select::client_ttys().is_empty());
+        let through_pane = self.cfg.select_command.trim().is_empty()
+            && select::clipboard_mode(&self.cfg) == "osc52"
+            && (cfg!(test) || select::client_ttys().is_empty());
         let how = match through_pane {
             true if screen.copy(&text) => "osc52",
             true => "too long",
@@ -1270,7 +1332,9 @@ impl Live {
             return false;
         }
         let tok = self.scene.hit_at(x, y).map(String::from).or_else(|| token_at(g, x, y)).as_deref().and_then(select::parse_token);
-        tok.filter(|t| t.verb == "open").and_then(|t| self.doc.find(&t.id)).is_some_and(|b| (b.kind == "tr" || b.kind == "span") && b.opt("target").is_some())
+        tok.filter(|t| t.verb == "open")
+            .and_then(|t| self.doc.find(&t.id))
+            .is_some_and(|b| (b.kind == "tr" || b.kind == "span") && b.opt("target").is_some())
     }
 
     /// A click (mouse mode on): a token under the pointer acts as if selected; anywhere else on a
@@ -1284,7 +1348,9 @@ impl Live {
         if self.gone.is_some() {
             return;
         }
-        if let Some((tabs, sec)) = button.as_deref().and_then(|b| b.strip_prefix("mg:subtab/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
+        if let Some((tabs, sec)) =
+            button.as_deref().and_then(|b| b.strip_prefix("mg:subtab/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string()))
+        {
             self.subtab_show(&tabs, &sec);
             self.scene.focus = Some(tabs);
             return;
@@ -1351,13 +1417,17 @@ impl Live {
             return;
         }
         // an action's button: in the hint row, or its line in the detail panel
-        if let Some((id, name)) = button.as_deref().and_then(|b| b.strip_prefix("mg:act/")).and_then(|r| r.rsplit_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
+        if let Some((id, name)) =
+            button.as_deref().and_then(|b| b.strip_prefix("mg:act/")).and_then(|r| r.rsplit_once('/')).map(|(a, b)| (a.to_string(), b.to_string()))
+        {
             self.fire(&id, &name, "mouse", now);
             return;
         }
         // a column's title: sort the table by it, the other way on the next click, and back to
         // the board's order on the third
-        if let Some((table, key)) = button.as_deref().and_then(|b| b.strip_prefix("mg:sort/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
+        if let Some((table, key)) =
+            button.as_deref().and_then(|b| b.strip_prefix("mg:sort/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string()))
+        {
             if let Some(t) = self.doc.find(&table) {
                 let to = crate::components::sort_after_click(t, &self.view.sorts, &key);
                 self.sort_table(&table, to);
@@ -1435,7 +1505,11 @@ fn sel_text(g: &Grid, rows: &[(u16, u16, u16)]) -> String {
     let mut buf = [0u8; 4];
     rows.iter()
         .map(|&(y, xs, xe)| {
-            (xs..=xe).filter_map(|x| g.get(x, y).filter(|c| c.width > 0).map(|c| c.sym.as_str(&mut buf).to_string())).collect::<String>().trim_end().to_string()
+            (xs..=xe)
+                .filter_map(|x| g.get(x, y).filter(|c| c.width > 0).map(|c| c.sym.as_str(&mut buf).to_string()))
+                .collect::<String>()
+                .trim_end()
+                .to_string()
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1679,7 +1753,9 @@ impl Pane {
     /// What the tab bar says about each tab (tabs.rs): its title, what changed in it since it
     /// was last on screen, whether it waits on the person, whether something in it failed.
     fn infos(&self) -> Vec<crate::tabs::TabInfo> {
-        let titles = crate::tabs::short_titles(&self.tabs.iter().map(|l| if l.doc.title.is_empty() { l.art.clone() } else { l.doc.title.clone() }).collect::<Vec<_>>());
+        let titles = crate::tabs::short_titles(
+            &self.tabs.iter().map(|l| if l.doc.title.is_empty() { l.art.clone() } else { l.doc.title.clone() }).collect::<Vec<_>>(),
+        );
         let own = &self.tabs[0].st.project;
         // a tab from another project names it; one of the pane's own does only when a tab from
         // another project has the same title
@@ -1687,7 +1763,13 @@ impl Pane {
             .tabs
             .iter()
             .zip(&titles)
-            .map(|(l, t)| if l.foreign || self.tabs.iter().zip(&titles).any(|(o, ot)| o.foreign && ot == t) { crate::tabs::short_project(own, &l.st.project) } else { String::new() })
+            .map(|(l, t)| {
+                if l.foreign || self.tabs.iter().zip(&titles).any(|(o, ot)| o.foreign && ot == t) {
+                    crate::tabs::short_project(own, &l.st.project)
+                } else {
+                    String::new()
+                }
+            })
             .collect();
         self.tabs
             .iter()
@@ -1707,7 +1789,11 @@ impl Pane {
                     needs: needs || waiting,
                     // an overdue writer of the board is a failure of the board; so is a board
                     // that is not there
-                    failed: failed || l.gone.is_some() || !l.scene.stale.is_empty() || !l.data.stale(l.cfg.wall()).is_empty() || l.toasts.iter().any(|t| t.level == "error"),
+                    failed: failed
+                        || l.gone.is_some()
+                        || !l.scene.stale.is_empty()
+                        || !l.data.stale(l.cfg.wall()).is_empty()
+                        || l.toasts.iter().any(|t| t.level == "error"),
                 }
             })
             .collect()
@@ -1963,7 +2049,15 @@ fn watch(pn: &Pane, reload: &Reload, files: &[std::path::PathBuf]) -> Inotify {
 impl PaneApp {
     /// `told`: what the terminal said about pictures (`probe_images`).
     /// `cols`: the terminal's width as the pane starts.
-    fn start(mut pn: Pane, cfg: Config, host: Box<dyn Host>, reload: Reload, until: Option<(u32, crate::watch::PidFd)>, told: Reported, cols: u16) -> PaneApp {
+    fn start(
+        mut pn: Pane,
+        cfg: Config,
+        host: Box<dyn Host>,
+        reload: Reload,
+        until: Option<(u32, crate::watch::PidFd)>,
+        told: Reported,
+        cols: u16,
+    ) -> PaneApp {
         // images need some cell size and take a guess. Plots are drawn for the exact cell, so
         // they go by what the terminal told and draw cells without it (vellum::plot::Render)
         let (kitty, cell) = (told.graphics, if told.cell.0 > 0 { told.cell } else { (10, 20) });
@@ -2024,7 +2118,8 @@ impl PaneApp {
         // the moment the next one would
         lv.scene.stale = crate::owner::stale_on(&lv.st, &lv.art, wall);
         let sent_wait = lv.sent_notes(wall).then(|| lv.sent_pace(wall));
-        let next_stale = [crate::owner::next_stale(&lv.st, &lv.art, wall), lv.data.next_stale(wall)].into_iter().flatten().min_by(|a, b| a.total_cmp(b));
+        let next_stale =
+            [crate::owner::next_stale(&lv.st, &lv.art, wall), lv.data.next_stale(wall)].into_iter().flatten().min_by(|a, b| a.total_cmp(b));
 
         let mut wake = Wake::default();
         if let Some(at) = next_stale {
@@ -2439,7 +2534,14 @@ fn probe_images(cfg: &Config, term: &mut Terminal, parser: &mut Parser, clock: &
 /// newer one to become: the pinned build once the pin moves (pin.rs), or, with no pin, the
 /// pane's own executable once it is rebuilt. A new build then reaches every open pane without
 /// anyone closing, reopening or restacking panes in sulin's Zellij layout.
-pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn Host>, while_pid: Option<u32>) -> Result<Option<std::path::PathBuf>, String> {
+pub fn run(
+    st: Store,
+    art: String,
+    more: Vec<String>,
+    cfg: Config,
+    host: Box<dyn Host>,
+    while_pid: Option<u32>,
+) -> Result<Option<std::path::PathBuf>, String> {
     let reload = Reload::from_now(&st.home);
     let until = while_pid.map(|p| (p, crate::watch::PidFd::open(p)));
     let pane = std::env::var("ZELLIJ_PANE_ID").map(|p| format!("zj-{p}")).unwrap_or_else(|_| "tty".into());
@@ -2612,7 +2714,11 @@ mod pane_tests {
         gone.put(serde_json::from_value(json!({"id": "other", "blocks": []})).unwrap(), None).unwrap();
         pn.reload(4.0);
         assert_eq!(pn.tabs[1].gone.as_deref(), Some("no board \"reviews\" in project gone: this tab shows it once it exists"));
-        gone.put(serde_json::from_value(json!({"id": "reviews", "title": "Reviews", "blocks": [{"type": "text", "id": "x", "text": "here"}]})).unwrap(), None).unwrap();
+        gone.put(
+            serde_json::from_value(json!({"id": "reviews", "title": "Reviews", "blocks": [{"type": "text", "id": "x", "text": "here"}]})).unwrap(),
+            None,
+        )
+        .unwrap();
         pn.reload(5.0);
         assert!(pn.tabs[1].gone.is_none() && pn.tabs[1].doc.find("x").is_some() && pn.take_rewatch());
         assert!(pn.watch().contains(&gone.art("reviews")));
@@ -2755,7 +2861,19 @@ mod action_tests {
     }
 
     fn handler(st: &Store, name: &str, on: &str) {
-        let h = crate::handler::Handler { name: name.into(), cmd: vec!["true".into()], on: vec![on.into()], board: String::new(), owns: String::new(), paused: false, cwd: "/".into(), path: String::new(), timeout: 60.0, retries: 3, added: String::new() };
+        let h = crate::handler::Handler {
+            name: name.into(),
+            cmd: vec!["true".into()],
+            on: vec![on.into()],
+            board: String::new(),
+            owns: String::new(),
+            paused: false,
+            cwd: "/".into(),
+            path: String::new(),
+            timeout: 60.0,
+            retries: 3,
+            added: String::new(),
+        };
         crate::handler::edit_registry(st, |r| r.add(h)).unwrap();
         st.cursor_or_create(&format!("handler:{name}"));
     }
@@ -2763,7 +2881,24 @@ mod action_tests {
     fn frame(lv: &mut Live, w: u16) -> (String, Grid) {
         let g = lv
             .scene
-            .frame(&Input { doc: &lv.doc, state: &lv.state, view: &lv.view, delivered: 0, unread: 0, now: 10.0, wall: epoch_now(), cfg: &lv.cfg, kitty: false, cell: (10, 20), focused_pane: true, mouse: true, project: "proj", w, h: 30, activity: &[] })
+            .frame(&Input {
+                doc: &lv.doc,
+                state: &lv.state,
+                view: &lv.view,
+                delivered: 0,
+                unread: 0,
+                now: 10.0,
+                wall: epoch_now(),
+                cfg: &lv.cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: true,
+                project: "proj",
+                w,
+                h: 30,
+                activity: &[],
+            })
             .grid;
         (g.to_text(), g)
     }
@@ -2774,14 +2909,24 @@ mod action_tests {
         crate::data::tests::held(&st, "requests");
         crate::data::tests::held(&st, "prs");
         st.data_put("requests", None, &(0..5).map(|i| json!({"rps": 70 + i})).collect::<Vec<_>>()).unwrap();
-        st.data_put("prs", None, &[json!({"id": 12, "title": "Cache the layout"}), json!({"id": 14, "title": "Fix the flaky test", "target": "https://example.com/14"})]).unwrap();
+        st.data_put(
+            "prs",
+            None,
+            &[json!({"id": 12, "title": "Cache the layout"}), json!({"id": 14, "title": "Fix the flaky test", "target": "https://example.com/14"})],
+        )
+        .unwrap();
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "dash", "title": "Dash", "blocks": [
             {"type": "plot", "id": "load", "kind": "spark", "data": "requests", "y": ["rps"], "last": 5},
             {"type": "text", "id": "note", "text": "now ~[@requests.rps:3]"},
             {"type": "table", "id": "pr", "rows": "prs", "key": "id", "actions": [{"key": "e", "name": "retry"}], "columns": [{"key": "id", "title": "PR"}, {"key": "title", "title": "Title"}]}]}))
         .unwrap();
         st.put(doc, None).unwrap();
-        st.put(serde_json::from_value(json!({"id": "other", "title": "Other", "blocks": [{"type": "text", "id": "x", "text": "nothing bound"}]})).unwrap(), None).unwrap();
+        st.put(
+            serde_json::from_value(json!({"id": "other", "title": "Other", "blocks": [{"type": "text", "id": "x", "text": "nothing bound"}]}))
+                .unwrap(),
+            None,
+        )
+        .unwrap();
         let mut pn = Pane::open(&st, "dash", &["other".to_string()], &Config::default(), "tty", false, true).unwrap();
         pn.on_screen(80);
         pn.reload(0.0);
@@ -2793,7 +2938,27 @@ mod action_tests {
         pn.on_screen(80);
         let lv = pn.lv();
         lv.data_step(pace, now, epoch_now());
-        lv.scene.frame(&Input { doc: &lv.doc, state: &lv.state, view: &lv.view, delivered: 0, unread: 0, now, wall: epoch_now(), cfg: &lv.cfg, kitty: false, cell: (10, 20), focused_pane: false, mouse: false, project: "proj", w: 80, h: 24, activity: &[] }).grid.to_text()
+        lv.scene
+            .frame(&Input {
+                doc: &lv.doc,
+                state: &lv.state,
+                view: &lv.view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: epoch_now(),
+                cfg: &lv.cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "proj",
+                w: 80,
+                h: 24,
+                activity: &[],
+            })
+            .grid
+            .to_text()
     }
 
     /// A dataset changing is not the document changing: the plot and the inline strip draw the
@@ -2835,7 +3000,8 @@ mod action_tests {
         let ev = st.events().into_iter().find(|e| e.kind == "dash.retry").unwrap();
         assert_eq!((ev.id.as_str(), ev.value["cells"]["title"].as_str(), ev.rev), ("pr-15", Some("A third"), rev));
         // a real change to the document is still one
-        st.patch("dash", &[crate::doc::Op::Set { id: "note".into(), field: "text".into(), value: json!("edited ~[@requests.rps:3]") }], None).unwrap();
+        st.patch("dash", &[crate::doc::Op::Set { id: "note".into(), field: "text".into(), value: json!("edited ~[@requests.rps:3]") }], None)
+            .unwrap();
         pn.reload(40.0);
         data_frame(&mut pn, &mut pace, 40.0);
         assert!(pn.lv().scene.retained.get("note").unwrap().unseen && pn.lv().doc.rev == rev + 1);
@@ -2856,8 +3022,18 @@ mod action_tests {
             {"type": "text", "id": "note", "text": "a note of the layout"}]}))
         .unwrap();
         st.put(doc, None).unwrap();
-        st.add_owner(crate::owner::Owner { name: "queue".into(), board: "ci".into(), owns: "run".into(), expect_every: None, added: crate::util::now_rfc3339(), last_write: String::new() }).unwrap();
-        let row = |id: &str, name: &str| crate::doc::parse_line(&json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": name}}).to_string()).unwrap();
+        st.add_owner(crate::owner::Owner {
+            name: "queue".into(),
+            board: "ci".into(),
+            owns: "run".into(),
+            expect_every: None,
+            added: crate::util::now_rfc3339(),
+            last_write: String::new(),
+        })
+        .unwrap();
+        let row = |id: &str, name: &str| {
+            crate::doc::parse_line(&json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": name}}).to_string()).unwrap()
+        };
         st.apply_as("ci", "queue", &[row("run-1", "build"), row("run-2", "test")].concat()).unwrap();
         let mut pn = Pane::open(&st, "ci", &[], &Config::default(), "tty", false, true).unwrap();
         pn.on_screen(80);
@@ -2967,8 +3143,32 @@ mod action_tests {
         // an hour on
         let lv = pn.lv();
         lv.show_data(epoch_now() + 3600.0);
-        assert_eq!(lv.scene.stale_data.keys().cloned().collect::<std::collections::BTreeSet<_>>(), ["pr", "pr-12", "pr-14"].iter().map(|s| s.to_string()).collect());
-        let t = lv.scene.frame(&Input { doc: &lv.doc, state: &lv.state, view: &lv.view, delivered: 0, unread: 0, now: 2.0, wall: epoch_now() + 3600.0, cfg: &lv.cfg, kitty: false, cell: (10, 20), focused_pane: false, mouse: false, project: "proj", w: 90, h: 24, activity: &[] }).grid.to_text();
+        assert_eq!(
+            lv.scene.stale_data.keys().cloned().collect::<std::collections::BTreeSet<_>>(),
+            ["pr", "pr-12", "pr-14"].iter().map(|s| s.to_string()).collect()
+        );
+        let t = lv
+            .scene
+            .frame(&Input {
+                doc: &lv.doc,
+                state: &lv.state,
+                view: &lv.view,
+                delivered: 0,
+                unread: 0,
+                now: 2.0,
+                wall: epoch_now() + 3600.0,
+                cfg: &lv.cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "proj",
+                w: 90,
+                h: 24,
+                activity: &[],
+            })
+            .grid
+            .to_text();
         assert_eq!(t.matches("◷ stale · last updated 1h ago, expected every 10m").count(), 1, "{t}");
         assert_eq!(t.matches("◷ stale").count(), 3, "the table and its two rows: {t}");
         std::fs::remove_dir_all(&st.home).ok();
@@ -3021,7 +3221,11 @@ mod action_tests {
         lv.scene.focus = Some("note".into());
         assert!(!lv.action_key('e', 1.0) && lv.action_key('u', 1.0));
         let kinds: Vec<(String, String)> = st.events().into_iter().filter(|e| crate::store::is_action(e)).map(|e| (e.kind, e.id)).collect();
-        assert_eq!(kinds, [("ci.retry", "job-1"), ("ci.cancel", "job-2"), ("ci.retry", "job-2"), ("ci.refresh", "job-2"), ("ci.refresh", "note")].map(|(k, i)| (k.to_string(), i.to_string())));
+        assert_eq!(
+            kinds,
+            [("ci.retry", "job-1"), ("ci.cancel", "job-2"), ("ci.retry", "job-2"), ("ci.refresh", "job-2"), ("ci.refresh", "note")]
+                .map(|(k, i)| (k.to_string(), i.to_string()))
+        );
         // enter on a row with a target is the open action: an event, and nothing is run here
         lv.fire("job-1", "open", "key", 2.0);
         let e = st.events().into_iter().find(|e| e.kind == "ci.open").unwrap();
@@ -3059,7 +3263,16 @@ mod action_tests {
         }
         let st = crate::store::tests::temp_store();
         st.create(crate::doc::Doc::empty("b")).unwrap();
-        let add = |actions: serde_json::Value| st.patch("b", &[Op::Replace { block: serde_json::from_value(json!({"type": "row", "id": "r1", "text": "t", "actions": actions})).unwrap(), parent: None }], None);
+        let add = |actions: serde_json::Value| {
+            st.patch(
+                "b",
+                &[Op::Replace {
+                    block: serde_json::from_value(json!({"type": "row", "id": "r1", "text": "t", "actions": actions})).unwrap(),
+                    parent: None,
+                }],
+                None,
+            )
+        };
         let e = add(json!([{"key": "j", "name": "jump"}])).unwrap_err();
         assert!(e.ends_with("r1: action \"jump\" can't use the key 'j': the pane keeps j k g G q ? / and the digits; any other key is free"), "{e}");
         add(json!([{"key": "d", "name": "drop"}, {"key": "o", "name": "own"}, {"key": "x", "name": "cut"}])).unwrap();
@@ -3073,9 +3286,17 @@ mod action_tests {
         assert_eq!(st.load("b").unwrap().rev, 2, "nothing more was written");
         add(json!([{"key": "e", "name": "edit"}, {"key": "R", "name": "rerun", "label": "run again"}])).unwrap();
         let acts = st.load("b").unwrap().actions_for(Some("r1"));
-        assert_eq!(acts.iter().map(|a| (a.key, a.name.as_str(), a.label.as_str())).collect::<Vec<_>>(), [('e', "edit", "edit"), ('R', "rerun", "run again")]);
+        assert_eq!(
+            acts.iter().map(|a| (a.key, a.name.as_str(), a.label.as_str())).collect::<Vec<_>>(),
+            [('e', "edit", "edit"), ('R', "rerun", "run again")]
+        );
         // a todo takes no actions of its own; the document does, under the same rule
-        let todo = Op::Add { parent: None, block: serde_json::from_value(json!({"type": "todo", "id": "t1", "text": "t", "actions": []})).unwrap(), before: None, after: None };
+        let todo = Op::Add {
+            parent: None,
+            block: serde_json::from_value(json!({"type": "todo", "id": "t1", "text": "t", "actions": []})).unwrap(),
+            before: None,
+            after: None,
+        };
         assert!(st.patch("b", &[todo], None).unwrap_err().contains("unknown field \"actions\" on todo"));
         let mut d = st.load("b").unwrap();
         d.actions = json!([{"key": "q", "name": "quit"}]);
@@ -3100,8 +3321,11 @@ mod action_tests {
         assert!(lv.sent_notes(t0 + SENT_GRACE + 0.5));
         assert_eq!(lv.scene.sent["job-1"], ("nothing handles ci.retry · margin doctor".to_string(), true));
         let text = frame(lv, 100).0;
-        assert!(text.lines().any(|l| l.contains("build") && l.contains("nothing handles ci.retry")), "on its row:
-{text}");
+        assert!(
+            text.lines().any(|l| l.contains("build") && l.contains("nothing handles ci.retry")),
+            "on its row:
+{text}"
+        );
         assert!(lv.sent_notes(t0 + 30.0), "it stays while the row is as it was");
         assert!(!lv.sent_notes(t0 + SENT_NOBODY + 1.0) && lv.scene.sent.is_empty(), "and goes after a minute");
         // an outside tool following the log with its own cursor took it: sent a while longer
@@ -3157,7 +3381,16 @@ mod action_tests {
         let (st, mut pn) = board();
         let w = crate::store::Writer::Named { by: "handler:ci".into(), owns: "job".into() };
         let set = |field: &str, value: serde_json::Value| Op::Set { id: "job-2".into(), field: field.into(), value };
-        st.handler_commit("ci", &[vec![set("actions", json!([{"key": "d", "name": "drop", "label": "drop the job"}, {"key": "c", "name": "cancel"}])), set("detail", json!("more"))]], &w, &[], None);
+        st.handler_commit(
+            "ci",
+            &[vec![
+                set("actions", json!([{"key": "d", "name": "drop", "label": "drop the job"}, {"key": "c", "name": "cancel"}])),
+                set("detail", json!("more")),
+            ]],
+            &w,
+            &[],
+            None,
+        );
         pn.reload(1.0);
         let lv = pn.lv();
         let n = |st: &Store| st.events().into_iter().filter(|e| e.kind == "ci.drop").count();
@@ -3238,7 +3471,24 @@ mod action_tests {
         let row = |lv: &Live, id: &str| (lv.scene.view_top as i32 + lv.scene.item_pos[id].0) as u16;
         // a frame well after the last click, so a fold has finished easing
         let at = |lv: &mut Live, now: f64| {
-            let inp = Input { doc: &lv.doc, state: &lv.state, view: &lv.view, delivered: 0, unread: 0, now, wall: epoch_now(), cfg: &lv.cfg, kitty: false, cell: (10, 20), focused_pane: true, mouse: true, project: "proj", w: 60, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &lv.doc,
+                state: &lv.state,
+                view: &lv.view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: epoch_now(),
+                cfg: &lv.cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: true,
+                project: "proj",
+                w: 60,
+                h: 30,
+                activity: &[],
+            };
             let g = lv.scene.frame(&inp).grid;
             (g.to_text(), g)
         };
@@ -3276,7 +3526,10 @@ mod action_tests {
         let (x, y, _, tok) = lv.scene.hits.iter().find(|h| h.3 == "mg:act/job-1/retry").cloned().expect("the hint is a button");
         assert_eq!(tok, "mg:act/job-1/retry");
         lv.click(&g, x + 1, y, 5.0);
-        assert_eq!(st.events().into_iter().filter(|e| e.kind == "ci.retry").map(|e| (e.id, e.via)).collect::<Vec<_>>(), [("job-1".to_string(), "mouse".to_string())]);
+        assert_eq!(
+            st.events().into_iter().filter(|e| e.kind == "ci.retry").map(|e| (e.id, e.via)).collect::<Vec<_>>(),
+            [("job-1".to_string(), "mouse".to_string())]
+        );
         // another row: its own action too
         lv.scene.focus = Some("job-2".into());
         let text = frame(lv, 100).0;
@@ -3285,8 +3538,20 @@ mod action_tests {
         lv.view.detail = true;
         lv.scene.focus = Some("job-1".into());
         let (text, g) = frame(lv, 120);
-        assert!(text.contains("⏎ open the target") && text.lines().any(|l| l.trim_end().ends_with("e retry the job")) && text.lines().any(|l| l.trim_end().ends_with("u refresh all")), "{text}");
-        let (x, y) = lv.scene.hits.iter().filter(|h| h.3 == "mg:act/job-1/refresh").map(|h| (h.0, h.1)).max_by_key(|h| h.0).expect("the panel line is a button");
+        assert!(
+            text.contains("⏎ open the target")
+                && text.lines().any(|l| l.trim_end().ends_with("e retry the job"))
+                && text.lines().any(|l| l.trim_end().ends_with("u refresh all")),
+            "{text}"
+        );
+        let (x, y) = lv
+            .scene
+            .hits
+            .iter()
+            .filter(|h| h.3 == "mg:act/job-1/refresh")
+            .map(|h| (h.0, h.1))
+            .max_by_key(|h| h.0)
+            .expect("the panel line is a button");
         lv.click(&g, x, y, 6.0);
         assert!(st.events().iter().any(|e| e.kind == "ci.refresh" && e.id == "job-1" && e.via == "mouse"));
         // a click on the line that opens the target is the open action, not an opener
@@ -3342,7 +3607,10 @@ mod action_tests {
         lv.detail_step(6.0, 6.0);
         lv.detail_step(6.05 + DETAIL_SETTLE, 6.3);
         assert_eq!(details(&st), ["job-2", "job-1"]);
-        assert_eq!(st.events().into_iter().find(|e| e.id == "job-1").unwrap().value, json!({"cells": {"name": "build"}, "target": "https://example.com/job/1", "detail": "exit 2"}));
+        assert_eq!(
+            st.events().into_iter().find(|e| e.id == "job-1").unwrap().value,
+            json!({"cells": {"name": "build"}, "target": "https://example.com/job/1", "detail": "exit 2"})
+        );
         // closed and opened again on the same block: asked again
         lv.view.detail = false;
         lv.detail_step(7.0, 7.0);
@@ -3394,11 +3662,20 @@ mod action_tests {
         assert!(text.contains("no answer yet") && !text.contains("asked for more"), "{text}");
         // the answer: whoever handled it wrote the block
         let w = crate::store::Writer::Named { by: "handler:ci".into(), owns: "job".into() };
-        st.handler_commit("ci", &[vec![Op::Set { id: "job-1".into(), field: "detail".into(), value: json!("exit 2: the linker ran out of memory") }]], &w, &[], None);
+        st.handler_commit(
+            "ci",
+            &[vec![Op::Set { id: "job-1".into(), field: "detail".into(), value: json!("exit 2: the linker ran out of memory") }]],
+            &w,
+            &[],
+            None,
+        );
         lv.reload(3.0);
         lv.asked_note(wall + ASKED_SECS + 2.0);
         let text = frame(lv, 120).0;
-        assert!(lv.asked.is_none() && text.contains("ran out of memory") && !text.contains("no answer yet") && !text.contains("asked for more"), "{text}");
+        assert!(
+            lv.asked.is_none() && text.contains("ran out of memory") && !text.contains("no answer yet") && !text.contains("asked for more"),
+            "{text}"
+        );
         // a paused handler will not be run: nothing is said
         crate::handler::edit_registry(&st, |r| r.set_paused("more", true)).unwrap();
         lv.scene.focus = Some("job-2".into());
@@ -3415,13 +3692,22 @@ mod action_tests {
     fn claude_is_named_only_on_a_board_a_session_keeps() {
         crate::claude::install();
         let (st, mut pn) = board();
-        st.set_activity(&crate::store::Activity { session: "elsewhere".into(), state: "running".into(), text: "Build the thing".into(), since: crate::util::now_rfc3339(), ..Default::default() });
+        st.set_activity(&crate::store::Activity {
+            session: "elsewhere".into(),
+            state: "running".into(),
+            text: "Build the thing".into(),
+            since: crate::util::now_rfc3339(),
+            ..Default::default()
+        });
         let lv = pn.lv();
         lv.reload(0.5);
         lv.scene.help_open = true;
         let text = frame(lv, 140).0;
-        assert!(!text.contains("Claude") && !text.contains("Build the thing") && lv.activity.is_empty(), "no session is linked:
-{text}");
+        assert!(
+            !text.contains("Claude") && !text.contains("Build the thing") && lv.activity.is_empty(),
+            "no session is linked:
+{text}"
+        );
         crate::claude::link::set(&st, "sess-1", "ci", "explicit");
         lv.reload(1.0);
         let text = frame(lv, 200).0;
@@ -3528,7 +3814,10 @@ mod image_tests {
         assert!(!text.contains("first") && text.contains("second"), "the first section folded:\n{text}");
         let (left, deleted) = placed_after(&shown, &out);
         assert_eq!(left.len(), 1, "the second image is still placed: {left:?}, after deleting {deleted:?}");
-        assert!(left.is_subset(&shown) && deleted.len() == 1, "one picture taken down, the other kept under its id: deleted {deleted:?}, placed {left:?} of {shown:?}");
+        assert!(
+            left.is_subset(&shown) && deleted.len() == 1,
+            "one picture taken down, the other kept under its id: deleted {deleted:?}, placed {left:?} of {shown:?}"
+        );
         std::fs::remove_dir_all(&st.home).ok();
     }
 }
@@ -3733,7 +4022,8 @@ mod copy_tests {
         /// The cell where `needle` starts on screen (the fixture has no wide glyph before any).
         fn find(&self, needle: &str) -> (u16, u16) {
             let text = self.grid().to_text();
-            let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not on screen:\n{text}"));
+            let (y, line) =
+                text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not on screen:\n{text}"));
             (line[..line.find(needle).unwrap()].chars().count() as u16, y as u16)
         }
         fn press(&mut self, (x, y): (u16, u16), dt: f64) {
@@ -3760,7 +4050,12 @@ mod copy_tests {
         fn lit(&self) -> String {
             let g = self.grid();
             let mut buf = [0u8; 4];
-            let row = |y: u16| (0..g.w).filter_map(|x| g.get(x, y).filter(|c| c.style.bg == Some(vellum::color::EVERFOREST.bg_visual) && c.width > 0)).map(|c| c.sym.as_str(&mut buf).to_string()).collect::<String>();
+            let row = |y: u16| {
+                (0..g.w)
+                    .filter_map(|x| g.get(x, y).filter(|c| c.style.bg == Some(vellum::color::EVERFOREST.bg_visual) && c.width > 0))
+                    .map(|c| c.sym.as_str(&mut buf).to_string())
+                    .collect::<String>()
+            };
             (0..g.h).map(row).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n")
         }
         fn events(&self, kind: &str) -> Vec<String> {
@@ -3885,7 +4180,11 @@ mod copy_tests {
         assert_eq!(order(&s), (true, "Job   Note ▼".to_string()));
         s.send("s", 1.0);
         assert_eq!(order(&s), (true, "Job   Note".to_string()), "after the last column: the board's order");
-        assert_eq!((s.st.load("b").unwrap().rev, s.events("b.open").len(), s.copies().len()), (rev, 0, 0), "the board was not written, nothing opened or copied");
+        assert_eq!(
+            (s.st.load("b").unwrap().rev, s.events("b.open").len(), s.copies().len()),
+            (rev, 0, 0),
+            "the board was not written, nothing opened or copied"
+        );
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 

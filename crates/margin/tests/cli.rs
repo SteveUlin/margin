@@ -173,7 +173,10 @@ fn every_command_honors_home_and_project_on_either_side() {
     let skipped = ["view"];
     for name in command_table() {
         // the Claude Code group's commands are walked under their own spelling, `margin claude <name>`
-        assert!(walk.iter().any(|w| w.0 == name || w.0 == format!("claude {name}")) || skipped.contains(&name.as_str()), "margin {name} is not in the walk");
+        assert!(
+            walk.iter().any(|w| w.0 == name || w.0 == format!("claude {name}")) || skipped.contains(&name.as_str()),
+            "margin {name} is not in the walk"
+        );
     }
     for (side, project) in [("before", "pb"), ("after", "pa")] {
         let globals = s(&["--home", &home.display().to_string(), "--project", project]);
@@ -224,7 +227,9 @@ fn tab_name_outside_zellij_is_silent_and_a_bad_call_is_refused() {
     assert!(ok && out.is_empty(), "{out:?}");
     let (ok, out) = margin(&decoy, &s(&["tab-name", "--clear"]), "");
     assert!(ok && out.is_empty(), "{out:?}");
-    for (argv, says) in [(s(&["tab-name"]), "needs a text"), (s(&["tab-name", " \n\u{7}"]), "needs a text"), (s(&["tab-name", "--clear", "x"]), "not both")] {
+    for (argv, says) in
+        [(s(&["tab-name"]), "needs a text"), (s(&["tab-name", " \n\u{7}"]), "needs a text"), (s(&["tab-name", "--clear", "x"]), "not both")]
+    {
         let (ok, out) = margin(&decoy, &argv, "");
         assert!(!ok && out.contains(says), "{argv:?}: {out:?}");
     }
@@ -297,7 +302,11 @@ fn only_new_creates_and_every_write_refuses_a_missing_artifact() {
     assert!(ok && out.trim() == "plan rev 1", "{out}");
     for stdin in ["", DOC] {
         let (ok, out) = run(&["new", "plan"], stdin);
-        assert!(!ok && out.trim() == "margin new: plan already exists (rev 1); change it with margin apply/add/set, or remove it with margin rm plan --yes", "{out}");
+        assert!(
+            !ok && out.trim()
+                == "margin new: plan already exists (rev 1); change it with margin apply/add/set, or remove it with margin rm plan --yes",
+            "{out}"
+        );
     }
     let (ok, out) = run(&["show", "plan"], "");
     assert!(ok && out.contains("plan \"Plan\" rev 1") && out.contains("purpose: walk it"), "{out}");
@@ -379,7 +388,9 @@ fn new_without_a_document_never_waits_on_stdin() {
     assert!(err.contains("nothing arrived on stdin within 500 ms, so silent starts empty") && err.contains("margin apply silent"), "{err}");
     drop(w);
     // a real pipe with content, more than a pipe's buffer, written as the command runs
-    let rows: Vec<String> = (0..2000).map(|i| format!(r#"{{"type":"text","id":"x{i}","text":"a line long enough to fill the pipe's buffer several times over"}}"#)).collect();
+    let rows: Vec<String> = (0..2000)
+        .map(|i| format!(r#"{{"type":"text","id":"x{i}","text":"a line long enough to fill the pipe's buffer several times over"}}"#))
+        .collect();
     let doc = format!(r#"{{"title":"full","blocks":[{}]}}"#, rows.join(","));
     assert!(doc.len() > 128 * 1024);
     let mut ch = new("full", Stdio::piped());
@@ -412,9 +423,13 @@ fn the_examples_run_end_to_end_through_new() {
         // stdout alone is what a pipe carries; the steps go to stderr
         let o = Command::new(BIN).args(["example", name]).env("XDG_CONFIG_HOME", decoy.join("config")).output().unwrap();
         let (json, steps) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
-        assert!(steps.contains(&format!("margin example {name} | margin new {name}")) && !steps.contains("| margin apply {name}\n#        margin render"), "{steps}");
+        assert!(
+            steps.contains(&format!("margin example {name} | margin new {name}")) && !steps.contains("| margin apply {name}\n#        margin render"),
+            "{steps}"
+        );
         // step 3 before step 1: an update of a board that was never created is refused
-        let fetch_out = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.fetch.out"))).unwrap();
+        let fetch_out =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.fetch.out"))).unwrap();
         let (ok, out) = run(&["apply", name], &fetch_out);
         assert!(!ok && out.contains(&format!("create it with margin new {name}")), "{out}");
         let (ok, out) = run(&["new", name], &json);
@@ -430,12 +445,21 @@ fn the_examples_run_end_to_end_through_new() {
             let words: Vec<&str> = lines[at].split_whitespace().skip(1).collect();
             assert!(run(&words, "").0, "{}", lines[at]);
             assert!(lines[at + 1].starts_with("while sleep") && lines[at + 3] == "done", "{:?}", &lines[at..at + 4]);
-            let script = format!("margin() {{ {BIN:?} --home {:?} --project p \"$@\"; }}\nfor i in 1 2 3; do\n{}\ndone\n", home.display().to_string(), lines[at + 2]);
+            let script = format!(
+                "margin() {{ {BIN:?} --home {:?} --project p \"$@\"; }}\nfor i in 1 2 3; do\n{}\ndone\n",
+                home.display().to_string(),
+                lines[at + 2]
+            );
             let o = Command::new("bash").arg("-c").arg(&script).current_dir(&decoy).output().unwrap();
             assert!(o.status.success(), "{script}\n{}", String::from_utf8_lossy(&o.stderr));
             let (_, shown) = run(&["data", "show", "latency", "--json"], "");
             let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap_or_else(|e| panic!("{e}: {shown}"));
-            assert!(v["records"].as_array().unwrap().len() == 3 && v["records"][2]["p95"].as_u64().unwrap() >= 120 && v["records"][2]["t"].as_u64().unwrap() > 1_700_000_000, "{shown}");
+            assert!(
+                v["records"].as_array().unwrap().len() == 3
+                    && v["records"][2]["p95"].as_u64().unwrap() >= 120
+                    && v["records"][2]["t"].as_u64().unwrap() > 1_700_000_000,
+                "{shown}"
+            );
             let (ok, out) = run(&["render", name, "--width", "100", "--height", "40"], "");
             assert!(ok && !out.contains("no dataset") && out.contains("● p50") && out.contains("● p95") && out.contains("now"), "{out}");
             assert!(run(&["show", name, "--json"], "").1.contains("\"rev\": 1,"), "appends make no revision");
@@ -447,7 +471,8 @@ fn the_examples_run_end_to_end_through_new() {
         // the handler line of step 4, as written in the steps (removed at once: nothing needs to
         // run); the steps name no runner of margin's own
         assert!(!steps.to_lowercase().contains("feed"), "{steps}");
-        let line = steps.lines().find(|l| l.contains(&format!("margin handler add {name}-refresh"))).unwrap().trim_start_matches(['#', ' ']).to_string();
+        let line =
+            steps.lines().find(|l| l.contains(&format!("margin handler add {name}-refresh"))).unwrap().trim_start_matches(['#', ' ']).to_string();
         let words: Vec<&str> = line.split_whitespace().skip(1).collect();
         let (ok, out) = run(&words, "");
         assert!(ok && out.contains(&format!("(writes {name}, owns ")), "{name}: {line}: {out}");
@@ -508,7 +533,14 @@ fn the_skills_worked_example_runs_end_to_end() {
     // the next one promoted, the rule as last rewritten; no finished step, no answered card, no
     // empty section, no archive
     let shown = &out[out.rfind("plan \"fix the flake\"").expect("margin show plan")..];
-    for must in ["plan \"fix the flake\"", "section now ", "todo t3 [doing] Regression test for the seed", "todo t4 [todo] Run the suite 200 times in CI", "section rules  Rules in force", "bullet r1  1. **Seeds** come from the test name and the shard"] {
+    for must in [
+        "plan \"fix the flake\"",
+        "section now ",
+        "todo t3 [doing] Regression test for the seed",
+        "todo t4 [todo] Run the suite 200 times in CI",
+        "section rules  Rules in force",
+        "bullet r1  1. **Seeds** come from the test name and the shard",
+    ] {
         assert!(shown.contains(must), "{must}: {shown}");
     }
     for gone in ["t1", "t2", "Q1", "A1", "section ask", "section next", "never the clock", "decided", "Done"] {
@@ -516,7 +548,17 @@ fn the_skills_worked_example_runs_end_to_end() {
     }
     assert_eq!(shown.lines().count(), 7, "{shown}");
     // run again from the top, the create is refused and nothing after it runs
-    let o = Command::new("sh").args(["-e", "-c", &block]).current_dir(&decoy).env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("XDG_CONFIG_HOME", decoy.join("config")).env("MARGIN_HOME", &home).env("MARGIN_PROJECT", "p").env("MARGIN_HOST", "plain").stdin(Stdio::null()).output().unwrap();
+    let o = Command::new("sh")
+        .args(["-e", "-c", &block])
+        .current_dir(&decoy)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env("XDG_CONFIG_HOME", decoy.join("config"))
+        .env("MARGIN_HOME", &home)
+        .env("MARGIN_PROJECT", "p")
+        .env("MARGIN_HOST", "plain")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("plan already exists"));
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
@@ -583,8 +625,14 @@ fn emit_appends_a_named_event_and_prints_its_seq() {
     let (ok, out, _) = run(&["events", "--name", "*", "--json"], "");
     let evs = json_lines(&out);
     assert!(ok && evs.len() == 3, "{out}");
-    assert_eq!(evs[0], serde_json::json!({"v": 1, "seq": 1, "at": evs[0]["at"], "artifact": "", "id": "", "kind": "deploy.finished", "value": {"sha": "abc", "ok": true}, "by": "you", "via": "emit", "rev": 0}));
-    assert_eq!((&evs[1]["artifact"], &evs[1]["id"], &evs[1]["value"], &evs[1]["rev"]), (&serde_json::json!("ci"), &serde_json::json!("x"), &serde_json::json!([1, 2]), &serde_json::json!(1)));
+    assert_eq!(
+        evs[0],
+        serde_json::json!({"v": 1, "seq": 1, "at": evs[0]["at"], "artifact": "", "id": "", "kind": "deploy.finished", "value": {"sha": "abc", "ok": true}, "by": "you", "via": "emit", "rev": 0})
+    );
+    assert_eq!(
+        (&evs[1]["artifact"], &evs[1]["id"], &evs[1]["value"], &evs[1]["rev"]),
+        (&serde_json::json!("ci"), &serde_json::json!("x"), &serde_json::json!([1, 2]), &serde_json::json!(1))
+    );
     assert!(evs[2]["value"].is_null());
     // the refusal made no directory; --create starts the project and logs the event there
     assert!(!home.join("typo").exists());
@@ -755,9 +803,16 @@ fn act_and_select_exit_nonzero_when_they_refuse() {
     assert!(ok && out == "1\n", "{out}{err}");
     let (_, out, _) = run(&["events", "--name", "reviews.*", "--json"], "");
     let e = &json_lines(&out)[0];
-    assert_eq!((e["kind"].as_str(), e["id"].as_str(), e["by"].as_str(), e["via"].as_str()), (Some("reviews.open"), Some("pr-1"), Some("you"), Some("act")));
+    assert_eq!(
+        (e["kind"].as_str(), e["id"].as_str(), e["by"].as_str(), e["via"].as_str()),
+        (Some("reviews.open"), Some("pr-1"), Some("you"), Some("act"))
+    );
     assert_eq!(e["value"], serde_json::json!({"cells": {"title": "One"}, "target": "https://example.com/1"}));
-    for (argv, why) in [(vec!["act", "reviews", "pr-9", "open"], "no component \"pr-9\""), (vec!["act", "review", "pr-1", "open"], "did you mean \"reviews\""), (vec!["act", "reviews", "pr-1"], "missing <action>")] {
+    for (argv, why) in [
+        (vec!["act", "reviews", "pr-9", "open"], "no component \"pr-9\""),
+        (vec!["act", "review", "pr-1", "open"], "did you mean \"reviews\""),
+        (vec!["act", "reviews", "pr-1"], "missing <action>"),
+    ] {
         let (ok, out, err) = run(&argv, "");
         assert!(!ok && out.is_empty() && err.starts_with("margin act: ") && err.contains(why), "{argv:?}: {err}");
     }
@@ -802,10 +857,23 @@ fn queries_are_json_and_not_found_is_exit_3() {
     assert_eq!(run(&["select", "mg:pick/plan.q1=y"], "").0, 0);
     let (code, out, _) = run(&["show", "plan", "--json"], "");
     let v = json(&out);
-    assert_eq!((code, v["doc"]["id"].as_str(), v["doc"]["rev"].as_u64(), v["state"]["decisions"]["q1"]["value"].as_str()), (0, Some("plan"), Some(1), Some("y")));
+    assert_eq!(
+        (code, v["doc"]["id"].as_str(), v["doc"]["rev"].as_u64(), v["state"]["decisions"]["q1"]["value"].as_str()),
+        (0, Some("plan"), Some(1), Some("y"))
+    );
     let (code, out, _) = run(&["show", "plan", "q1", "--json"], "");
     let v = json(&out);
-    assert_eq!((code, v["artifact"].as_str(), v["block"]["type"].as_str(), v["block"]["options"][1].as_str(), v["decision"]["value"].as_str(), v["decision"]["by"].as_str()), (0, Some("plan"), Some("question"), Some("y"), Some("y"), Some("you")));
+    assert_eq!(
+        (
+            code,
+            v["artifact"].as_str(),
+            v["block"]["type"].as_str(),
+            v["block"]["options"][1].as_str(),
+            v["decision"]["value"].as_str(),
+            v["decision"]["by"].as_str()
+        ),
+        (0, Some("plan"), Some("question"), Some("y"), Some("y"), Some("you"))
+    );
     assert!(json(&run(&["show", "plan", "t1"], "").1)["decision"].is_null());
     let v = json(&run(&["ls", "--json"], "").1);
     assert_eq!((v["v"].as_u64(), v["artifacts"][0]["id"].as_str()), (Some(1), Some("plan")));
@@ -832,7 +900,13 @@ fn queries_are_json_and_not_found_is_exit_3() {
         assert!(code == 3 && out.is_empty() && err.starts_with("margin "), "{argv:?}: {code} {out}{err}");
     }
     // refused or invalid: 1
-    for argv in [vec!["new", "plan"], vec!["emit", "bad name"], vec!["select", "mg:pick/plan.t1=x"], vec!["owner", "add", "o", "--board", "plan"], vec!["handler", "add", "h", "--", "true"]] {
+    for argv in [
+        vec!["new", "plan"],
+        vec!["emit", "bad name"],
+        vec!["select", "mg:pick/plan.t1=x"],
+        vec!["owner", "add", "o", "--board", "plan"],
+        vec!["handler", "add", "h", "--", "true"],
+    ] {
         let (code, _, err) = run(&argv, "");
         assert!(code == 1 && !err.is_empty(), "{argv:?}: {code} {err}");
     }
@@ -860,12 +934,25 @@ fn a_dataset_feeds_a_board_without_touching_its_revision() {
     assert!(code == 3 && err.contains("(did you mean \"requests\"?)"), "{err}");
     assert_eq!(run(&["data", "set", "requests", "--cap", "40"], "").0, 0);
     assert_eq!(run(&["data", "add", "prs"], "").0, 0);
-    assert_eq!(run(&["data", "put", "prs"], r#"[{"id": 12, "title": "Cache the layout"}, {"id": 14, "title": "Fix the flaky test", "target": "https://example.com/14"}]"#).0, 0);
+    assert_eq!(
+        run(
+            &["data", "put", "prs"],
+            r#"[{"id": 12, "title": "Cache the layout"}, {"id": 14, "title": "Fix the flaky test", "target": "https://example.com/14"}]"#
+        )
+        .0,
+        0
+    );
     for (i, rps) in [70, 71, 90].iter().enumerate() {
         assert_eq!(run(&["data", "append", "requests", &format!(r#"{{"t": {}, "rps": {rps}}}"#, 1000 + i)], "").0, 0);
     }
     assert_eq!(run(&["data", "append", "requests", "-"], "{\"t\": 1003, \"rps\": 60}\n{\"t\": 1004, \"rps\": 61}\n").0, 0);
-    for bad in [vec!["data", "append", "requests", "words"], vec!["data", "append", "requests"], vec!["data", "put", "requests"], vec!["data", "add", "bad name"], vec!["data", "show", "requests", "--cap", "3"]] {
+    for bad in [
+        vec!["data", "append", "requests", "words"],
+        vec!["data", "append", "requests"],
+        vec!["data", "put", "requests"],
+        vec!["data", "add", "bad name"],
+        vec!["data", "show", "requests", "--cap", "3"],
+    ] {
         let stdin = if bad[1] == "put" { "[\"text\"]" } else { "" };
         let (code, out, err) = run(&bad, stdin);
         assert!(code == 1 && out.is_empty() && !err.is_empty(), "{bad:?}: {code} {out}{err}");
@@ -873,9 +960,15 @@ fn a_dataset_feeds_a_board_without_touching_its_revision() {
     let (_, out, _) = run(&["data", "show", "requests", "--last", "2"], "");
     assert_eq!(out, "{\"t\":1003,\"rps\":60}\n{\"t\":1004,\"rps\":61}\n");
     let v = json(&run(&["data", "show", "requests", "--last", "1", "--json"], "").1);
-    assert_eq!((v["records"][0]["rps"].as_u64(), v["cap"].as_u64(), v["external"].as_bool(), v["stale"].as_bool()), (Some(61), Some(40), Some(false), Some(false)));
+    assert_eq!(
+        (v["records"][0]["rps"].as_u64(), v["cap"].as_u64(), v["external"].as_bool(), v["stale"].as_bool()),
+        (Some(61), Some(40), Some(false), Some(false))
+    );
     let v = json(&run(&["data", "ls", "--json"], "").1);
-    assert_eq!((v["datasets"][0]["name"].as_str(), v["datasets"][1]["name"].as_str(), v["datasets"][1]["expect_every"].as_f64()), (Some("prs"), Some("requests"), Some(3600.0)));
+    assert_eq!(
+        (v["datasets"][0]["name"].as_str(), v["datasets"][1]["name"].as_str(), v["datasets"][1]["expect_every"].as_f64()),
+        (Some("prs"), Some("requests"), Some(3600.0))
+    );
     // a board bound to both
     let board = r#"{"title": "Board", "actions": [{"key": "p", "name": "poke"}], "blocks": [
         {"type": "plot", "id": "load", "kind": "spark", "data": "requests", "y": ["rps"], "last": 3},
@@ -898,13 +991,19 @@ fn a_dataset_feeds_a_board_without_touching_its_revision() {
     let (code, _, err) = run(&["act", "board", "pr-14", "open"], "");
     assert_eq!(code, 0, "{err}");
     let ev = json_lines(&run(&["events", "--json", "--name", "board.open", "--since", "0"], "").1);
-    assert_eq!((ev[0]["id"].as_str(), ev[0]["value"]["cells"]["title"].as_str(), ev[0]["value"]["target"].as_str()), (Some("pr-14"), Some("Fix the flaky test"), Some("https://example.com/14")));
+    assert_eq!(
+        (ev[0]["id"].as_str(), ev[0]["value"]["cells"]["title"].as_str(), ev[0]["value"]["target"].as_str()),
+        (Some("pr-14"), Some("Fix the flaky test"), Some("https://example.com/14"))
+    );
     assert_eq!(run(&["act", "board", "pr-12", "open"], "").0, 3, "the record that went is no row");
     // a file its provider writes, registered by a relative path: read where it is, never written
     std::fs::write(decoy.join("metrics.csv"), "t,rps\n1,5\n2,50\n3,5\n").unwrap();
     assert_eq!(run(&["data", "add", "metrics", "--file", "metrics.csv"], "").0, 0);
     let v = json(&run(&["data", "show", "metrics", "--json"], "").1);
-    assert_eq!((v["path"].as_str().map(|p| std::path::Path::new(p).is_absolute()), v["external"].as_bool(), v["records"][1]["rps"].as_f64()), (Some(true), Some(true), Some(50.0)));
+    assert_eq!(
+        (v["path"].as_str().map(|p| std::path::Path::new(p).is_absolute()), v["external"].as_bool(), v["records"][1]["rps"].as_f64()),
+        (Some(true), Some(true), Some(50.0))
+    );
     let (code, _, err) = run(&["data", "append", "metrics", "1"], "");
     assert!(code == 1 && err.contains("margin reads it and never writes it"), "{err}");
     assert_eq!(std::fs::read_to_string(decoy.join("metrics.csv")).unwrap(), "t,rps\n1,5\n2,50\n3,5\n");
@@ -973,7 +1072,10 @@ fn an_outside_owner_registers_writes_and_goes_stale() {
     let (_, out, _) = run(&["owner", "ls"], "");
     assert!(out.contains("STALE: last updated ") && out.contains("expected every 1s"), "{out}");
     let v: serde_json::Value = serde_json::from_str(&run(&["owner", "ls", "--json"], "").1).unwrap();
-    assert_eq!((v["owners"][0]["name"].as_str(), v["owners"][0]["stale"].as_bool(), v["owners"][0]["expect_every"].as_f64()), (Some("queue"), Some(true), Some(1.0)));
+    assert_eq!(
+        (v["owners"][0]["name"].as_str(), v["owners"][0]["stale"].as_bool(), v["owners"][0]["expect_every"].as_f64()),
+        (Some("queue"), Some(true), Some(1.0))
+    );
     // the board draws it: a mark on the owner's rows and the reason on the first
     let (_, out, _) = run(&["render", "runs", "--width", "100"], "");
     assert!(out.contains("stale") && out.contains("expected every 1s"), "{out}");
@@ -991,7 +1093,10 @@ fn an_outside_owner_registers_writes_and_goes_stale() {
     assert_eq!(err.trim(), "kept 2 rows owned by queue: a whole-document apply does not replace them");
     let v: serde_json::Value = serde_json::from_str(&run(&["show", "runs", "--json"], "").1).unwrap();
     assert_eq!((v["doc"]["blocks"][0]["children"][0]["text"].as_str(), v["doc"]["blocks"][1]["text"].as_str()), (Some("sim A"), Some("rewritten")));
-    let (code, _, err) = run(&["apply", "runs"], &whole.replace(r#""title":"Running"}"#, r#""title":"Running","children":[{"type":"row","id":"run-9","text":"new"}]}"#));
+    let (code, _, err) = run(
+        &["apply", "runs"],
+        &whole.replace(r#""title":"Running"}"#, r#""title":"Running","children":[{"type":"row","id":"run-9","text":"new"}]}"#),
+    );
     assert!(code == 1 && err.contains("\"run-9\" belongs to owner `queue`"), "{err}");
     let (code, out, _) = run(&["owner", "rm", "queue"], "");
     assert!(code == 0 && out.contains("its rows stay in runs, unowned"), "{out}");
@@ -1014,7 +1119,8 @@ fn handlers_register_change_and_dry_run() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     // registered paused-free; the daemon it starts is stopped at the end of this test by `rm`
-    let (code, out, err) = run(&["handler", "add", "h", "--on", "board.*", "--on", "x", "--board", "board", "--owns", "h", "--retries", "0", "--", "./h.sh"], "");
+    let (code, out, err) =
+        run(&["handler", "add", "h", "--on", "board.*", "--on", "x", "--board", "board", "--owns", "h", "--retries", "0", "--", "./h.sh"], "");
     assert!(code == 0 && out.starts_with("handler h: on board.* x → ./h.sh (writes board, owns \"h\")"), "{out}{err}");
     let (code, _, err) = run(&["handler", "add", "h", "--on", "y", "--", "true"], "");
     assert!(code == 1 && err.contains("handler \"h\" exists: change it with margin handler set h"), "{err}");
@@ -1035,7 +1141,10 @@ fn handlers_register_change_and_dry_run() {
     assert!(code == 0 && out.starts_with("handler h: on board.go → ./h.sh"), "{out}");
     let v: serde_json::Value = serde_json::from_str(&run(&["handler", "ls", "--json"], "").1).unwrap();
     let h = &v["handlers"][0];
-    assert_eq!((h["name"].as_str(), &h["on"], &h["cmd"], h["board"].as_str(), h["owns"].as_str(), h["pending"].as_u64(), h["cursor"].as_u64()), (Some("h"), &serde_json::json!(["board.go"]), &serde_json::json!(["./h.sh"]), Some("board"), Some("h"), Some(0), Some(0)));
+    assert_eq!(
+        (h["name"].as_str(), &h["on"], &h["cmd"], h["board"].as_str(), h["owns"].as_str(), h["pending"].as_u64(), h["cursor"].as_u64()),
+        (Some("h"), &serde_json::json!(["board.go"]), &serde_json::json!(["./h.sh"]), Some("board"), Some("h"), Some(0), Some(0))
+    );
     let (_, out, _) = run(&["handler", "ls"], "");
     assert!(out.contains("daemon: running") && out.contains("on board.go") && out.contains("board/h") && out.contains("waiting 0"), "{out}");
     // a dry run on events from a file: prints, writes nothing
@@ -1054,7 +1163,10 @@ fn handlers_register_change_and_dry_run() {
     // (the board's rev is its layout's: the handler's write moves the handler's own)
     assert!(code == 0 && out.contains("board") && out.contains("rev 1") && out.contains("emitted board.done"), "{out}{err}");
     let shown: serde_json::Value = serde_json::from_str(&run(&["show", "board", "--json"], "").1).unwrap();
-    assert!(shown["doc"]["rev"] == 1 && shown["doc"]["owned"]["handler:h"]["rev"].as_u64() >= Some(1) && shown.to_string().contains("saw 2"), "{shown}");
+    assert!(
+        shown["doc"]["rev"] == 1 && shown["doc"]["owned"]["handler:h"]["rev"].as_u64() >= Some(1) && shown.to_string().contains("saw 2"),
+        "{shown}"
+    );
     let e = &json_lines(&run(&["events", "--name", "board.done", "--json"], "").1)[0];
     assert_eq!((e["by"].as_str(), e["via"].as_str(), e["artifact"].as_str()), (Some("handler:h"), Some("handler"), Some("board")));
     assert_eq!(std::fs::read_to_string(home.join("p/cursors/handler.h")).unwrap(), "0");
@@ -1085,13 +1197,24 @@ fn daemon_install_writes_a_unit_and_status_says_how_it_comes_back() {
     let units = decoy.join("units");
     let run = |argv: &[&str]| coded(&decoy, &home, argv, "");
     let (code, out, _) = run(&["daemon", "status", "--unit-dir", &units.display().to_string()]);
-    assert!(code == 0 && out.contains("daemon: not running for project p") && out.contains("after a reboot: no unit (margin daemon install)") && out.contains("handlers: none"), "{out}");
+    assert!(
+        code == 0
+            && out.contains("daemon: not running for project p")
+            && out.contains("after a reboot: no unit (margin daemon install)")
+            && out.contains("handlers: none"),
+        "{out}"
+    );
     let (code, out, err) = run(&["daemon", "install", "--unit-dir", &units.display().to_string()]);
     assert!(code == 0, "{out}{err}");
     let unit = std::fs::read_to_string(units.join("margin-p.service")).unwrap();
     assert!(unit.contains(&format!("ExecStart={BIN} daemon --stay --project p --home {}", home.display())), "{unit}");
     assert!(unit.contains("Restart=on-failure") && unit.contains("WantedBy=default.target") && unit.contains("Environment=PATH="), "{unit}");
-    assert!(out.contains("wrote ") && (out.contains("systemctl --user daemon-reload && systemctl --user enable --now margin-p.service") || out.contains("systemd is not running here")), "{out}");
+    assert!(
+        out.contains("wrote ")
+            && (out.contains("systemctl --user daemon-reload && systemctl --user enable --now margin-p.service")
+                || out.contains("systemd is not running here")),
+        "{out}"
+    );
     let (_, out, _) = run(&["daemon", "status", "--unit-dir", &units.display().to_string()]);
     assert!(out.contains("the unit margin-p.service is installed but not enabled"), "{out}");
     // enabled is the symlink systemctl makes
@@ -1101,7 +1224,13 @@ fn daemon_install_writes_a_unit_and_status_says_how_it_comes_back() {
     assert_eq!(v["unit"], serde_json::json!({"name": "margin-p.service", "installed": true, "enabled": true}));
     assert_eq!((v["running"].as_bool(), v["project"].as_str()), (Some(false), Some("p")));
     let (code, out, _) = run(&["daemon", "uninstall", "--unit-dir", &units.display().to_string()]);
-    assert!(code == 0 && out.contains("removed ") && out.contains("systemctl --user disable --now margin-p.service") && !units.join("margin-p.service").exists(), "{out}");
+    assert!(
+        code == 0
+            && out.contains("removed ")
+            && out.contains("systemctl --user disable --now margin-p.service")
+            && !units.join("margin-p.service").exists(),
+        "{out}"
+    );
     assert!(run(&["daemon", "uninstall", "--unit-dir", &units.display().to_string()]).1.contains("nothing to remove"));
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
@@ -1147,7 +1276,10 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     std::fs::set_permissions(decoy.join("reviews.fetch.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let data = ok(&["example", "reviews", "--data"], "");
     std::fs::write(decoy.join("reviews.data.json"), &data).unwrap();
-    for needle in ["margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./reviews.fetch.sh reviews.data.json", "margin handler add open --on '*.open' -- margin handle open"] {
+    for needle in [
+        "margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./reviews.fetch.sh reviews.data.json",
+        "margin handler add open --on '*.open' -- margin handle open",
+    ] {
         let line = steps.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("the steps don't print: {needle}\n{steps}"));
         let words: Vec<String> = line.trim_start_matches(['#', ' ']).split_whitespace().skip(1).map(|w| w.trim_matches('\'').to_string()).collect();
         ok(&words.iter().map(String::as_str).collect::<Vec<_>>(), "");
@@ -1171,7 +1303,10 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     wait_for("the open handler", 15, || cursor("open") == Some(first));
     assert_eq!(opens(), ["https://example.com/pulls/4812"]);
     let e = &json_lines(&ok(&["events", "--name", "reviews.open", "--json"], ""))[0];
-    assert_eq!((e["id"].as_str(), e["by"].as_str(), e["via"].as_str(), e["value"]["target"].as_str()), (Some("pr-4812"), Some("you"), Some("act"), Some("https://example.com/pulls/4812")));
+    assert_eq!(
+        (e["id"].as_str(), e["by"].as_str(), e["via"].as_str(), e["value"]["target"].as_str()),
+        (Some("pr-4812"), Some("you"), Some("act"), Some("https://example.com/pulls/4812"))
+    );
     // a second act is a second event: it opens again
     let second: u64 = ok(&["act", "reviews", "pr-4812", "open"], "").trim().parse().unwrap();
     wait_for("the second open", 15, || cursor("open") == Some(second));
@@ -1203,9 +1338,22 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     let fourth: u64 = ok(&["act", "reviews", "pr-4780", "open"], "").trim().parse().unwrap();
     wait_for("a new daemon after the kill", 15, || cursor("open") == Some(fourth));
     std::thread::sleep(Duration::from_millis(600));
-    assert_eq!(opens(), ["https://example.com/pulls/4812", "https://example.com/pulls/4812", "https://example.com/pulls/4807", "https://example.com/pulls/4795", "https://example.com/pulls/4780"], "each event opened exactly once, across a stop and a kill");
+    assert_eq!(
+        opens(),
+        [
+            "https://example.com/pulls/4812",
+            "https://example.com/pulls/4812",
+            "https://example.com/pulls/4807",
+            "https://example.com/pulls/4795",
+            "https://example.com/pulls/4780"
+        ],
+        "each event opened exactly once, across a stop and a kill"
+    );
     let status = ok(&["daemon", "status", "--unit-dir", &decoy.join("units").display().to_string()], "");
-    assert!(status.contains("daemon: running for project p") && status.contains("open") && status.contains("waiting 0") && status.contains("ran "), "{status}");
+    assert!(
+        status.contains("daemon: running for project p") && status.contains("open") && status.contains("waiting 0") && status.contains("ran "),
+        "{status}"
+    );
 
     // a row with nothing to open, and an action nobody declared, are refused where they are asked
     let (code, _, err) = run(&["act", "reviews", "note1", "open"], "");
@@ -1232,7 +1380,9 @@ fn a_session_end_cleans_up_and_the_next_session_finds_the_board() {
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
-    let hook = |kind: &str, session: &str, extra: &str| run(&["claude", "hook", kind], &format!(r#"{{"cwd":"{}","session_id":"{session}"{extra}}}"#, decoy.display()));
+    let hook = |kind: &str, session: &str, extra: &str| {
+        run(&["claude", "hook", kind], &format!(r#"{{"cwd":"{}","session_id":"{session}"{extra}}}"#, decoy.display()))
+    };
     assert_eq!(run(&["new", "plan"], DOC).0, 0);
     assert_eq!(run(&["claude", "link", "plan", "--session", "S1"], "").0, 0);
     assert_eq!(run(&["select", "mg:todo/plan.t1=next"], "").0, 0);
@@ -1340,7 +1490,10 @@ fn the_runs_example_is_an_outside_tool_that_runs_submissions_one_at_a_time() {
     let finished = |id: &str| sections()[2].iter().find(|r| r["id"] == id).cloned();
     let times = decoy.join("times");
     let submit = |label: &str, secs: &str| -> String {
-        let cmd = format!("echo \"start {label} $(date +%s%N)\" >> {t}; echo out-of-{label}; sleep {secs}; echo \"end {label} $(date +%s%N)\" >> {t}", t = times.display());
+        let cmd = format!(
+            "echo \"start {label} $(date +%s%N)\" >> {t}; echo out-of-{label}; sleep {secs}; echo \"end {label} $(date +%s%N)\" >> {t}",
+            t = times.display()
+        );
         let v = serde_json::json!({"label": label, "cmd": ["sh", "-c", cmd]});
         format!("run-{}", ok(&["emit", "sim.requested", &v.to_string()], "").trim())
     };
@@ -1371,11 +1524,21 @@ fn the_runs_example_is_an_outside_tool_that_runs_submissions_one_at_a_time() {
     assert_eq!(seen[1], ["wait", "now", "done"], "{seen:?}");
     assert_eq!(seen[2], ["wait", "now", "done"], "{seen:?}");
     // strictly one at a time: start a, end a, start b, end b, start c, end c, by the clock
-    let lines: Vec<(String, String, u128)> = std::fs::read_to_string(&times).unwrap().lines().map(|l| { let w: Vec<&str> = l.split(' ').collect(); (w[0].to_string(), w[1].to_string(), w[2].parse().unwrap()) }).collect();
+    let lines: Vec<(String, String, u128)> = std::fs::read_to_string(&times)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let w: Vec<&str> = l.split(' ').collect();
+            (w[0].to_string(), w[1].to_string(), w[2].parse().unwrap())
+        })
+        .collect();
     assert_eq!(lines.iter().map(|l| format!("{} {}", l.0, l.1)).collect::<Vec<_>>(), ["start a", "end a", "start b", "end b", "start c", "end c"]);
     assert!(lines.windows(2).all(|w| w[0].2 <= w[1].2), "{lines:?}");
     let row = finished(&ids[0]).unwrap();
-    assert!(row["aside"].as_str().unwrap().starts_with("ok · 0.") && row["glyph"] == "done" && row["detail"].as_str().unwrap().contains("out-of-a"), "{row}");
+    assert!(
+        row["aside"].as_str().unwrap().starts_with("ok · 0.") && row["glyph"] == "done" && row["detail"].as_str().unwrap().contains("out-of-a"),
+        "{row}"
+    );
     let shown: serde_json::Value = serde_json::from_str(&run(&["show", "runs", "--json"], "").1).unwrap();
     assert!(shown["doc"]["owned"]["owner:runs-tool"]["rev"].as_u64() >= Some(1), "the rows are written as the owner: {}", shown["doc"]["owned"]);
 
@@ -1393,7 +1556,10 @@ fn the_runs_example_is_an_outside_tool_that_runs_submissions_one_at_a_time() {
     ok(&["act", "runs", &long2, "cancel"], "");
     wait_for("the second cancel", 15, || place(&long2) == "done" && sections()[0].is_empty());
     let log = std::fs::read_to_string(&times).unwrap();
-    assert!(log.contains("start long1") && !log.contains("end long1") && !log.contains("never"), "cancelled runs never reached their end, the dropped one never ran: {log}");
+    assert!(
+        log.contains("start long1") && !log.contains("end long1") && !log.contains("never"),
+        "cancelled runs never reached their end, the dropped one never ran: {log}"
+    );
 
     // the tool dies; submissions made while it is down wait in the log, and its cursor is its memory
     tool.kill().unwrap();
@@ -1439,10 +1605,20 @@ fn no_feed_command_and_no_help_that_mentions_one() {
     let (ok, topics, _) = run(&["help"]);
     assert!(ok && topics.contains("handlers") && topics.contains("integrate") && topics.contains("dashboards"), "{topics}");
     // the topics, by the files they are built from
-    let mut names: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skill/topics")).unwrap().flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".md").map(String::from)).collect();
+    let mut names: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skill/topics"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".md").map(String::from))
+        .collect();
     names.sort();
     assert!(names.len() >= 9 && !names.iter().any(|n| n == "feeds"), "{names:?}");
-    let mut texts = vec![("margin --help".to_string(), help.clone()), ("margin help".to_string(), topics.clone()), ("margin claude skill".to_string(), run(&["claude", "skill"]).1), ("margin schema".to_string(), run(&["schema"]).1), ("margin daemon --help".to_string(), run(&["daemon", "--help"]).1)];
+    let mut texts = vec![
+        ("margin --help".to_string(), help.clone()),
+        ("margin help".to_string(), topics.clone()),
+        ("margin claude skill".to_string(), run(&["claude", "skill"]).1),
+        ("margin schema".to_string(), run(&["schema"]).1),
+        ("margin daemon --help".to_string(), run(&["daemon", "--help"]).1),
+    ];
     for n in &names {
         let (ok, text, err) = run(&["help", n]);
         assert!(ok && !text.is_empty(), "margin help {n}: {err}");
@@ -1501,14 +1677,40 @@ fn the_shipped_providers_run_as_handlers_for_a_refresh_event() {
     assert!(run(&["new", "live"], "").0);
     for (name, owns, once) in [("queue", "q", "QUEUE_ONCE=1"), ("turns", "tn", "TURNS_ONCE=1")] {
         let script = providers.join(name).display().to_string();
-        let (ok, out, err) = run(&["handler", "add", &format!("{name}-refresh"), "--on", "live.refresh", "--board", "live", "--owns", owns, "--", "env", once, &script, &t], "");
+        let (ok, out, err) = run(
+            &[
+                "handler",
+                "add",
+                &format!("{name}-refresh"),
+                "--on",
+                "live.refresh",
+                "--board",
+                "live",
+                "--owns",
+                owns,
+                "--",
+                "env",
+                once,
+                &script,
+                &t,
+            ],
+            "",
+        );
         assert!(ok && out.contains(&format!("(writes live, owns {owns:?})")), "{out}{err}");
     }
     let seq: u64 = run(&["emit", "live.refresh"], "").1.trim().parse().unwrap();
     let cursor = |n: &str| std::fs::read_to_string(home.join(format!("p/cursors/handler.{n}"))).ok().and_then(|s| s.trim().parse::<u64>().ok());
     wait_for("both providers to handle the refresh", 20, || cursor("queue-refresh") == Some(seq) && cursor("turns-refresh") == Some(seq));
     let (_, show, _) = run(&["show", "live"], "");
-    for must in ["(handler queue-refresh owns the ids q and q-…", "(handler turns-refresh owns the ids tn and tn-…", "row q-0 [waiting] also add a test", "row q-1 [waiting] and one more thing", "section tn-1", "build the parser", "src/parse.rs"] {
+    for must in [
+        "(handler queue-refresh owns the ids q and q-…",
+        "(handler turns-refresh owns the ids tn and tn-…",
+        "row q-0 [waiting] also add a test",
+        "row q-1 [waiting] and one more thing",
+        "section tn-1",
+        "build the parser",
+        "src/parse.rs",
+    ] {
         assert!(show.contains(must), "{must}:\n{show}");
     }
     let (_, ls, _) = run(&["handler", "ls"], "");
@@ -1545,7 +1747,14 @@ fn the_shipped_agents_provider_writes_as_an_outside_owner() {
     assert!(ok && out.contains("margin apply agents --as agents"), "{out}");
     // the loop's first line is the whole section; take it and stop the loop
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/agents");
-    let mut ch = Command::new("bash").arg(&script).env("CLAUDE_PROJECTS", decoy.join("projects")).env("AGENTS_EVERY", "1").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut ch = Command::new("bash")
+        .arg(&script)
+        .env("CLAUDE_PROJECTS", decoy.join("projects"))
+        .env("AGENTS_EVERY", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(ch.stdout.take().unwrap()), &mut line).unwrap();
     let _ = ch.kill();
@@ -1555,7 +1764,13 @@ fn the_shipped_agents_provider_writes_as_an_outside_owner() {
     // the rev printed is the board's (its layout's): the owner's write does not move it
     assert!(ok && out.trim() == "agents rev 1", "{out}{err}");
     let (_, show, _) = run(&["show", "agents"], "");
-    assert!(show.contains("rev 1 by owner:agents") && show.contains("(owner agents owns the ids ag and ag-…") && show.contains("row ag-sess1") && show.contains("last: Edit · parse.rs"), "{show}");
+    assert!(
+        show.contains("rev 1 by owner:agents")
+            && show.contains("(owner agents owns the ids ag and ag-…")
+            && show.contains("row ag-sess1")
+            && show.contains("last: Edit · parse.rs"),
+        "{show}"
+    );
     // the same line again is "still the same": no revision, and the owner's last write moves
     let (ok, out, _) = run(&["apply", "agents", "--as", "agents"], &line);
     assert!(ok && out.trim() == "agents rev 1", "{out}");
@@ -1573,19 +1788,38 @@ fn a_store_with_an_old_feeds_json_loads_quietly_and_doctor_migrates_it() {
     let (decoy, home) = (temp("oldfeeds-decoy"), temp("oldfeeds-home"));
     let _daemons = Daemons(home.clone());
     let run = |argv: &[&str], stdin: &str| plain(&decoy, &home, argv, stdin);
-    assert!(run(&["new", "showcase"], r#"{"title":"S","blocks":[{"type":"section","id":"jj","title":"jj","children":[{"type":"row","id":"jj-1","text":"a change"}]}]}"#).0);
+    assert!(
+        run(
+            &["new", "showcase"],
+            r#"{"title":"S","blocks":[{"type":"section","id":"jj","title":"jj","children":[{"type":"row","id":"jj-1","text":"a change"}]}]}"#
+        )
+        .0
+    );
     let dir = home.join("p");
     // the board as the runner left it: its health line is a block type the schema no longer has
     let path = dir.join("showcase/doc.json");
     let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    doc["blocks"].as_array_mut().unwrap().insert(0, serde_json::json!({"type": "feed", "id": "jj-feed", "name": "jj", "state": "stopped", "trigger": "watch .jj/repo/op_heads/heads"}));
+    doc["blocks"].as_array_mut().unwrap().insert(
+        0,
+        serde_json::json!({"type": "feed", "id": "jj-feed", "name": "jj", "state": "stopped", "trigger": "watch .jj/repo/op_heads/heads"}),
+    );
     std::fs::write(&path, doc.to_string()).unwrap();
     std::fs::write(dir.join("feeds.json"), r#"{"feeds": [{"name": "jj", "cmd": ["/opt/margin/feeds/jj"], "trigger": {"kind": "watch", "paths": [".jj/repo/op_heads/heads"]}, "artifact": "showcase", "owns": "jj", "paused": true, "cwd": "/work/repo", "min_gap": 1.0, "timeout": 60.0}]}"#).unwrap();
     std::fs::create_dir_all(dir.join("feeds")).unwrap();
     std::fs::write(dir.join("feeds/jj.log"), "2026-11-01T00:00:00Z start\n").unwrap();
     std::fs::write(dir.join("feeds/jj.status.json"), r#"{"state":"paused","since":"2026-11-01T00:00:00Z"}"#).unwrap();
     // every read and write goes on as before, with nothing on stderr
-    for (argv, stdin) in [(vec!["ls"], ""), (vec!["show", "showcase"], ""), (vec!["render", "showcase", "--width", "80"], ""), (vec!["set", "showcase", "jj-1", "text=mine now"], ""), (vec!["apply", "showcase"], r#"{"type":"row","id":"jj-2","text":"another","parent":"jj"}"#), (vec!["handler", "ls"], ""), (vec!["owner", "ls"], ""), (vec!["daemon", "status", "--unit-dir", &decoy.join("units").display().to_string()], ""), (vec!["emit", "x.y"], "")] {
+    for (argv, stdin) in [
+        (vec!["ls"], ""),
+        (vec!["show", "showcase"], ""),
+        (vec!["render", "showcase", "--width", "80"], ""),
+        (vec!["set", "showcase", "jj-1", "text=mine now"], ""),
+        (vec!["apply", "showcase"], r#"{"type":"row","id":"jj-2","text":"another","parent":"jj"}"#),
+        (vec!["handler", "ls"], ""),
+        (vec!["owner", "ls"], ""),
+        (vec!["daemon", "status", "--unit-dir", &decoy.join("units").display().to_string()], ""),
+        (vec!["emit", "x.y"], ""),
+    ] {
         let (ok, out, err) = run(&argv, stdin);
         assert!(ok && err.is_empty(), "margin {argv:?}: {out}{err}");
         assert!(!out.to_lowercase().contains("feeds.json"), "margin {argv:?} talks about the old file: {out}");
@@ -1593,7 +1827,15 @@ fn a_store_with_an_old_feeds_json_loads_quietly_and_doctor_migrates_it() {
     let (_, frame, _) = run(&["render", "showcase", "--width", "80"], "");
     assert!(frame.contains("jj") && !frame.contains("unknown component"), "the old health line still draws: {frame}");
     let (ok, report, _) = run(&["doctor"], "");
-    for must in ["old feed jj (watch .jj/repo/op_heads/heads, paused) is no longer run", "the ids jj and jj-… in showcase are no longer owned by anyone", "cd /work/repo && margin handler add jj --on jj.refresh --board showcase --owns jj -- /opt/margin/feeds/jj", "margin --project p emit jj.refresh", "margin rm showcase jj-feed", "3 files of the removed feed runner", "margin doctor --fix"] {
+    for must in [
+        "old feed jj (watch .jj/repo/op_heads/heads, paused) is no longer run",
+        "the ids jj and jj-… in showcase are no longer owned by anyone",
+        "cd /work/repo && margin handler add jj --on jj.refresh --board showcase --owns jj -- /opt/margin/feeds/jj",
+        "margin --project p emit jj.refresh",
+        "margin rm showcase jj-feed",
+        "3 files of the removed feed runner",
+        "margin doctor --fix",
+    ] {
         assert!(ok && report.contains(must), "{must}:\n{report}");
     }
     assert!(dir.join("feeds.json").exists(), "plain doctor moves nothing");
@@ -1670,7 +1912,10 @@ fn the_claude_group_and_the_spellings_from_before_it_run_the_same_code() {
     let handed_new = ok(&["claude", "hook", "prompt"], &hook_in("new"));
     assert!(handed_old.contains("margin: the user acted in the margin pane") && handed_old.contains("wants plan.t1"), "{handed_old}");
     assert_eq!(handed_old, handed_new, "the hook written yesterday says what today's says");
-    assert!(ok(&["claude", "unread", "--session", "old"], "").is_empty() && ok(&["claude", "unread", "--session", "new"], "").is_empty(), "both cursors moved");
+    assert!(
+        ok(&["claude", "unread", "--session", "old"], "").is_empty() && ok(&["claude", "unread", "--session", "new"], "").is_empty(),
+        "both cursors moved"
+    );
     // every other hook kind runs under both spellings (rewake leaves at once: nothing is pending)
     for kind in ["start", "pre-tool", "post-tool", "stop", "permission", "notify", "end"] {
         assert_eq!(run(&["hook", kind], &hook_in("old")).0, 0, "margin hook {kind}");
@@ -1701,7 +1946,10 @@ fn the_claude_group_and_the_spellings_from_before_it_run_the_same_code() {
     for sub in ["init", "skill", "link", "unlink", "unread", "stop", "propose", "hook"] {
         assert!(group.contains(&format!("  margin claude {sub}")), "margin claude --help doesn't list {sub}: {group}");
         for text in [&help, &group] {
-            assert!(!text.lines().any(|l| l.trim_start().starts_with(&format!("margin {sub} ")) || l.trim_start() == format!("margin {sub}")), "--help lists the old spelling of {sub}");
+            assert!(
+                !text.lines().any(|l| l.trim_start().starts_with(&format!("margin {sub} ")) || l.trim_start() == format!("margin {sub}")),
+                "--help lists the old spelling of {sub}"
+            );
         }
         // its own help, reached by either spelling, teaches the new one
         let h = ok(&["claude", sub, "--help"], "");
@@ -1746,10 +1994,16 @@ fn a_plain_dashboard_draws_nothing_of_claude() {
     let frame = render();
     assert!(frame.contains("services") && !frame.to_lowercase().contains("claude"), "{frame}");
     // a session busy elsewhere in the project: a running tool, recorded by its hook
-    let hook = |kind: &str, extra: &str| plain(&decoy, &home, &["claude", "hook", kind], &format!(r#"{{"cwd":"{}","session_id":"S1"{extra}}}"#, decoy.display()));
+    let hook = |kind: &str, extra: &str| {
+        plain(&decoy, &home, &["claude", "hook", kind], &format!(r#"{{"cwd":"{}","session_id":"S1"{extra}}}"#, decoy.display()))
+    };
     assert!(hook("pre-tool", r#","tool_name":"Bash","tool_input":{"command":"cargo build","description":"Build the release binary"}"#).0);
     let busy = render();
-    assert_eq!(busy.replace(char::is_numeric, ""), frame.replace(char::is_numeric, ""), "a session that does not keep the board changes nothing on it");
+    assert_eq!(
+        busy.replace(char::is_numeric, ""),
+        frame.replace(char::is_numeric, ""),
+        "a session that does not keep the board changes nothing on it"
+    );
     assert!(!busy.contains("Build the release binary") && !busy.to_lowercase().contains("claude"), "{busy}");
     // linked, the same board names its consumer and shows what it is doing
     assert!(plain(&decoy, &home, &["claude", "link", "services", "--session", "S1"], "").0);

@@ -36,7 +36,10 @@ pub fn check(b: &Block) -> Result<(), String> {
         for s in list {
             let o = s.as_object().ok_or_else(|| format!("{id}: a segment must be an object {{label, value, color}}, got {s}"))?;
             if let Some(f) = o.keys().find(|f| !["label", "value", "color"].contains(&f.as_str())) {
-                return Err(format!("{id}: a segment has an unknown field {f:?}{}; its fields: label value color", crate::doc::did_you_mean(f, ["label", "value", "color"])));
+                return Err(format!(
+                    "{id}: a segment has an unknown field {f:?}{}; its fields: label value color",
+                    crate::doc::did_you_mean(f, ["label", "value", "color"])
+                ));
             }
             if !o.get("label").map(|l| l.is_string()).unwrap_or(false) || !o.get("value").map(|n| n.is_number()).unwrap_or(false) {
                 return Err(format!("{id}: a segment needs a label (text) and a value (a number), got {s}"));
@@ -49,7 +52,10 @@ pub fn check(b: &Block) -> Result<(), String> {
         }
     }
     if let Some(v) = b.f.get("history").filter(|v| !v.is_null()) {
-        let ok = v.as_array().map(|a| a.iter().all(|s| s.as_array().map(|p| p.len() == 2 && time_of(p.first()).is_some() && p[1].is_number()).unwrap_or(false))).unwrap_or(false);
+        let ok = v
+            .as_array()
+            .map(|a| a.iter().all(|s| s.as_array().map(|p| p.len() == 2 && time_of(p.first()).is_some() && p[1].is_number()).unwrap_or(false)))
+            .unwrap_or(false);
         if !ok {
             return Err(format!("{id}: history must be a list of [time, amount] pairs (time: RFC 3339 or unix seconds), got {v}"));
         }
@@ -73,14 +79,26 @@ struct Model {
 
 fn model(b: &Block, p: &Palette, wall: f64) -> Model {
     let now = time_of(b.f.get("now")).unwrap_or(wall);
-    let segments: Vec<(String, f64, Option<Rgb>)> = b
-        .f
-        .get("segments")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().map(|s| (s["label"].as_str().unwrap_or("").to_string(), s["value"].as_f64().unwrap_or(f64::NAN), s["color"].as_str().and_then(|c| theme::color(p, c)))).collect())
-        .unwrap_or_default();
+    let segments: Vec<(String, f64, Option<Rgb>)> =
+        b.f.get("segments")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|s| {
+                        (
+                            s["label"].as_str().unwrap_or("").to_string(),
+                            s["value"].as_f64().unwrap_or(f64::NAN),
+                            s["color"].as_str().and_then(|c| theme::color(p, c)),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     let mut samples: Vec<(f64, f64)> =
-        b.f.get("history").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|s| Some((time_of(s.get(0))?, s.get(1)?.as_f64()?))).collect()).unwrap_or_default();
+        b.f.get("history")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|s| Some((time_of(s.get(0))?, s.get(1)?.as_f64()?))).collect())
+            .unwrap_or_default();
     let mut used = b.num("used");
     let mut note = None;
     if let Some(name) = b.opt("data") {
@@ -127,11 +145,21 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let cw = w.saturating_sub(ind + 1);
     let blocks = group(cx, b);
     let models: Vec<Model> = blocks.iter().map(|m| model(m, p, cx.wall)).collect();
-    let segments: Vec<Vec<Segment>> = models.iter().map(|m| m.segments.iter().map(|s| Segment { label: &s.0, value: s.1, color: s.2 }).collect()).collect();
+    let segments: Vec<Vec<Segment>> =
+        models.iter().map(|m| m.segments.iter().map(|s| Segment { label: &s.0, value: s.1, color: s.2 }).collect()).collect();
     let meters: Vec<Meter> = models
         .iter()
         .zip(&segments)
-        .map(|(m, segs)| Meter { label: &m.label, used: m.used, limit: m.limit, unit: &m.unit, thresholds: &m.thresholds, rate: m.rate, resets_in: m.resets_in, segments: segs })
+        .map(|(m, segs)| Meter {
+            label: &m.label,
+            used: m.used,
+            limit: m.limit,
+            unit: &m.unit,
+            thresholds: &m.thresholds,
+            rate: m.rate,
+            resets_in: m.resets_in,
+            segments: segs,
+        })
         .collect();
     let at = blocks.iter().position(|m| m.id == b.id).unwrap_or(0);
     let (Some(me), Some(mine)) = (meters.get(at), models.get(at)) else { return Drawn::default() };

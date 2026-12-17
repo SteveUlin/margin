@@ -54,7 +54,6 @@ pub struct Frame {
     pub wake: Wake,
 }
 
-
 struct Ghost {
     block: Block,
     depth: usize,
@@ -65,7 +64,12 @@ struct Ghost {
 enum Kind {
     /// `level` counts bullet ancestors (sub-bullets indent by it); `gap` puts a blank row above a
     /// top-level bullet that has sub-bullets, so groups read apart.
-    Block { depth: usize, folded: bool, level: usize, gap: bool },
+    Block {
+        depth: usize,
+        folded: bool,
+        level: usize,
+        gap: bool,
+    },
     /// The bottom border of a bordered section (its id), the row after its last child: with
     /// the section folded it is the row under the top border, and the two are a closed loop.
     BoxEnd(String),
@@ -807,7 +811,18 @@ impl Scene {
         boxed_in(&doc.blocks, 0, view, &mut Vec::new(), &mut boxes);
         self.boxes = boxes;
         #[allow(clippy::too_many_arguments)]
-        fn go(bs: &[Block], depth: usize, level: usize, view: &View, state: &State, logical: &HashSet<String>, vis: &HashMap<String, Tween<f32>>, now: f64, m: Motion, out: &mut Vec<Item>) {
+        fn go(
+            bs: &[Block],
+            depth: usize,
+            level: usize,
+            view: &View,
+            state: &State,
+            logical: &HashSet<String>,
+            vis: &HashMap<String, Tween<f32>>,
+            now: f64,
+            m: Motion,
+            out: &mut Vec<Item>,
+        ) {
             for (i, b) in bs.iter().enumerate() {
                 let shown = logical.contains(&b.id) || vis.get(&b.id).map(|v| !v.done(now, m)).unwrap_or(false);
                 if !shown {
@@ -828,11 +843,16 @@ impl Scene {
                     kind: Kind::Block { depth, folded, level, gap: bullet && level == 0 && i > 0 && !b.children.is_empty() },
                     // (a table's own item is its header: its rows, `tr`, take the focus; a timeline's item is its chart: its spans take it)
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
-                    focusable: !matches!(b.kind.as_str(), "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter") || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
+                    focusable: !matches!(
+                        b.kind.as_str(),
+                        "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter"
+                    ) || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
                 });
                 // a table's rows in the order the reader sorted them (or the board declares)
                 match Some(b).filter(|b| b.kind == "table").and_then(|b| components::table_order(b, &view.sorts)) {
-                    Some(order) => order.iter().for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, logical, vis, now, m, out)),
+                    Some(order) => {
+                        order.iter().for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, logical, vis, now, m, out))
+                    }
                     None => go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out),
                 }
                 if b.kind == "section" && components::boxed(b) {
@@ -888,7 +908,10 @@ impl Scene {
         let bars = if view.seen_at.is_empty() {
             0
         } else {
-            items.iter().filter(|it| matches!(it.kind, Kind::Block { .. }) && self.retained.get(&it.id).map(|n| n.change.is_some()).unwrap_or(false)).count()
+            items
+                .iter()
+                .filter(|it| matches!(it.kind, Kind::Block { .. }) && self.retained.get(&it.id).map(|n| n.change.is_some()).unwrap_or(false))
+                .count()
         };
         if self.retained.any_unseen() {
             let t0 = *self.unseen_t.get_or_insert(now);
@@ -905,8 +928,12 @@ impl Scene {
         // decisions whose component its author removed stay visible until acknowledged
         let ids: HashSet<String> = doc.ids().into_iter().collect();
         // only sulin's: the author's own status on a row it removed is nothing he decided
-        let orphans: Vec<String> =
-            state.decisions.iter().filter(|(k, d)| !ids.contains(*k) && !k.is_empty() && !k.contains('#') && crate::who::is_human(&d.by) && d.seq > delivered).map(|(k, _)| k.clone()).collect();
+        let orphans: Vec<String> = state
+            .decisions
+            .iter()
+            .filter(|(k, d)| !ids.contains(*k) && !k.is_empty() && !k.contains('#') && crate::who::is_human(&d.by) && d.seq > delivered)
+            .map(|(k, _)| k.clone())
+            .collect();
         // the work overview's subagents, after the recap: a header, and unless folded a row each
         if !self.agents.is_empty() {
             let mut rows = vec![Item { id: "~agents".into(), kind: Kind::AgentsHead, focusable: false }];
@@ -1079,11 +1106,7 @@ impl Scene {
             let old = self.focus.take();
             let near = old.as_ref().and_then(|o| self.item_pos.get(o)).map(|&(y, _)| y);
             self.focus = match near {
-                Some(y) => self
-                    .focusable
-                    .iter()
-                    .min_by_key(|id| self.item_pos.get(*id).map(|&(iy, _)| (iy - y).abs()).unwrap_or(i32::MAX))
-                    .cloned(),
+                Some(y) => self.focusable.iter().min_by_key(|id| self.item_pos.get(*id).map(|&(iy, _)| (iy - y).abs()).unwrap_or(i32::MAX)).cloned(),
                 None => self.focusable.first().cloned(),
             };
         }
@@ -1094,7 +1117,8 @@ impl Scene {
         // jump under the eye or the pointer
         let in_full = if inp.focused_pane { self.focus.clone() } else { None };
         let full_moved = in_full != self.in_full_last;
-        let pin: Option<(String, i32)> = if full_moved { in_full.as_ref().and_then(|f| self.item_pos.get(f).map(|&(y, _)| (f.clone(), y - self.scroll))) } else { None };
+        let pin: Option<(String, i32)> =
+            if full_moved { in_full.as_ref().and_then(|f| self.item_pos.get(f).map(|&(y, _)| (f.clone(), y - self.scroll))) } else { None };
         let full_was = std::mem::replace(&mut self.in_full_last, in_full.clone());
         // draw and stack the items
         // drafts of typed answers learn their width, and typing ends where its card lost the focus
@@ -1110,7 +1134,8 @@ impl Scene {
         let mut graphs: HashMap<String, crate::graph::Row> = HashMap::new();
         walk(&inp.doc.blocks, &mut |b, _, _| {
             if b.kind == "section" {
-                let nodes: Vec<(String, Vec<String>)> = b.children.iter().filter(|c| c.kind == "todo").map(|c| (c.id.clone(), crate::doc::row_links(c))).collect();
+                let nodes: Vec<(String, Vec<String>)> =
+                    b.children.iter().filter(|c| c.kind == "todo").map(|c| (c.id.clone(), crate::doc::row_links(c))).collect();
                 graphs.extend(crate::graph::layout_linked(&nodes));
             }
         });
@@ -1150,7 +1175,11 @@ impl Scene {
             let mut cx = self.ctx(inp, p, &flash, &prog);
             // a row with a note at its right edge (drawn in the composite below) keeps its plot
             // in cells: a picture would have to give up its top row for the note to show
-            if self.show_ids || self.sent.contains_key(&it.id) || self.stale_data.contains_key(&it.id) || self.stale.iter().any(|(pre, _)| crate::store::owns(pre, &it.id)) {
+            if self.show_ids
+                || self.sent.contains_key(&it.id)
+                || self.stale_data.contains_key(&it.id)
+                || self.stale.iter().any(|(pre, _)| crate::store::owns(pre, &it.id))
+            {
                 cx.plots = Default::default();
             }
             let d = match &it.kind {
@@ -1214,7 +1243,10 @@ impl Scene {
                                 None => serde_json::Value::Null,
                             })
                             .collect();
-                        bb.f.insert("_graph".into(), serde_json::json!({"cells": cells, "colors": colors, "node": r.node, "u": r.up, "d": r.down, "l": r.left, "r": r.right}));
+                        bb.f.insert(
+                            "_graph".into(),
+                            serde_json::json!({"cells": cells, "colors": colors, "node": r.node, "u": r.up, "d": r.down, "l": r.left, "r": r.right}),
+                        );
                         &bb
                     } else {
                         b
@@ -1287,8 +1319,17 @@ impl Scene {
                     let (ch, chc) = if folded { (icon::RIGHT, p.grey1) } else { (icon::DOWN, p.purple) };
                     gg.put(1, 1, ch, Style::fg(chc).on(p.bg0).bold());
                     gg.put(3, 1, icon::ROBOT, Style::fg(p.blue).on(p.bg0).bold());
-                    let x = gg.put(3 + components::TX, 1, if self.agents_title.is_empty() { "Workers" } else { &self.agents_title }, Style::fg(p.green).on(p.bg0).bold());
-                    let counts: Vec<String> = [(run, "running"), (wait, "waiting"), (done, "done")].into_iter().filter(|(n, _)| *n > 0).map(|(n, l)| format!("{n} {l}")).collect();
+                    let x = gg.put(
+                        3 + components::TX,
+                        1,
+                        if self.agents_title.is_empty() { "Workers" } else { &self.agents_title },
+                        Style::fg(p.green).on(p.bg0).bold(),
+                    );
+                    let counts: Vec<String> = [(run, "running"), (wait, "waiting"), (done, "done")]
+                        .into_iter()
+                        .filter(|(n, _)| *n > 0)
+                        .map(|(n, l)| format!("{n} {l}"))
+                        .collect();
                     gg.put(x + 2, 1, &counts.join(" · "), Style::fg(p.grey1).on(p.bg0));
                     components::Drawn { grid: Some(gg), buttons: vec![(0, 1, iw, "mg:agents".into())], ..Default::default() }
                 }
@@ -1301,7 +1342,14 @@ impl Scene {
                     let a = gg.area();
                     let bw = iw.saturating_sub(x + 4).min(20);
                     if bw > 4 {
-                        parts::progress_bar(&mut gg.pen(p.bg2, a), x + 2, 0, bw, g.done() as f32 / g.agents.len().max(1) as f32, parts::Ramp { from: p.green, to: p.aqua });
+                        parts::progress_bar(
+                            &mut gg.pen(p.bg2, a),
+                            x + 2,
+                            0,
+                            bw,
+                            g.done() as f32 / g.agents.len().max(1) as f32,
+                            parts::Ramp { from: p.green, to: p.aqua },
+                        );
                     }
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
@@ -1351,7 +1399,11 @@ impl Scene {
                         }
                         // its own words along the way (the high level), or one line of what kind
                         // of work it did; a finished agent's last note is its result
-                        let mut chain: Vec<String> = if ag.notes.is_empty() { vec![ag.summary.clone()].into_iter().filter(|x| !x.is_empty()).collect() } else { ag.notes.clone() };
+                        let mut chain: Vec<String> = if ag.notes.is_empty() {
+                            vec![ag.summary.clone()].into_iter().filter(|x| !x.is_empty()).collect()
+                        } else {
+                            ag.notes.clone()
+                        };
                         let result = if ag.finished && !ag.notes.is_empty() { chain.pop().unwrap_or_default() } else { String::new() };
                         let hidden = chain.len().saturating_sub(SHOW);
                         if hidden > 0 {
@@ -1370,7 +1422,8 @@ impl Scene {
                         // only a finished agent has a result: wrapping an empty one still gave a
                         // row, a lone green node under a running agent's notes
                         for (k, l) in capped(&result).into_iter().enumerate().filter(|_| !result.is_empty()) {
-                            let node = (k == 0 && n > 0).then(|| crate::graph::node_glyph(&crate::graph::Row { up: true, ..Default::default() }, true));
+                            let node =
+                                (k == 0 && n > 0).then(|| crate::graph::node_glyph(&crate::graph::Row { up: true, ..Default::default() }, true));
                             more.push((node, p.green, l, p.fg));
                         }
                     }
@@ -1448,7 +1501,12 @@ impl Scene {
                         let y = 1 + i as u16;
                         if let Some(ch) = node {
                             let mut buf = [0u8; 4];
-                            gg.put(ind, y, crate::graph::glyph(*ch, inp.cfg.graph_glyphs == "flog").encode_utf8(&mut buf), Style::fg(*nc).on(p.bg0).bold());
+                            gg.put(
+                                ind,
+                                y,
+                                crate::graph::glyph(*ch, inp.cfg.graph_glyphs == "flog").encode_utf8(&mut buf),
+                                Style::fg(*nc).on(p.bg0).bold(),
+                            );
                         }
                         gg.put(tx, y, text, Style::fg(*tc).on(p.bg0));
                     }
@@ -1568,7 +1626,16 @@ impl Scene {
         // they have waited long enough to say so, the pane comes back when they will have
         if let Some(u) = &self.undelivered {
             match u.line(&self.consumer, inp.wall) {
-                Some((text, warn)) => head.insert(0, HeadLine { kind: if warn { HeadKind::Undelivered } else { HeadKind::Waiting }, text, right: String::new(), target: String::new(), ids: Vec::new() }),
+                Some((text, warn)) => head.insert(
+                    0,
+                    HeadLine {
+                        kind: if warn { HeadKind::Undelivered } else { HeadKind::Waiting },
+                        text,
+                        right: String::new(),
+                        target: String::new(),
+                        ids: Vec::new(),
+                    },
+                ),
                 None if u.count > 0 && u.active_since != Some(false) && inp.wall <= u.due() => wake.at(now + (u.due() - inp.wall).max(0.0) + 0.1),
                 None => {}
             }
@@ -1651,9 +1718,21 @@ impl Scene {
             if let Some(&(fy, fh)) = self.focus.as_ref().and_then(|f| self.item_pos.get(f)) {
                 // a row of a table whose header is held at the top of the view comes out from
                 // under it: the header's rows are not the row's to be seen in
-                let cover = self.focus.as_ref().and_then(|f| table_of(inp.doc, f)).and_then(|t| drawn.iter().find(|x| x.0.id == t.id)).map(|x| header_rows(&x.1, x.3)).unwrap_or(0) as i32;
+                let cover = self
+                    .focus
+                    .as_ref()
+                    .and_then(|f| table_of(inp.doc, f))
+                    .and_then(|t| drawn.iter().find(|x| x.0.id == t.id))
+                    .map(|x| header_rows(&x.1, x.3))
+                    .unwrap_or(0) as i32;
                 // and from over a totals row held at the bottom
-                let foot = self.focus.as_ref().and_then(|f| table_of(inp.doc, f)).and_then(|t| drawn.iter().find(|x| matches!(&x.0.kind, Kind::TableFoot(tid, _) if *tid == t.id))).map(|x| x.3).unwrap_or(0) as i32;
+                let foot = self
+                    .focus
+                    .as_ref()
+                    .and_then(|f| table_of(inp.doc, f))
+                    .and_then(|t| drawn.iter().find(|x| matches!(&x.0.kind, Kind::TableFoot(tid, _) if *tid == t.id)))
+                    .map(|x| x.3)
+                    .unwrap_or(0) as i32;
                 let foot = if self.view_h as i32 - cover - foot >= FOOT_ROOM { foot } else { 0 };
                 if fy - cover < self.scroll {
                     self.scroll = fy - cover;
@@ -1686,7 +1765,11 @@ impl Scene {
             let (rx, rw) = insets.get(&it.id).map(|&(ox, cw)| (ix + ox, cw)).unwrap_or((ix, iw));
             let is_focus = focus_on && self.focus.as_deref() == Some(it.id.as_str());
             // a card's focus is its ring, and so is a bordered section's
-            let is_card = inp.doc.find(&it.id).map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && components::boxed(b))).unwrap_or(false);
+            let is_card = inp
+                .doc
+                .find(&it.id)
+                .map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && components::boxed(b)))
+                .unwrap_or(false);
             if is_focus && !is_card {
                 let kind = inp.doc.find(&it.id).map(|b| b.kind.as_str());
                 let fr = if matches!(kind, Some("diff")) { 1 } else { *rows };
@@ -1779,12 +1862,19 @@ impl Scene {
         self.stuck.clear();
         for (it, d, iy, rows) in &drawn {
             let (Some(src), Kind::TableFoot(tid, _)) = (&d.grid, &it.kind) else { continue };
-            let screen_y = |id: &str, y: i32| vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll;
+            let screen_y = |id: &str, y: i32| {
+                vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll
+            };
             let Some((_, td, ty, trows)) = drawn.iter().find(|x| x.0.id == *tid) else { continue };
             let body = screen_y(tid, *ty) + *trows as i32;
             let at = vbot as i32 - *rows as i32;
             let whole = screen_y(&it.id, *iy) + *rows as i32 - (screen_y(tid, *ty) + td.lead as i32);
-            if *rows == 0 || screen_y(&it.id, *iy) <= at || body + 1 > at || whole <= vbot as i32 - vtop as i32 || vtop as i32 + header_rows(td, *trows) as i32 + FOOT_ROOM > at {
+            if *rows == 0
+                || screen_y(&it.id, *iy) <= at
+                || body + 1 > at
+                || whole <= vbot as i32 - vtop as i32
+                || vtop as i32 + header_rows(td, *trows) as i32 + FOOT_ROOM > at
+            {
                 continue;
             }
             g.blit(src, 0, *rows, ix, at, clip);
@@ -1799,7 +1889,9 @@ impl Scene {
             let (it, d, iy, rows) = &drawn[k];
             let (Some(src), Some(tb)) = (&d.grid, inp.doc.find(&it.id).filter(|b| b.kind == "table" && !b.children.is_empty())) else { continue };
             let hdr = header_rows(d, *rows);
-            let screen_y = |id: &str, y: i32| vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll;
+            let screen_y = |id: &str, y: i32| {
+                vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll
+            };
             let own = screen_y(&it.id, *iy) + d.lead as i32;
             if hdr == 0 || own >= vtop as i32 {
                 continue;
@@ -1938,7 +2030,8 @@ impl Scene {
         }
         // row notes: review mode says it is on (`c` turns it on and off: a mode with nothing on
         // screen to say so is a trap), and how many notes wait to go (his draft)
-        let draft = inp.state.decisions.iter().filter(|(k, v)| v.kind == "note" && v.seq > inp.delivered && crate::store::note_open(inp.doc, k, v)).count();
+        let draft =
+            inp.state.decisions.iter().filter(|(k, v)| v.kind == "note" && v.seq > inp.delivered && crate::store::note_open(inp.doc, k, v)).count();
         let room = w.saturating_sub(mw + 2);
         if self.review {
             // the short form where the long one has no room: the marker itself must not go
@@ -1992,7 +2085,11 @@ impl Scene {
                 let mut right = components::age_short(age);
                 if *agents > 0 {
                     // the strip of glance mode has no room for the word
-                    right = if glance { format!("+{agents}  {right}") } else { format!("+{agents} agent{}  {right}", if *agents == 1 { "" } else { "s" }) };
+                    right = if glance {
+                        format!("+{agents}  {right}")
+                    } else {
+                        format!("+{agents} agent{}  {right}", if *agents == 1 { "" } else { "s" })
+                    };
                 }
                 let rw = vellum::text::width(&right) as u16;
                 let room = (r.x + r.w).saturating_sub(x + 2 + rw + 2) as usize;
@@ -2006,7 +2103,13 @@ impl Scene {
         let ended_show = self.ended.is_some() && live.is_none() && h >= 12 && !focus_on && !glance && self.prompt.is_none() && !self.review;
         if let (Some(at), true) = (&self.ended, ended_show) {
             g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            g.put_clipped(2, help_y, &format!("the session that kept this board ended at {at}"), Style::fg(p.grey0).on(p.bg0), Rect::new(2, help_y, w.saturating_sub(3), 1));
+            g.put_clipped(
+                2,
+                help_y,
+                &format!("the session that kept this board ended at {at}"),
+                Style::fg(p.grey0).on(p.bg0),
+                Rect::new(2, help_y, w.saturating_sub(3), 1),
+            );
         }
         // toasts: full-width boxes at the bottom of the view, the oldest lowest and newer ones
         // stacking above it, two at most (sulin, 2026-11-08: "take the entire width, always be on
@@ -2043,17 +2146,26 @@ impl Scene {
         // a card being typed into has the keys: the help row shows the field's, since none of
         // the pane's own does anything until he leaves it
         let typing_keys = self.entry.keys().filter(|_| h >= 12 && self.prompt.is_none() && !glance);
-        let plain = |keys: &[(&str, &str)]| keys.iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d.to_string(), act: None }).collect::<Vec<_>>();
+        let plain =
+            |keys: &[(&str, &str)]| keys.iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d.to_string(), act: None }).collect::<Vec<_>>();
         if let Some(keys) = &typing_keys {
             self.draw_help(&mut g, &plain(keys), help_y, 1, p);
         }
         // help line: only the keys that do something on the focused component (k9s, gitui)
         if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && self.review && !glance {
             // review mode: the reactions, then how to leave
-            let keys = [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
+            let keys =
+                [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
             self.draw_help(&mut g, &plain(&keys), help_y, 1, p);
         }
-        if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && !self.review && !glance && !ended_show && (live.is_none() || (focus_on && !self.help_open)) {
+        if h >= 12
+            && self.prompt.is_none()
+            && typing_keys.is_none()
+            && !self.review
+            && !glance
+            && !ended_show
+            && (live.is_none() || (focus_on && !self.help_open))
+        {
             // this frame's pairs, in the rows the layout kept for the planned ones. They differ
             // when the focus moved or a panel opened while the frame was drawn: whole pairs
             // still, and one more frame to give them their rows
@@ -2114,7 +2226,11 @@ impl Scene {
         // one to be current
         if self.linked {
             nuggets.push((
-                if inp.unread > 0 { format!("{} {} for {}", icon::SEND, inp.unread, self.consumer) } else { format!("{} {} is current", icon::CHECK, self.consumer) },
+                if inp.unread > 0 {
+                    format!("{} {} for {}", icon::SEND, inp.unread, self.consumer)
+                } else {
+                    format!("{} {} is current", icon::CHECK, self.consumer)
+                },
                 LIPGLOSS_STATUS.nugget_b,
             ));
         }
@@ -2124,7 +2240,8 @@ impl Scene {
         if let Some(how) = self.copied {
             nuggets.push(copied_nugget(how, p));
         }
-        let sb = StatusBar { key: &format!("{} MARGIN", icon::LEAF), key_bg: None, text: &inp.doc.id, dim_text: &project_label(inp.project), nuggets };
+        let sb =
+            StatusBar { key: &format!("{} MARGIN", icon::LEAF), key_bg: None, text: &inp.doc.id, dim_text: &project_label(inp.project), nuggets };
         // glance mode: no status bar, the strip is the title and the head
         if !glance {
             parts::status_bar(&mut g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
@@ -2139,7 +2256,13 @@ impl Scene {
     fn main_help(&self, inp: &Input, glance: bool) -> bool {
         let live = live_activity(inp.activity, inp.wall).is_some();
         let ended = self.ended.is_some() && !live && !inp.focused_pane;
-        inp.h >= 12 && self.prompt.is_none() && self.entry.keys().is_none() && !self.review && !glance && !ended && (!live || (inp.focused_pane && !self.help_open))
+        inp.h >= 12
+            && self.prompt.is_none()
+            && self.entry.keys().is_none()
+            && !self.review
+            && !glance
+            && !ended
+            && (!live || (inp.focused_pane && !self.help_open))
     }
 
     /// The help rows' pairs: the focused block's actions first, each a button (`r retry`), then
@@ -2169,7 +2292,9 @@ impl Scene {
         // on a table's row, with the help open: the keys that sort the table and turn the sort
         // round. Not in the short row: a title's click is the way most sorts start, and the
         // row is the one place a narrow pane has for the board's own keys
-        if self.help_open && focused.filter(|b| b.kind == "tr").and_then(|b| inp.doc.parent_of(&b.id)).is_some_and(|t| !components::sortable_columns(t).is_empty()) {
+        if self.help_open
+            && focused.filter(|b| b.kind == "tr").and_then(|b| inp.doc.parent_of(&b.id)).is_some_and(|t| !components::sortable_columns(t).is_empty())
+        {
             push("s/gs", "sort/reverse");
         }
         // inside a tabs component (or on its strip): the keys that switch its tabs
@@ -2195,7 +2320,9 @@ impl Scene {
             push("←/→", "tabs");
         }
         if self.help_open {
-            for (k, d) in [("gg/G", "top/end"), ("zh", "fold head"), ("]]/[[", "sections"), ("]c/[c", "changes"), ("/", "find"), ("c", "review"), ("i", "ids")] {
+            for (k, d) in
+                [("gg/G", "top/end"), ("zh", "fold head"), ("]]/[[", "sections"), ("]c/[c", "changes"), ("/", "find"), ("c", "review"), ("i", "ids")]
+            {
                 push(k, d);
             }
             if self.linked {
@@ -2218,7 +2345,8 @@ impl Scene {
         let acts = inp.doc.actions_for(self.focus.as_deref());
         let taken: Vec<char> = acts.iter().map(|a| a.key).collect();
         keys.retain(|(k, _)| !shadowed(k, &taken) && !described.contains(&key_name(k)));
-        let mut out: Vec<HelpPair> = acts.into_iter().map(|a| HelpPair { key: a.key.to_string(), text: a.label, act: Some(format!("mg:act/{fid}/{}", a.name)) }).collect();
+        let mut out: Vec<HelpPair> =
+            acts.into_iter().map(|a| HelpPair { key: a.key.to_string(), text: a.label, act: Some(format!("mg:act/{fid}/{}", a.name)) }).collect();
         out.extend(keys.into_iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d, act: None }));
         out
     }
@@ -2305,13 +2433,15 @@ impl Scene {
         let on = subtab_active(b, inp.view).map(|c| c.id.as_str());
         let unseen = |c: &Block| {
             let mut n = 0;
-            walk(std::slice::from_ref(c), &mut |x, _, _| n += self.retained.get(&x.id).map(|a| a.change.is_some()) .unwrap_or(false) as usize);
+            walk(std::slice::from_ref(c), &mut |x, _, _| n += self.retained.get(&x.id).map(|a| a.change.is_some()).unwrap_or(false) as usize);
             n
         };
         let tabs: Vec<(&Block, usize)> = b.children.iter().map(|c| (c, if Some(c.id.as_str()) == on { 0 } else { unseen(c) })).collect();
         let room = w.saturating_sub(x0 + 1) as usize;
         // a cap (or its blank) and a blank each side of the label
-        let need = |cap: usize| tabs.iter().map(|(c, n)| 4 + width(&truncate(subtab_label(c), cap)) + if *n > 0 { 2 + n.to_string().len() } else { 0 }).sum::<usize>();
+        let need = |cap: usize| {
+            tabs.iter().map(|(c, n)| 4 + width(&truncate(subtab_label(c), cap)) + if *n > 0 { 2 + n.to_string().len() } else { 0 }).sum::<usize>()
+        };
         let cap = [40usize, 24, 16, 10, 6].into_iter().find(|&c| need(c) <= room).unwrap_or(4);
         let clip = Rect::new(x0, top, w.saturating_sub(x0 + 1), 1);
         let mut buttons = Vec::new();
@@ -2776,7 +2906,8 @@ fn live_activity(acts: &[crate::store::Activity], wall: f64) -> Option<(crate::s
     // a turn that ended stays "your turn" for an hour; a session silent mid-turn for 15 minutes is gone
     let fresh = |a: &&crate::store::Activity| a.state != "ended" && age(a) < if a.state == "idle" { 3600.0 } else { 900.0 };
     let agents = acts.iter().filter(|a| !a.agent.is_empty() && a.state != "idle" && age(a) < 300.0).count();
-    let main = acts.iter().filter(|a| a.agent.is_empty()).find(fresh).or_else(|| acts.iter().filter(|a| !a.agent.is_empty() && age(a) < 300.0).next())?;
+    let main =
+        acts.iter().filter(|a| a.agent.is_empty()).find(fresh).or_else(|| acts.iter().filter(|a| !a.agent.is_empty() && age(a) < 300.0).next())?;
     let agents = if main.agent.is_empty() { agents } else { agents.saturating_sub(1) };
     Some((main.clone(), agents))
 }
@@ -2836,8 +2967,22 @@ mod tests {
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let inp = Input {
-            doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w, h: 16, activity: &[],
+            doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w,
+            h: 16,
+            activity: &[],
         };
         sc.frame(&inp).grid.to_text()
     }
@@ -2856,8 +3001,22 @@ mod tests {
         .unwrap();
         let frame = |sc: &mut Scene, focused_pane: bool| {
             sc.frame(&Input {
-                doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: true,
-                cell: (10, 27), focused_pane, mouse: false, project: "p", w: 60, h: 16, activity: &[],
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: true,
+                cell: (10, 27),
+                focused_pane,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
             })
         };
         let mut sc = Scene::new(&cfg);
@@ -2879,7 +3038,10 @@ mod tests {
         assert!(std::rc::Rc::ptr_eq(&a.pictures[0].picture.image, &b.pictures[0].picture.image));
         sc.show_ids = true;
         let noted = frame(&mut sc, false);
-        assert!(noted.pictures.is_empty() && noted.grid.to_text().chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "a noted row draws braille");
+        assert!(
+            noted.pictures.is_empty() && noted.grid.to_text().chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+            "a noted row draws braille"
+        );
     }
 
     /// A proposal shows under its component with accept and decline until sulin answers that
@@ -2890,17 +3052,44 @@ mod tests {
         let view = View::default();
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"], "default": "cli",
-             "proposal": {"verb": "pick", "value": "mcp", "why": "the agent needs it", "at": "2026-11-06T10:00:00Z"}}]})).unwrap();
+             "proposal": {"verb": "pick", "value": "mcp", "why": "the agent needs it", "at": "2026-11-06T10:00:00Z"}}]}))
+        .unwrap();
         let text = |state: &State| {
             let mut sc = Scene::new(&cfg);
-            let inp = Input { doc: &doc, state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 70, h: 20, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 70,
+                h: 20,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let open = text(&State::default());
         assert!(open.contains("proposes") && open.contains("pick mcp") && open.contains("mg:accept/Q1") && open.contains("mg:decline/Q1"), "{open}");
         let mut st = State::default();
-        let dec = |at: &str| crate::store::Decision { kind: "proposal".into(), value: json!({"at": at, "accepted": false}), by: crate::who::HUMAN.into(), at: at.into(), reason: None, via: None, seq: 1, under: None, hash: None };
+        let dec = |at: &str| crate::store::Decision {
+            kind: "proposal".into(),
+            value: json!({"at": at, "accepted": false}),
+            by: crate::who::HUMAN.into(),
+            at: at.into(),
+            reason: None,
+            via: None,
+            seq: 1,
+            under: None,
+            hash: None,
+        };
         st.decisions.insert("Q1#proposal".into(), dec("2026-11-06T10:00:00Z"));
         let done = text(&st);
         assert!(!done.contains("proposes") && !done.contains("Orphaned"), "{done}");
@@ -2916,7 +3105,8 @@ mod tests {
         let state = State::default();
         let view = View { seen_at: "2026-11-06T10:00:00Z".into(), ..View::default() };
         let d1: Doc = serde_json::from_value(json!({"id": "a", "title": "plan", "rev": 1, "blocks": [
-            {"type": "text", "id": "x", "text": "one"}, {"type": "text", "id": "y", "text": "two"}, {"type": "text", "id": "z", "text": "three"}]})).unwrap();
+            {"type": "text", "id": "x", "text": "one"}, {"type": "text", "id": "y", "text": "two"}, {"type": "text", "id": "z", "text": "three"}]}))
+        .unwrap();
         let mut d2 = d1.clone();
         d2.rev = 2;
         for (id, t) in [("x", "uno"), ("y", "dos")] {
@@ -2924,8 +3114,24 @@ mod tests {
         }
         let mut sc = Scene::new(&cfg);
         let mut top = |doc: &Doc, now: f64| {
-            let inp = Input { doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[] };
+            let inp = Input {
+                doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text().lines().next().unwrap_or("").to_string()
         };
         assert!(!top(&d1, 0.0).contains(" new "));
@@ -2944,7 +3150,8 @@ mod tests {
     fn removed_section_and_children_leave() {
         let with: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "jj", "title": "jj", "children": [
             {"type": "row", "id": "c1", "text": "commit one"},
-            {"type": "section", "id": "wc", "title": "working copy", "children": [{"type": "row", "id": "f0", "text": "recs.ts"}]}]}]})).unwrap();
+            {"type": "section", "id": "wc", "title": "working copy", "children": [{"type": "row", "id": "f0", "text": "recs.ts"}]}]}]}))
+        .unwrap();
         let mut without = with.clone();
         without.rev = 2;
         without.apply(&crate::doc::Op::Rm { id: "wc".into() }).unwrap();
@@ -2969,7 +3176,8 @@ mod tests {
         let with: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "row", "id": "keep", "text": "stays put"},
             {"type": "row", "id": "gone", "text": "lone row"},
-            {"type": "section", "id": "wc", "title": "working copy", "children": [{"type": "row", "id": "f0", "text": "recs.ts"}]}]})).unwrap();
+            {"type": "section", "id": "wc", "title": "working copy", "children": [{"type": "row", "id": "f0", "text": "recs.ts"}]}]}))
+        .unwrap();
         let mut without = with.clone();
         without.rev = 2;
         without.apply(&crate::doc::Op::Rm { id: "gone".into() }).unwrap();
@@ -3023,8 +3231,24 @@ mod tests {
     fn a_bordered_section_is_a_box_and_folds_to_its_two_borders() {
         let (cfg, state, doc) = (Config::default(), State::default(), findings());
         let text = |sc: &mut Scene, view: &View| {
-            let inp = Input { doc: &doc, state: &state, view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 44,
+                h: 30,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let mut sc = Scene::new(&cfg);
@@ -3076,8 +3300,24 @@ mod tests {
             {"type": "text", "id": "mid", "text": "Between."},
             {"type": "section", "id": "q", "title": "Logs", "variant": "quiet", "children": [{"type": "text", "id": "qa", "text": "log words"}]}]}))
         .unwrap();
-        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 44,
+            h: 30,
+            activity: &[],
+        };
         let mut sc = Scene::new(&cfg);
         let g = sc.frame(&inp).grid;
         let t = g.to_text();
@@ -3117,8 +3357,24 @@ mod tests {
             for id in folded {
                 view.folds.insert(id.to_string(), true);
             }
-            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 44,
+                h: 30,
+                activity: &[],
+            };
             let mut sc = Scene::new(&cfg);
             let t = sc.frame(&inp).grid.to_text();
             // each row of the list by its first glyph: a top border, a side, a bottom border, a blank
@@ -3140,8 +3396,24 @@ mod tests {
         let rows = |blocks: serde_json::Value| {
             let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap();
             let view = View::default();
-            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 44,
+                h: 30,
+                activity: &[],
+            };
             let t = Scene::new(&cfg).frame(&inp).grid.to_text();
             // each row of the list by its first glyph: a top border, a side, a bottom border, a
             // blank, or a letter for a row of text
@@ -3208,7 +3480,10 @@ mod tests {
                 let lines: Vec<&str> = t.lines().map(str::trim).collect();
                 let (head, end) = (lines.iter().position(|l| l.starts_with('╭')).unwrap(), lines.iter().position(|l| l.starts_with('╰')).unwrap());
                 for l in &lines[head + 1..end] {
-                    assert!(l.starts_with("│ ") && l.ends_with(" │") && width(l) == 40, "a row of the box without its sides at {t0}+{i}/30: {l:?}\n{t}");
+                    assert!(
+                        l.starts_with("│ ") && l.ends_with(" │") && width(l) == 40,
+                        "a row of the box without its sides at {t0}+{i}/30: {l:?}\n{t}"
+                    );
                 }
                 assert!(lines[end + 1].contains("row below"), "the box closes over its rows: {t}");
                 let at = lines.iter().position(|l| l.contains(gone));
@@ -3229,8 +3504,24 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "section", "id": "s", "title": "Plain", "children": [{"type": "text", "id": "s1", "text": "one"}, {"type": "text", "id": "s2", "text": "two"}]}]}))
         .unwrap();
-        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: true,
+            project: "p",
+            w: 44,
+            h: 30,
+            activity: &[],
+        };
         let mut sc = Scene::new(&cfg);
         sc.focus = Some("s".into());
         let g = sc.frame(&inp).grid;
@@ -3251,8 +3542,24 @@ mod tests {
     #[test]
     fn a_bordered_sections_top_border_is_its_row_and_its_folded_bottom_a_button() {
         let (cfg, state, view, doc) = (Config::default(), State::default(), View::default(), findings());
-        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: true,
+            project: "p",
+            w: 44,
+            h: 30,
+            activity: &[],
+        };
         let mut sc = Scene::new(&cfg);
         sc.frame(&inp);
         let row = |id: &str| (sc.view_top as i32 + sc.item_pos[id].0 - sc.scroll) as u16;
@@ -3289,8 +3596,24 @@ mod tests {
         view.folds.insert("s".into(), true);
         let mut sc = Scene::new(&cfg);
         let mut text = |doc: &Doc, now: f64| {
-            let inp = Input { doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[] };
+            let inp = Input {
+                doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let t0 = text(&with, 0.0);
@@ -3315,9 +3638,11 @@ mod tests {
     /// in while one-line sections snapped (2026-11-06).
     #[test]
     fn resize_reflow_snaps() {
-        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "o", "title": "Overview", "children": [
+        let doc: Doc =
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "o", "title": "Overview", "children": [
             {"type": "bullet", "id": "b1", "text": "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"},
-            {"type": "bullet", "id": "b2", "text": "LAST"}]}]})).unwrap();
+            {"type": "bullet", "id": "b2", "text": "LAST"}]}]}))
+            .unwrap();
         let mut sc = Scene::new(&Config::default());
         frame_text_w(&mut sc, &doc, 0.0, 60);
         frame_text_w(&mut sc, &doc, 5.0, 60);
@@ -3344,7 +3669,8 @@ mod tests {
             {"type": "decided", "id": "d", "text": "dec", "by": "author"},
             {"type": "link", "id": "l", "text": "link", "target": "https://example.com"},
             {"type": "image", "id": "im", "path": "/nonexistent.png", "alt": "alt"},
-            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d"}]}]})).unwrap();
+            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d"}]}]}))
+        .unwrap();
         for w in 1..48 {
             let mut sc = Scene::new(&Config::default());
             frame_text_w(&mut sc, &doc, 0.0, w);
@@ -3354,13 +3680,28 @@ mod tests {
     /// With motion off a spinner is a still glyph: the frame asks for no wake-up.
     #[test]
     fn motion_off_spinner_sleeps() {
-        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "todo", "id": "t", "text": "x", "status": "doing"}]})).unwrap();
+        let doc: Doc =
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "todo", "id": "t", "text": "x", "status": "doing"}]})).unwrap();
         let cfg = Config { motion: "off".into(), ..Config::default() };
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = |now| Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         sc.frame(&inp(0.0));
         // slow clock ticks may remain (ages, fades); spinner frames (100 ms) must not
@@ -3377,13 +3718,28 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "todo", "id": "o", "text": "open"},
             {"type": "todo", "id": "r", "text": "running", "status": "doing"},
-            {"type": "todo", "id": "d", "text": "finished", "status": "done"}]})).unwrap();
+            {"type": "todo", "id": "d", "text": "finished", "status": "done"}]}))
+        .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
@@ -3409,12 +3765,27 @@ mod tests {
     fn a_question_lights_nothing_until_picked_and_its_answers_are_the_buttons() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "question", "id": "Q1", "text": "which?", "options": ["files", "sqlite"], "suggest": "files"}
-        ]})).unwrap();
+        ]}))
+        .unwrap();
         let (cfg, view, state) = (Config::default(), View::default(), State::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).filter(|t| t.starts_with("mg:pick/")).collect();
@@ -3422,7 +3793,10 @@ mod tests {
         assert!(!text.contains("mg:pick"), "with the mouse on, no token is drawn:\n{text}");
         assert!(!text.contains(icon::RADIO_ON), "no answer is lit before a pick:\n{text}");
         let files = text.lines().find(|l| l.contains("files")).unwrap();
-        assert!(files.contains(icon::ROBOT) && !text.contains("default") && !text.contains("wait for me"), "the suggestion is a robot on its answer:\n{text}");
+        assert!(
+            files.contains(icon::ROBOT) && !text.contains("default") && !text.contains("wait for me"),
+            "the suggestion is a robot on its answer:\n{text}"
+        );
         assert!(sc.hits.iter().any(|h| h.3 == "mg:talk/Q1") && text.contains("talk about this"), "{text}");
     }
 
@@ -3431,13 +3805,28 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "section", "id": "s1", "title": "One", "children": [{"type": "text", "id": "x", "text": "body"}]},
             {"type": "section", "id": "s2", "title": "Two", "children": []}
-        ]})).unwrap();
+        ]}))
+        .unwrap();
         let (cfg, state) = (Config::default(), State::default());
         let view: View = serde_json::from_value(json!({"focus": "s2"})).unwrap();
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 40, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: true,
+            project: "p",
+            w: 40,
+            h: 16,
+            activity: &[],
         };
         sc.frame(&inp);
         sc.focus = Some("s2".into());
@@ -3482,8 +3871,22 @@ mod tests {
         for (state, want) in [(&open, vec!["mg:strike/c"]), (&struck, vec!["mg:strike/c"])] {
             let mut sc = Scene::new(&cfg);
             let inp = Input {
-                doc: &doc, state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+                doc: &doc,
+                state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
             };
             let text = sc.frame(&inp).grid.to_text();
             let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
@@ -3496,26 +3899,45 @@ mod tests {
 
     #[test]
     fn diff_has_verdict_buttons() {
-        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "diff", "id": "d1", "path": "x.rs", "adds": 1, "dels": 0, "rows": []}]})).unwrap();
+        let doc: Doc = serde_json::from_value(
+            json!({"id": "a", "rev": 1, "blocks": [{"type": "diff", "id": "d1", "path": "x.rs", "adds": 1, "dels": 0, "rows": []}]}),
+        )
+        .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
         assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1"], "{text}");
         // once he has a verdict, the verdict pill is the undo
-        let asked: State = serde_json::from_value(json!({"decisions": {"d1": {"kind": "verdict", "value": "asked", "by": "sulin", "at": ""}}})).unwrap();
+        let asked: State =
+            serde_json::from_value(json!({"decisions": {"d1": {"kind": "verdict", "value": "asked", "by": "sulin", "at": ""}}})).unwrap();
         let mut sc = Scene::new(&cfg);
         let text = sc.frame(&Input { state: &asked, ..inp }).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
         assert_eq!(toks, ["mg:ask/d1=clear"], "{text}");
         // a verdict on the block's earlier content (`Store::state` sets it aside): the buttons
         // are back, and one dim line says there was one
-        let earlier: State = serde_json::from_value(json!({"decisions": {"d1#earlier": {"kind": "verdict", "value": "approved", "by": "sulin", "at": ""}}})).unwrap();
+        let earlier: State =
+            serde_json::from_value(json!({"decisions": {"d1#earlier": {"kind": "verdict", "value": "approved", "by": "sulin", "at": ""}}})).unwrap();
         let mut sc = Scene::new(&cfg);
         let text = sc.frame(&Input { state: &earlier, ..inp }).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
@@ -3530,10 +3952,23 @@ mod tests {
     fn question_card_stays_inside_its_ring() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "question", "id": "Q1", "text": "Which transport should the server use?", "options": ["stdio", "http-sse", "websocket"],
-             "default": "stdio", "applies": "at 14:30 if you don't pick"}]})).unwrap();
+             "default": "stdio", "applies": "at 14:30 if you don't pick"}]}))
+        .unwrap();
         let mut picked = State::default();
-        picked.decisions.insert("Q1".into(), crate::store::Decision {
-            kind: "pick".into(), value: json!("websocket"), by: crate::who::HUMAN.into(), at: String::new(), reason: None, via: None, seq: 0, under: None, hash: None });
+        picked.decisions.insert(
+            "Q1".into(),
+            crate::store::Decision {
+                kind: "pick".into(),
+                value: json!("websocket"),
+                by: crate::who::HUMAN.into(),
+                at: String::new(),
+                reason: None,
+                via: None,
+                seq: 0,
+                under: None,
+                hash: None,
+            },
+        );
         let cfg = Config::default();
         let view = View::default();
         for (state, want) in [(State::default(), "applies"), (picked, "reads it")] {
@@ -3542,14 +3977,32 @@ mod tests {
                 sc.linked = true;
                 sc.consumer = "Otto".into();
                 let inp = Input {
-                    doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                    cell: (10, 20), focused_pane: false, mouse: false, project: "p", w, h: 30, activity: &[],
+                    doc: &doc,
+                    state: &state,
+                    view: &view,
+                    delivered: 0,
+                    unread: 0,
+                    now: 0.0,
+                    wall: 0.0,
+                    cfg: &cfg,
+                    kitty: false,
+                    cell: (10, 20),
+                    focused_pane: false,
+                    mouse: false,
+                    project: "p",
+                    w,
+                    h: 30,
+                    activity: &[],
                 };
                 let text = sc.frame(&inp).grid.to_text();
                 let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
-                let top = rows.iter().position(|r| r.iter().filter(|&&c| c == '╭').count() >= 1 && r.contains(&'╮') && r.iter().position(|&c| c == '╭') > Some(0)).expect("card top");
+                let top = rows
+                    .iter()
+                    .position(|r| r.iter().filter(|&&c| c == '╭').count() >= 1 && r.contains(&'╮') && r.iter().position(|&c| c == '╭') > Some(0))
+                    .expect("card top");
                 let edge = rows[top].iter().rposition(|&c| c == '╮').unwrap();
-                let bottom = (top + 1..rows.len()).find(|&y| rows[y].get(edge) == Some(&'╯')).unwrap_or_else(|| panic!("card bottom at w={w}:\n{text}"));
+                let bottom =
+                    (top + 1..rows.len()).find(|&y| rows[y].get(edge) == Some(&'╯')).unwrap_or_else(|| panic!("card bottom at w={w}:\n{text}"));
                 for y in top + 1..bottom {
                     assert_eq!(rows[y].get(edge), Some(&'│'), "row {y} overran the ring at w={w}:\n{text}");
                 }
@@ -3581,17 +4034,33 @@ mod tests {
     #[test]
     fn notes_show_in_the_gutter_and_the_header_counts_the_draft() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "title": "plan", "rev": 1, "blocks": [
-            {"type": "bullet", "id": "b1", "text": "a point"}, {"type": "bullet", "id": "b2", "text": "another"}]})).unwrap();
+            {"type": "bullet", "id": "b1", "text": "a point"}, {"type": "bullet", "id": "b2", "text": "another"}]}))
+        .unwrap();
         let b1 = doc.find("b1").unwrap();
         let state: State = serde_json::from_value(json!({"decisions": {"b1#note#0000": {
-            "kind": "note", "value": {"r": "less", "quote": "", "h": crate::store::row_hash(b1)}, "by": "sulin", "at": "", "seq": 5}}})).unwrap();
+            "kind": "note", "value": {"r": "less", "quote": "", "h": crate::store::row_hash(b1)}, "by": "sulin", "at": "", "seq": 5}}}))
+        .unwrap();
         let cfg = Config::default();
         let view = View::default();
         let mut sc = Scene::new(&cfg);
         sc.review = true;
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 70, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 70,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let lines: Vec<&str> = text.lines().collect();
@@ -3599,7 +4068,11 @@ mod tests {
         let row = lines.iter().find(|l| l.contains("a point")).unwrap();
         assert!(row.starts_with('−'), "the less glyph in the gutter: {row:?}");
         assert!(!lines.iter().find(|l| l.contains("another")).unwrap().starts_with('−'));
-        assert!(!sc.hits.iter().any(|h| h.3 == "mg:review" || h.3 == "mg:stop") && !lines[0].contains("stop"), "the bar says the mode and holds no buttons: {}", lines[0]);
+        assert!(
+            !sc.hits.iter().any(|h| h.3 == "mg:review" || h.3 == "mg:stop") && !lines[0].contains("stop"),
+            "the bar says the mode and holds no buttons: {}",
+            lines[0]
+        );
         // delivered: no longer a draft, the mark stays until the author revises the row
         let text = sc.frame(&Input { delivered: 5, ..inp }).grid.to_text();
         assert!(!text.lines().next().unwrap().contains("note"), "{text}");
@@ -3610,7 +4083,8 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "todo", "id": "r1", "text": "short id"},
             {"type": "todo", "id": "write-up-the-cause", "text": "slug id"},
-            {"type": "bullet", "id": "doc-5eea", "text": "a doc row"}]})).unwrap();
+            {"type": "bullet", "id": "doc-5eea", "text": "a doc row"}]}))
+        .unwrap();
         let mut sc = Scene::new(&Config::default());
         let t = frame_text(&mut sc, &doc, 0.0);
         assert!(t.contains("r1 short id"), "{t}");
@@ -3625,18 +4099,36 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "S", "children": [
             {"type": "todo", "id": "a1", "text": "first", "status": "done"},
             {"type": "todo", "id": "b1", "text": "side", "after": ["a1"]},
-            {"type": "todo", "id": "c1", "text": "main", "after": ["a1"]}]}]})).unwrap();
+            {"type": "todo", "id": "c1", "text": "main", "after": ["a1"]}]}]}))
+        .unwrap();
         let cfg = Config { graph_glyphs: "flog".into(), ..Config::default() };
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         // a1 done: a filled node branching down; c1 sits in the second lane (a hollow node)
         let line = |id: &str| text.lines().find(|l| l.contains(id)).unwrap().to_string();
-        assert!(line("a1 first").contains(crate::graph::node_glyph(&crate::graph::Row { down: true, right: true, ..Default::default() }, true)), "{text}");
+        assert!(
+            line("a1 first").contains(crate::graph::node_glyph(&crate::graph::Row { down: true, right: true, ..Default::default() }, true)),
+            "{text}"
+        );
         let c = line("c1 main");
         let node_col = c.chars().position(|ch| ('\u{F5EE}'..='\u{F60D}').contains(&ch)).unwrap() as u16;
         assert!(node_col > 2, "c1's node is in the second lane: {c:?}");
@@ -3676,11 +4168,15 @@ mod tests {
         // a lane that ends at a row does not run on under it: the last step wraps bare
         let last: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "S", "children": [
             {"type": "todo", "id": "c1", "text": "first", "status": "done"},
-            {"type": "todo", "id": "c2", "text": "The last step of the chain is long enough to wrap onto a second row", "after": ["c1"]}]}]})).unwrap();
+            {"type": "todo", "id": "c2", "text": "The last step of the chain is long enough to wrap onto a second row", "after": ["c1"]}]}]}))
+        .unwrap();
         let t = frame_text_w(&mut Scene::new(&Config::default()), &last, 0.0, 44);
         let rows: Vec<&str> = t.lines().skip_while(|l| !l.contains("c1 first")).take(3).map(|l| l.trim_end()).collect();
         assert_eq!(rows[0], "    ● c1 first", "{t}");
-        assert!(rows[1].starts_with("    ○ c2 The last step") && rows[2].starts_with("         ") && !rows[2].trim().is_empty() && !rows[2].contains('│'), "{t}");
+        assert!(
+            rows[1].starts_with("    ○ c2 The last step") && rows[2].starts_with("         ") && !rows[2].trim().is_empty() && !rows[2].contains('│'),
+            "{t}"
+        );
     }
 
     #[test]
@@ -3689,19 +4185,36 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "S", "children": [
             {"type": "todo", "id": "a1", "text": "first", "status": "done"},
             {"type": "todo", "id": "b1", "text": "second", "status": "done", "after": ["a1"]},
-            {"type": "todo", "id": "c1", "text": "third", "after": ["a1"]}]}]})).unwrap();
+            {"type": "todo", "id": "c1", "text": "third", "after": ["a1"]}]}]}))
+        .unwrap();
         let cfg = Config { graph_glyphs: "flog".into(), ..Config::default() };
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let f = sc.frame(&inp);
         let text = f.grid.to_text();
         let y = text.lines().position(|l| l.contains("b1 second")).unwrap() as u16;
         // lines are solid: colour alone says what's reached (sulin didn't want dashes, 2026-11-08)
-        let x = (0..60u16).find(|&x| f.grid.get(x, y).map(|c| c.sym == vellum::grid::Sym::Char('\u{F5D1}')).unwrap_or(false)).expect("a passing lane on b1's row");
+        let x = (0..60u16)
+            .find(|&x| f.grid.get(x, y).map(|c| c.sym == vellum::grid::Sym::Char('\u{F5D1}')).unwrap_or(false))
+            .expect("a passing lane on b1's row");
         let p = &EVERFOREST;
         // grey is a colour like any other: halfway from done to open is halfway green to grey
         assert_eq!(f.grid.get(x, y).unwrap().style.fg, Some(p.green.mix_lch(p.grey1, 0.5)), "halfway along a done → open edge");
@@ -3712,7 +4225,8 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "claim", "id": "A1", "text": "one process"},
             {"type": "todo", "id": "t1", "text": "rests on it", "rests_on": ["A1"]},
-            {"type": "todo", "id": "t2", "text": "finished anyway", "status": "done", "rests_on": ["A1"]}]})).unwrap();
+            {"type": "todo", "id": "t2", "text": "finished anyway", "status": "done", "rests_on": ["A1"]}]}))
+        .unwrap();
         let cfg = Config::default();
         let view = View::default();
         let standing = State::default();
@@ -3724,8 +4238,22 @@ mod tests {
         for (state, want) in [(&standing, "A1"), (&struck, "✗ A1")] {
             let mut sc = Scene::new(&cfg);
             let inp = Input {
-                doc: &doc, state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 70, h: 16, activity: &[],
+                doc: &doc,
+                state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 70,
+                h: 16,
+                activity: &[],
             };
             let f = sc.frame(&inp);
             let text = f.grid.to_text();
@@ -3743,18 +4271,36 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "S", "children": [
             {"type": "todo", "id": "a1", "text": "first"},
             {"type": "todo", "id": "b1", "text": "second"},
-            {"type": "todo", "id": "c1", "text": "third", "after": ["a1"]}]}]})).unwrap();
+            {"type": "todo", "id": "c1", "text": "third", "after": ["a1"]}]}]}))
+        .unwrap();
         let cfg = Config { graph_glyphs: "flog".into(), ..Config::default() };
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let f = sc.frame(&inp);
         let text = f.grid.to_text();
         let y = text.lines().position(|l| l.contains("b1 second")).unwrap() as u16;
-        let lane = (0..60u16).filter_map(|x| f.grid.get(x, y)).find(|c| matches!(c.sym, vellum::grid::Sym::Char(ch) if ('\u{F5D0}'..='\u{F5D5}').contains(&ch))).expect("a lane passes b1");
+        let lane = (0..60u16)
+            .filter_map(|x| f.grid.get(x, y))
+            .find(|c| matches!(c.sym, vellum::grid::Sym::Char(ch) if ('\u{F5D0}'..='\u{F5D5}').contains(&ch)))
+            .expect("a lane passes b1");
         assert_eq!(lane.sym, vellum::grid::Sym::Char('\u{F5D1}'), "solid");
         assert_eq!(lane.style.fg, Some(EVERFOREST.grey1));
     }
@@ -3766,15 +4312,30 @@ mod tests {
             for (k, v) in q.as_object().unwrap() {
                 qq[k] = v.clone();
             }
-            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [qq, {"type": "todo", "id": "t4", "text": "build it", "status": t4}]})).unwrap()
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [qq, {"type": "todo", "id": "t4", "text": "build it", "status": t4}]}))
+                .unwrap()
         };
         let cfg = Config::default();
         let view = View::default();
         let run = |doc: &Doc, state: &State, wall: f64| -> (String, Vec<String>) {
             let mut sc = Scene::new(&cfg);
             let inp = Input {
-                doc, state, view: &view, delivered: 0, unread: 0, now: 0.0, wall, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 80, h: 30, activity: &[],
+                doc,
+                state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 80,
+                h: 30,
+                activity: &[],
             };
             let t = sc.frame(&inp).grid.to_text();
             (t, sc.hits.iter().map(|h| h.3.clone()).collect())
@@ -3789,7 +4350,8 @@ mod tests {
         let held: State = serde_json::from_value(json!({"decisions": {"Q1": {"kind": "hold", "value": true, "by": "sulin", "at": ""}}})).unwrap();
         let (t, _) = run(&mk("todo", json!({"applies": "t4"})), &held, 0.0);
         assert!(t.contains("you asked for a wait") && t.contains("stops at t4"), "{t}");
-        let (t, _) = run(&mk("todo", json!({"takes_at": "2026-11-08T10:05:00Z"})), &open, crate::util::parse_rfc3339("2026-11-08T10:00:00Z").unwrap());
+        let (t, _) =
+            run(&mk("todo", json!({"takes_at": "2026-11-08T10:05:00Z"})), &open, crate::util::parse_rfc3339("2026-11-08T10:00:00Z").unwrap());
         assert!(t.contains("taken in 5m"), "{t}");
         let (t, _) = run(&mk("done", json!({"applied": true, "applied_at": "2026-11-08T10:00:00Z"})), &open, 0.0);
         assert!(t.contains("Q1") && t.contains("cli") && !t.contains("wait for me"), "resolved: {t}");
@@ -3800,7 +4362,9 @@ mod tests {
     /// strip. Somebody: their name in the status bar and on the stop key, and what they are doing.
     #[test]
     fn a_board_nobody_keeps_draws_no_consumer() {
-        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "title": "Services", "blocks": [{"type": "row", "id": "x", "text": "web is up"}]})).unwrap();
+        let doc: Doc =
+            serde_json::from_value(json!({"id": "a", "rev": 1, "title": "Services", "blocks": [{"type": "row", "id": "x", "text": "web is up"}]}))
+                .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
@@ -3811,8 +4375,22 @@ mod tests {
         let mut text = |sc: &mut Scene, acts: &[crate::store::Activity], help: bool| {
             sc.help_open = help;
             let inp = Input {
-                doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: parse_rfc3339("2026-11-08T10:00:05Z").unwrap(), cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: true, project: "p", w: 200, h: 24, activity: acts,
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: parse_rfc3339("2026-11-08T10:00:05Z").unwrap(),
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: true,
+                project: "p",
+                w: 200,
+                h: 24,
+                activity: acts,
             };
             sc.frame(&inp).grid.to_text()
         };
@@ -3822,8 +4400,23 @@ mod tests {
         }
         assert!(t.contains("web is up") && t.contains("quit"), "{t}");
         // somebody keeps it
-        let act = crate::store::Activity { session: "s".into(), agent: String::new(), state: "running".into(), tool: "Bash".into(), text: "Build the pane".into(), since: "2026-11-08T10:00:00Z".into() };
-        let who = crate::consumer::Presence { name: "Otto".into(), linked: true, activity: vec![act], recap: Some(("The goal is X.".into(), "10:00".into())), workers_title: "Helpers".into(), workers: vec![crate::consumer::Group { agents: vec![worker("w", "Survey the terminals")] }], ..Default::default() };
+        let act = crate::store::Activity {
+            session: "s".into(),
+            agent: String::new(),
+            state: "running".into(),
+            tool: "Bash".into(),
+            text: "Build the pane".into(),
+            since: "2026-11-08T10:00:00Z".into(),
+        };
+        let who = crate::consumer::Presence {
+            name: "Otto".into(),
+            linked: true,
+            activity: vec![act],
+            recap: Some(("The goal is X.".into(), "10:00".into())),
+            workers_title: "Helpers".into(),
+            workers: vec![crate::consumer::Group { agents: vec![worker("w", "Survey the terminals")] }],
+            ..Default::default()
+        };
         let acts = sc.present(who);
         let t = text(&mut sc, &acts, true);
         for must in ["Otto is current", "STOPPED", "Build the pane", "The goal is X.", "Helpers", "Survey the terminals"] {
@@ -3835,12 +4428,22 @@ mod tests {
         // decisions it has not been handed: nothing while it is idle, a warning in the head once
         // it has worked on without them, a plain count when nothing says why; gone once handed
         let at = parse_rfc3339("2026-11-08T09:58:00Z").unwrap();
-        let waits = |active_since| crate::consumer::Presence { name: "Otto".into(), linked: true, undelivered: Some(crate::consumer::Undelivered { count: 2, oldest: at, active_since }), ..Default::default() };
+        let waits = |active_since| crate::consumer::Presence {
+            name: "Otto".into(),
+            linked: true,
+            undelivered: Some(crate::consumer::Undelivered { count: 2, oldest: at, active_since }),
+            ..Default::default()
+        };
         let acts = sc.present(waits(Some(false)));
         assert!(!text(&mut sc, &acts, false).contains("decisions"));
         let acts = sc.present(waits(Some(true)));
         let t = text(&mut sc, &acts, false);
-        assert!(t.lines().nth(2).is_some_and(|l| l.contains("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)")), "{t}");
+        assert!(
+            t.lines()
+                .nth(2)
+                .is_some_and(|l| l.contains("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)")),
+            "{t}"
+        );
         let acts = sc.present(waits(None));
         let t = text(&mut sc, &acts, false);
         assert!(t.contains("2 decisions waiting for Otto") && !t.contains("hooks"), "{t}");
@@ -3855,23 +4458,50 @@ mod tests {
     #[test]
     fn agents_section_groups_a_fan_out_with_progress_and_stops() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "text", "id": "x", "text": "body"}]})).unwrap();
-        let mk = |id: &str, fin: bool, said: &str| crate::consumer::Worker { id: id.into(), name: format!("review {id}"), description: format!("review {id}"), finished: fin, notes: vec!["reading the auth module".into(), said.into()], ..Default::default() };
+        let mk = |id: &str, fin: bool, said: &str| crate::consumer::Worker {
+            id: id.into(),
+            name: format!("review {id}"),
+            description: format!("review {id}"),
+            finished: fin,
+            notes: vec!["reading the auth module".into(), said.into()],
+            ..Default::default()
+        };
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
         sc.agents = vec![crate::consumer::Group { agents: vec![mk("sec", true, "found 2 bugs"), mk("perf", false, "now profiling")] }];
         sc.agents_title = "Agents".into();
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 70, h: 24, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 70,
+            h: 24,
+            activity: &[],
         };
         let t = sc.frame(&inp).grid.to_text();
         assert!(t.contains("Agents  1 running · 1 done"), "{t}");
         assert!(t.contains("fan-out · 1/2 done"), "{t}");
         // one line each: who, phase, and nothing of what it said until the row is opened
         let line = |t: &str, who: &str| t.lines().find(|l| l.contains(who)).unwrap_or("").to_string();
-        assert!(line(&t, "review sec").contains("done") && line(&t, "review perf").contains("planning") && line(&t, "review perf").contains(" stop "), "{t}");
-        assert!(!t.contains("now profiling") && !t.contains("found 2 bugs") && !t.contains("reading the auth module"), "closed rows are one line: {t}");
+        assert!(
+            line(&t, "review sec").contains("done") && line(&t, "review perf").contains("planning") && line(&t, "review perf").contains(" stop "),
+            "{t}"
+        );
+        assert!(
+            !t.contains("now profiling") && !t.contains("found 2 bugs") && !t.contains("reading the auth module"),
+            "closed rows are one line: {t}"
+        );
         assert!(sc.hits.iter().any(|h| h.3 == "mg:stopagent/perf"), "a running row has its stop");
         assert!(!sc.hits.iter().any(|h| h.3 == "mg:stopagent/sec"), "a finished one doesn't");
         // opened (a click on the row): its words as a chain, a finished one's result last
@@ -3886,7 +4516,14 @@ mod tests {
     /// A worker that started at 18:00:00 on 2026-11-10 and is coding.
     fn worker(id: &str, name: &str) -> crate::consumer::Worker {
         let t0 = parse_rfc3339("2026-11-10T18:00:00Z").unwrap();
-        crate::consumer::Worker { id: id.into(), name: name.into(), description: name.into(), phase: crate::consumer::Phase::Coding, started: Some(t0), ..Default::default() }
+        crate::consumer::Worker {
+            id: id.into(),
+            name: name.into(),
+            description: name.into(),
+            phase: crate::consumer::Phase::Coding,
+            started: Some(t0),
+            ..Default::default()
+        }
     }
 
     fn agents_frame(sc: &mut Scene, now: f64, wall: f64, w: u16) -> Frame {
@@ -3894,8 +4531,22 @@ mod tests {
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w, h: 24, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w,
+            h: 24,
+            activity: &[],
         };
         sc.frame(&inp)
     }
@@ -3991,7 +4642,8 @@ mod tests {
     fn your_steps_are_pink_and_yours_to_finish() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "todo", "id": "t1", "text": "try it on the laptop", "owner": "you"},
-            {"type": "todo", "id": "t2", "text": "the author's step"}]})).unwrap();
+            {"type": "todo", "id": "t2", "text": "the author's step"}]}))
+        .unwrap();
         let cfg = Config::default();
         let view = View::default();
         let open = State::default();
@@ -4000,12 +4652,27 @@ mod tests {
         assert_eq!(components::cycle_for(&open, t1), Some("done"), "his own step: he finishes it");
         assert_eq!(components::cycle_for(&open, t2), Some("next"), "the author's: next, never done");
         // he hands t1 back: his claim wins over the owner field
-        let handed: State = serde_json::from_value(json!({"decisions": {"t1#own": {"kind": "own", "value": false, "by": "sulin", "at": ""}}})).unwrap();
+        let handed: State =
+            serde_json::from_value(json!({"decisions": {"t1#own": {"kind": "own", "value": false, "by": "sulin", "at": ""}}})).unwrap();
         assert!(!components::yours(&handed, t1));
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &open, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &open,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let f = sc.frame(&inp);
         let text = f.grid.to_text();
@@ -4017,19 +4684,42 @@ mod tests {
     #[test]
     fn toasts_are_full_width_boxes_stacked_at_the_bottom() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
-            {"type": "todo", "id": "t1", "text": "run the tests"}, {"type": "todo", "id": "t2", "text": "next step"}]})).unwrap();
+            {"type": "todo", "id": "t1", "text": "run the tests"}, {"type": "todo", "id": "t2", "text": "next step"}]}))
+        .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
-        let tt = |id: &str, at: &str, text: &str, level: &str, sent: &str| crate::toast::Toast { id: id.into(), at: at.into(), text: text.into(), level: level.into(), ttl: 8.0, sent: sent.into(), ..Default::default() };
+        let tt = |id: &str, at: &str, text: &str, level: &str, sent: &str| crate::toast::Toast {
+            id: id.into(),
+            at: at.into(),
+            text: text.into(),
+            level: level.into(),
+            ttl: 8.0,
+            sent: sent.into(),
+            ..Default::default()
+        };
         sc.toasts = vec![
             (tt("x0", "", "oldest, not shown", "info", "2026-11-08T10:00:00Z"), 1.0),
             (tt("x1", "t1", "132 passed", "ok", "2026-11-08T10:00:01Z"), 0.5),
             (tt("x2", "", "handler jj failed", "error", "2026-11-08T10:00:02Z"), 1.0),
         ];
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 70, h: 24, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 70,
+            h: 24,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let rows: Vec<&str> = text.lines().collect();
@@ -4048,20 +4738,46 @@ mod tests {
     /// it (dismissing an error toast struck a claim he couldn't see).
     #[test]
     fn a_toast_takes_the_clicks_over_what_it_covers() {
-        let claims: Vec<serde_json::Value> = (1..=14).map(|i| json!({"type": "claim", "id": format!("A{i}"), "text": format!("claim {i}")})).collect();
+        let claims: Vec<serde_json::Value> =
+            (1..=14).map(|i| json!({"type": "claim", "id": format!("A{i}"), "text": format!("claim {i}")})).collect();
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": claims})).unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
-        sc.toasts = vec![(crate::toast::Toast { id: "x1".into(), text: "handler jj failed".into(), level: "error".into(), ttl: 8.0, sent: "2026-11-08T10:00:00Z".into(), ..Default::default() }, 1.0)];
+        sc.toasts = vec![(
+            crate::toast::Toast {
+                id: "x1".into(),
+                text: "handler jj failed".into(),
+                level: "error".into(),
+                ttl: 8.0,
+                sent: "2026-11-08T10:00:00Z".into(),
+                ..Default::default()
+            },
+            1.0,
+        )];
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let text = sc.frame(&inp).grid.to_text();
         let rows: Vec<&str> = text.lines().collect();
         let ty = rows.iter().position(|l| l.contains("handler jj failed")).expect("the toast") as u16;
-        let under: Vec<(u16, u16, u16, String)> = sc.hits.iter().filter(|h| h.3.starts_with("mg:strike/") && h.1 + 1 >= ty && h.1 <= ty + 1).cloned().collect();
+        let under: Vec<(u16, u16, u16, String)> =
+            sc.hits.iter().filter(|h| h.3.starts_with("mg:strike/") && h.1 + 1 >= ty && h.1 <= ty + 1).cloned().collect();
         assert_eq!(under.iter().map(|h| h.1).collect::<HashSet<_>>().len(), 3, "claims lie under all three rows of the box: {text}");
         // every cell of the box, border and padding included
         for y in ty - 1..=ty + 1 {
@@ -4082,11 +4798,32 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "text", "id": "x", "text": "body"}]})).unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
-        let act = [crate::store::Activity { session: "s".into(), agent: String::new(), state: "running".into(), tool: "Bash".into(), text: "Build the pane".into(), since: "2026-11-08T10:00:00Z".into() }];
+        let act = [crate::store::Activity {
+            session: "s".into(),
+            agent: String::new(),
+            state: "running".into(),
+            tool: "Bash".into(),
+            text: "Build the pane".into(),
+            since: "2026-11-08T10:00:00Z".into(),
+        }];
         let mut sc = Scene::new(&cfg);
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: crate::util::parse_rfc3339("2026-11-08T10:00:05Z").unwrap(), cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &act,
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: crate::util::parse_rfc3339("2026-11-08T10:00:05Z").unwrap(),
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &act,
         };
         let text = sc.frame(&inp).grid.to_text();
         let strip = text.lines().find(|l| l.contains("Build the pane")).unwrap().to_string();
@@ -4120,8 +4857,22 @@ mod tests {
         dec("y", "status", crate::who::HUMAN, "2026-11-10T10:07:00Z", json!("done"));
         let wall = crate::util::parse_rfc3339("2026-11-10T11:24:10Z").unwrap();
         let inp = |mouse| Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let mut sc = Scene::new(&cfg);
         let f = sc.frame(&inp(true));
@@ -4155,12 +4906,27 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "link", "id": "l", "text": "the design note", "target": "https://example.com"},
             {"type": "status", "id": "st", "text": "cargo test", "state": "pass", "result": "ok", "target": "https://x"},
-            {"type": "status", "id": "s2", "text": "cargo build", "state": "pass", "result": "ok"}]})).unwrap();
+            {"type": "status", "id": "s2", "text": "cargo build", "state": "pass", "result": "ok"}]}))
+        .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let inp = |mouse| Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse, project: "p", w: 60, h: 16, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         let mut sc = Scene::new(&cfg);
         let text = sc.frame(&inp(true)).grid.to_text();
@@ -4269,7 +5035,8 @@ mod tests {
         let cfg = Config::default();
         let mut doc: Doc = serde_json::from_value(json!({"id": "plan", "rev": 1, "blocks": [
             {"type": "todo", "id": "t1", "text": "wire the head", "status": "doing"},
-            {"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"]}]})).unwrap();
+            {"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"]}]}))
+        .unwrap();
         doc.purpose = "Ship the **head** so the work reads at a glance".into();
         let mut sc = Scene::new(&cfg);
         let t = frame_text(&mut sc, &doc, 0.0);
@@ -4302,7 +5069,8 @@ mod tests {
                 {"type": "tr", "id": "r1", "cells": {"t": "one"}, "target": "https://example.com/1"},
                 {"type": "tr", "id": "r2", "cells": {"t": "two"}}]},
             {"type": "runs", "id": "rs", "label": "nightly", "values": ["ok", "fail"]},
-            {"type": "row", "id": "w1", "text": "deploy", "target": "https://example.com/d"}]})).unwrap();
+            {"type": "row", "id": "w1", "text": "deploy", "target": "https://example.com/d"}]}))
+        .unwrap();
         let cfg = Config::default();
         let mut sc = Scene::new(&cfg);
         let t = frame_text(&mut sc, &doc, 0.0);
@@ -4335,8 +5103,24 @@ mod tests {
         let mut now = 0.0;
         let mut frame = |sc: &mut Scene| {
             now += 1.0;
-            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: false, project: "p", w: 60, h: 24, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 24,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let row_of = |t: &str, what: &str| t.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{what} not in:\n{t}"));
@@ -4355,7 +5139,11 @@ mod tests {
         let l2 = t.lines().nth(y2).unwrap();
         assert!(!l2.contains('…') && l2.contains("grace") && t.contains("behind it"), "{t}");
         let col = l2.find("Retry").unwrap();
-        assert_eq!(t.lines().nth(y2 + 1).unwrap().find(|c: char| !c.is_whitespace() && c != '▌'), Some(col), "the wrapped rows sit in the title's column:\n{t}");
+        assert_eq!(
+            t.lines().nth(y2 + 1).unwrap().find(|c: char| !c.is_whitespace() && c != '▌'),
+            Some(col),
+            "the wrapped rows sit in the title's column:\n{t}"
+        );
         assert!(row_of(&t, "Third: Retry") > y2 + 1 && t.lines().nth(row_of(&t, "Third: Retry")).unwrap().contains('…'), "{t}");
         // focus a plain row: it wraps, and the table row it left is one cut line again
         sc.move_focus(2);
@@ -4381,20 +5169,42 @@ mod tests {
     /// collapse, and a strip gets the chooser.
     #[test]
     fn tabs_sit_on_the_title_line() {
-        let doc: Doc = serde_json::from_value(json!({"id": "tour", "title": "A tour", "rev": 1, "blocks": [{"type": "todo", "id": "t1", "text": "first row"}]})).unwrap();
+        let doc: Doc =
+            serde_json::from_value(json!({"id": "tour", "title": "A tour", "rev": 1, "blocks": [{"type": "todo", "id": "t1", "text": "first row"}]}))
+                .unwrap();
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
         let tab = |t: &str, needs: bool| crate::tabs::TabInfo { art: t.into(), title: t.into(), needs, ..Default::default() };
         let mut sc = Scene::new(&cfg);
         sc.tabs = vec![tab("tour", false), tab("PR reviews", true), tab("goal", false)];
         let mut frame = |sc: &mut Scene, w: u16| {
-            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: true, project: "p", w, h: 16, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: true,
+                project: "p",
+                w,
+                h: 16,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let t = frame(&mut sc, 90);
         let l: Vec<&str> = t.lines().collect();
-        assert!(l[0].contains("\u{e0b6} 1 tour \u{e0b4}─  2 PR reviews ●  ─  3 goal ") && l[0].contains("ago") && !l[0].contains("A tour"), "the tab on screen is the title's pill: {}", l[0]);
+        assert!(
+            l[0].contains("\u{e0b6} 1 tour \u{e0b4}─  2 PR reviews ●  ─  3 goal ") && l[0].contains("ago") && !l[0].contains("A tour"),
+            "the tab on screen is the title's pill: {}",
+            l[0]
+        );
         assert!(l[1].trim().is_empty() && l[2].contains("first row"), "content starts where a single artifact's does: {t}");
         assert_eq!(sc.view_top, 2);
         let col = |s: &str| l[0][..l[0].find(s).unwrap()].chars().count() as u16;
@@ -4429,10 +5239,27 @@ mod tests {
         assert_eq!(project_label("home-me-project"), "home-me-project");
         let long = project_label("home-someone-work-clients-acme-dashboards");
         assert!(long.starts_with('…') && long.ends_with("acme-dashboards") && long.chars().count() == 24, "{long}");
-        let d: Doc = serde_json::from_value(json!({"id": "board", "title": "Board", "rev": 1, "blocks": [{"type": "text", "id": "t", "text": "x"}]})).unwrap();
+        let d: Doc =
+            serde_json::from_value(json!({"id": "board", "title": "Board", "rev": 1, "blocks": [{"type": "text", "id": "t", "text": "x"}]})).unwrap();
         let (cfg, state, view) = (Config::default(), State::default(), View::default());
-        let inp = Input { doc: &d, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "jobs", w: 70, h: 12, activity: &[] };
+        let inp = Input {
+            doc: &d,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "jobs",
+            w: 70,
+            h: 12,
+            activity: &[],
+        };
         let t = Scene::new(&cfg).frame(&inp).grid.to_text();
         let bar = t.lines().last().unwrap();
         assert!(bar.contains("board jobs") && !bar.contains("~/"), "{bar}");
@@ -4454,16 +5281,38 @@ mod tests {
         let mut view = View { seen_at: "2026-11-06T10:00:00Z".into(), ..View::default() };
         let mut sc = Scene::new(&cfg);
         let mut frame = |sc: &mut Scene, doc: &Doc, view: &View, now: f64| {
-            let inp = Input { doc, state: &state, view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 20, activity: &[] };
+            let inp = Input {
+                doc,
+                state: &state,
+                view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 60,
+                h: 20,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let t = frame(&mut sc, &d1, &view, 0.0);
         let strip = t.lines().find(|l| l.contains("Mine")).unwrap().to_string();
         assert_eq!(strip.trim(), "\u{e0b6} Mine \u{e0b4}  Team    Done", "the one on show is a pill, the others keep a pill's cells: {t}");
         let sy0 = t.lines().position(|l| l.contains("Mine")).unwrap();
-        assert!(t.lines().nth(sy0 + 1).unwrap().trim().chars().all(|c| c == '─') && t.lines().nth(sy0 + 1).unwrap().contains("────────"), "a rule under the strip: {t}");
-        assert!(t.contains("my first review") && t.contains("my second review") && !t.contains("a team review") && !t.contains("a finished review"), "{t}");
+        assert!(
+            t.lines().nth(sy0 + 1).unwrap().trim().chars().all(|c| c == '─') && t.lines().nth(sy0 + 1).unwrap().contains("────────"),
+            "a rule under the strip: {t}"
+        );
+        assert!(
+            t.contains("my first review") && t.contains("my second review") && !t.contains("a team review") && !t.contains("a finished review"),
+            "{t}"
+        );
         assert!(t.contains("above the strip") && t.contains("under the tabs"), "{t}");
         assert!(!t.contains("mg:fold/mine"), "the section on show has no header of its own: {t}");
         // only what is on show is in the list: focus and search never land in a hidden section
@@ -4481,7 +5330,11 @@ mod tests {
         assert!(t.contains("a team review") && !t.contains("my first review") && !t.contains("my second review"), "{t}");
         assert_eq!(sc.order, ["intro", "views", "t1", "outro"]);
         let outro_y = t.lines().position(|l| l.contains("under the tabs")).unwrap();
-        assert_eq!(frame(&mut sc, &d1, &view, 1.5).lines().position(|l| l.contains("under the tabs")).unwrap(), outro_y, "nothing moves after the switch");
+        assert_eq!(
+            frame(&mut sc, &d1, &view, 1.5).lines().position(|l| l.contains("under the tabs")).unwrap(),
+            outro_y,
+            "nothing moves after the switch"
+        );
         // a change in a section out of view counts on its tab
         let mut d2 = d1.clone();
         d2.rev = 2;
@@ -4516,8 +5369,24 @@ mod tests {
         let mut sc = Scene::new(&cfg);
         sc.focus = Some("r1".into());
         let mut frame = |sc: &mut Scene, view: &View, w: u16, now: f64| {
-            let inp = Input { doc: &doc, state: &state, view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: false, project: "p", w, h: 24, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: false,
+                project: "p",
+                w,
+                h: 24,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         let t = frame(&mut sc, &view, 110, 0.0);
@@ -4578,8 +5447,24 @@ mod tests {
         let view = View { detail: true, ..View::default() };
         let mut sc = Scene::new(&cfg);
         sc.focus = Some("r1".into());
-        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: true, mouse: false, project: "p", w: 70, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: false,
+            project: "p",
+            w: 70,
+            h: 30,
+            activity: &[],
+        };
         let t = sc.frame(&inp).grid.to_text();
         let l: Vec<&str> = t.lines().collect();
         // rows 2..27 were the list's: the panel has the last 35% (8 rows), a rule on its first
@@ -4612,8 +5497,24 @@ mod tests {
         let mut doc = head_doc(30);
         let frame = |doc: &Doc, w: u16, h: u16| {
             let mut sc = Scene::new(&cfg);
-            let inp = Input { doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: false, project: "p", w, h, activity: &[] };
+            let inp = Input {
+                doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: false,
+                project: "p",
+                w,
+                h,
+                activity: &[],
+            };
             let t = sc.frame(&inp).grid.to_text();
             (t, sc.view_top + sc.view_h)
         };
@@ -4648,22 +5549,51 @@ mod tests {
     fn the_help_rows_say_each_key_once_and_never_cut_a_pair() {
         let cfg = Config::default();
         let (state, view) = (State::default(), View::default());
-        let mut blocks = vec![json!({"type": "table", "id": "prs", "actions": [{"key": "A", "name": "approve", "label": "approve"}, {"key": "R", "name": "rerun", "label": "rerun CI"}],
+        let mut blocks = vec![
+            json!({"type": "table", "id": "prs", "actions": [{"key": "A", "name": "approve", "label": "approve"}, {"key": "R", "name": "rerun", "label": "rerun CI"}],
             "columns": [{"key": "pr", "title": "PR"}], "children": [
-            {"type": "tr", "id": "r1", "target": "https://example.com/1", "detail": "more", "cells": {"pr": "#1"}}]})];
+            {"type": "tr", "id": "r1", "target": "https://example.com/1", "detail": "more", "cells": {"pr": "#1"}}]}),
+        ];
         blocks.extend((0..30).map(|i| json!({"type": "text", "id": format!("f{i}"), "text": format!("filler row {i}")})));
-        let doc: Doc = serde_json::from_value(json!({"id": "a", "title": "prs", "rev": 1, "hints": ["enter  open the review", "A  approve", "R  rerun CI"], "blocks": blocks})).unwrap();
+        let doc: Doc = serde_json::from_value(
+            json!({"id": "a", "title": "prs", "rev": 1, "hints": ["enter  open the review", "A  approve", "R  rerun CI"], "blocks": blocks}),
+        )
+        .unwrap();
         let frame = |w: u16, help: bool| {
             let mut sc = Scene::new(&cfg);
             sc.focus = Some("r1".into());
             sc.help_open = help;
-            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: true, mouse: true, project: "p", w, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: true,
+                mouse: true,
+                project: "p",
+                w,
+                h: 30,
+                activity: &[],
+            };
             let f = sc.frame(&inp);
             (f.grid.to_text(), sc.view_top + sc.view_h, sc.hits.iter().filter(|h| h.3.starts_with("mg:act/")).count())
         };
         // the rows between the list and the status bar, as text
-        let help = |t: &str, bottom: u16| t.lines().skip(bottom as usize).take_while(|l| !l.contains("MARGIN")).map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let help = |t: &str, bottom: u16| {
+            t.lines()
+                .skip(bottom as usize)
+                .take_while(|l| !l.contains("MARGIN"))
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
         let (t, bottom, buttons) = frame(100, false);
         assert_eq!(help(&t, bottom), ["enter open the review", "A approve • R rerun CI • j/k move • d detail • ? more"], "{t}");
         assert_eq!(buttons, 2, "the actions are still buttons");
@@ -4677,7 +5607,24 @@ mod tests {
         let pairs: Vec<&str> = rows[1..].iter().flat_map(|r| r.split(" • ")).collect();
         assert_eq!(
             pairs,
-            ["A approve", "R rerun CI", "j/k move", "s/gs sort/reverse", "d detail", "gg/G top/end", "zh fold head", "]]/[[ sections", "]c/[c changes", "/ find", "c review", "i ids", "zM/zR fold all", "drag/2×click copy", "m mouse off", "q quit"],
+            [
+                "A approve",
+                "R rerun CI",
+                "j/k move",
+                "s/gs sort/reverse",
+                "d detail",
+                "gg/G top/end",
+                "zh fold head",
+                "]]/[[ sections",
+                "]c/[c changes",
+                "/ find",
+                "c review",
+                "i ids",
+                "zM/zR fold all",
+                "drag/2×click copy",
+                "m mouse off",
+                "q quit"
+            ],
             "{t}"
         );
         assert!(rows.iter().all(|r| vellum::text::width(r) <= 96), "{t}");
@@ -4703,7 +5650,15 @@ mod tests {
     #[test]
     fn hints_flow_and_cap() {
         let rows = hint_flow(&["a  one".into(), "two".into(), "  ".into()], 40);
-        assert_eq!(rows, vec![vec![("a ".to_string(), HintRun::Key), ("one".to_string(), HintRun::Text), (" • ".to_string(), HintRun::Sep), ("two".to_string(), HintRun::Text)]]);
+        assert_eq!(
+            rows,
+            vec![vec![
+                ("a ".to_string(), HintRun::Key),
+                ("one".to_string(), HintRun::Text),
+                (" • ".to_string(), HintRun::Sep),
+                ("two".to_string(), HintRun::Text)
+            ]]
+        );
         // more rows than the cap: the frame cuts the rows, never a reminder mid-word
         let many: Vec<String> = (0..9).map(|i| format!("reminder number {i} takes a whole row")).collect();
         assert_eq!(hint_flow(&many, 40).len(), 9);
@@ -4725,8 +5680,24 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "title": "plan", "rev": 1, "blocks": blocks})).unwrap();
         let (state, view) = (State::default(), View::default());
         let mut sc = Scene::new(&cfg);
-        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w: 60,
+            h: 30,
+            activity: &[],
+        };
         let t = sc.frame(&inp).grid.to_text();
         let head: Vec<&str> = t.lines().skip(2).take(sc.head_h as usize).collect();
         let flat = head.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -4763,8 +5734,24 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "title": "plan", "rev": 1, "blocks": blocks})).unwrap();
         let state = State::default();
         let frame = |sc: &mut Scene, view: &View| {
-            let inp = Input { doc: &doc, state: &state, view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 30, activity: &[] };
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 30,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text()
         };
         // open: the purpose takes its three rows (and is cut only past them), then the others
@@ -4772,7 +5759,10 @@ mod tests {
         let mut sc = Scene::new(&cfg);
         let t = frame(&mut sc, &view);
         let l: Vec<&str> = t.lines().collect();
-        assert!(l[2].contains("The purpose of this whole dashboard") && l[4].trim_end().ends_with('…') && !l[2].contains('…') && !l[3].contains('…'), "{t}");
+        assert!(
+            l[2].contains("The purpose of this whole dashboard") && l[4].trim_end().ends_with('…') && !l[2].contains('…') && !l[3].contains('…'),
+            "{t}"
+        );
         assert!(l[5].contains("wire the head") && l[6].contains("1 needs you: Q1"), "{t}");
         assert!(l[7].contains(icon::DOWN) && l[7].contains("─────"), "{t}");
         assert_eq!((sc.head_h, sc.view_top), (6, 8));
@@ -4796,8 +5786,24 @@ mod tests {
         // and then the rule has nothing more to say
         let only: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": std::iter::once(json!({"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"]}))
             .chain((0..40).map(|i| json!({"type": "text", "id": format!("r{i}"), "text": format!("filler row {i}")}))).collect::<Vec<_>>()})).unwrap();
-        let inp = Input { doc: &only, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 30, activity: &[] };
+        let inp = Input {
+            doc: &only,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: false,
+            project: "p",
+            w: 60,
+            h: 30,
+            activity: &[],
+        };
         let mut sc2 = Scene::new(&cfg);
         let t = sc2.frame(&inp).grid.to_text();
         let l: Vec<&str> = t.lines().collect();
@@ -4848,8 +5854,24 @@ mod tests {
         d2.apply(&crate::doc::Op::Set { id: "g".into(), field: "text".into(), value: json!("a new goal") }).unwrap();
         let mut sc = Scene::new(&cfg);
         let mut top = |doc: &Doc, now: f64| {
-            let inp = Input { doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: false, project: "p", w: 60, h: 16, activity: &[] };
+            let inp = Input {
+                doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
+            };
             sc.frame(&inp).grid.to_text().lines().next().unwrap_or("").to_string()
         };
         let t = top(&d1, 0.0);
@@ -4927,14 +5949,19 @@ mod tests {
                 {"type": "tr", "id": "p2", "cells": {"pr": "#22", "title": "the second", "n": 120}}]}]})).unwrap();
         let mut sc = Scene::new(&Config::default());
         let t = frame_text(&mut sc, &doc, 0.0);
-        assert!(t.contains("── Reviews ──") && t.contains("PR  Title        N") && t.contains("#1  first        5") && t.contains("#22 the second 120"), "{t}");
+        assert!(
+            t.contains("── Reviews ──") && t.contains("PR  Title        N") && t.contains("#1  first        5") && t.contains("#22 the second 120"),
+            "{t}"
+        );
         assert!(sc.focusable.contains(&"p1".to_string()) && sc.focusable.contains(&"p2".to_string()));
     }
 
     /// A table of `rows` rows after `before` lines of text and before `after` lines.
     fn tall_table(before: usize, rows: usize, after: usize) -> Doc {
-        let mut blocks: Vec<serde_json::Value> = (0..before).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
-        let trs: Vec<serde_json::Value> = (0..rows).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"pr": format!("#{i}"), "title": format!("row {i}")}})).collect();
+        let mut blocks: Vec<serde_json::Value> =
+            (0..before).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
+        let trs: Vec<serde_json::Value> =
+            (0..rows).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"pr": format!("#{i}"), "title": format!("row {i}")}})).collect();
         blocks.push(json!({"type": "table", "id": "prs", "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}], "children": trs}));
         blocks.extend((0..after).map(|i| json!({"type": "text", "id": format!("a{i}"), "text": format!("after {i}")})));
         serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap()
@@ -5024,8 +6051,22 @@ mod tests {
         let cfg = Config::default();
         let state = State::default();
         let inp = Input {
-            doc, state: &state, view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+            doc,
+            state: &state,
+            view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 16,
+            activity: &[],
         };
         sc.frame(&inp)
     }
@@ -5043,7 +6084,8 @@ mod tests {
                 json!({"type": "tr", "id": "p1", "cells": {"pr": "#1", "title": "beta", "n": 5}}),
                 json!({"type": "tr", "id": "p2", "cells": {"pr": "#2", "title": "Alpha", "n": 120}}),
                 json!({"type": "tr", "id": "p3", "cells": {"pr": "#3", "title": "gamma"}}),
-                json!({"type": "tr", "id": "p4", "cells": {"pr": "#4", "title": "delta", "n": 40}})];
+                json!({"type": "tr", "id": "p4", "cells": {"pr": "#4", "title": "delta", "n": 40}}),
+            ];
             rows.extend(extra);
             let mut t = json!({"type": "table", "id": "prs", "columns": cols, "children": rows});
             if let Some(s) = sort {
@@ -5109,13 +6151,15 @@ mod tests {
             let all = [
                 json!({"type": "tr", "id": "p1", "cells": {"title": "beta", "n": 5, "cost": "$1.50", "d": [10, 2]}}),
                 json!({"type": "tr", "id": "p2", "cells": {"title": "Alpha", "n": 120, "cost": "$20.25", "d": [1, 0]}}),
-                json!({"type": "tr", "id": "p3", "cells": {"title": "gamma", "cost": "$3.00", "d": [100, 40]}})];
+                json!({"type": "tr", "id": "p3", "cells": {"title": "gamma", "cost": "$3.00", "d": [100, 40]}}),
+            ];
             serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
                 {"type": "table", "id": "prs", "totals": {"title": "**Total**"}, "columns": [
                     {"key": "title", "title": "Title", "total": "count"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"},
                     {"key": "cost", "title": "Cost", "total": "avg"}, {"key": "d", "title": "+/-", "kind": "diff", "total": "sum"}],
                  "children": all[..rows].to_vec()},
-                {"type": "text", "id": "after", "text": "after the table"}]})).unwrap()
+                {"type": "text", "id": "after", "text": "after the table"}]}))
+            .unwrap()
         };
         let doc = table(3);
         let mut sc = Scene::new(&Config::default());
@@ -5125,10 +6169,26 @@ mod tests {
         let y = (sc.view_top as i32 + sc.item_pos["~foot-prs"].0) as usize;
         assert_eq!(
             &lines[y - 5..y + 2],
-            ["  Title   N   Cost      +/-", "  ─────────────────────────", "  beta    5  $1.50  +10  -2", "  Alpha 120 $20.25   +1  -0", "  gamma      $3.00 +100 -40", "  ─────────────────────────", "  Total 125  $8.25 +111 -42"],
+            [
+                "  Title   N   Cost      +/-",
+                "  ─────────────────────────",
+                "  beta    5  $1.50  +10  -2",
+                "  Alpha 120 $20.25   +1  -0",
+                "  gamma      $3.00 +100 -40",
+                "  ─────────────────────────",
+                "  Total 125  $8.25 +111 -42"
+            ],
             "{t}"
         );
-        assert!(lines[y].contains("────") && lines[y + 1].contains("Total") && lines[y + 1].contains("125") && lines[y + 1].contains("$8.25") && lines[y + 1].contains("+111") && lines[y + 1].contains("-42"), "{t}");
+        assert!(
+            lines[y].contains("────")
+                && lines[y + 1].contains("Total")
+                && lines[y + 1].contains("125")
+                && lines[y + 1].contains("$8.25")
+                && lines[y + 1].contains("+111")
+                && lines[y + 1].contains("-42"),
+            "{t}"
+        );
         assert!(lines[y + 2].contains("after the table"), "{t}");
         // the sum ends where its column's numbers end
         let end = |row: &str, what: &str| row.find(what).map(|i| row[..i].chars().count() + what.chars().count());
@@ -5155,7 +6215,8 @@ mod tests {
     /// table's end the totals are where they belong, under the last row.
     #[test]
     fn a_long_table_s_totals_stay_at_the_bottom_of_the_view() {
-        let rows: Vec<serde_json::Value> = (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        let rows: Vec<serde_json::Value> =
+            (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title", "total": "count"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows},
             {"type": "text", "id": "after", "text": "after the table"}]})).unwrap();
@@ -5166,7 +6227,15 @@ mod tests {
         assert!(lines[last - 1].contains("────") && lines[last].contains("30") && lines[last].contains("435"), "{t}");
         assert!(lines[last - 2].contains("row ") && sc.item_at(last as u16).is_none(), "{t}");
         // the focus moves down onto the row the totals cover: it comes out above them
-        let covered = sc.item_pos.iter().filter(|(id, _)| id.starts_with('p')).map(|(id, &(y, _))| (y, id.clone())).filter(|(y, _)| sc.view_top as i32 + *y - sc.scroll >= last as i32 - 1).min().unwrap().1;
+        let covered = sc
+            .item_pos
+            .iter()
+            .filter(|(id, _)| id.starts_with('p'))
+            .map(|(id, &(y, _))| (y, id.clone()))
+            .filter(|(y, _)| sc.view_top as i32 + *y - sc.scroll >= last as i32 - 1)
+            .min()
+            .unwrap()
+            .1;
         sc.focus = Some(covered.clone());
         sc.scroll_to_focus = true;
         let t = frame_with(&mut sc, &doc, &View::default(), 1.0).grid.to_text();
@@ -5179,7 +6248,13 @@ mod tests {
         sc.anchor = None;
         let t = frame_with(&mut sc, &doc, &View::default(), 2.0).grid.to_text();
         let lines: Vec<String> = t.lines().map(|l| l.trim_end().to_string()).collect();
-        assert!(lines[sc.view_top as usize].contains("Title") && lines[last].contains("after the table") && lines[last - 1].contains("435") && lines[last - 3].contains("row 29"), "{t}");
+        assert!(
+            lines[sc.view_top as usize].contains("Title")
+                && lines[last].contains("after the table")
+                && lines[last - 1].contains("435")
+                && lines[last - 3].contains("row 29"),
+            "{t}"
+        );
     }
 
     /// Under cards the totals are a rule and one card of their own: each total where its
@@ -5219,14 +6294,29 @@ mod tests {
     /// totals come when the table's end does.
     #[test]
     fn a_short_view_does_not_hold_the_totals() {
-        let rows: Vec<serde_json::Value> = (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        let rows: Vec<serde_json::Value> =
+            (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows}]})).unwrap();
         let frame = |sc: &mut Scene, h: u16, now: f64| {
             let (cfg, state, view) = (Config::default(), State::default(), View::default());
             let inp = Input {
-                doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
-                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h, activity: &[],
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 60,
+                h,
+                activity: &[],
             };
             sc.frame(&inp).grid.to_text()
         };
@@ -5242,14 +6332,30 @@ mod tests {
     /// last rows, it shows its rows down to the edge, not one row over a held totals row.
     #[test]
     fn a_table_that_fits_the_view_does_not_hold_its_totals() {
-        let mut blocks: Vec<serde_json::Value> = (0..12).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
-        let rows: Vec<serde_json::Value> = (0..6).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        let mut blocks: Vec<serde_json::Value> =
+            (0..12).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
+        let rows: Vec<serde_json::Value> =
+            (0..6).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
         blocks.push(json!({"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows}));
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap();
         let (cfg, state, view) = (Config::default(), State::default(), View::default());
         let inp = Input {
-            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
-            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 24, activity: &[],
+            doc: &doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now: 0.0,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: false,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 24,
+            activity: &[],
         };
         let mut sc = Scene::new(&Config::default());
         let t = sc.frame(&inp).grid.to_text();

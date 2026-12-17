@@ -80,7 +80,26 @@ pub fn place(w: u16, h: u16, top: u16, bottom: u16) -> Option<Rect> {
 
 /// Fields that say how a block draws, not what it is, and the ones the panel shows elsewhere.
 const SKIP: &[&str] = &[
-    "actions", "text", "title", "detail", "proposal", "rows", "spark", "tone", "tag_tone", "aside_tone", "text_tone", "bold", "folded", "style", "glyph", "max_rows", "cols", "columns", "prose", "quote",
+    "actions",
+    "text",
+    "title",
+    "detail",
+    "proposal",
+    "rows",
+    "spark",
+    "tone",
+    "tag_tone",
+    "aside_tone",
+    "text_tone",
+    "bold",
+    "folded",
+    "style",
+    "glyph",
+    "max_rows",
+    "cols",
+    "columns",
+    "prose",
+    "quote",
 ];
 
 fn scalar(v: &Value) -> Option<String> {
@@ -117,7 +136,12 @@ pub fn fields(b: &Block, state: &State, wall: f64) -> Vec<(String, String)> {
         }
         if let (true, Value::Object(cells)) = (k == "cells", v) {
             // the cell that names the row is the panel's first line already
-            out.extend(cells.iter().filter(|(_, cv)| cv.as_str() != Some(named.as_str())).filter_map(|(ck, cv)| scalar(cv).map(|s| (ck.clone(), with_age(s, wall)))));
+            out.extend(
+                cells
+                    .iter()
+                    .filter(|(_, cv)| cv.as_str() != Some(named.as_str()))
+                    .filter_map(|(ck, cv)| scalar(cv).map(|s| (ck.clone(), with_age(s, wall)))),
+            );
         } else if let Some(s) = scalar(v) {
             out.push((k.clone(), with_age(s, wall)));
         }
@@ -220,7 +244,15 @@ pub fn action_lines(actions: &[crate::doc::Action]) -> Vec<Line> {
 /// vertical rule down its left edge; else under it, a rule along its top. `buttons`: the lines
 /// that are clickable, each with its token; those in view come back as (x, y, width, token).
 #[allow(clippy::too_many_arguments)]
-pub fn draw(g: &mut Grid, r: Rect, side: bool, lines: &[Line], scroll: usize, buttons: &[(usize, String)], p: &Palette) -> Vec<(u16, u16, u16, String)> {
+pub fn draw(
+    g: &mut Grid,
+    r: Rect,
+    side: bool,
+    lines: &[Line],
+    scroll: usize,
+    buttons: &[(usize, String)],
+    p: &Palette,
+) -> Vec<(u16, u16, u16, String)> {
     g.fill(r, Style::default().on(p.bg0));
     let body = body(r, side);
     if side {
@@ -320,7 +352,12 @@ mod tests {
     fn a_todo_and_a_bare_row() {
         let b = block(json!({"type": "todo", "id": "t1", "text": "wire it", "note": "after the parser lands", "owner": "you", "status": "doing"}));
         let t = text(&lines(&b, &State::default(), 0.0, 40).0);
-        assert!(t.contains(&"status  doing".to_string()) && t.contains(&"note    after the parser lands".to_string()) && t.contains(&"owner   you".to_string()), "{t:?}");
+        assert!(
+            t.contains(&"status  doing".to_string())
+                && t.contains(&"note    after the parser lands".to_string())
+                && t.contains(&"owner   you".to_string()),
+            "{t:?}"
+        );
         assert_eq!(t.iter().filter(|l| l.starts_with("status")).count(), 1);
         let b = block(json!({"type": "row", "id": "r1", "text": "just a row"}));
         let (ls, open) = lines(&b, &State::default(), 0.0, 40);

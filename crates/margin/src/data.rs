@@ -106,7 +106,11 @@ pub fn parse_records(text: &str) -> Result<Vec<Value>, String> {
     let recs: Vec<Value> = if t.starts_with('[') {
         serde_json::from_str::<Vec<Value>>(t).map_err(|e| format!("not a JSON array of records: {e}"))?
     } else {
-        t.lines().filter(|l| !l.trim().is_empty()).enumerate().map(|(i, l)| serde_json::from_str(l.trim()).map_err(|e| format!("line {}: {e}", i + 1))).collect::<Result<_, _>>()?
+        t.lines()
+            .filter(|l| !l.trim().is_empty())
+            .enumerate()
+            .map(|(i, l)| serde_json::from_str(l.trim()).map_err(|e| format!("line {}: {e}", i + 1)))
+            .collect::<Result<_, _>>()?
     };
     recs.iter().try_for_each(check_record)?;
     Ok(recs)
@@ -468,7 +472,8 @@ pub fn read_tail(path: &Path, n: usize, format: Format) -> std::io::Result<Tail>
                 if !whole && fields.len() < h.len() {
                     continue;
                 }
-                let m: Map<String, Value> = h.iter().zip(fields.iter()).filter(|(k, _)| !k.is_empty()).map(|(k, v)| (k.clone(), csv_value(v))).collect();
+                let m: Map<String, Value> =
+                    h.iter().zip(fields.iter()).filter(|(k, _)| !k.is_empty()).map(|(k, v)| (k.clone(), csv_value(v))).collect();
                 records.push(Value::Object(m));
             }
             None => match serde_json::from_str::<Value>(l) {
@@ -553,7 +558,12 @@ impl Snapshot {
     }
     /// When the next dataset that is fresh now goes stale (epoch seconds).
     pub fn next_stale(&self, now: f64) -> Option<f64> {
-        self.sets.values().filter_map(|s| s.as_ref().ok()).filter(|s| s.stale(now).is_none()).filter_map(|s| Some(s.changed.or(s.added)? + s.expect_every?)).min_by(|a, b| a.total_cmp(b))
+        self.sets
+            .values()
+            .filter_map(|s| s.as_ref().ok())
+            .filter(|s| s.stale(now).is_none())
+            .filter_map(|s| Some(s.changed.or(s.added)? + s.expect_every?))
+            .min_by(|a, b| a.total_cmp(b))
     }
     /// Read the datasets `wants` names, each at most its count of newest records.
     pub fn load(st: &Store, wants: &[(String, usize)], cache: &mut Cache) -> Snapshot {
@@ -570,7 +580,9 @@ impl Snapshot {
                     Some(ds) => {
                         let p = st.data_path(name, ds);
                         match cache.tail(&p, *n) {
-                            Ok(records) => Ok(Set { records, expect_every: ds.expect_every, changed: last_change(&p), added: parse_rfc3339(&ds.added) }),
+                            Ok(records) => {
+                                Ok(Set { records, expect_every: ds.expect_every, changed: last_change(&p), added: parse_rfc3339(&ds.added) })
+                            }
                             Err(e) => Err(format!("dataset {name:?}: cannot read {} ({e})", p.display())),
                         }
                     }
@@ -860,7 +872,10 @@ pub mod tests {
 
     /// A snapshot holding these records, installed as the one components draw from.
     pub fn install_sets(sets: &[(&str, Vec<Value>)]) -> Rc<Snapshot> {
-        let sets = sets.iter().map(|(n, r)| (n.to_string(), Ok(Set { records: Rc::new(r.clone()), expect_every: None, changed: None, added: None }))).collect();
+        let sets = sets
+            .iter()
+            .map(|(n, r)| (n.to_string(), Ok(Set { records: Rc::new(r.clone()), expect_every: None, changed: None, added: None })))
+            .collect();
         let snap = Rc::new(Snapshot { sets, gen: next_gen() });
         install(snap.clone());
         snap
@@ -868,7 +883,15 @@ pub mod tests {
 
     fn owner(st: &Store, name: &str) {
         st.create(Doc::empty("board")).ok();
-        st.add_owner(crate::owner::Owner { name: name.into(), board: "board".into(), owns: name.into(), expect_every: None, added: crate::util::now_rfc3339(), last_write: String::new() }).unwrap();
+        st.add_owner(crate::owner::Owner {
+            name: name.into(),
+            board: "board".into(),
+            owns: name.into(),
+            expect_every: None,
+            added: crate::util::now_rfc3339(),
+            last_write: String::new(),
+        })
+        .unwrap();
     }
 
     /// Creating and changing are different commands: `add` refuses a name that exists, `set`
@@ -966,7 +989,10 @@ pub mod tests {
         let before = (std::fs::read(&jl).unwrap(), std::fs::read(&csv).unwrap());
         let snap = Snapshot::load(&st, &[("metrics".into(), 10), ("load".into(), 2)], &mut Cache::default());
         assert_eq!(*snap.get("metrics").unwrap().records, vec![json!({"t": 1, "rps": 70}), json!({"t": 2, "rps": 71.5})]);
-        assert_eq!(*snap.get("load").unwrap().records, vec![json!({"t": "2026-11-10T10:01:00Z", "host": "b", "load": null}), json!({"t": "2026-11-10T10:02:00Z", "host": "c", "load": 1.25})]);
+        assert_eq!(
+            *snap.get("load").unwrap().records,
+            vec![json!({"t": "2026-11-10T10:01:00Z", "host": "b", "load": null}), json!({"t": "2026-11-10T10:02:00Z", "host": "c", "load": 1.25})]
+        );
         assert_eq!(read_tail(&csv, 10, Format::Csv).unwrap().records[0]["host"], json!("a, east"));
         for e in [st.data_append("metrics", None, &[json!(1)]).unwrap_err(), st.data_put("load", None, &[]).unwrap_err()] {
             assert!(e.contains("margin reads it and never writes it"), "{e}");
@@ -1076,18 +1102,38 @@ pub mod tests {
                 {"type": "text", "id": "t", "text": "load ~[@load.one:24] and ~[@requests.rps|orange] and ~[1 2 3]"},
                 {"type": "table", "id": "prs", "rows": "prs", "key": "id", "columns": [{"key": "title"}]}]}]}))
         .unwrap();
-        assert_eq!(wants(&d, 80), vec![("load".to_string(), 24), ("nightly".to_string(), 80), ("prs".to_string(), TABLE_ROWS), ("requests".to_string(), 80)]);
+        assert_eq!(
+            wants(&d, 80),
+            vec![("load".to_string(), 24), ("nightly".to_string(), 80), ("prs".to_string(), TABLE_ROWS), ("requests".to_string(), 80)]
+        );
         assert_eq!(inline_ref("@a.b:5|red"), Some(("a", Some("b"), 5, Some("red"))));
         assert_eq!(inline_ref("@a"), Some(("a", None, INLINE_W, None)));
         assert_eq!((inline_ref("a"), inline_ref("@a b"), inline_ref("@a.:3"), inline_ref("@a:0")), (None, None, None, None));
         let table = d.find("prs").unwrap();
-        let rows = table_rows(table, &[json!({"id": 12, "title": "old"}), json!({"id": "a/b", "title": "x", "target": "https://example.com/x", "detail": "more", "after": 12}), json!(5), json!({"title": "no key"}), json!({"id": 12, "title": "new"})]);
+        let rows = table_rows(
+            table,
+            &[
+                json!({"id": 12, "title": "old"}),
+                json!({"id": "a/b", "title": "x", "target": "https://example.com/x", "detail": "more", "after": 12}),
+                json!(5),
+                json!({"title": "no key"}),
+                json!({"id": 12, "title": "new"}),
+            ],
+        );
         assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["prs-12", "prs-a-b"]);
-        assert_eq!((rows[0].f["cells"]["title"].as_str(), rows[1].opt("target"), rows[1].opt("detail")), (Some("new"), Some("https://example.com/x"), Some("more")));
+        assert_eq!(
+            (rows[0].f["cells"]["title"].as_str(), rows[1].opt("target"), rows[1].opt("detail")),
+            (Some("new"), Some("https://example.com/x"), Some("more"))
+        );
         // a record's `after` names records by key value: the row carries their row ids
         assert_eq!((rows[0].f.get("after"), rows[1].f.get("after")), (None, Some(&json!(["prs-12"]))));
         let ids: Vec<(String, String)> = bound_ids(&d);
-        assert!(ids.contains(&("p".into(), "requests".into())) && ids.contains(&("t".into(), "load".into())) && ids.contains(&("prs".into(), "prs".into())), "{ids:?}");
+        assert!(
+            ids.contains(&("p".into(), "requests".into()))
+                && ids.contains(&("t".into(), "load".into()))
+                && ids.contains(&("prs".into(), "prs".into())),
+            "{ids:?}"
+        );
     }
 
     /// A burst of appends is drawn at 10 Hz at most: a change waits out what is left of the gap

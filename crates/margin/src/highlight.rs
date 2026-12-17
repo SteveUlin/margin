@@ -133,8 +133,10 @@ fn syntax_for(label: &str) -> Option<(&'static SyntaxSet, &'static SyntaxReferen
     let lower = file.to_ascii_lowercase();
     let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     let stem = lower.split('.').next().unwrap_or("");
-    let token = if matches!(lower.as_str(), "starlark" | "bazel" | "bzl" | "build" | "build.bazel" | "workspace" | "workspace.bazel" | "module" | "module.bazel" | "buck" | "tiltfile")
-        || matches!(ext, "bzl" | "bazel" | "star")
+    let token = if matches!(
+        lower.as_str(),
+        "starlark" | "bazel" | "bzl" | "build" | "build.bazel" | "workspace" | "workspace.bazel" | "module" | "module.bazel" | "buck" | "tiltfile"
+    ) || matches!(ext, "bzl" | "bazel" | "star")
         || (matches!(stem, "build" | "workspace" | "module") && matches!(ext, "bazel" | "bzlmod"))
     {
         // Bazel's files by name, whatever their extension says
@@ -292,7 +294,39 @@ mod tests {
 
     #[test]
     fn the_short_list_of_languages_has_grammars() {
-        for label in ["cpp", "c++", "cc", "h", "python", "py", "json", "jsonnet", "libsonnet", "starlark", "bazel", "bzl", "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "pkg/BUILD", "defs.bzl", "rust", "rs", "sh", "bash", "toml", "yaml", "yml", "markdown", "md", "diff", "src/main.cc", "lib/x.libsonnet"] {
+        for label in [
+            "cpp",
+            "c++",
+            "cc",
+            "h",
+            "python",
+            "py",
+            "json",
+            "jsonnet",
+            "libsonnet",
+            "starlark",
+            "bazel",
+            "bzl",
+            "BUILD",
+            "BUILD.bazel",
+            "WORKSPACE",
+            "WORKSPACE.bazel",
+            "MODULE.bazel",
+            "pkg/BUILD",
+            "defs.bzl",
+            "rust",
+            "rs",
+            "sh",
+            "bash",
+            "toml",
+            "yaml",
+            "yml",
+            "markdown",
+            "md",
+            "diff",
+            "src/main.cc",
+            "lib/x.libsonnet",
+        ] {
             assert!(syntax_for(label).is_some(), "{label}");
         }
         for label in ["BUILD", "WORKSPACE.bazel", "MODULE.bazel", "defs.bzl", "bazel", "starlark"] {
@@ -309,7 +343,17 @@ mod tests {
     fn tokens_take_their_roles() {
         let cpp = lines("cpp", "// the cap\nstatic const int kCap = 5;\nstd::string name(\"retry\");\nreturn nullptr;").unwrap();
         assert_eq!(cpp.len(), 4);
-        assert_eq!((role_of(&cpp, "the cap"), role_of(&cpp, "const"), role_of(&cpp, "5"), role_of(&cpp, "retry"), role_of(&cpp, "return"), role_of(&cpp, "nullptr")), (Role::Comment, Role::Keyword, Role::Number, Role::Str, Role::Keyword, Role::Number));
+        assert_eq!(
+            (
+                role_of(&cpp, "the cap"),
+                role_of(&cpp, "const"),
+                role_of(&cpp, "5"),
+                role_of(&cpp, "retry"),
+                role_of(&cpp, "return"),
+                role_of(&cpp, "nullptr")
+            ),
+            (Role::Comment, Role::Keyword, Role::Number, Role::Str, Role::Keyword, Role::Number)
+        );
         assert_eq!(role_of(&cpp, "kCap"), Role::Plain, "most of the text stays plain");
         // every line comes back whole
         assert_eq!(cpp[1].iter().map(|(s, _)| s.as_str()).collect::<String>(), "static const int kCap = 5;");
@@ -318,10 +362,26 @@ mod tests {
         assert_eq!((role_of(&py, "a note"), role_of(&py, "class")), (Role::Comment, Role::Keyword));
 
         let js = lines("jsonnet", "local lib = import 'lib.libsonnet';\n// a comment\n{\n  name: \"x\",\n  replicas: 3,\n  on: true,\n  text: |||\n    block\n  |||,\n  f(x):: if x then std.length(x) else self.name,\n}").unwrap();
-        assert_eq!((role_of(&js, "local"), role_of(&js, "import"), role_of(&js, "lib.libsonnet"), role_of(&js, "a comment"), role_of(&js, "3"), role_of(&js, "true"), role_of(&js, "block"), role_of(&js, "if"), role_of(&js, "self")), (Role::Keyword, Role::Keyword, Role::Str, Role::Comment, Role::Number, Role::Number, Role::Str, Role::Keyword, Role::Keyword));
+        assert_eq!(
+            (
+                role_of(&js, "local"),
+                role_of(&js, "import"),
+                role_of(&js, "lib.libsonnet"),
+                role_of(&js, "a comment"),
+                role_of(&js, "3"),
+                role_of(&js, "true"),
+                role_of(&js, "block"),
+                role_of(&js, "if"),
+                role_of(&js, "self")
+            ),
+            (Role::Keyword, Role::Keyword, Role::Str, Role::Comment, Role::Number, Role::Number, Role::Str, Role::Keyword, Role::Keyword)
+        );
 
         let json = lines("json", "{\"name\": \"x\", \"n\": 3, \"ok\": null}").unwrap();
-        assert_eq!((role_of(&json, "name"), role_of(&json, "x"), role_of(&json, "3"), role_of(&json, "null")), (Role::Name, Role::Str, Role::Number, Role::Number));
+        assert_eq!(
+            (role_of(&json, "name"), role_of(&json, "x"), role_of(&json, "3"), role_of(&json, "null")),
+            (Role::Name, Role::Str, Role::Number, Role::Number)
+        );
 
         let diff = lines("diff", "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same").unwrap();
         assert_eq!((role_of(&diff, "old"), role_of(&diff, "new"), role_of(&diff, "same")), (Role::Removed, Role::Added, Role::Plain));
@@ -334,15 +394,48 @@ mod tests {
     fn a_build_file_is_starlark_not_python() {
         let src = "# the retry library\nload(\"//tools:defs.bzl\", \"cc_test_suite\")\n\ncc_library(\n    name = \"retry\",\n    srcs = glob([\"*.cc\"]),  # every source\n    deps = [\":clock\", \"@abseil//absl/time\"] if True else [],\n    doc = \"\"\"Retries\n    with backoff.\"\"\",\n    linkstatic = 42,\n)\n\nclass_count = 2\n\ndef macro(x):\n    native.py_binary(name = x)\n    return not x\n";
         let b = lines("BUILD", src).unwrap();
-        assert_eq!(b.iter().map(|l| l.iter().map(|(s, _)| s.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n"), src, "every line comes back whole");
+        assert_eq!(
+            b.iter().map(|l| l.iter().map(|(s, _)| s.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n"),
+            src,
+            "every line comes back whole"
+        );
         // a rule name, a keyword-argument name, a string, a comment
-        assert_eq!((role_of(&b, "cc_library"), role_of(&b, "name"), role_of(&b, "retry\""), role_of(&b, "the retry library")), (Role::Name, Role::Name, Role::Str, Role::Comment));
-        assert_eq!((role_of(&b, "py_binary"), role_of(&b, "srcs"), role_of(&b, "deps"), role_of(&b, "macro")), (Role::Name, Role::Name, Role::Name, Role::Name));
+        assert_eq!(
+            (role_of(&b, "cc_library"), role_of(&b, "name"), role_of(&b, "retry\""), role_of(&b, "the retry library")),
+            (Role::Name, Role::Name, Role::Str, Role::Comment)
+        );
+        assert_eq!(
+            (role_of(&b, "py_binary"), role_of(&b, "srcs"), role_of(&b, "deps"), role_of(&b, "macro")),
+            (Role::Name, Role::Name, Role::Name, Role::Name)
+        );
         // labels, with their // and @ and :, are strings; so is a triple-quoted one across lines
-        assert_eq!((role_of(&b, "//tools:defs.bzl"), role_of(&b, ":clock"), role_of(&b, "@abseil//absl/time"), role_of(&b, "with backoff"), role_of(&b, "every source")), (Role::Str, Role::Str, Role::Str, Role::Str, Role::Comment));
-        assert_eq!((role_of(&b, "load"), role_of(&b[14..], "def"), role_of(&b, "if"), role_of(&b, "return"), role_of(&b, "not"), role_of(&b, "True"), role_of(&b, "42")), (Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Number, Role::Number));
+        assert_eq!(
+            (
+                role_of(&b, "//tools:defs.bzl"),
+                role_of(&b, ":clock"),
+                role_of(&b, "@abseil//absl/time"),
+                role_of(&b, "with backoff"),
+                role_of(&b, "every source")
+            ),
+            (Role::Str, Role::Str, Role::Str, Role::Str, Role::Comment)
+        );
+        assert_eq!(
+            (
+                role_of(&b, "load"),
+                role_of(&b[14..], "def"),
+                role_of(&b, "if"),
+                role_of(&b, "return"),
+                role_of(&b, "not"),
+                role_of(&b, "True"),
+                role_of(&b, "42")
+            ),
+            (Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Keyword, Role::Number, Role::Number)
+        );
         // a call that is not the statement, an assignment, and Python's `class`
-        assert_eq!((role_of(&b, "glob"), role_of(&b, "class_count"), role_of(&lines("bzl", "class = 1\nwhile_ = import_").unwrap(), "class")), (Role::Plain, Role::Plain, Role::Plain));
+        assert_eq!(
+            (role_of(&b, "glob"), role_of(&b, "class_count"), role_of(&lines("bzl", "class = 1\nwhile_ = import_").unwrap(), "class")),
+            (Role::Plain, Role::Plain, Role::Plain)
+        );
     }
 
     #[test]

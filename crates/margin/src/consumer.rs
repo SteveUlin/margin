@@ -298,7 +298,14 @@ mod tests {
 
     #[test]
     fn a_worker_turns_with_time_alone() {
-        let w = Worker { phase: Phase::Coding, turns: vec![(130.0, Phase::Testing), (400.0, Phase::Waiting)], blocked_since: 100.0, blocked_on: "long tests".into(), started: Some(40.0), ..Default::default() };
+        let w = Worker {
+            phase: Phase::Coding,
+            turns: vec![(130.0, Phase::Testing), (400.0, Phase::Waiting)],
+            blocked_since: 100.0,
+            blocked_on: "long tests".into(),
+            started: Some(40.0),
+            ..Default::default()
+        };
         assert_eq!((w.phase(120.0), w.phase(131.0), w.phase(401.0)), (Phase::Coding, Phase::Testing, Phase::Waiting));
         assert_eq!((w.waiting_for(131.0), w.waiting_for(460.0)), (None, Some(360.0)));
         assert_eq!((w.waiting_why(131.0), w.waiting_why(460.0)), (None, Some("long tests")));
@@ -316,7 +323,10 @@ mod tests {
         assert_eq!(u(0, Some(true)).line("Otto", 2000.0), None, "delivered");
         assert_eq!(u(2, Some(false)).line("Otto", 2000.0), None, "waiting, and the consumer is idle");
         assert_eq!(u(2, Some(true)).line("Otto", 1000.0 + UNDELIVERED_SECS), None, "young: it may yet be handed them");
-        assert_eq!(u(2, Some(true)).line("Otto", 1061.0), Some(("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)".to_string(), true)));
+        assert_eq!(
+            u(2, Some(true)).line("Otto", 1061.0),
+            Some(("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)".to_string(), true))
+        );
         assert_eq!(u(1, None).line("Otto", 1061.0), Some(("1 decision waiting for Otto".to_string(), false)), "no signal: no claim about hooks");
         assert_eq!(u(2, Some(true)).line("", 2000.0), None, "nobody keeps the board");
         assert_eq!(u(2, None).due(), 1060.0);
@@ -327,8 +337,33 @@ mod tests {
     /// of a session's plan) and `app.rs` (shared with another change in flight: its code reaches
     /// the adapter through this module only; two of its tests link a session to draw one).
     const CORE: &[&str] = &[
-        "store", "doc", "handler", "owner", "data", "daemon", "doctor", "tabs", "detail", "components", "scene", "select", "graph", "mdoc", "theme", "toast", "util", "who", "example",
-        "consumer", "host", "zj", "config", "diffblock", "highlight", "pin", "watch",
+        "store",
+        "doc",
+        "handler",
+        "owner",
+        "data",
+        "daemon",
+        "doctor",
+        "tabs",
+        "detail",
+        "components",
+        "scene",
+        "select",
+        "graph",
+        "mdoc",
+        "theme",
+        "toast",
+        "util",
+        "who",
+        "example",
+        "consumer",
+        "host",
+        "zj",
+        "config",
+        "diffblock",
+        "highlight",
+        "pin",
+        "watch",
     ];
 
     /// Core files that still name the adapter, with why. In an exempt file the word itself is
@@ -357,7 +392,18 @@ mod tests {
     /// The lines of a source text that reach into the adapter's code, by its module or by the
     /// root aliases of its modules.
     fn reaching(text: &str) -> Vec<String> {
-        let reach = ["claude::", "crate::claude", "crate::hook::", "crate::wake::", "crate::rewake::", "crate::link::", "crate::agents::", "crate::init::", "crate::recap::", "crate::attention::"];
+        let reach = [
+            "claude::",
+            "crate::claude",
+            "crate::hook::",
+            "crate::wake::",
+            "crate::rewake::",
+            "crate::link::",
+            "crate::agents::",
+            "crate::init::",
+            "crate::recap::",
+            "crate::attention::",
+        ];
         text.lines().filter(|l| reach.iter().any(|r| l.contains(r))).map(|l| l.trim().to_string()).collect()
     }
 
@@ -397,7 +443,11 @@ mod tests {
             let exempt = EXEMPT.iter().find(|(f, _)| f == name);
             let reach = reaching(&text);
             if !reach.is_empty() {
-                bad.push(format!("{name} reaches into the adapter on {} line(s): ask through the seam (consumer.rs)\n    {}", reach.len(), reach.join("\n    ")));
+                bad.push(format!(
+                    "{name} reaches into the adapter on {} line(s): ask through the seam (consumer.rs)\n    {}",
+                    reach.len(),
+                    reach.join("\n    ")
+                ));
             }
             let names = naming(&text);
             if exempt.is_none() && !names.is_empty() {
@@ -409,9 +459,14 @@ mod tests {
             assert!(files.iter().any(|(n, _)| n == f) && !why.is_empty(), "{f} is exempt but not scanned");
         }
         // the scan sees what it should
-        let sample = "let a = 1;\n// Claude reads it\nuse crate::claude::link;\nlet l = crate::link::all(st);\n\"claude\" => blue, // stored-name: a tone\n";
+        let sample =
+            "let a = 1;\n// Claude reads it\nuse crate::claude::link;\nlet l = crate::link::all(st);\n\"claude\" => blue, // stored-name: a tone\n";
         assert_eq!((naming(sample).len(), reaching(sample).len()), (2, 2));
-        assert_eq!(reaching("let v = wake::dead_marks();\nlet l = claude::link::all(st);\nuse super::claude::wake;").len(), 2, "a path through the adapter's module, however it starts");
+        assert_eq!(
+            reaching("let v = wake::dead_marks();\nlet l = claude::link::all(st);\nuse super::claude::wake;").len(),
+            2,
+            "a path through the adapter's module, however it starts"
+        );
     }
 
     /// A board nobody keeps: the default presence, which the scene draws nothing from.

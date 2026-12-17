@@ -88,7 +88,8 @@ impl Ty {
     }
 }
 
-const TONES: &[&str] = &["green", "ok", "yellow", "warn", "red", "bad", "orange", "changed", "blue", "claude", "aqua", "purple", "you", "grey", "dim", "fg"];
+const TONES: &[&str] =
+    &["green", "ok", "yellow", "warn", "red", "bad", "orange", "changed", "blue", "claude", "aqua", "purple", "you", "grey", "dim", "fg"];
 /// One todo status vocabulary for both writers: Claude's `set … status` and sulin's tick menu.
 pub const STATUSES: &[&str] = &["todo", "doing", "done", "blocked", "skipped", "next"];
 
@@ -214,7 +215,9 @@ fn lev(a: &str, b: &str) -> usize {
 /// " (did you mean X?)" for the closest candidate within reach, else "".
 pub fn did_you_mean<'a>(word: &str, cands: impl IntoIterator<Item = &'a str>) -> String {
     match cands.into_iter().map(|c| (lev(word, c), c)).min() {
-        Some((d, c)) if d <= 2.max(word.len() / 3) || (word.len() >= 3 && (c.starts_with(word) || word.starts_with(c))) => format!(" (did you mean {c}?)"),
+        Some((d, c)) if d <= 2.max(word.len() / 3) || (word.len() >= 3 && (c.starts_with(word) || word.starts_with(c))) => {
+            format!(" (did you mean {c}?)")
+        }
         _ => String::new(),
     }
 }
@@ -223,7 +226,12 @@ pub fn did_you_mean<'a>(word: &str, cands: impl IntoIterator<Item = &'a str>) ->
 pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
     let Some((_, ty, _)) = k.fields.iter().find(|(f, _, _)| *f == field) else {
         let fields: Vec<&str> = k.fields.iter().map(|f| f.0).collect();
-        return Err(format!("unknown field {field:?} on {}{}; its fields: {}", k.name, did_you_mean(field, fields.iter().copied()), fields.join(" ")));
+        return Err(format!(
+            "unknown field {field:?} on {}{}; its fields: {}",
+            k.name,
+            did_you_mean(field, fields.iter().copied()),
+            fields.join(" ")
+        ));
     };
     if v.is_null() {
         return Ok(());
@@ -270,7 +278,13 @@ fn check_runs(v: &Value, what: &str) -> Result<(), String> {
         match x {
             Value::Null => {}
             Value::String(s) if vellum::widgets::OUTCOMES.contains(&s.as_str()) => {}
-            Value::String(s) => return Err(format!("{what}: {s:?} isn't a run outcome{}; use {} or null", did_you_mean(s, vellum::widgets::OUTCOMES.iter().copied()), vellum::widgets::OUTCOMES.join(" "))),
+            Value::String(s) => {
+                return Err(format!(
+                    "{what}: {s:?} isn't a run outcome{}; use {} or null",
+                    did_you_mean(s, vellum::widgets::OUTCOMES.iter().copied()),
+                    vellum::widgets::OUTCOMES.join(" ")
+                ))
+            }
             other => return Err(format!("{what}: {other} isn't a run outcome; use {} or null", vellum::widgets::OUTCOMES.join(" "))),
         }
     }
@@ -306,14 +320,20 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
         for f in o.keys() {
             let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap", "total", "colors", "color"];
             if !known.contains(&f.as_str()) {
-                return Err(format!("{id}: column {key:?} has an unknown field {f:?}{}; its fields: {}", did_you_mean(f, known.iter().copied()), known.join(" ")));
+                return Err(format!(
+                    "{id}: column {key:?} has an unknown field {f:?}{}; its fields: {}",
+                    did_you_mean(f, known.iter().copied()),
+                    known.join(" ")
+                ));
             }
         }
         let word = |f: &str, opts: &[&'static str], dflt: &str| -> Result<String, String> {
             match o.get(f) {
                 None | Some(Value::Null) => Ok(dflt.to_string()),
                 Some(Value::String(s)) if opts.contains(&s.as_str()) => Ok(s.clone()),
-                Some(Value::String(s)) => Err(format!("{id}: column {key:?} {f} {s:?}: one of {}{}", opts.join(" "), did_you_mean(s, opts.iter().copied()))),
+                Some(Value::String(s)) => {
+                    Err(format!("{id}: column {key:?} {f} {s:?}: one of {}{}", opts.join(" "), did_you_mean(s, opts.iter().copied())))
+                }
                 Some(other) => Err(format!("{id}: column {key:?} {f} must be one of {}, got {other}", opts.join(" "))),
             }
         };
@@ -366,7 +386,9 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
         match o.get("summary") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => {}
             Some(Value::Bool(true)) if kind == "runs" => {}
-            Some(Value::Bool(true)) => return Err(format!("{id}: column {key:?} summary: only a runs column has a failure count (this one is {kind})")),
+            Some(Value::Bool(true)) => {
+                return Err(format!("{id}: column {key:?} summary: only a runs column has a failure count (this one is {kind})"))
+            }
             Some(x) => return Err(format!("{id}: column {key:?} summary must be true or false, got {x}")),
         }
         out.push((key.to_string(), kind));
@@ -380,15 +402,24 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
 fn check_totals(table: &Block, cols: &[(String, String)]) -> Result<(), String> {
     let id = &table.id;
     let Some(v) = table.f.get("totals").filter(|v| !v.is_null()) else { return Ok(()) };
-    let cells = v.as_object().ok_or_else(|| format!("{id}: totals must be an object of cells keyed by column key, such as {{\"title\": \"Total\", \"lines\": 1204}}, got {v}"))?;
+    let cells = v.as_object().ok_or_else(|| {
+        format!("{id}: totals must be an object of cells keyed by column key, such as {{\"title\": \"Total\", \"lines\": 1204}}, got {v}")
+    })?;
     for (k, cell) in cells {
         let Some((_, kind)) = cols.iter().find(|(key, _)| key == k) else {
             let keys: Vec<&str> = cols.iter().map(|(k, _)| k.as_str()).collect();
-            return Err(format!("{id}: totals cell {k:?} names no column{}; the table's columns: {}", did_you_mean(k, keys.iter().copied()), keys.join(" ")));
+            return Err(format!(
+                "{id}: totals cell {k:?} names no column{}; the table's columns: {}",
+                did_you_mean(k, keys.iter().copied()),
+                keys.join(" ")
+            ));
         };
         let pair = kind == "diff" && cell.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|n| n.is_u64()));
         if !(cell.is_string() || cell.is_number() || cell.is_null() || pair) {
-            return Err(format!("{id}: totals cell {k:?} must be text or a number{}, got {cell}", if kind == "diff" { ", or [added, removed]" } else { "" }));
+            return Err(format!(
+                "{id}: totals cell {k:?} must be text or a number{}, got {cell}",
+                if kind == "diff" { ", or [added, removed]" } else { "" }
+            ));
         }
     }
     Ok(())
@@ -408,7 +439,11 @@ fn check_sort(table: &Block, cols: &[(String, String)]) -> Result<(), String> {
     let key = text.strip_suffix(" desc").or_else(|| text.strip_suffix(" asc")).unwrap_or(text).trim_end();
     let keys: Vec<&str> = cols.iter().map(|(k, _)| k.as_str()).collect();
     if !keys.contains(&key) {
-        return Err(format!("{id}: sort {text:?} names no column{}; write a column's key, optionally followed by desc. The table's columns: {}", did_you_mean(key, keys.iter().copied()), keys.join(" ")));
+        return Err(format!(
+            "{id}: sort {text:?} names no column{}; write a column's key, optionally followed by desc. The table's columns: {}",
+            did_you_mean(key, keys.iter().copied()),
+            keys.join(" ")
+        ));
     }
     if cols.iter().any(|(_, kind)| kind == "graph") {
         return Err(format!("{id}: a table with a graph column keeps its rows in the order written (its lanes join neighbouring rows); drop sort"));
@@ -443,17 +478,26 @@ fn check_cells(row: &Block, cols: &[(String, String)]) -> Result<(), String> {
     for (k, cell) in cells {
         let Some((_, kind)) = cols.iter().find(|(key, _)| key == k) else {
             let keys: Vec<&str> = cols.iter().map(|(k, _)| k.as_str()).collect();
-            return Err(format!("{}: cell {k:?} names no column{}; the table's columns: {}", row.id, did_you_mean(k, keys.iter().copied()), keys.join(" ")));
+            return Err(format!(
+                "{}: cell {k:?} names no column{}; the table's columns: {}",
+                row.id,
+                did_you_mean(k, keys.iter().copied()),
+                keys.join(" ")
+            ));
         };
         if kind == "runs" && !cell.is_null() {
             check_runs(cell, &format!("{}: cell {k:?}", row.id))?;
         } else if kind == "diff" && cell.is_array() {
             let counts = cell.as_array().filter(|a| a.len() == 2 && a.iter().all(|n| n.is_u64()));
-            counts.ok_or_else(|| format!("{}: cell {k:?} must be [added, removed], two whole numbers, or text such as \"+128 -41\", got {cell}", row.id))?;
+            counts.ok_or_else(|| {
+                format!("{}: cell {k:?} must be [added, removed], two whole numbers, or text such as \"+128 -41\", got {cell}", row.id)
+            })?;
         } else if let Some(o) = cell.as_object() {
             let id = &row.id;
             if !matches!(kind.as_str(), "text" | "pill" | "bar") {
-                return Err(format!("{id}: cell {k:?} is an object, and only a text, pill or bar column draws one as a pill or a bar (this column is {kind})"));
+                return Err(format!(
+                    "{id}: cell {k:?} is an object, and only a text, pill or bar column draws one as a pill or a bar (this column is {kind})"
+                ));
             }
             if let Some(f) = o.keys().find(|f| !["pill", "bar", "color"].contains(&f.as_str())) {
                 return Err(format!("{id}: cell {k:?} has an unknown field {f:?}{}; a cell object is {{\"pill\": word, \"color\"?: name}} or {{\"bar\": share, \"color\"?: name}}", did_you_mean(f, ["pill", "bar", "color"])));
@@ -500,9 +544,16 @@ pub fn parse_actions(v: &Value, what: &str, reserved: &[char]) -> Result<Vec<Act
     for a in list {
         let o = a.as_object().ok_or_else(|| format!("{what}: an action must be an object {{key, name, label}}, got {a}"))?;
         if let Some(f) = o.keys().find(|f| !["key", "name", "label"].contains(&f.as_str())) {
-            return Err(format!("{what}: an action has an unknown field {f:?}{}; its fields: key name label", did_you_mean(f, ["key", "name", "label"])));
+            return Err(format!(
+                "{what}: an action has an unknown field {f:?}{}; its fields: key name label",
+                did_you_mean(f, ["key", "name", "label"])
+            ));
         }
-        let name = o.get("name").and_then(|n| n.as_str()).filter(|n| valid_id(n)).ok_or_else(|| format!("{what}: an action needs a name (letters, digits, - and _), got {a}"))?;
+        let name = o
+            .get("name")
+            .and_then(|n| n.as_str())
+            .filter(|n| valid_id(n))
+            .ok_or_else(|| format!("{what}: an action needs a name (letters, digits, - and _), got {a}"))?;
         let key = o.get("key").and_then(|k| k.as_str()).unwrap_or("");
         let mut cs = key.chars();
         let k = match (cs.next(), cs.next()) {
@@ -510,7 +561,10 @@ pub fn parse_actions(v: &Value, what: &str, reserved: &[char]) -> Result<Vec<Act
             _ => return Err(format!("{what}: action {name:?} needs a key of one character, got {key:?}")),
         };
         if reserved.contains(&k) {
-            return Err(format!("{what}: action {name:?} can't use the key {k:?}: the pane keeps {}; any other key is free", crate::app::RESERVED_TEXT));
+            return Err(format!(
+                "{what}: action {name:?} can't use the key {k:?}: the pane keeps {}; any other key is free",
+                crate::app::RESERVED_TEXT
+            ));
         }
         if let Some(d) = out.iter().find(|x| x.key == k) {
             return Err(format!("{what}: actions {:?} and {name:?} share the key {k:?}", d.name));
@@ -588,7 +642,15 @@ pub fn action_warnings(d: &Doc) -> Vec<String> {
             }
         }
     });
-    let mut out: Vec<String> = shadowed.iter().map(|((key, near, far, whose), ids)| format!("the key {key:?} runs {near:?} on {} (the block's own action), so {whose} {far:?} on the same key cannot be run there", listed(ids))).collect();
+    let mut out: Vec<String> = shadowed
+        .iter()
+        .map(|((key, near, far, whose), ids)| {
+            format!(
+                "the key {key:?} runs {near:?} on {} (the block's own action), so {whose} {far:?} on the same key cannot be run there",
+                listed(ids)
+            )
+        })
+        .collect();
     for (name, keys) in names.iter().filter(|(_, keys)| keys.len() > 1) {
         let each: Vec<String> = keys.iter().map(|(k, at)| format!("{k:?} on {}", listed(at))).collect();
         out.push(format!("the action {name:?} has different keys: {}; each appends the same event {}.{name}, and where two of these lists apply to one block only the nearer one's key works", each.join(", "), d.id));
@@ -676,7 +738,8 @@ fn check_binding(b: &Block) -> Result<(), String> {
             return Err(format!("{id}: {field} {name:?} isn't a dataset name (letters, digits, - and _)"));
         }
     }
-    let texts = |v: &Value| v.as_array().map(|a| !a.is_empty() && a.iter().all(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false))).unwrap_or(false);
+    let texts =
+        |v: &Value| v.as_array().map(|a| !a.is_empty() && a.iter().all(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false))).unwrap_or(false);
     let needs = |f: &str| -> Result<(), String> {
         match (b.f.get(f).filter(|v| !v.is_null()), bound) {
             (Some(_), None) => Err(format!("{id}: {f} names a field of a dataset's records: it needs {field:?} (a dataset's name) beside it")),
@@ -694,7 +757,11 @@ fn check_binding(b: &Block) -> Result<(), String> {
             match b.f.get("x").filter(|v| !v.is_null()) {
                 None => {}
                 Some(Value::String(s)) if bound.is_some() && !s.is_empty() => {}
-                Some(Value::String(_)) => return Err(format!("{id}: x as one text is a field of a dataset's records and needs \"data\"; without one, x is a list of two labels")),
+                Some(Value::String(_)) => {
+                    return Err(format!(
+                        "{id}: x as one text is a field of a dataset's records and needs \"data\"; without one, x is a list of two labels"
+                    ))
+                }
                 Some(v) if v.as_array().map(|a| a.iter().all(|x| x.is_string())).unwrap_or(false) => {}
                 Some(v) => return Err(format!("{id}: plot x must be a list of two labels, or (with data) a record field, got {v}")),
             }
@@ -729,7 +796,8 @@ fn pick(only: Option<&str>) -> Result<Vec<&'static Kind>, String> {
 
 /// `document` is not a component type: `margin schema document` prints the envelope's fields.
 const DOCUMENT: &str = "document";
-const DOCUMENT_ABOUT: &str = "the board itself: the envelope of a whole-document `margin apply <board>`; a write without purpose or hints keeps the ones it has";
+const DOCUMENT_ABOUT: &str =
+    "the board itself: the envelope of a whole-document `margin apply <board>`; a write without purpose or hints keeps the ones it has";
 
 fn field_json(fields: &[(&str, Ty, &str)]) -> Map<String, Value> {
     fields
@@ -748,7 +816,10 @@ fn field_json(fields: &[(&str, Ty, &str)]) -> Map<String, Value> {
 }
 
 fn field_text(fields: &[(&str, Ty, &str)]) -> String {
-    fields.iter().map(|(f, t, note)| format!("  {f:<11} {}{}\n", t.name(), if note.is_empty() { String::new() } else { format!("  ({note})") })).collect()
+    fields
+        .iter()
+        .map(|(f, t, note)| format!("  {f:<11} {}{}\n", t.name(), if note.is_empty() { String::new() } else { format!("  ({note})") }))
+        .collect()
 }
 
 /// `margin schema [type]`, for reading: the document's own fields first, then each component
@@ -854,8 +925,14 @@ pub enum Op {
         after: Option<String>,
     },
     /// Set one field. `value: null` removes it.
-    Set { id: String, field: String, value: Value },
-    Rm { id: String },
+    Set {
+        id: String,
+        field: String,
+        value: Value,
+    },
+    Rm {
+        id: String,
+    },
     /// Move a block before/after a sibling, or to the end of `parent`.
     Move {
         id: String,
@@ -866,7 +943,9 @@ pub enum Op {
         #[serde(default)]
         parent: Option<String>,
     },
-    Title { value: String },
+    Title {
+        value: String,
+    },
     /// Replace the component with `block.id` in place (same position, same parent), or add it to
     /// `parent` (None = top level) when it doesn't exist yet. A handler's usual write: one line of
     /// stdout carries the whole component, and reconcile-by-id keeps folds and focus.
@@ -912,9 +991,7 @@ impl Op {
                     None => ids.push(id.clone()),
                 }
                 // moving next to a sibling lands in that sibling's parent
-                parent.clone().or_else(|| {
-                    before.as_ref().or(after.as_ref()).and_then(|s| doc.parent_of(s)).map(|p| p.id.clone())
-                })
+                parent.clone().or_else(|| before.as_ref().or(after.as_ref()).and_then(|s| doc.parent_of(s)).map(|p| p.id.clone()))
             }
             Op::Replace { block, parent } => {
                 with_desc(block, &mut ids);
@@ -947,7 +1024,22 @@ impl Doc {
     /// when it is given no document.
     #[cfg(test)]
     pub fn empty(id: &str) -> Doc {
-        Doc { v: 1, id: id.into(), title: id.into(), kind: String::new(), rev: 0, icon: None, blocks: vec![], updated: String::new(), sessions: vec![], by: String::new(), hints: vec![], purpose: String::new(), actions: Value::Null, owned: Default::default() }
+        Doc {
+            v: 1,
+            id: id.into(),
+            title: id.into(),
+            kind: String::new(),
+            rev: 0,
+            icon: None,
+            blocks: vec![],
+            updated: String::new(),
+            sessions: vec![],
+            by: String::new(),
+            hints: vec![],
+            purpose: String::new(),
+            actions: Value::Null,
+            owned: Default::default(),
+        }
     }
     /// The actions on offer for block `id` (None or empty: the board with nothing focused): the
     /// block's own, then its table's when it is a table row, then the board's; a nearer one wins
@@ -1111,18 +1203,14 @@ impl Doc {
                 }
                 let list = match parent {
                     None => &mut self.blocks,
-                    Some(p) => {
-                        &mut Self::find_mut(&mut self.blocks, p).ok_or_else(|| format!("no parent {p:?}"))?.children
-                    }
+                    Some(p) => &mut Self::find_mut(&mut self.blocks, p).ok_or_else(|| format!("no parent {p:?}"))?.children,
                 };
                 if block.id.is_empty() {
                     block.id = String::new();
                 }
                 let at = match (before, after) {
                     (Some(s), _) => list.iter().position(|b| &b.id == s).ok_or_else(|| format!("no sibling {s:?}"))?,
-                    (None, Some(s)) => {
-                        list.iter().position(|b| &b.id == s).ok_or_else(|| format!("no sibling {s:?}"))? + 1
-                    }
+                    (None, Some(s)) => list.iter().position(|b| &b.id == s).ok_or_else(|| format!("no sibling {s:?}"))? + 1,
                     _ => list.len(),
                 };
                 list.insert(at, block);
@@ -1139,7 +1227,10 @@ impl Doc {
                 // fields whose value is checked against the block's surroundings (a row's cells
                 // against its table's columns, a table's columns against its rows): check the
                 // block as it would be, before it changes
-                if matches!((b.kind.as_str(), field.as_str()), ("tr", "cells") | ("table", "columns") | ("runs", "values") | ("timeline" | "span" | "meter", _)) {
+                if matches!(
+                    (b.kind.as_str(), field.as_str()),
+                    ("tr", "cells") | ("table", "columns") | ("runs", "values") | ("timeline" | "span" | "meter", _)
+                ) {
                     let mut next = b.clone();
                     next.f.insert(field.clone(), value.clone());
                     check_under(&next, self.parent_of(id))?;
@@ -1188,9 +1279,7 @@ impl Doc {
                 let i = list.iter().position(|b| &b.id == id).unwrap();
                 let b = list.remove(i);
                 let target = match parent {
-                    Some(p) => {
-                        &mut Self::find_mut(&mut self.blocks, p).ok_or_else(|| format!("no parent {p:?}"))?.children
-                    }
+                    Some(p) => &mut Self::find_mut(&mut self.blocks, p).ok_or_else(|| format!("no parent {p:?}"))?.children,
                     None => {
                         let sib = before.as_ref().or(after.as_ref()).ok_or("move needs --before, --after or --parent")?;
                         Self::list_of(&mut self.blocks, sib).ok_or_else(|| format!("no sibling {sib:?}"))?
@@ -1344,7 +1433,8 @@ mod tests {
     fn replace_in_place_or_add() {
         let mut d = doc();
         let mut s: Block = serde_json::from_value(json!({"type": "section", "id": "steps", "title": "New", "children": [
-            {"type": "todo", "id": "t9", "text": "nine"}]})).unwrap();
+            {"type": "todo", "id": "t9", "text": "nine"}]}))
+        .unwrap();
         d.apply(&Op::Replace { block: s.clone(), parent: None }).unwrap();
         assert_eq!(d.ids(), vec!["steps", "t9", "p"], "replaced where it stood, children and all");
         s.id = "fresh".into();
@@ -1382,7 +1472,10 @@ mod tests {
         assert!(schema_json(Some("document")).unwrap()["document"]["fields"]["title"].is_object());
         assert!(schema_json(Some("todo")).unwrap().get("document").is_none());
         // a document with each of the described fields is one the store's envelope takes
-        let d: Doc = serde_json::from_value(serde_json::json!({"id": "a", "v": 1, "title": "T", "purpose": "p", "hints": ["k  v"], "kind": "dashboard", "blocks": []})).unwrap();
+        let d: Doc = serde_json::from_value(
+            serde_json::json!({"id": "a", "v": 1, "title": "T", "purpose": "p", "hints": ["k  v"], "kind": "dashboard", "blocks": []}),
+        )
+        .unwrap();
         assert_eq!((d.title.as_str(), d.purpose.as_str(), d.kind.as_str(), d.hints.len()), ("T", "p", "dashboard", 1));
     }
 
@@ -1422,7 +1515,9 @@ mod tests {
     #[test]
     fn decidable_ids_come_from_text_not_position() {
         let mk = |texts: &[&str]| {
-            let mut d: Doc = serde_json::from_value(json!({"id": "x", "blocks": texts.iter().map(|t| json!({"type": "todo", "text": t})).collect::<Vec<_>>()})).unwrap();
+            let mut d: Doc =
+                serde_json::from_value(json!({"id": "x", "blocks": texts.iter().map(|t| json!({"type": "todo", "text": t})).collect::<Vec<_>>()}))
+                    .unwrap();
             d.normalize().unwrap();
             d.ids()
         };
@@ -1476,7 +1571,8 @@ mod tests {
         assert!(e.contains("graph column") && e.contains("drop sort"), "{e}");
         // a totals row: cells under the table's own keys, and functions a column can compute
         let totals = |t: Value, cols: Value| check_block(&block(json!({"type": "table", "id": "t", "totals": t, "columns": cols})));
-        let three = json!([{"key": "pr", "total": "count"}, {"key": "n", "kind": "num", "total": "avg"}, {"key": "d", "kind": "diff", "total": "sum"}]);
+        let three =
+            json!([{"key": "pr", "total": "count"}, {"key": "n", "kind": "num", "total": "avg"}, {"key": "d", "kind": "diff", "total": "sum"}]);
         totals(json!({"pr": "Total", "n": 12.5, "d": [3, 4]}), three.clone()).unwrap();
         totals(json!({"d": "+3 -4"}), three.clone()).unwrap();
         assert!(totals(json!({"nn": 1}), three.clone()).unwrap_err().contains("names no column (did you mean n?)"));
@@ -1501,7 +1597,8 @@ mod tests {
         t2.children.push(todo("t1"));
         assert!(check_block(&t2).unwrap_err().contains("holds only tr rows"));
         // the standalone strip
-        check_block(&block(json!({"type": "runs", "id": "n", "label": "nightly", "values": ["ok", "skip", "running", null], "summary": true}))).unwrap();
+        check_block(&block(json!({"type": "runs", "id": "n", "label": "nightly", "values": ["ok", "skip", "running", null], "summary": true})))
+            .unwrap();
         assert!(check_block(&block(json!({"type": "runs", "id": "n", "values": ["pass"]}))).unwrap_err().contains("isn't a run outcome"));
         assert!(check_block(&block(json!({"type": "runs", "id": "n", "values": "ok"}))).is_err());
         check_block(&block(json!({"type": "rule", "id": "r", "text": "Reviews"}))).unwrap();
@@ -1514,7 +1611,10 @@ mod tests {
         d.apply(&Op::Replace { block: tr(json!({"pr": "#2", "title": "two again"})), parent: None }).unwrap();
         assert_eq!(d.parent_of("r").unwrap().id, "prs", "replaced where it stood");
         assert!(d.clone().apply(&Op::Move { id: "r".into(), before: None, after: None, parent: Some("s".into()) }).is_err());
-        assert!(d.clone().apply(&Op::Move { id: "s".into(), before: Some("r".into()), after: None, parent: None }).is_err(), "a section can't move into a table");
+        assert!(
+            d.clone().apply(&Op::Move { id: "s".into(), before: Some("r".into()), after: None, parent: None }).is_err(),
+            "a section can't move into a table"
+        );
         d.apply(&Op::Move { id: "r".into(), before: Some("pr1".into()), after: None, parent: None }).unwrap();
         let set = |id: &str, f: &str, v: Value| Op::Set { id: id.into(), field: f.into(), value: v };
         assert!(d.clone().apply(&set("r", "cells", json!({"nope": 1}))).unwrap_err().contains("names no column"));
@@ -1530,7 +1630,17 @@ mod tests {
         let cols = json!([{"key": "n"}, {"key": "st", "kind": "pill", "colors": {"merged": "purple", "odd": "#aabbcc"}}, {"key": "b", "kind": "bar", "color": "green"}, {"key": "ci", "kind": "runs"}]);
         assert_eq!(dressed(cols.clone(), json!({"n": {"pill": "hot", "color": "red"}, "st": "merged", "b": 0.4})), Ok(()));
         assert_eq!(dressed(cols.clone(), json!({"n": {"bar": [3, 10]}, "st": {"pill": "x"}, "b": [3, 10]})), Ok(()));
-        for bad in [json!({"b": "half"}), json!({"b": [1, 0]}), json!({"b": [1, 2, 3]}), json!({"n": {"pill": "a", "bar": 1}}), json!({"n": {"pil": "a"}}), json!({"n": {"pill": "a", "color": "plaid"}}), json!({"n": {}}), json!({"ci": {"pill": "a"}}), json!({"n": {"bar": "x"}})] {
+        for bad in [
+            json!({"b": "half"}),
+            json!({"b": [1, 0]}),
+            json!({"b": [1, 2, 3]}),
+            json!({"n": {"pill": "a", "bar": 1}}),
+            json!({"n": {"pil": "a"}}),
+            json!({"n": {"pill": "a", "color": "plaid"}}),
+            json!({"n": {}}),
+            json!({"ci": {"pill": "a"}}),
+            json!({"n": {"bar": "x"}}),
+        ] {
             assert!(dressed(cols.clone(), bad.clone()).is_err(), "{bad}");
         }
         let e = dressed(json!([{"key": "st", "kind": "pill", "colors": {"merged": "plaid"}}]), json!({})).unwrap_err();
@@ -1560,7 +1670,9 @@ mod tests {
         assert!(parse_line(r#"{"type":"row","text":"no id"}"#).is_err());
         // apply's extras: multi-field set, a component's parent, several lines as one write
         assert_eq!(parse_line(r#"{"op":"set","id":"t1","fields":{"a":"x","b":null}}"#).unwrap().len(), 2);
-        assert!(matches!(&parse_line(r#"{"type":"todo","id":"t9","parent":"steps"}"#).unwrap()[..], [Op::Replace { parent: Some(p), block }] if p == "steps" && !block.f.contains_key("parent")));
+        assert!(
+            matches!(&parse_line(r#"{"type":"todo","id":"t9","parent":"steps"}"#).unwrap()[..], [Op::Replace { parent: Some(p), block }] if p == "steps" && !block.f.contains_key("parent"))
+        );
         assert_eq!(parse_input("{\"op\":\"rm\",\"id\":\"a\"}\n# c\n[{\"op\":\"rm\",\"id\":\"b\"}]").unwrap().len(), 2);
         assert!(parse_input("{\"op\":\"rm\",\"id\":\"a\"}\nnope").unwrap_err().starts_with("line 2"));
         assert!(parse_line(r#"{"what":1}"#).is_err());
@@ -1580,21 +1692,37 @@ mod tests {
         // a row's own against the board's
         let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": [
             {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "e", "name": "retry"}]}]}));
-        assert_eq!(action_warnings(&d), [r#"the key 'e' runs "retry" on pr-1 (the block's own action), so the board's "refresh" on the same key cannot be run there"#]);
-        assert_eq!(d.actions_for(Some("pr-1")).iter().map(|a| (a.key, a.name.as_str())).collect::<Vec<_>>(), [('e', "retry")], "the warning says what the pane does");
+        assert_eq!(
+            action_warnings(&d),
+            [r#"the key 'e' runs "retry" on pr-1 (the block's own action), so the board's "refresh" on the same key cannot be run there"#]
+        );
+        assert_eq!(
+            d.actions_for(Some("pr-1")).iter().map(|a| (a.key, a.name.as_str())).collect::<Vec<_>>(),
+            [('e', "retry")],
+            "the warning says what the pane does"
+        );
         // a table's against the board's, and a row's own against its table's
         let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": [
             {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": [{"key": "e", "name": "retry"}, {"key": "X", "name": "cancel"}], "children": [
                 {"type": "tr", "id": "job-1", "cells": {"name": "a"}},
                 {"type": "tr", "id": "job-2", "cells": {"name": "b"}, "actions": [{"key": "X", "name": "drop"}]}]}]}));
-        assert_eq!(action_warnings(&d), [
-            r#"the key 'e' runs "retry" on job (the block's own action), so the board's "refresh" on the same key cannot be run there"#,
-            r#"the key 'X' runs "drop" on job-2 (the block's own action), so the table "job"'s "cancel" on the same key cannot be run there"#,
-        ]);
+        assert_eq!(
+            action_warnings(&d),
+            [
+                r#"the key 'e' runs "retry" on job (the block's own action), so the board's "refresh" on the same key cannot be run there"#,
+                r#"the key 'X' runs "drop" on job-2 (the block's own action), so the table "job"'s "cancel" on the same key cannot be run there"#,
+            ]
+        );
         // many rows with the same clash are one line
-        let rows: Vec<Value> = (1..=6).map(|i| json!({"type": "row", "id": format!("r-{i}"), "text": "t", "actions": [{"key": "e", "name": "retry"}]})).collect();
+        let rows: Vec<Value> =
+            (1..=6).map(|i| json!({"type": "row", "id": format!("r-{i}"), "text": "t", "actions": [{"key": "e", "name": "retry"}]})).collect();
         let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": rows}));
-        assert_eq!(action_warnings(&d), [r#"the key 'e' runs "retry" on r-1, r-2, r-3 and 3 more (the block's own action), so the board's "refresh" on the same key cannot be run there"#]);
+        assert_eq!(
+            action_warnings(&d),
+            [
+                r#"the key 'e' runs "retry" on r-1, r-2, r-3 and 3 more (the block's own action), so the board's "refresh" on the same key cannot be run there"#
+            ]
+        );
     }
 
     /// One action name on different keys in different lists of the board.
@@ -1604,10 +1732,13 @@ mod tests {
             {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": [{"key": "e", "name": "retry"}], "children": [{"type": "tr", "id": "job-1", "cells": {"name": "a"}}]},
             {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "r", "name": "retry"}]},
             {"type": "row", "id": "pr-2", "text": "two", "actions": [{"key": "r", "name": "retry"}, {"key": "U", "name": "refresh"}]}]}));
-        assert_eq!(action_warnings(&d), [
-            r#"the action "refresh" has different keys: 'u' on the board, 'U' on pr-2; each appends the same event ci.refresh, and where two of these lists apply to one block only the nearer one's key works"#,
-            r#"the action "retry" has different keys: 'e' on job, 'r' on pr-1 and pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#,
-        ]);
+        assert_eq!(
+            action_warnings(&d),
+            [
+                r#"the action "refresh" has different keys: 'u' on the board, 'U' on pr-2; each appends the same event ci.refresh, and where two of these lists apply to one block only the nearer one's key works"#,
+                r#"the action "retry" has different keys: 'e' on job, 'r' on pr-1 and pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#,
+            ]
+        );
     }
 
     /// A board whose lists agree trips nothing: the same key for the same name at every level,
@@ -1622,7 +1753,9 @@ mod tests {
         assert_eq!(action_warnings(&d), Vec::<String>::new());
         assert_eq!(action_warnings(&doc()), Vec::<String>::new());
         // what is stored unparsed (an old file, edited by hand) warns of nothing and panics on nothing
-        let d = board(json!({"id": "ci", "title": "CI", "actions": "nonsense", "blocks": [{"type": "row", "id": "a", "text": "t", "actions": [{"key": "toolong", "name": "x"}]}]}));
+        let d = board(
+            json!({"id": "ci", "title": "CI", "actions": "nonsense", "blocks": [{"type": "row", "id": "a", "text": "t", "actions": [{"key": "toolong", "name": "x"}]}]}),
+        );
         assert_eq!(action_warnings(&d), Vec::<String>::new());
     }
 }

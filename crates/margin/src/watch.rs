@@ -307,7 +307,8 @@ impl PidFd {
             std::thread::sleep(max.min(Duration::from_millis(20)));
             return;
         }
-        let mut fds: Vec<libc::pollfd> = std::iter::once(self.0).chain(interrupts.iter().copied()).map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+        let mut fds: Vec<libc::pollfd> =
+            std::iter::once(self.0).chain(interrupts.iter().copied()).map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, millis(max)) };
     }
 }
@@ -328,7 +329,9 @@ fn millis(d: Duration) -> i32 {
 
 /// Is process `pid` there? (`kill(pid, 0)`: a process of another user counts as there.)
 pub fn alive(pid: u32) -> bool {
-    pid > 0 && pid <= i32::MAX as u32 && (unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    pid > 0
+        && pid <= i32::MAX as u32
+        && (unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 // --- the watch ---

@@ -66,7 +66,9 @@ fn status_of(span: &Block) -> Status {
 pub fn check(b: &Block, parent: Option<&Block>) -> Result<(), String> {
     let id = &b.id;
     let time = |f: &str| match b.f.get(f).filter(|v| !v.is_null()) {
-        Some(v) if time_of(Some(v)).is_none() => Err(format!("{id}: {f} must be a time (RFC 3339 such as 2026-12-15T10:02:00Z, or unix seconds), got {v}")),
+        Some(v) if time_of(Some(v)).is_none() => {
+            Err(format!("{id}: {f} must be a time (RFC 3339 such as 2026-12-15T10:02:00Z, or unix seconds), got {v}"))
+        }
         _ => Ok(()),
     };
     match (b.kind.as_str(), parent.map(|p| p.kind.as_str())) {
@@ -125,11 +127,17 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             label: name,
             spans: spans
                 .iter()
-                .map(|s| Span { label: s.s("text"), start: time_of(s.f.get("start")).unwrap_or(f64::NAN), end: time_of(s.f.get("end")), status: status_of(s) })
+                .map(|s| Span {
+                    label: s.s("text"),
+                    start: time_of(s.f.get("start")).unwrap_or(f64::NAN),
+                    end: time_of(s.f.get("end")),
+                    status: status_of(s),
+                })
                 .collect(),
         })
         .collect();
-    let picked = cx.focused.and_then(|f| groups.iter().enumerate().find_map(|(li, (_, spans))| spans.iter().position(|s| s.id == f).map(|si| (li, si))));
+    let picked =
+        cx.focused.and_then(|f| groups.iter().enumerate().find_map(|(li, (_, spans))| spans.iter().position(|s| s.id == f).map(|si| (li, si))));
     let tl = Timeline {
         window: window_secs(b.s("window")).ok().flatten().map(Window::Last).unwrap_or(Window::Fit),
         // a pinned `now` is a picture of one moment: nothing in it moves

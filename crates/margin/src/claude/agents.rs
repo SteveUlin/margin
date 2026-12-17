@@ -300,7 +300,9 @@ impl Agent {
                         let s = c["text"].as_str().unwrap_or("").trim();
                         if !s.is_empty() {
                             self.said = s.to_string();
-                            if let Some(first) = s.lines().map(|l| l.trim().trim_start_matches(['#', '-', '*', ' ']).replace("**", "")).find(|l| !l.is_empty()) {
+                            if let Some(first) =
+                                s.lines().map(|l| l.trim().trim_start_matches(['#', '-', '*', ' ']).replace("**", "")).find(|l| !l.is_empty())
+                            {
                                 self.notes.push(first);
                             }
                         }
@@ -396,7 +398,13 @@ impl Agent {
                 } else {
                     turns.push((p.at + WAIT_SECS, Phase::Waiting));
                 }
-                on = if !p.why.is_empty() { p.why } else if p.test { p.long } else { "" };
+                on = if !p.why.is_empty() {
+                    p.why
+                } else if p.test {
+                    p.long
+                } else {
+                    ""
+                };
             }
             None if t.last > 0.0 => {
                 turns.push((t.last + if t.idle_turn { WAIT_SECS } else { STALL_SECS }, Phase::Waiting));
@@ -525,7 +533,11 @@ impl Track {
             }
             Class::Test => Phase::Testing,
             Class::Diff => Phase::Reviewing,
-            Class::Read if reviewer || call.paths.iter().any(|p| self.edited.contains(p)) || self.edited.iter().any(|e| call.text.contains(e.as_str())) => Phase::Reviewing,
+            Class::Read
+                if reviewer || call.paths.iter().any(|p| self.edited.contains(p)) || self.edited.iter().any(|e| call.text.contains(e.as_str())) =>
+            {
+                Phase::Reviewing
+            }
             Class::Read => Phase::Planning,
         };
         let prev = self.votes.back().copied();
@@ -538,7 +550,8 @@ impl Track {
             return;
         }
         let count = |p: Phase| self.votes.iter().filter(|v| **v == p).count();
-        let mut tally: Vec<(usize, Phase)> = [Phase::Planning, Phase::Coding, Phase::Testing, Phase::Reviewing].into_iter().map(|p| (count(p), p)).collect();
+        let mut tally: Vec<(usize, Phase)> =
+            [Phase::Planning, Phase::Coding, Phase::Testing, Phase::Reviewing].into_iter().map(|p| (count(p), p)).collect();
         tally.sort_by(|a, b| b.0.cmp(&a.0));
         if tally[0].0 > tally[1].0 {
             self.phase = tally[0].1;
@@ -622,7 +635,11 @@ fn shell(cmd: &str) -> Call {
                 if seg.contains("<<") {
                     // a script on stdin: an edit when it writes or rewrites (agents here patch
                     // files with `s.replace(a, b)` scripts, some through an `edit(path, …)` helper)
-                    if ["write(", "write_text(", "replace(", "edit(", "sub("].iter().any(|k| bodies.contains(k)) { Class::Edit } else { Class::None }
+                    if ["write(", "write_text(", "replace(", "edit(", "sub("].iter().any(|k| bodies.contains(k)) {
+                        Class::Edit
+                    } else {
+                        Class::None
+                    }
                 } else if words.iter().skip(1).any(|w| w.contains("test")) {
                     Class::Test
                 } else {
@@ -633,9 +650,17 @@ fn shell(cmd: &str) -> Call {
             "sed" | "perl" if words.iter().skip(1).any(|w| w.starts_with("-i") || w.starts_with("-pi")) => Class::Edit,
             "tee" | "patch" => Class::Edit,
             "cat" | "echo" | "printf" if redirects(&seg) => Class::Edit,
-            "cat" | "sed" | "grep" | "rg" | "ugrep" | "ls" | "head" | "tail" | "wc" | "find" | "fd" | "jq" | "awk" | "cut" | "tree" | "stat" | "bat" | "nl" => Class::Read,
+            "cat" | "sed" | "grep" | "rg" | "ugrep" | "ls" | "head" | "tail" | "wc" | "find" | "fd" | "jq" | "awk" | "cut" | "tree" | "stat"
+            | "bat" | "nl" => Class::Read,
             "sleep" => {
-                let n = sub.trim_end_matches(['s', 'm', 'h']).parse::<f64>().unwrap_or(0.0) * if sub.ends_with('m') { 60.0 } else if sub.ends_with('h') { 3600.0 } else { 1.0 };
+                let n = sub.trim_end_matches(['s', 'm', 'h']).parse::<f64>().unwrap_or(0.0)
+                    * if sub.ends_with('m') {
+                        60.0
+                    } else if sub.ends_with('h') {
+                        3600.0
+                    } else {
+                        1.0
+                    };
                 waits |= n >= 20.0;
                 Class::None
             }
@@ -648,7 +673,11 @@ fn shell(cmd: &str) -> Call {
         cmd.split(|c: char| !(c.is_alphanumeric() || "_-./".contains(c)))
             .filter(|t| t.contains('/'))
             .map(base)
-            .filter(|b| b.rsplit_once('.').map(|(n, e)| !n.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_alphanumeric())).unwrap_or(false))
+            .filter(|b| {
+                b.rsplit_once('.')
+                    .map(|(n, e)| !n.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_alphanumeric()))
+                    .unwrap_or(false)
+            })
             .collect()
     } else {
         Vec::new()
@@ -681,7 +710,8 @@ fn strip_heredocs(cmd: &str) -> (String, String) {
         outside.push_str(line);
         outside.push('\n');
         if let Some(i) = line.find("<<").filter(|i| !line[*i..].starts_with("<<<")) {
-            let word: String = line[i + 2..].trim_start_matches(['-', '~', ' ', '\'', '"', '\\']).chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            let word: String =
+                line[i + 2..].trim_start_matches(['-', '~', ' ', '\'', '"', '\\']).chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             tag = Some(word).filter(|w| !w.is_empty());
         }
     }
@@ -778,7 +808,11 @@ mod tests {
     use super::*;
 
     fn agent(dir: &Path, id: &str, prompt: &str, ts: &str, finished: bool, lines: &[&str]) {
-        std::fs::write(dir.join(format!("agent-{id}.meta.json")), format!(r#"{{"agentType":"general-purpose","description":"review {id}","finished":{finished}}}"#)).unwrap();
+        std::fs::write(
+            dir.join(format!("agent-{id}.meta.json")),
+            format!(r#"{{"agentType":"general-purpose","description":"review {id}","finished":{finished}}}"#),
+        )
+        .unwrap();
         let mut t = vec![format!(r#"{{"type":"user","promptId":"{prompt}","timestamp":"{ts}","message":{{"content":"go"}}}}"#)];
         t.extend(lines.iter().map(|s| s.to_string()));
         std::fs::write(dir.join(format!("agent-{id}.jsonl")), t.join("\n")).unwrap();
@@ -800,7 +834,11 @@ mod tests {
         let g = &gs[0];
         assert_eq!((g.agents.len(), g.done()), (2, 1));
         assert_eq!(g.agents[0].tool_count(), 3);
-        assert_eq!(g.agents[0].steps.iter().map(|s| (s.tool.as_str(), s.n)).collect::<Vec<_>>(), [("Read", 2), ("Grep", 1)], "a run of one tool folds");
+        assert_eq!(
+            g.agents[0].steps.iter().map(|s| (s.tool.as_str(), s.n)).collect::<Vec<_>>(),
+            [("Read", 2), ("Grep", 1)],
+            "a run of one tool folds"
+        );
         assert_eq!(g.agents[0].said, "found 2 bugs");
         assert_eq!(g.agents[1].said, "now checking the lock");
         assert_eq!(g.agents[0].notes, ["found 2 bugs"]);
@@ -858,7 +896,11 @@ mod tests {
         l.extend(numbered(|i, s| edit(i, s, "/r/src/a.rs"), 5, 3));
         assert_eq!(parsed("Add tabs", &l).phase(now(17)), Phase::Coding);
 
-        l.extend(numbered(|i, s| sh(i, s, if i % 2 == 0 { "cargo test --workspace 2>&1 | tail -5" } else { "cd /r && cargo build 2>&1 | grep -E '^error' -A8" }), 8, 2));
+        l.extend(numbered(
+            |i, s| sh(i, s, if i % 2 == 0 { "cargo test --workspace 2>&1 | tail -5" } else { "cd /r && cargo build 2>&1 | grep -E '^error' -A8" }),
+            8,
+            2,
+        ));
         assert_eq!(parsed("Add tabs", &l).phase(now(21)), Phase::Testing);
 
         l.extend([sh(10, 22, "jj diff --stat"), look(11, 24, "/r/src/a.rs")]);
@@ -867,7 +909,10 @@ mod tests {
         // a review agent never edits: its reading is the review
         assert_eq!(parsed("Review vellum toolkit crate", &reads).phase(now(10)), Phase::Reviewing);
         assert_eq!(Phase::Coding.label(), "coding");
-        assert_eq!([Phase::Planning, Phase::Testing, Phase::Reviewing, Phase::Waiting, Phase::Done].map(Phase::label), ["planning", "testing", "reviewing", "waiting", "done"]);
+        assert_eq!(
+            [Phase::Planning, Phase::Testing, Phase::Reviewing, Phase::Waiting, Phase::Done].map(Phase::label),
+            ["planning", "testing", "reviewing", "waiting", "done"]
+        );
     }
 
     #[test]
@@ -876,12 +921,23 @@ mod tests {
         assert_eq!(c("python3 - <<'E'\np='crates/margin/src/doc.rs'\ns=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nE"), Class::Edit);
         assert_eq!(c("cat > /tmp/x/run.py <<'EOF'\nimport os\ncargo test\nEOF"), Class::Edit, "a here-document's body is not commands");
         assert_eq!(c("sed -i 's/a/b/' src/a.rs"), Class::Edit);
-        assert_eq!(c("sed -n 1,60p tests/e2e/ptyhost.py; grep -n \"cargo test\" README.md"), Class::Read, "reading a test, or a file that mentions one, is not testing");
+        assert_eq!(
+            c("sed -n 1,60p tests/e2e/ptyhost.py; grep -n \"cargo test\" README.md"),
+            Class::Read,
+            "reading a test, or a file that mentions one, is not testing"
+        );
         assert_eq!(c("cd /r && cargo build 2>&1 | tail -2 && date -u +%FT%TZ"), Class::Test);
         assert_eq!(c("timeout 120 python3 tests/e2e/idle.py"), Class::Test);
         assert_eq!(c("FOO=1 npm run test -- --watch=false"), Class::Test);
-        assert_eq!(c("for i in 1 2; do ./target/debug/margin set margin t$i status doing >/dev/null; done"), Class::None, "ticking the plan says nothing");
-        assert_eq!(c("python3 - <<'EOF'\nimport sys; sys.path.insert(0,'/tmp/s')\nfrom ed import edit\nedit('crates/margin/src/app.rs', [(a, b)])\nEOF"), Class::Edit);
+        assert_eq!(
+            c("for i in 1 2; do ./target/debug/margin set margin t$i status doing >/dev/null; done"),
+            Class::None,
+            "ticking the plan says nothing"
+        );
+        assert_eq!(
+            c("python3 - <<'EOF'\nimport sys; sys.path.insert(0,'/tmp/s')\nfrom ed import edit\nedit('crates/margin/src/app.rs', [(a, b)])\nEOF"),
+            Class::Edit
+        );
         assert_eq!(c("python3 - <<'EOF'\nprint(open('a.json').read()[:200])\nEOF"), Class::None);
         assert_eq!(c("until cargo build 2>&1 | grep -q Finished; do sleep 10; done"), Class::Test);
         assert_eq!(c("jj diff -r @ | head -80"), Class::Diff);
@@ -958,7 +1014,10 @@ mod tests {
             (a.phase(now(10 + after)), a.waiting_why(now(10 + after)))
         };
         let sh = |cmd: &str, after: u32| waiting("Bash", serde_json::json!({"command": cmd}), after);
-        assert_eq!(sh("until cargo test --workspace 2>&1 | grep -q 'test result: ok'; do sleep 30; done", 60), (Phase::Waiting, Some("retrying tests")));
+        assert_eq!(
+            sh("until cargo test --workspace 2>&1 | grep -q 'test result: ok'; do sleep 30; done", 60),
+            (Phase::Waiting, Some("retrying tests"))
+        );
         assert_eq!(sh("for i in 1 2 3; do cargo build && break; sleep 5; done", 301), (Phase::Waiting, Some("retrying tests")));
         assert_eq!(sh("sleep 600", 60), (Phase::Waiting, Some("sleep")));
         assert_eq!(sh("sleep 60; cargo build 2>&1 | tail", 40), (Phase::Waiting, Some("sleep")));
@@ -991,7 +1050,16 @@ mod tests {
         parked.push(serde_json::json!({"type": "assistant", "timestamp": at(10), "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Waiting for the suite."}]}}).to_string());
         let mut done = sh("sleep 600");
         done.finished = true;
-        let agents = [sh("sleep 600"), sh("rsync -a big/ copy/"), sh("cargo test --workspace"), sh("until cargo test; do sleep 30; done"), with("Agent", serde_json::json!({"description": "review", "prompt": "…"})), parsed("x", &parked), parsed("x", &numbered(|i, s| edit(i, s, "/r/src/a.rs"), 1, 3)), done];
+        let agents = [
+            sh("sleep 600"),
+            sh("rsync -a big/ copy/"),
+            sh("cargo test --workspace"),
+            sh("until cargo test; do sleep 30; done"),
+            with("Agent", serde_json::json!({"description": "review", "prompt": "…"})),
+            parsed("x", &parked),
+            parsed("x", &numbered(|i, s| edit(i, s, "/r/src/a.rs"), 1, 3)),
+            done,
+        ];
         for a in &agents {
             let w = a.worker();
             assert_eq!((w.name.as_str(), w.finished), (a.who().as_str(), a.finished));
@@ -1034,7 +1102,10 @@ mod tests {
         assert_eq!(plan_in("margin set margin ag-tabs-1 status done"), None);
         assert_eq!(plan_in("grep -n 'add margin - section' notes.md"), None, "not a margin command");
         // the first section it makes is its plan; later ones are content
-        let a = parsed("x", &[sh(1, 2, "ls"), sh(2, 4, "margin add work - section ag-a title=A"), sh(3, 6, "margin add work - section findings title=F")]);
+        let a = parsed(
+            "x",
+            &[sh(1, 2, "ls"), sh(2, 4, "margin add work - section ag-a title=A"), sh(3, 6, "margin add work - section findings title=F")],
+        );
         assert_eq!(a.plan, Some(("work".into(), "ag-a".into())));
         assert_eq!(a.who(), "x", "the description names the row, not the section id");
         assert_eq!(parsed("Fix the parser", &[sh(1, 2, "ls")]).who(), "Fix the parser");
@@ -1043,13 +1114,16 @@ mod tests {
     #[test]
     fn plan_progress_follows_the_plan_as_it_changes() {
         use crate::doc::{Block, Doc};
-        let todo = |id: &str, text: &str, status: &str| -> Block { serde_json::from_value(serde_json::json!({"type": "todo", "id": id, "text": text, "status": status})).unwrap() };
+        let todo = |id: &str, text: &str, status: &str| -> Block {
+            serde_json::from_value(serde_json::json!({"type": "todo", "id": id, "text": text, "status": status})).unwrap()
+        };
         let mut doc: Doc = serde_json::from_value(serde_json::json!({"id": "work", "blocks": [
             {"type": "section", "id": "ag-a", "title": "Agent a", "children": [
                 {"type": "todo", "id": "a1", "text": "Read", "status": "done"},
                 {"type": "todo", "id": "a2", "text": "Build", "status": "doing"},
                 {"type": "todo", "id": "a3", "text": "Test"}]},
-            {"type": "section", "id": "other", "children": [{"type": "todo", "id": "o1", "text": "not its"}]}]})).unwrap();
+            {"type": "section", "id": "other", "children": [{"type": "todo", "id": "o1", "text": "not its"}]}]}))
+        .unwrap();
         let mut state = crate::store::State::default();
         let a = parsed("x", &[sh(1, 2, "margin add work - section ag-a title=A")]);
         let p = a.plan_progress(&doc, &state).unwrap();
@@ -1065,7 +1139,10 @@ mod tests {
         assert_eq!(p.bar(5), "▱▱▱▱▱");
 
         // a status sulin set in the pane (state) wins over the block's, as in the pane
-        state.decisions.insert("a2".into(), serde_json::from_value(serde_json::json!({"kind": "status", "value": "done", "by": "sulin", "seq": 1, "at": T0, "via": "pane"})).unwrap());
+        state.decisions.insert(
+            "a2".into(),
+            serde_json::from_value(serde_json::json!({"kind": "status", "value": "done", "by": "sulin", "seq": 1, "at": T0, "via": "pane"})).unwrap(),
+        );
         let p = a.plan_progress(&doc, &state).unwrap();
         assert_eq!((p.done, p.total, p.current.as_str()), (1, 3, "Test"), "no step is doing: the first not done is next");
         for b in &mut doc.blocks[0].children {
@@ -1095,7 +1172,10 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let (meta, log) = (d.join("agent-i1.meta.json"), d.join("agent-i1.jsonl"));
         std::fs::write(&meta, r#"{"agentType":"general-purpose","description":"inc"}"#).unwrap();
-        let first = format!("{{\"type\":\"user\",\"promptId\":\"p\",\"timestamp\":\"{T0}\",\"message\":{{\"content\":\"go\"}}}}\n{}\n", edit(1, 2, "/r/a.rs"));
+        let first = format!(
+            "{{\"type\":\"user\",\"promptId\":\"p\",\"timestamp\":\"{T0}\",\"message\":{{\"content\":\"go\"}}}}\n{}\n",
+            edit(1, 2, "/r/a.rs")
+        );
         std::fs::write(&log, &first).unwrap();
         let a = read(&meta).unwrap();
         assert_eq!((a.tool_count(), a.prompt.as_str(), a.started.as_str()), (1, "p", T0));
@@ -1154,7 +1234,14 @@ mod tests {
         for a in gs.iter().flat_map(|g| &g.agents) {
             let p = a.plan_progress_in(&st);
             let bar = p.as_ref().map(|p| format!("{} {}/{}  {}", p.bar(5), p.done, p.total, p.current)).unwrap_or_default();
-            println!("{:<10} {:<34} {:<10} {:>4}  {:?} {bar}", a.who().chars().take(10).collect::<String>(), a.description, a.phase(now).label(), a.took(now), a.track.votes.iter().map(|v| &v.label()[..1]).collect::<String>());
+            println!(
+                "{:<10} {:<34} {:<10} {:>4}  {:?} {bar}",
+                a.who().chars().take(10).collect::<String>(),
+                a.description,
+                a.phase(now).label(),
+                a.took(now),
+                a.track.votes.iter().map(|v| &v.label()[..1]).collect::<String>()
+            );
         }
     }
 }

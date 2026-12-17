@@ -75,7 +75,10 @@ pub fn send(st: &Store, art: &str, text: &str, level: &str, at: &str, ttl: Optio
     }
     let t = Toast {
         // nanoseconds: two toasts sent in one millisecond (a handler's burst) stay two
-        id: format!("t{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0) & 0xffff_ffff),
+        id: format!(
+            "t{:x}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0) & 0xffff_ffff
+        ),
         text: text.trim().to_string(),
         level: level.into(),
         at: at.into(),
@@ -156,7 +159,8 @@ mod tests {
         let mut st = Store::open_cwd();
         st.home = std::env::temp_dir().join(format!("margin-toast-{}-{}", std::process::id(), crate::util::epoch_now() as u64));
         st.project = "p".into();
-        let d: crate::doc::Doc = serde_json::from_value(serde_json::json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t1", "text": "x"}]})).unwrap();
+        let d: crate::doc::Doc =
+            serde_json::from_value(serde_json::json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t1", "text": "x"}]})).unwrap();
         st.put(d, None).unwrap();
         st
     }

@@ -80,7 +80,8 @@ icons! {
 
 /// The shapes outside the icon set that are Nerd Font glyphs too: a pill's round caps (the tab
 /// on show reads `[ Mine ]`), the live strip's slanted ends and the spinner at rest.
-const PLAIN_SHAPES: &[(&str, &str)] = &[(parts::CAP_L, "["), (parts::CAP_R, "]"), (crate::scene::STRIP_CAP_L, "◢"), (crate::scene::STRIP_CAP_R, "◣"), (parts::SPIN_STILL, "◐")];
+const PLAIN_SHAPES: &[(&str, &str)] =
+    &[(parts::CAP_L, "["), (parts::CAP_R, "]"), (crate::scene::STRIP_CAP_L, "◢"), (crate::scene::STRIP_CAP_R, "◣"), (parts::SPIN_STILL, "◐")];
 
 /// A frame's text for a reader with no Nerd Font (`margin render` without `--ansi`): each
 /// private-use glyph becomes its stand-in, one cell for one cell, so columns keep their places.
@@ -143,7 +144,9 @@ pub fn step_secs(state: &State, b: &Block, st: &str, wall: f64) -> Option<f64> {
     let start = t["started"].as_str().and_then(parse_rfc3339)?;
     let end = match st {
         "doing" => wall,
-        "done" => state.decisions.get(&b.id)
+        "done" => state
+            .decisions
+            .get(&b.id)
             .filter(|d| d.kind == "status" && crate::who::is_human(&d.by))
             .and_then(|d| parse_rfc3339(&d.at))
             .or_else(|| t["done"].as_str().and_then(parse_rfc3339))?,
@@ -286,7 +289,15 @@ pub fn cycle_for(state: &State, b: &Block) -> Option<&'static str> {
     let st = status_of(state, b);
     let mine = todo_mine(state, &b.id);
     if yours(state, b) {
-        return Some(if st == "done" { if mine { "clear" } else { "todo" } } else { "done" });
+        return Some(if st == "done" {
+            if mine {
+                "clear"
+            } else {
+                "todo"
+            }
+        } else {
+            "done"
+        });
     }
     todo_cycle(&st, mine)
 }
@@ -337,10 +348,13 @@ pub fn status_color(p: &Palette, st: &str) -> Rgb {
 
 /// The claims a step rests on (`rests_on`), each with whether sulin has struck it.
 pub fn rests_on(state: &State, b: &Block) -> Vec<(String, bool)> {
-    b.strs("rests_on").into_iter().map(|c| {
-        let struck = state.decisions.get(&c).map(|d| d.kind == "strike").unwrap_or(false);
-        (c, struck)
-    }).collect()
+    b.strs("rests_on")
+        .into_iter()
+        .map(|c| {
+            let struck = state.decisions.get(&c).map(|d| d.kind == "strike").unwrap_or(false);
+            (c, struck)
+        })
+        .collect()
 }
 
 /// A step is stale when a claim it rests on is struck and the step isn't finished.
@@ -353,10 +367,13 @@ pub fn todo_mine(state: &State, id: &str) -> bool {
 }
 
 pub fn status_of(state: &State, b: &Block) -> String {
-    state.decisions.get(&b.id)
-        .filter(|d| d.kind == "status")
-        .and_then(|d| d.value.as_str().map(String::from))
-        .unwrap_or_else(|| if b.s("status").is_empty() { "todo".into() } else { b.s("status").to_string() })
+    state.decisions.get(&b.id).filter(|d| d.kind == "status").and_then(|d| d.value.as_str().map(String::from)).unwrap_or_else(|| {
+        if b.s("status").is_empty() {
+            "todo".into()
+        } else {
+            b.s("status").to_string()
+        }
+    })
 }
 
 /// A question counts as resolved once a consumer has been handed sulin's pick, or once the author applied
@@ -399,19 +416,18 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let kind = if b.s("kind").is_empty() { "line" } else { b.s("kind") };
     let pw = w.saturating_sub(ind + 1);
     // what the series entries say: label, values (null is a gap), color
-    let listed: Vec<(String, Vec<f64>, Option<Rgb>)> = b
-        .f
-        .get("series")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .map(|s| {
-                    let vals = s["values"].as_array().map(|v| v.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default();
-                    (s["label"].as_str().unwrap_or("").to_string(), vals, s["color"].as_str().and_then(|c| theme::color(p, c)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let listed: Vec<(String, Vec<f64>, Option<Rgb>)> =
+        b.f.get("series")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|s| {
+                        let vals = s["values"].as_array().map(|v| v.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default();
+                        (s["label"].as_str().unwrap_or("").to_string(), vals, s["color"].as_str().and_then(|c| theme::color(p, c)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     // bound to a dataset: one series per field of `y`, from the newest records; `series` then
     // only renames and colors them, by position
     let mut ends = b.strs("x");
@@ -460,7 +476,13 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 fields
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| (over(i).map(|s| s.0.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| f.clone()), crate::data::column(recs, Some(f)), over(i).and_then(|s| s.2)))
+                    .map(|(i, f)| {
+                        (
+                            over(i).map(|s| s.0.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| f.clone()),
+                            crate::data::column(recs, Some(f)),
+                            over(i).and_then(|s| s.2),
+                        )
+                    })
                     .collect()
             }
         }
@@ -511,7 +533,8 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             let vals = raw.first().map(|s| s.1.clone()).unwrap_or_default();
             let names: Vec<String> = (0..vals.len()).map(|i| labels.get(i).cloned().unwrap_or_default()).collect();
             // a bar takes the series colors in turn, so categories can be told apart
-            let bars: Vec<Bar> = vals.iter().enumerate().map(|(i, v)| Bar::new(&names[i], *v).color(raw[0].2.unwrap_or_else(|| st.series_color(i)))).collect();
+            let bars: Vec<Bar> =
+                vals.iter().enumerate().map(|(i, v)| Bar::new(&names[i], *v).color(raw[0].2.unwrap_or_else(|| st.series_color(i)))).collect();
             if kind == "bars" {
                 BarChart::new(&bars).draw(&mut g, r, &st, g0, clip);
             } else {
@@ -890,7 +913,11 @@ fn inline_toks(s: &str, out: &mut Vec<Tok>) {
                 flush(&mut plain, out);
                 let code = &body[..end];
                 // a double-backtick span pads a backtick at its edge with one space
-                let code = if n > 1 { code.strip_prefix(' ').and_then(|c| c.strip_suffix(' ')).filter(|c| !c.trim().is_empty()).unwrap_or(code) } else { code };
+                let code = if n > 1 {
+                    code.strip_prefix(' ').and_then(|c| c.strip_suffix(' ')).filter(|c| !c.trim().is_empty()).unwrap_or(code)
+                } else {
+                    code
+                };
                 out.push((code.to_string(), Span::Code, None));
                 i += n + end + n;
                 continue;
@@ -1405,7 +1432,13 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let mut g = new_grid(w, 1 + top, g0);
             let y = top;
             let x0 = indent(depth);
-            let (ch, chc) = if open && !quiet { (icon::DOWN, p.purple) } else if open { (icon::DOWN, p.grey1) } else { (icon::RIGHT, p.grey1) };
+            let (ch, chc) = if open && !quiet {
+                (icon::DOWN, p.purple)
+            } else if open {
+                (icon::DOWN, p.grey1)
+            } else {
+                (icon::RIGHT, p.grey1)
+            };
             let heavy = |s: Style| if quiet { s } else { s.bold() };
             put(&mut g, x0, y, ch, heavy(Style::fg(chc).on(g0)));
             // headers carry colour so the eye finds them: green at the top level, blue nested
@@ -1605,7 +1638,13 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let is_stale = stale(cx.state, b);
             // sulin's own step: pink while open (his colour), with his mark after the text
             let own = yours(cx.state, b);
-            let col = if is_stale { p.red } else if own && !matches!(st.as_str(), "done" | "skipped") { p.purple } else { col };
+            let col = if is_stale {
+                p.red
+            } else if own && !matches!(st.as_str(), "done" | "skipped") {
+                p.purple
+            } else {
+                col
+            };
             let f = fl(cx, &b.id);
             // in a section with `after` edges the status glyph becomes the graph's node: filled
             // done, hollow open, coloured by status, with the lanes drawn around it (graph.rs)
@@ -1616,7 +1655,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let mut through: Vec<(u16, Rgb)> = Vec::new();
             let ind = match &lane {
                 Some(gv) => {
-                    let colors: Vec<Option<Rgb>> = gv["colors"].as_array().map(|a| a.iter().map(|c| c.as_str().map(Rgb::hex)).collect()).unwrap_or_default();
+                    let colors: Vec<Option<Rgb>> =
+                        gv["colors"].as_array().map(|a| a.iter().map(|c| c.as_str().map(Rgb::hex)).collect()).unwrap_or_default();
                     let row = crate::graph::Row {
                         edges: Vec::new(),
                         cells: gv["cells"].as_str().unwrap_or("").chars().collect(),
@@ -1631,7 +1671,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                         // a line takes its edge's colour (the scene blends the two steps')
                         let lc = colors.get(i).copied().flatten().unwrap_or(p.grey0);
                         let c = *c;
-                        let (ch, stl) = if c == crate::graph::NODE { (node, Style::fg(col.mix(p.purple, f)).on(g0).bold()) } else { (c, Style::fg(lc).on(g0)) };
+                        let (ch, stl) =
+                            if c == crate::graph::NODE { (node, Style::fg(col.mix(p.purple, f)).on(g0).bold()) } else { (c, Style::fg(lc).on(g0)) };
                         let ch = crate::graph::glyph(ch, cx.flog);
                         let mut buf = [0u8; 4];
                         put(&mut g, gx0 + i as u16, 0, ch.encode_utf8(&mut buf), stl);
@@ -1678,7 +1719,13 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let tw = width(&t) as u16;
             let show_tok = !cx.mouse && st != "done" && w > tw + 24;
             // the control's cells at the right edge, margin included
-            let ctl_w = if !btns.is_empty() { bw + 1 } else if show_tok { tw + 1 } else { 1 };
+            let ctl_w = if !btns.is_empty() {
+                bw + 1
+            } else if show_tok {
+                tw + 1
+            } else {
+                1
+            };
             // how long it took (done) or has run (doing): dim, at the first line's right, left of
             // any control. The text wraps clear of it; a pane too narrow for both drops it
             let secs = step_secs(cx.state, b, &st, cx.wall);
@@ -1698,7 +1745,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let lines = {
                 let mut l = wrap_runs(&markup(b.s("text")), text_room.max(1));
                 l.truncate(TODO_ROWS as usize - 4);
-                if l.is_empty() { vec![vec![]] } else { l }
+                if l.is_empty() {
+                    vec![vec![]]
+                } else {
+                    l
+                }
             };
             let base = if matches!(st.as_str(), "done" | "skipped") { p.grey1 } else { p.fg };
             // everything after the text (marks, tags, the note) sits on its last line
@@ -1763,7 +1814,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     break;
                 }
                 let a = g.area();
-                x = if struck { parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, p.red) } else { put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic()) };
+                x = if struck {
+                    parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, p.red)
+                } else {
+                    put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic())
+                };
                 after_icon = false;
             }
             let edge = w.saturating_sub(right_w);
@@ -1886,7 +1941,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let rx = status_result_x(w, ind, cmd_w);
             let res_cut = width(b.s("result")) > 14;
             let tok_w = if cx.mouse || b.opt("target").is_none() { 0 } else { width(&short("open", &b.id, None)) as u16 + 2 };
-            let res = if full && res_cut { wrap(b.s("result"), w.saturating_sub(rx + 1 + tok_w).max(1) as usize) } else { vec![truncate(b.s("result"), 14).into_owned()] };
+            let res = if full && res_cut {
+                wrap(b.s("result"), w.saturating_sub(rx + 1 + tok_w).max(1) as usize)
+            } else {
+                vec![truncate(b.s("result"), 14).into_owned()]
+            };
             let mut g = new_grid(w, cmd.len().max(res.len()).max(1) as u16, g0);
             let mut tick = None;
             let (gl, col) = match state {
@@ -1913,7 +1972,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     ex = e;
                 }
             }
-            let spark: Vec<f32> = b.f.get("spark").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()).unwrap_or_default();
+            let spark: Vec<f32> =
+                b.f.get("spark")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+                    .unwrap_or_default();
             // a status with a target opens it: with the mouse on the row is the button, with it
             // off the `mg:open` token is the double-click route
             let open = b.opt("target").map(|_| short("open", &b.id, None));
@@ -2112,7 +2175,13 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     // radios (glyph, space, label) and tokens wrap onto as many rows as they need
     // the answer the author suggests carries a robot after its label; it is a mark, not a selection
     let suggest = b.s("suggest").to_string();
-    let radio_rows = rows_of(&opts.iter().map(|o| format!("{} {o}{}", icon::RADIO_ON, if *o == suggest { format!(" {}", icon::ROBOT) } else { String::new() })).collect::<Vec<_>>(), 3);
+    let radio_rows = rows_of(
+        &opts
+            .iter()
+            .map(|o| format!("{} {o}{}", icon::RADIO_ON, if *o == suggest { format!(" {}", icon::ROBOT) } else { String::new() }))
+            .collect::<Vec<_>>(),
+        3,
+    );
     let toks: Vec<String> = opts.iter().map(|o| short("pick", &b.id, Some(o))).collect();
     // with the mouse on, the answers themselves are the buttons and the tokens stay off the card
     let tok_rows = if cx.mouse { vec![] } else { rows_of(&toks, 2) };
@@ -2144,12 +2213,24 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let left = b.opt("takes_at").and_then(parse_rfc3339).map(|t| t - cx.wall);
     let mut tick = None;
     let (tail, tail_hot) = match (&picked, held) {
-        (Some(_), _) => (Some(if cx.linked { format!("{} sent · {} reads it next turn", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }), false),
+        (Some(_), _) => (
+            Some(if cx.linked { format!("{} sent · {} reads it next turn", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }),
+            false,
+        ),
         (None, true) => {
             let at = step.map(|s| format!("at {}", s.id)).or(left.map(|_| "at its time".to_string())).unwrap_or_else(|| "where it applies".into());
-            (Some(if cx.consumer.is_empty() { format!("{} you asked for a wait · it stops {at}", icon::USER) } else { format!("{} you asked {} to wait · it stops {at}", icon::USER, cx.consumer) }), false)
+            (
+                Some(if cx.consumer.is_empty() {
+                    format!("{} you asked for a wait · it stops {at}", icon::USER)
+                } else {
+                    format!("{} you asked {} to wait · it stops {at}", icon::USER, cx.consumer)
+                }),
+                false,
+            )
         }
-        (None, false) if talking => (Some(if cx.linked { format!("{} sent · {} raises it in chat", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }), false),
+        (None, false) if talking => {
+            (Some(if cx.linked { format!("{} sent · {} raises it in chat", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }), false)
+        }
         (None, false) if default.is_empty() => (None, false),
         (None, false) => match (step, left, b.opt("applies")) {
             (Some(s), _, _) if step_on => (Some(format!("{} started: taking the default now", s.id)), true),
@@ -2267,7 +2348,13 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     if let Some(t) = &tail {
         let (tx, ty) = if tail_split { (x, y + 1) } else { (e + 1, y) };
         let lim_here = if ty == y { tlim } else { lim };
-        let col = if held { p.purple } else if tail_hot { p.yellow } else { p.grey1 };
+        let col = if held {
+            p.purple
+        } else if tail_hot {
+            p.yellow
+        } else {
+            p.grey1
+        };
         put(&mut g, tx, ty, &truncate(t, lim_here.saturating_sub(tx) as usize), bg.with_fg(col).bold_if(tail_hot));
     }
     Drawn { grid: Some(g), ring: Some(ring), buttons, tick, ..Default::default() }
@@ -2293,7 +2380,7 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let lines = wrap_runs(&markup(b.s("text")), room.max(1));
     let rows = (lines.len() as u16).max(1);
     let mut g = new_grid(w, rows + reason.is_some() as u16 + ack.is_some() as u16, g0);
-    
+
     put(&mut g, ind, 0, gl, Style::fg(gc).on(g0).bold());
     put(&mut g, ind + TX, 0, &b.id, Style::fg(gc).on(g0).bold());
     for (i, l) in lines.iter().enumerate() {
@@ -2794,7 +2881,9 @@ fn diff_counts(v: Option<&serde_json::Value>) -> Option<(u64, u64)> {
         serde_json::Value::Array(a) if !a.is_empty() => Some((a[0].as_u64().unwrap_or(0), a.get(1).and_then(|n| n.as_u64()).unwrap_or(0))),
         serde_json::Value::String(s) if !s.trim().is_empty() => {
             let after = |sign: &[char]| -> u64 {
-                s.char_indices().find(|(_, c)| sign.contains(c)).map_or(0, |(i, c)| s[i + c.len_utf8()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+                s.char_indices()
+                    .find(|(_, c)| sign.contains(c))
+                    .map_or(0, |(i, c)| s[i + c.len_utf8()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
             };
             Some((after(&['+']), after(&['-', '−'])))
         }
@@ -2837,7 +2926,16 @@ fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16
 /// A cell's pieces for a slot `w` cells wide. A live cell (an age, a spinner) asks for its
 /// redraw through `tick`.
 #[allow(clippy::too_many_arguments)]
-fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value>, w: u16, sum_w: u16, pad: (u16, u16), tick: &mut Option<f64>) -> Vec<Piece> {
+fn cell_pieces(
+    cx: &Ctx,
+    th: &Theme,
+    kind: ColKind,
+    v: Option<&serde_json::Value>,
+    w: u16,
+    sum_w: u16,
+    pad: (u16, u16),
+    tick: &mut Option<f64>,
+) -> Vec<Piece> {
     let p = cx.p;
     match kind {
         // a column of quantities written as text: padded like numbers, so the points line up
@@ -2910,7 +3008,6 @@ fn graph_pieces(cx: &Ctx, row: Option<&crate::graph::Row>, w: u16, below: bool) 
         .collect()
 }
 
-
 /// Does a column hold only numbers and quantities? Every cell that is there must be a JSON
 /// number, or text that reads as one: an optional sign or currency mark, digits (with `,` `.`
 /// `:`), then an optional short unit (`%`, `ms`, ` GB`, `h`). At least one cell must be there.
@@ -2930,7 +3027,10 @@ fn quantities<'a>(cells: impl Iterator<Item = Option<&'a serde_json::Value>>) ->
         let body = s.trim_start_matches(['+', '-', '−', '$', '€', '£', '~', '<', '>', '#']);
         let digits = body.chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ':')).count();
         let unit = body[digits..].trim_start();
-        if !body.starts_with(|c: char| c.is_ascii_digit()) || unit.chars().count() > 3 || unit.chars().any(|c| c.is_ascii_digit() || c.is_whitespace()) {
+        if !body.starts_with(|c: char| c.is_ascii_digit())
+            || unit.chars().count() > 3
+            || unit.chars().any(|c| c.is_ascii_digit() || c.is_whitespace())
+        {
             return false;
         }
         any = true;
@@ -3106,13 +3206,17 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         };
         let mut natural = t.children.iter().map(|r| cell_natural(kind, cell_of(r, &key), th)).max().unwrap_or(0);
         // the column's bars are one length: each keeps room for the widest of their numbers
-        let bars = t.children.iter().filter_map(|r| cell_bar(kind, cell_of(r, &key))).map(|(_, label, _)| width(&label).min(u16::MAX as usize) as u16);
+        let bars =
+            t.children.iter().filter_map(|r| cell_bar(kind, cell_of(r, &key))).map(|(_, label, _)| width(&label).min(u16::MAX as usize) as u16);
         let label_w = bars.max();
         if let Some(lw) = label_w {
             natural = natural.max(widgets::bar_cell_width(lw));
         }
         dress.push(Dress {
-            colors: c["colors"].as_object().map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default(),
+            colors: c["colors"]
+                .as_object()
+                .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
+                .unwrap_or_default(),
             color: c["color"].as_str().map(String::from),
             label_w: label_w.unwrap_or(0),
         });
@@ -3120,7 +3224,9 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         // the point, a diff column on both of its counts
         let quantity = kind == ColKind::Num || (kind == ColKind::Text && quantities(t.children.iter().map(|r| cell_of(r, &key))));
         let col_pad = if kind == ColKind::Diff {
-            let widest = |f: fn((u64, u64)) -> u64| t.children.iter().filter_map(|r| diff_counts(cell_of(r, &key))).map(|c| widgets::diff_count_width(f(c)) as u16).max().unwrap_or(0);
+            let widest = |f: fn((u64, u64)) -> u64| {
+                t.children.iter().filter_map(|r| diff_counts(cell_of(r, &key))).map(|c| widgets::diff_count_width(f(c)) as u16).max().unwrap_or(0)
+            };
             let (a, d) = (widest(|c| c.0), widest(|c| c.1));
             natural = if a + d > 0 { a + 1 + d } else { 0 };
             (a, d)
@@ -3130,7 +3236,13 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             // the longest fraction a JSON number of the column has: the others are filled to it
             let frac = t.children.iter().filter(|r| is_fraction(cell_of(r, &key))).map(tail).max().unwrap_or(0);
             // the widest cell once every tail is as long as the longest
-            natural = t.children.iter().map(|r| width(&cell_text(cell_of(r, &key))) + longest - tail(r).min(longest)).max().unwrap_or(0).min(u16::MAX as usize) as u16;
+            natural = t
+                .children
+                .iter()
+                .map(|r| width(&cell_text(cell_of(r, &key))) + longest - tail(r).min(longest))
+                .max()
+                .unwrap_or(0)
+                .min(u16::MAX as usize) as u16;
             (frac.min(u16::MAX as usize) as u16, longest.min(u16::MAX as usize) as u16)
         } else {
             (0, 0)
@@ -3159,7 +3271,12 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         let fixed = c["width"].as_u64().map(|n| n.clamp(1, 500) as u16);
         // a runs column's failure count: as wide as the widest count of any row, plus a blank
         let count = if kind == ColKind::Runs && c["summary"].as_bool().unwrap_or(false) {
-            t.children.iter().filter_map(|r| runs_count_text(r.f.get("cells").and_then(|cs| cs.get(&key)))).map(|(s, _)| width(&s) as u16 + 1).max().unwrap_or(0)
+            t.children
+                .iter()
+                .filter_map(|r| runs_count_text(r.f.get("cells").and_then(|cs| cs.get(&key))))
+                .map(|(s, _)| width(&s) as u16 + 1)
+                .max()
+                .unwrap_or(0)
         } else {
             0
         };
@@ -3182,10 +3299,21 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             (None, _) => (natural, natural, false),
         };
         sum_w.push(count);
-        cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs, label: matches!(kind, ColKind::Num | ColKind::Bar), lines: match &c["wrap"] {
-            serde_json::Value::Bool(true) => WRAP_LINES,
-            n => n.as_u64().map_or(1, |n| n.clamp(1, 40) as u16),
-        }, sort: None });
+        cols.push(widgets::Column {
+            title: c["title"].as_str().unwrap_or("").to_string(),
+            align,
+            natural,
+            min,
+            flex,
+            optional: c["optional"].as_bool().unwrap_or(false),
+            strip: kind == ColKind::Runs,
+            label: matches!(kind, ColKind::Num | ColKind::Bar),
+            lines: match &c["wrap"] {
+                serde_json::Value::Bool(true) => WRAP_LINES,
+                n => n.as_u64().map_or(1, |n| n.clamp(1, 40) as u16),
+            },
+            sort: None,
+        });
         keys.push(key);
         kinds.push(kind);
     }
@@ -3268,7 +3396,9 @@ fn with_tables<R>(cx: &Ctx, w: u16, f: impl FnOnce(&TableCache) -> R) -> R {
                     let lay = Rc::new(table_layout_of(b, depth, w, &th, cx.sorts));
                     // a row's stripe goes by its place on screen, not in the board
                     match table_order(b, cx.sorts) {
-                        Some(order) => order.iter().enumerate().for_each(|(place, &i)| drop(c.rows.insert(b.children[i].id.clone(), (lay.clone(), place)))),
+                        Some(order) => {
+                            order.iter().enumerate().for_each(|(place, &i)| drop(c.rows.insert(b.children[i].id.clone(), (lay.clone(), place))))
+                        }
                         None => b.children.iter().enumerate().for_each(|(i, r)| drop(c.rows.insert(r.id.clone(), (lay.clone(), i)))),
                     }
                     c.tables.insert(b.id.clone(), lay);
@@ -3298,7 +3428,10 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         // cards carry no column titles: the rule alone, as wide as the cards, and on it the
         // column the cards are sorted by, since no title is there to carry the arrow
         Some(c) => {
-            let by = lay.sort.map(|(i, d)| format!("{} {}", if lay.cols[i].title.is_empty() { &lay.keys[i] } else { &lay.cols[i].title }, d.arrow())).unwrap_or_default();
+            let by = lay
+                .sort
+                .map(|(i, d)| format!("{} {}", if lay.cols[i].title.is_empty() { &lay.keys[i] } else { &lay.cols[i].title }, d.arrow()))
+                .unwrap_or_default();
             widgets::rule(&mut g, lay.ind, 0, c.w, &by, &th, g0, a);
             1
         }
@@ -3308,7 +3441,12 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     let mut buttons = Vec::new();
     if cx.mouse && lay.cards.is_none() && used == 2 {
         let sortable = sortable_columns(b);
-        buttons.extend(lay.slots.iter().filter(|s| sortable.contains(&lay.keys[s.col])).map(|s| (lay.ind + s.x, 0, s.w, format!("mg:sort/{}/{}", b.id, lay.keys[s.col]))));
+        buttons.extend(
+            lay.slots
+                .iter()
+                .filter(|s| sortable.contains(&lay.keys[s.col]))
+                .map(|s| (lay.ind + s.x, 0, s.w, format!("mg:sort/{}/{}", b.id, lay.keys[s.col]))),
+        );
     }
     let mut rows = used;
     if let Some(e) = empty {
@@ -3343,7 +3481,8 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     let p = cx.p;
     let g0 = p.bg0;
     let th = theme::current();
-    let lay = with_tables(cx, w, |c| c.tables.get(&t.id).or_else(|| c.old_tables.get(&t.id)).cloned()).unwrap_or_else(|| Rc::new(table_layout_of(t, depth, w, &th, cx.sorts)));
+    let lay = with_tables(cx, w, |c| c.tables.get(&t.id).or_else(|| c.old_tables.get(&t.id)).cloned())
+        .unwrap_or_else(|| Rc::new(table_layout_of(t, depth, w, &th, cx.sorts)));
     if lay.totals.iter().all(|t| *t == Total::None) {
         return Drawn::default();
     }
@@ -3351,8 +3490,12 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
         .map(|i| match &lay.totals[i] {
             Total::None => Vec::new(),
             Total::Diff(a, d) => widgets::diff_pieces(&th, *a, *d, lay.pad[i].0 as usize, lay.pad[i].1 as usize),
-            Total::Text(s) if lay.pad[i].1 > 0 || lay.kinds[i] == ColKind::Num => vec![(widgets::number_padded(s, lay.pad[i].1 as usize), Style::fg(p.fg))],
-            Total::Text(s) if lay.kinds[i] == ColKind::Text => markup(s).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
+            Total::Text(s) if lay.pad[i].1 > 0 || lay.kinds[i] == ColKind::Num => {
+                vec![(widgets::number_padded(s, lay.pad[i].1 as usize), Style::fg(p.fg))]
+            }
+            Total::Text(s) if lay.kinds[i] == ColKind::Text => {
+                markup(s).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect()
+            }
             Total::Text(s) => vec![(s.clone(), Style::fg(p.fg))],
         })
         .collect();
@@ -3366,7 +3509,8 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     // a card line whose columns have no total is left out: the totals card is as short as
     // what it says (a blank line between its title and its sums, in a Zellij shot at 44
     // columns, 2026-12-16)
-    let lines: Vec<Vec<Piece>> = widgets::table_card(&th, &lay.cols, card, &bold, true).into_iter().filter(|l| l.iter().any(|(s, _)| !s.trim().is_empty())).collect();
+    let lines: Vec<Vec<Piece>> =
+        widgets::table_card(&th, &lay.cols, card, &bold, true).into_iter().filter(|l| l.iter().any(|(s, _)| !s.trim().is_empty())).collect();
     let rows = lines.len().clamp(1, 40) as u16;
     let mut g = new_grid(w, rows + 1, g0);
     let a = g.area();
@@ -3387,7 +3531,8 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let Some((lay, idx)) = with_tables(cx, w, |c| c.rows.get(&b.id).or_else(|| c.old_rows.get(&b.id)).cloned()) else {
         // a row with no table to ask (it never had one in this pane): its cells, plainly
         let mut g = new_grid(w, 1, g0);
-        let line: Vec<String> = cells.and_then(|c| c.as_object()).map(|o| o.values().map(|v| cell_text(Some(v))).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+        let line: Vec<String> =
+            cells.and_then(|c| c.as_object()).map(|o| o.values().map(|v| cell_text(Some(v))).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
         put(&mut g, 3, 0, &truncate(&line.join("  "), w.saturating_sub(4) as usize), Style::fg(p.grey1).on(g0));
         return Drawn { grid: Some(g), ..Default::default() };
     };
@@ -3407,7 +3552,8 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                     _ => lay.cols[i].natural,
                 };
                 let cell = cells.and_then(|c| c.get(&lay.keys[i]));
-                dressed_pieces(p, lay.kinds[i], &lay.dress[i], cell).unwrap_or_else(|| cell_pieces(cx, &th, lay.kinds[i], cell, room, lay.sum_w[i], lay.pad[i], &mut tick))
+                dressed_pieces(p, lay.kinds[i], &lay.dress[i], cell)
+                    .unwrap_or_else(|| cell_pieces(cx, &th, lay.kinds[i], cell, room, lay.sum_w[i], lay.pad[i], &mut tick))
             })
             .collect();
         let lines = widgets::table_card(&th, &lay.cols, card, &cells, full);
@@ -3472,12 +3618,28 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             let look = vellum::parts::Pill { fill: color.mix(ground, PILL_SOFT), ink: color };
             // a pill column too narrow for its widest pill is a column of bare words, every row
             let short = kind == ColKind::Pill && slot.w < lay.cols[slot.col].natural;
-            widgets::table_pill(&mut g, lay.ind, 0, *slot, lay.cols[slot.col].align, &widgets::PillCell { text: &word, mark: "", look, accent: color, short }, ground, a);
+            widgets::table_pill(
+                &mut g,
+                lay.ind,
+                0,
+                *slot,
+                lay.cols[slot.col].align,
+                &widgets::PillCell { text: &word, mark: "", look, accent: color, short },
+                ground,
+                a,
+            );
             continue;
         }
         if let Some((frac, label, own)) = cell_bar(kind, value) {
             let color = bar_color(p, dress, own);
-            let bar = widgets::BarCell { frac, label: &label, label_w: dress.label_w, fill: vellum::parts::Ramp { from: color, to: color }, track: p.bg4, ink: p.fg };
+            let bar = widgets::BarCell {
+                frac,
+                label: &label,
+                label_w: dress.label_w,
+                fill: vellum::parts::Ramp { from: color, to: color },
+                track: p.bg4,
+                ink: p.fg,
+            };
             widgets::table_bar(&mut g, lay.ind, 0, *slot, &bar, ground, a);
             continue;
         }
@@ -3488,11 +3650,13 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // size of the others (widgets::SYMBOL_SPACE). After the cell, which owns its slot
             // and would blank a guard that falls inside it
             if lay.kinds[slot.col] == ColKind::Runs && pw > 0 {
-                let end = lay.ind + slot.x + match align {
-                    Align::Left => pw,
-                    Align::Right => slot.w,
-                    Align::Center => (slot.w - pw) / 2 + pw,
-                };
+                let end = lay.ind
+                    + slot.x
+                    + match align {
+                        Align::Left => pw,
+                        Align::Right => slot.w,
+                        Align::Center => (slot.w - pw) / 2 + pw,
+                    };
                 widgets::symbol_guard(&mut g, end, i as u16, ground, a);
             }
         }
@@ -3534,7 +3698,10 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             };
             let n = b.num("last").filter(|n| *n >= 1.0).map(|n| n as usize).unwrap_or(w as usize);
             let field = b.opt("y").unwrap_or("outcome");
-            set.records[set.records.len().saturating_sub(n)..].iter().map(|r| Outcome::parse(r.get(field).and_then(|v| v.as_str())).unwrap_or(Outcome::None)).collect()
+            set.records[set.records.len().saturating_sub(n)..]
+                .iter()
+                .map(|r| Outcome::parse(r.get(field).and_then(|v| v.as_str())).unwrap_or(Outcome::None))
+                .collect()
         }
     };
     let edge = w.saturating_sub(1);
@@ -3594,7 +3761,13 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let Some(img) = img else {
         let mut g = new_grid(w, 1, g0);
         put(&mut g, ind, 0, icon::WARN, Style::fg(p.red).on(g0));
-        put(&mut g, ind + TX, 0, &truncate(&format!("image missing: {}", b.s("path")), w.saturating_sub(ind + TX + 1) as usize), Style::fg(p.red).on(g0));
+        put(
+            &mut g,
+            ind + TX,
+            0,
+            &truncate(&format!("image missing: {}", b.s("path")), w.saturating_sub(ind + TX + 1) as usize),
+            Style::fg(p.red).on(g0),
+        );
         return Drawn { grid: Some(g), ..Default::default() };
     };
     let maxc = w.saturating_sub(ind + 1);
@@ -3652,13 +3825,16 @@ mod cycle_tests {
 
     #[test]
     fn finished_sections_fold_themselves() {
-        let sec = |kids: serde_json::Value| -> Block { serde_json::from_value(serde_json::json!({"type": "section", "id": "s", "children": kids})).unwrap() };
+        let sec = |kids: serde_json::Value| -> Block {
+            serde_json::from_value(serde_json::json!({"type": "section", "id": "s", "children": kids})).unwrap()
+        };
         let st = State::default();
         let done = sec(serde_json::json!([{"type": "todo", "id": "a", "status": "done"}, {"type": "todo", "id": "b", "status": "skipped"}]));
         assert!(default_folded(&st, &done));
         let live = sec(serde_json::json!([{"type": "todo", "id": "a", "status": "done"}, {"type": "todo", "id": "b"}]));
         assert!(!default_folded(&st, &live));
-        let asking = sec(serde_json::json!([{"type": "todo", "id": "a", "status": "done"}, {"type": "question", "id": "q", "text": "?", "options": ["x"]}]));
+        let asking =
+            sec(serde_json::json!([{"type": "todo", "id": "a", "status": "done"}, {"type": "question", "id": "q", "text": "?", "options": ["x"]}]));
         assert!(!default_folded(&st, &asking), "an open question keeps it open");
         assert!(!default_folded(&st, &sec(serde_json::json!([{"type": "text", "id": "t", "text": "notes"}]))), "no todos: not a thread");
     }
@@ -3688,14 +3864,20 @@ mod cycle_tests {
 mod id_column_tests {
     #[test]
     fn step_ids_of_one_section_share_a_column() {
-        let d = super::dash_tests::doc(1, serde_json::json!([{"type": "section", "id": "s", "title": "S", "children": [
-            {"type": "todo", "id": "c9", "text": "ninth"}, {"type": "todo", "id": "c10", "text": "tenth"}]}]));
+        let d = super::dash_tests::doc(
+            1,
+            serde_json::json!([{"type": "section", "id": "s", "title": "S", "children": [
+            {"type": "todo", "id": "c9", "text": "ninth"}, {"type": "todo", "id": "c10", "text": "tenth"}]}]),
+        );
         let (text, _) = super::dash_tests::render_at(&d, 40, false, 0.0);
         let col = |text: &str, w: &str| text.lines().find(|l| l.contains(w)).map(|l| l[..l.find(w).unwrap()].chars().count()).unwrap();
         assert_eq!(col(&text, "ninth"), col(&text, "tenth"), "{text}");
-        let d = super::dash_tests::doc(1, serde_json::json!([
+        let d = super::dash_tests::doc(
+            1,
+            serde_json::json!([
             {"type": "decided", "id": "dc1", "text": "first", "by": "you"}, {"type": "decided", "id": "dc12", "text": "twelfth", "by": "you"},
-            {"type": "claim", "id": "A1", "text": "alpha"}, {"type": "claim", "id": "A10", "text": "kappa"}]));
+            {"type": "claim", "id": "A1", "text": "alpha"}, {"type": "claim", "id": "A10", "text": "kappa"}]),
+        );
         let (text, _) = super::dash_tests::render_at(&d, 40, false, 0.0);
         assert_eq!(col(&text, "first"), col(&text, "twelfth"), "decided rows: {text}");
         assert_eq!(col(&text, "alpha"), col(&text, "kappa"), "claims: {text}");
@@ -3753,9 +3935,30 @@ mod dash_tests {
         let state = State::default();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
-            doc, state: &state, p: &EVERFOREST, now: 0.0, wall, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &NO_SORTS,
+            doc,
+            state: &state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused,
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse,
+            hover: None,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &NO_SORTS,
         };
         let (mut text, mut drawn, mut first) = (String::new(), HashMap::new(), true);
         crate::doc::walk(&doc.blocks, &mut |b, _, depth| {
@@ -3806,7 +4009,11 @@ mod dash_tests {
         let want = format!(
             " PR    Author  Title                                                  CI  +/-\n ────────────────────────────────────────────────────────────────────────────\n #412  {ada} ada   Cache the layout per table                           ▪▪✗▪  120\n #7    {grace} grace Fix it                                                 ▪▪    8\n #1024 {ada} ada   A much longer title that will need cutting somewhere      1500\n"
         );
-        assert_eq!(text.replace('\u{a0}', " "), want, "fixed columns at the widest of title and cells; the strip and the number, and their titles, read from the right");
+        assert_eq!(
+            text.replace('\u{a0}', " "),
+            want,
+            "fixed columns at the widest of title and cells; the strip and the number, and their titles, read from the right"
+        );
         // a badge's symbol and a strip's last mark are followed by a no-break space, so the
         // terminal draws every one of them the same size
         assert!(text.contains(&format!("{ada}\u{a0}ada")) && text.contains("▪▪✗▪\u{a0} 120") && text.contains("▪▪\u{a0}   8"), "{text:?}");
@@ -3823,10 +4030,14 @@ mod dash_tests {
 
     /// A table with a graph column and each row's id as its text; the drawn rows.
     fn stack(rows: &[(&str, serde_json::Value)], w: u16) -> Vec<String> {
-        let children: Vec<serde_json::Value> = rows.iter().map(|(id, after)| json!({"type": "tr", "id": id, "after": after, "cells": {"t": id}})).collect();
+        let children: Vec<serde_json::Value> =
+            rows.iter().map(|(id, after)| json!({"type": "tr", "id": id, "after": after, "cells": {"t": id}})).collect();
         // a revision of its own per table: the layout cache goes by revision
         static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
-        let d = doc(REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed), json!([{"type": "table", "id": "st", "columns": [{"key": "g", "kind": "graph"}, {"key": "t"}], "children": children}]));
+        let d = doc(
+            REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            json!([{"type": "table", "id": "st", "columns": [{"key": "g", "kind": "graph"}, {"key": "t"}], "children": children}]),
+        );
         render(&d, w).lines().skip(1).map(String::from).collect()
     }
 
@@ -3835,7 +4046,10 @@ mod dash_tests {
         // a linear stack, top first: each row names the row under it; a row with no link is hollow
         assert_eq!(stack(&[("c", json!("b")), ("b", json!(["a"])), ("a", json!(null)), ("x", json!(null))], 30), [" ● c", " ● b", " ● a", " ○ x"]);
         // a fork: two rows sit on b; an id that is not a row is ignored
-        assert_eq!(stack(&[("d", json!("b")), ("c", json!("b")), ("b", json!(["a", "gone"])), ("a", json!([]))], 30), [" ●   d", " │ ● c", " ●─╯ b", " ●   a"]);
+        assert_eq!(
+            stack(&[("d", json!("b")), ("c", json!("b")), ("b", json!(["a", "gone"])), ("a", json!([]))], 30),
+            [" ●   d", " │ ● c", " ●─╯ b", " ●   a"]
+        );
         // a merge: one row sits on two
         assert_eq!(stack(&[("m", json!(["x", "y"])), ("x", json!(null)), ("y", json!(null))], 30), [" ●─╮ m", " ● │ x", "   ● y"]);
         // the todo direction reads the same: a row names a row above it
@@ -3843,7 +4057,10 @@ mod dash_tests {
         // no row names another: lone nodes, one cell wide
         assert_eq!(stack(&[("a", json!(null)), ("b", json!("gone"))], 30), [" ○ a", " ○ b"]);
         // the links are a row id or a list of them, and nothing else
-        let bad = serde_json::from_value::<Block>(json!({"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}], "children": [{"type": "tr", "id": "r", "after": 3}]})).unwrap();
+        let bad = serde_json::from_value::<Block>(
+            json!({"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}], "children": [{"type": "tr", "id": "r", "after": 3}]}),
+        )
+        .unwrap();
         assert!(crate::doc::check_block(&bad).unwrap_err().contains("row id"));
     }
 
@@ -3861,14 +4078,20 @@ mod dash_tests {
     /// the left, and they go before an optional column does.
     #[test]
     fn a_path_column_keeps_the_file_name_and_line_when_it_is_cut() {
-        let d = doc(1, json!([{"type": "table", "id": "hits", "columns": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "hits", "columns": [
             {"key": "at", "title": "Where", "kind": "path"}, {"key": "code", "title": "Code"}, {"key": "note", "title": "Note", "optional": true}], "children": [
             {"type": "tr", "id": "h1", "cells": {"at": "crates/margin/src/util.rs:41", "code": "`SystemTime::now().duration_since(UNIX_EPOCH)`", "note": "the wall clock"}},
-            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "code": "`deadline = time.monotonic() + 10`", "note": "harness"}}]}]));
+            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "code": "`deadline = time.monotonic() + 10`", "note": "harness"}}]}]),
+        );
         let wide = render(&d, 120);
         assert!(wide.contains("crates/margin/src/util.rs:41 "), "{wide}");
         let mid = render(&d, 60);
-        assert!(mid.contains(" …/src/util.rs:41 ") && mid.contains("Note") && mid.contains("tools/shot:88"), "the directories go before the optional column:\n{mid}");
+        assert!(
+            mid.contains(" …/src/util.rs:41 ") && mid.contains("Note") && mid.contains("tools/shot:88"),
+            "the directories go before the optional column:\n{mid}"
+        );
         let narrow = render(&d, 36);
         assert!(narrow.contains("util.rs:41") && !narrow.contains("Note"), "{narrow}");
     }
@@ -3877,17 +4100,24 @@ mod dash_tests {
     /// one line, and the focused row breaks a path after a `/`.
     #[test]
     fn a_wrap_column_takes_lines_and_a_focused_path_breaks_after_a_slash() {
-        let d = doc(1, json!([{"type": "table", "id": "hits", "columns": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "hits", "columns": [
             {"key": "at", "title": "Where", "kind": "path"}, {"key": "note", "title": "Note", "wrap": true}, {"key": "n", "title": "N", "kind": "num"}], "children": [
             {"type": "tr", "id": "h1", "cells": {"at": "crates/margin/src/util.rs:41", "n": 3,
                 "note": "The wall clock every board age reads. Hand it in through the context and the gallery can hold a board as a golden, which it cannot today because the title shows an age."}},
-            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "note": "Harness.", "n": 12}}]}]));
+            {"type": "tr", "id": "h2", "cells": {"at": "tools/shot:88", "note": "Harness.", "n": 12}}]}]),
+        );
         let (text, dr) = render_at(&d, 60, false, 0.0);
         assert_eq!(dr["h1"].grid.as_ref().unwrap().h, 3, "three lines, then cut:\n{text}");
         assert_eq!(dr["h2"].grid.as_ref().unwrap().h, 1, "a short note is one line:\n{text}");
         assert!(text.lines().nth(4).unwrap().trim_end().ends_with('…'), "{text}");
         let stripe = |id: &str, y: u16| dr[id].grid.as_ref().unwrap().get(30, y).unwrap().style.bg;
-        assert_eq!((stripe("h1", 0), stripe("h1", 2), stripe("h2", 0)), (Some(EVERFOREST.bg0), Some(EVERFOREST.bg0), Some(EVERFOREST.bg1)), "a wrapped row is one stripe");
+        assert_eq!(
+            (stripe("h1", 0), stripe("h1", 2), stripe("h2", 0)),
+            (Some(EVERFOREST.bg0), Some(EVERFOREST.bg0), Some(EVERFOREST.bg1)),
+            "a wrapped row is one stripe"
+        );
         let (text, dr) = render_with(&d, 44, false, 0.0, Some("h1"));
         assert!(dr["h1"].grid.as_ref().unwrap().h > 3, "focused: all of it\n{text}");
         assert!(text.contains(" crates/margin/src/ ") || text.contains(" crates/margin/ "), "the path breaks after a slash:\n{text}");
@@ -3899,9 +4129,12 @@ mod dash_tests {
     /// card ends its first line in it. The mark is on the row's stripe.
     #[test]
     fn the_open_mark_has_a_place_in_a_full_table_and_on_a_card() {
-        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}, {"key": "note", "title": "Note"}], "children": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "t", "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}, {"key": "note", "title": "Note"}], "children": [
             {"type": "tr", "id": "a", "target": "https://example.com/1", "cells": {"pr": "#1", "title": "A title long enough to fill any pane it is drawn in, and then some more", "note": "a note that is long as well, so both text columns want room"}},
-            {"type": "tr", "id": "b", "target": "https://example.com/2", "cells": {"pr": "#2", "title": "Short", "note": "short"}}]}]));
+            {"type": "tr", "id": "b", "target": "https://example.com/2", "cells": {"pr": "#2", "title": "Short", "note": "short"}}]}]),
+        );
         for w in [100u16, 70, 50, 44, 40, 30] {
             let (text, dr) = render_at(&d, w, true, 0.0);
             for id in ["a", "b"] {
@@ -3915,7 +4148,10 @@ mod dash_tests {
             assert_eq!(g.to_text().lines().next().unwrap().chars().rev().find(|c| *c != ' '), Some('›'));
             assert!(mark >= 3, "width {w}: the stripe runs under the mark");
         }
-        assert!(render_at(&d, 100, true, 0.0).0.contains("Title") && !render_at(&d, 44, true, 0.0).0.contains("Title"), "a table at 100, cards at 44");
+        assert!(
+            render_at(&d, 100, true, 0.0).0.contains("Title") && !render_at(&d, 44, true, 0.0).0.contains("Title"),
+            "a table at 100, cards at 44"
+        );
     }
 
     /// Numbers line up on the point, and a diff column on both of its counts. A JSON number with
@@ -3926,21 +4162,28 @@ mod dash_tests {
     /// written.
     #[test]
     fn numbers_line_up_on_the_point_and_diff_counts_in_two_columns() {
-        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "t", "columns": [
             {"key": "n", "title": "Name"}, {"key": "s", "title": "Score", "kind": "num"}, {"key": "p", "title": "Share"}, {"key": "d", "title": "+/-", "kind": "diff"}], "children": [
             {"type": "tr", "id": "a", "cells": {"n": "one", "s": 0.97, "p": "12%", "d": [128, 41]}},
             {"type": "tr", "id": "b", "cells": {"n": "two", "s": 0.5, "p": "3.5%", "d": "+2 -5310"}},
             {"type": "tr", "id": "c", "cells": {"n": "three", "s": 12, "p": "100%", "d": [0, 0]}},
-            {"type": "tr", "id": "e", "cells": {"n": "four"}}]}]));
+            {"type": "tr", "id": "e", "cells": {"n": "four"}}]}]),
+        );
         let text = render(&d, 60);
-        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
-            " Name  Score  Share        +/-",
-            " ─────────────────────────────",
-            " one    0.97  12%   +128   -41",
-            " two    0.50   3.5%   +2 -5310",
-            " three 12    100%     +0    -0",
-            " four",
-        ], "{text}");
+        assert_eq!(
+            text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(),
+            [
+                " Name  Score  Share        +/-",
+                " ─────────────────────────────",
+                " one    0.97  12%   +128   -41",
+                " two    0.50   3.5%   +2 -5310",
+                " three 12    100%     +0    -0",
+                " four",
+            ],
+            "{text}"
+        );
     }
 
     /// A focused row grows only by the lines its own visible text wraps to. Found at 44
@@ -3948,13 +4191,17 @@ mod dash_tests {
     /// wrapped that unseen text into eleven blank rows.
     #[test]
     fn a_focused_row_beside_a_long_id_stays_a_few_lines() {
-        let d = doc(1, json!([{"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name", "title": "Module", "kind": "id"}, {"key": "what", "title": "Note"}], "children": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name", "title": "Module", "kind": "id"}, {"key": "what", "title": "Note"}], "children": [
             {"type": "tr", "id": "a", "cells": {"name": "store::registry::owner_prefix_index", "what": "a long name beside the lanes"}},
-            {"type": "tr", "id": "b", "after": ["a"], "cells": {"name": "util", "what": "names itself and a row that is not here"}}]}]));
+            {"type": "tr", "id": "b", "after": ["a"], "cells": {"name": "util", "what": "names itself and a row that is not here"}}]}]),
+        );
         for w in [120, 60, 44, 30, 16, 8, 3] {
             let (text, dr) = render_with(&d, w, false, 0.0, Some("b"));
             let g = dr["b"].grid.as_ref().unwrap();
-            let blank = g.to_text().lines().take(g.h as usize).filter(|l| l.trim().is_empty()).count() + (g.h as usize).saturating_sub(g.to_text().lines().count());
+            let blank = g.to_text().lines().take(g.h as usize).filter(|l| l.trim().is_empty()).count()
+                + (g.h as usize).saturating_sub(g.to_text().lines().count());
             assert_eq!(blank, 0, "width {w}: a focused row with blank lines:\n{text}");
             assert!(g.h <= 12, "width {w}: {} rows\n{text}", g.h);
         }
@@ -3984,7 +4231,10 @@ mod dash_tests {
         assert!(head(&t, 47).contains("Author") && !head(&t, 47).contains("CI"), "the rightmost optional column goes first:\n{text}");
         assert!(text.contains("A much longer title tha… 1500"), "and the title takes the cells it freed:\n{text}");
         let text = render(&t, 42);
-        assert!(!head(&t, 42).contains("Author") && !head(&t, 42).contains("CI") && head(&t, 42).contains("PR") && head(&t, 42).contains("+/-"), "{text}");
+        assert!(
+            !head(&t, 42).contains("Author") && !head(&t, 42).contains("CI") && head(&t, 42).contains("PR") && head(&t, 42).contains("+/-"),
+            "{text}"
+        );
         assert_eq!(text.lines().count(), 5, "one line per row");
         assert_eq!(render(&t, 30).lines().count(), 5, "and still a table where the kept columns are cut:\n{}", render(&t, 30));
         // asked for: cards at a width that holds the whole table
@@ -4003,12 +4253,15 @@ mod dash_tests {
     fn a_plot_bound_to_a_dataset_draws_the_last_n_of_the_named_fields() {
         let recs: Vec<serde_json::Value> = (0..10).map(|i| json!({"t": 1000 + i * 60, "rps": if i < 6 { 100 } else { [1, 8, 1, 8][i - 6] }, "errors": if i == 9 { 9 } else { 0 }, "host": "a"})).collect();
         crate::data::tests::install_sets(&[("requests", recs), ("bare", vec![json!(5), json!(1), json!(8), json!(1), json!(8)])]);
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "plot", "id": "p", "kind": "spark", "data": "requests", "y": ["rps", "errors"], "last": 4},
             {"type": "plot", "id": "q", "kind": "spark", "data": "requests", "y": "rps", "last": 2, "series": [{"label": "req/s"}]},
             {"type": "plot", "id": "b", "kind": "spark", "data": "bare", "last": 4},
             {"type": "plot", "id": "all", "kind": "spark", "data": "requests", "last": 3},
-            {"type": "plot", "id": "ln", "data": "requests", "y": ["rps"], "x": "t", "height": 4}]));
+            {"type": "plot", "id": "ln", "data": "requests", "y": ["rps"], "x": "t", "height": 4}]),
+        );
         let (_, dr) = render_at(&d, 40, false, 1000.0 + 9.0 * 60.0 + 200.0);
         let text = |id: &str| dr[id].grid.as_ref().unwrap().to_text().lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
         // the last four: 1 8 1 8 (not the 100s before them), and errors 0 0 0 9
@@ -4018,7 +4271,10 @@ mod dash_tests {
         assert_eq!(words("b"), [["▁█▁█"]], "bare numbers: one unnamed series");
         assert_eq!(text("all").len(), 3, "no y: every numeric field, the text one left out: {:?}", text("all"));
         let ln = text("ln").join("\n");
-        assert!(ln.contains("-12m") && ln.contains("-3m") && !ln.contains("now"), "ages at the ends, and a provider that is minutes late is not `now`:\n{ln}");
+        assert!(
+            ln.contains("-12m") && ln.contains("-3m") && !ln.contains("now"),
+            "ages at the ends, and a provider that is minutes late is not `now`:\n{ln}"
+        );
         assert!(dr["ln"].tick.is_some(), "the ages are redrawn as they change");
         let (_, dr) = render_at(&d, 40, false, 1000.0 + 9.0 * 60.0 + 5.0);
         assert!(dr["ln"].grid.as_ref().unwrap().to_text().contains("now"));
@@ -4027,7 +4283,10 @@ mod dash_tests {
         let (t, _) = render_at(&d, 12, false, 0.0);
         assert_eq!(crate::data::plot_last(&d.blocks[0], 9), 9);
         let strip = t.split_whitespace().last().unwrap_or("");
-        assert!(strip.starts_with('▁') && strip.ends_with('█') && strip.chars().count() <= 10, "the newest records, as many as the plot has cells: {t:?}");
+        assert!(
+            strip.starts_with('▁') && strip.ends_with('█') && strip.chars().count() <= 10,
+            "the newest records, as many as the plot has cells: {t:?}"
+        );
     }
 
     /// A component bound to a dataset that is not registered draws one dim line in its place,
@@ -4035,24 +4294,35 @@ mod dash_tests {
     #[test]
     fn a_missing_dataset_draws_a_hint_line_not_an_error() {
         crate::data::tests::install_sets(&[("empty", vec![])]);
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "text", "id": "before", "text": "above"},
             {"type": "plot", "id": "p", "data": "requests", "y": ["rps"]},
             {"type": "table", "id": "t", "rows": "prs", "columns": [{"key": "title", "title": "Title"}]},
             {"type": "runs", "id": "r", "data": "nightly", "label": "nightly"},
             {"type": "plot", "id": "e", "data": "empty"},
-            {"type": "text", "id": "after", "text": "below ~[@requests.rps] end"}]));
+            {"type": "text", "id": "after", "text": "below ~[@requests.rps] end"}]),
+        );
         let lines: Vec<String> = render(&d, 70).lines().map(String::from).collect();
-        assert_eq!(lines, [
-            " above",
-            " no dataset \"requests\" (margin data add requests)",
-            " no dataset \"prs\" (margin data add prs)",
-            " no dataset \"nightly\" (margin data add nightly)",
-            " dataset \"empty\" has no records yet",
-            " below no dataset \"requests\" end"]);
+        assert_eq!(
+            lines,
+            [
+                " above",
+                " no dataset \"requests\" (margin data add requests)",
+                " no dataset \"prs\" (margin data add prs)",
+                " no dataset \"nightly\" (margin data add nightly)",
+                " dataset \"empty\" has no records yet",
+                " below no dataset \"requests\" end"
+            ]
+        );
         // a narrow pane wraps the line: nothing a person needs is cut
         let narrow = render(&doc(2, json!([{"type": "plot", "id": "p", "data": "requests"}])), 30);
-        assert!(narrow.lines().count() >= 2 && narrow.replace('\n', "").split_whitespace().collect::<Vec<_>>().join(" ").contains("(margin data add requests)"), "{narrow}");
+        assert!(
+            narrow.lines().count() >= 2
+                && narrow.replace('\n', "").split_whitespace().collect::<Vec<_>>().join(" ").contains("(margin data add requests)"),
+            "{narrow}"
+        );
     }
 
     /// `~[@name]` in a line of text is the dataset's newest values as a sparkline: 12 cells unless
@@ -4079,7 +4349,8 @@ mod dash_tests {
     fn a_run_strip_reads_its_outcomes_from_a_dataset() {
         let recs: Vec<serde_json::Value> = ["ok", "ok", "fail", "skip", "running"].iter().map(|o| json!({"outcome": o, "state": "fail"})).collect();
         crate::data::tests::install_sets(&[("nightly", recs)]);
-        let inline = doc(1, json!([{"type": "runs", "id": "r", "label": "nightly", "values": ["ok", "ok", "fail", "skip", "running"], "summary": true}]));
+        let inline =
+            doc(1, json!([{"type": "runs", "id": "r", "label": "nightly", "values": ["ok", "ok", "fail", "skip", "running"], "summary": true}]));
         let bound = doc(2, json!([{"type": "runs", "id": "r", "label": "nightly", "data": "nightly", "y": "outcome", "summary": true}]));
         assert_eq!(render(&bound, 60), render(&inline, 60));
         assert!(render(&bound, 60).contains("1/5 failed"));
@@ -4089,8 +4360,12 @@ mod dash_tests {
 
     #[test]
     fn a_table_is_laid_out_once_however_many_rows_it_has() {
-        let rows: Vec<serde_json::Value> = (0..200).map(|i| json!({"type": "tr", "id": format!("r{i}"), "cells": {"a": format!("row {i}"), "b": i}})).collect();
-        let d = doc(1, json!([{"type": "table", "id": "big", "columns": [{"key": "a", "title": "A"}, {"key": "b", "title": "B", "kind": "num"}], "children": rows}]));
+        let rows: Vec<serde_json::Value> =
+            (0..200).map(|i| json!({"type": "tr", "id": format!("r{i}"), "cells": {"a": format!("row {i}"), "b": i}})).collect();
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "big", "columns": [{"key": "a", "title": "A"}, {"key": "b", "title": "B", "kind": "num"}], "children": rows}]),
+        );
         let before = LAYOUTS.with(|n| n.get());
         let text = render(&d, 60);
         assert_eq!(LAYOUTS.with(|n| n.get()) - before, 1, "201 blocks drawn, one layout");
@@ -4140,21 +4415,32 @@ mod dash_tests {
 
     #[test]
     fn rows_open_their_target_and_live_cells_ask_for_frames() {
-        let d = doc(1, json!([{"type": "table", "id": "jobs", "columns": [
+        let d = doc(
+            1,
+            json!([{"type": "table", "id": "jobs", "columns": [
             {"key": "st", "kind": "state"}, {"key": "job", "title": "Job"}, {"key": "at", "title": "Age", "kind": "age"}],
             "empty": "nothing running", "children": [
             {"type": "tr", "id": "j1", "cells": {"st": "ok", "job": "backup", "at": "1970-01-01T00:00:00Z"}, "target": "https://example.com/j1", "detail": "kept, not drawn"},
             {"type": "tr", "id": "j2", "cells": {"st": "spin", "job": "sync by @[ada]", "at": 995}},
-            {"type": "tr", "id": "j3", "cells": {"job": "idle"}}]}]));
+            {"type": "tr", "id": "j3", "cells": {"job": "idle"}}]}]),
+        );
         let (text, dr) = render_at(&d, 40, true, 1000.0);
         let rows: Vec<&str> = text.lines().collect();
         assert!(rows[0].ends_with("Job            Age"), "{text}");
         assert!(rows[2].contains("backup         16m") && rows[3].ends_with("ada   5s"), "ages count from the clock, right-aligned:\n{text}");
         assert!(!text.contains("kept, not drawn") && !text.contains("nothing running"));
         assert!(rows[2].ends_with("backup         16m ›"), "a row with a target ends in its open mark:\n{text}");
-        assert_eq!(dr["j1"].buttons.iter().map(|b| b.3.as_str()).collect::<Vec<_>>(), ["mg:openmark/j1", "mg:open/j1"], "the open mark, then the row as the button");
+        assert_eq!(
+            dr["j1"].buttons.iter().map(|b| b.3.as_str()).collect::<Vec<_>>(),
+            ["mg:openmark/j1", "mg:open/j1"],
+            "the open mark, then the row as the button"
+        );
         assert!(dr["j2"].buttons.is_empty(), "no target, nothing to open");
-        assert_eq!((dr["j1"].tick, dr["j2"].tick, dr["j3"].tick), (Some(30.0), Some(0.1), None), "an old age ticks slowly, a spinner fast, a still row not at all");
+        assert_eq!(
+            (dr["j1"].tick, dr["j2"].tick, dr["j3"].tick),
+            (Some(30.0), Some(0.1), None),
+            "an old age ticks slowly, a spinner fast, a still row not at all"
+        );
         assert!(rows[3].contains(&format!("sync by {}\u{a0}ada", theme::current().badge("ada").glyph)), "a mention in a text cell: {text}");
         assert!(render_at(&d, 40, false, 1000.0).1["j1"].buttons.is_empty(), "without the mouse a row has no button");
         let none = doc(2, json!([{"type": "table", "id": "jobs", "columns": [{"key": "job", "title": "Job"}], "empty": "nothing running"}]));
@@ -4164,18 +4450,24 @@ mod dash_tests {
     #[test]
     fn run_strips_draw_in_a_column_and_alone() {
         let hist: Vec<&str> = (0..30).map(|i| if i == 3 || i == 29 { "fail" } else { "ok" }).collect();
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "runs", "id": "n1", "label": "nightly build", "values": ["ok", "fail", "skip", null, "running"], "summary": true},
             {"type": "runs", "id": "n2", "label": "backup", "values": hist, "summary": true},
             {"type": "runs", "id": "n3", "label": "quiet", "values": ["ok", "ok"]},
             {"type": "table", "id": "t", "columns": [{"key": "job", "title": "Job"}, {"key": "ci", "title": "Last runs", "kind": "runs"}, {"key": "w", "title": "W", "kind": "runs", "width": 3}], "children": [
                 {"type": "tr", "id": "a", "cells": {"job": "long history", "ci": hist, "w": hist}},
-                {"type": "tr", "id": "b", "cells": {"job": "short", "ci": ["fail", "ok"], "w": ["ok"]}}]}]));
+                {"type": "tr", "id": "b", "cells": {"job": "short", "ci": ["fail", "ok"], "w": ["ok"]}}]}]),
+        );
         let (text, dr) = render_at(&d, 60, false, 0.0);
         assert!(text.contains("▪✗▪·▪\u{a0}   1/4 failed"), "the cell after a strip is a no-break space: {text:?}");
         let text = text.replace('\u{a0}', " ");
         let rows: Vec<&str> = text.lines().collect();
-        assert!(rows[0].starts_with(" nightly build") && rows[0].ends_with("▪✗▪·▪    1/4 failed"), "a cross where it failed, the count after:\n{text}");
+        assert!(
+            rows[0].starts_with(" nightly build") && rows[0].ends_with("▪✗▪·▪    1/4 failed"),
+            "a cross where it failed, the count after:\n{text}"
+        );
         assert!(rows[1].starts_with(" backup") && rows[1].ends_with("▪▪✗   2/30 failed"), "the newest that fit, the oldest dropped:\n{text}");
         assert_eq!(rows[0].chars().count(), rows[1].chars().count(), "the count's slot is fixed, so strips end in one column");
         assert_eq!(rows[1].matches(['▪', '✗']).count(), 30, "all thirty fit, a cell each: {}", rows[1]);
@@ -4203,11 +4495,16 @@ mod dash_tests {
         let fails: Vec<&str> = std::iter::repeat("ok").take(11).chain(["fail"]).collect();
         // a revision per table: the layout cache goes by the doc's address and revision, and the
         // second doc may be allocated where the first was (it was, in the nix build's sandbox)
-        let table = |summary: bool| doc(1 + summary as u64, json!([
+        let table = |summary: bool| {
+            doc(
+                1 + summary as u64,
+                json!([
             {"type": "table", "id": "t", "columns": [{"key": "job", "title": "Job"}, {"key": "ci", "title": "Runs", "kind": "runs", "summary": summary}], "children": [
                 {"type": "tr", "id": "a", "cells": {"job": "deploy", "ci": ["ok", "fail", "ok", null, "ok", "ok", "ok"]}},
                 {"type": "tr", "id": "b", "cells": {"job": "backup", "ci": fails}},
-                {"type": "tr", "id": "c", "cells": {"job": "idle", "ci": []}}]}]));
+                {"type": "tr", "id": "c", "cells": {"job": "idle", "ci": []}}]}]),
+            )
+        };
         let (text, drawn) = render_at(&table(true), 60, false, 0.0);
         let text = text.replace('\u{a0}', " ");
         let rows: Vec<&str> = text.lines().collect();
@@ -4241,15 +4538,24 @@ mod dash_tests {
     /// table cell, cut on one line and wrapped when the row has the focus.
     #[test]
     fn a_rows_text_renders_its_markup() {
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "row", "id": "r1", "text": "**ingest** worker `v2` for @[ada]", "aside": "exit 1"},
             {"type": "row", "id": "r2", "text": "a_b * c ** d", "bold": true},
-            {"type": "row", "id": "r3", "text": "**long** text that will not fit on a single line of a narrow pane at all"}]));
+            {"type": "row", "id": "r3", "text": "**long** text that will not fit on a single line of a narrow pane at all"}]),
+        );
         let (text, dr) = render_at(&d, 60, false, 0.0);
         let text = text.replace('\u{a0}', " ");
         let rows: Vec<&str> = text.lines().collect();
         let badge = theme::current().badge("ada");
-        assert!(rows[0].contains(&format!("ingest worker v2 for {} ada", badge.glyph)) && !rows[0].contains('*') && !rows[0].contains('`') && rows[0].contains("exit 1"), "{text}");
+        assert!(
+            rows[0].contains(&format!("ingest worker v2 for {} ada", badge.glyph))
+                && !rows[0].contains('*')
+                && !rows[0].contains('`')
+                && rows[0].contains("exit 1"),
+            "{text}"
+        );
         assert!(rows[1].contains("a_b * c ** d"), "markers that open nothing stay as typed: {text}");
         let p = &EVERFOREST;
         let g = dr["r1"].grid.as_ref().unwrap();
@@ -4273,9 +4579,14 @@ mod dash_tests {
             assert!(plain.chars().count() == 1 && !plain.chars().any(private) && width(plain) == 1, "{glyph:?} → {plain:?}: one ordinary cell");
             assert_eq!(plain_text(glyph), *plain);
         }
-        assert_eq!((plain_text(icon::DONE), plain_text(icon::BLOCKED), plain_text(icon::TODO), plain_text(icon::RIGHT)), ("✓".into(), "✗".into(), "○".into(), "▸".into()));
+        assert_eq!(
+            (plain_text(icon::DONE), plain_text(icon::BLOCKED), plain_text(icon::TODO), plain_text(icon::RIGHT)),
+            ("✓".into(), "✗".into(), "○".into(), "▸".into())
+        );
         assert_eq!(plain_text("a \u{e123} b ▪✗ ● é"), "a · b ▪✗ ● é", "an unknown private glyph is a dot; ordinary text passes");
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "section", "id": "s", "title": "Checks", "children": [
                 {"type": "todo", "id": "t1", "text": "step", "status": "done"},
                 {"type": "row", "id": "r1", "glyph": "fail", "text": "ingest"},
@@ -4285,12 +4596,17 @@ mod dash_tests {
                 {"type": "link", "id": "l1", "text": "runbook", "target": "https://example.com"},
                 {"type": "table", "id": "t", "columns": [{"key": "st", "kind": "state"}, {"key": "n"}], "children": [
                     {"type": "tr", "id": "x", "cells": {"st": "done", "n": "backup"}},
-                    {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "mailer"}}]}]}]));
+                    {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "mailer"}}]}]}]),
+        );
         let (raw, _) = render_at(&d, 60, false, 0.0);
         assert!(raw.chars().any(private), "the pane's own frame keeps its icons");
         let text = plain_text(&raw);
         assert!(!text.chars().any(private), "{text}");
-        assert_eq!(text.lines().map(|l| l.chars().count()).collect::<Vec<_>>(), raw.lines().map(|l| l.chars().count()).collect::<Vec<_>>(), "one cell for one cell");
+        assert_eq!(
+            text.lines().map(|l| l.chars().count()).collect::<Vec<_>>(),
+            raw.lines().map(|l| l.chars().count()).collect::<Vec<_>>(),
+            "one cell for one cell"
+        );
         let line = |word: &str| text.lines().find(|l| l.contains(word)).unwrap_or_else(|| panic!("{word}: {text}")).to_string();
         assert!(line("backup").contains('✓') && line("mailer").contains('✗'), "a state column reads: {text}");
         assert!(line("ingest").contains('✗') && line("step").contains('✓') && line("waits").contains('!'), "{text}");
@@ -4303,7 +4619,9 @@ mod dash_tests {
     /// list sits in one column and the text in another, wrapped lines included.
     #[test]
     fn a_state_mark_is_followed_by_a_blank_and_the_text_keeps_one_column() {
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "section", "id": "s", "title": "Steps", "children": [
                 {"type": "todo", "id": "t1", "text": "alpha step that is long enough to wrap onto a second line here", "status": "done"},
                 {"type": "todo", "id": "t2", "text": "alpha blocked", "status": "blocked"},
@@ -4318,7 +4636,8 @@ mod dash_tests {
                 {"type": "row", "id": "r2", "glyph": "fail", "text": "alpha failed"},
                 {"type": "table", "id": "t", "columns": [{"key": "st", "kind": "state"}, {"key": "n"}], "children": [
                     {"type": "tr", "id": "x", "cells": {"st": "done", "n": "alpha backup"}},
-                    {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "alpha mailer"}}]}]}]));
+                    {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "alpha mailer"}}]}]}]),
+        );
         let marks = [icon::DONE, icon::BLOCKED, icon::SKIP, icon::UP, icon::TODO, icon::BULB];
         for w in [60u16, 30] {
             let (raw, _) = render_at(&d, w, false, 0.0);
@@ -4335,7 +4654,10 @@ mod dash_tests {
                 }
             }
             assert_eq!(seen, 12, "width {w}: every line item drew its mark:\n{raw}");
-            assert!(todo_cols.len() == 5 && todo_cols.iter().all(|c| *c == todo_cols[0]) && todo_cols[0].1 == todo_cols[0].0 + TX as usize, "width {w}: {todo_cols:?}\n{raw}");
+            assert!(
+                todo_cols.len() == 5 && todo_cols.iter().all(|c| *c == todo_cols[0]) && todo_cols[0].1 == todo_cols[0].0 + TX as usize,
+                "width {w}: {todo_cols:?}\n{raw}"
+            );
             // a wrapped step's second line starts under its first line's text
             let ls: Vec<&str> = raw.lines().collect();
             let first = ls.iter().position(|l| l.contains("t1 alpha")).unwrap();
@@ -4347,14 +4669,17 @@ mod dash_tests {
 
     #[test]
     fn bold_takes_the_emphasis_color_unless_the_line_has_its_own() {
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "bullet", "id": "b", "text": "**Goal** ship it"},
             {"type": "bullet", "id": "bt", "tone": "red", "text": "**Broken** build"},
             {"type": "text", "id": "w", "style": "warn", "text": "**Careful** here"},
             {"type": "text", "id": "n", "style": "dim", "text": "**Note** aside"},
             {"type": "todo", "id": "t1", "text": "**Open** step"},
             {"type": "todo", "id": "t2", "status": "done", "text": "**Done** step"},
-            {"type": "todo", "id": "t3", "status": "skipped", "text": "**Skipped** step"}]));
+            {"type": "todo", "id": "t3", "status": "skipped", "text": "**Skipped** step"}]),
+        );
         let p = &EVERFOREST;
         // the default is the standard foreground; a configured color is what this test checks
         assert_eq!(theme::current().emphasis, p.fg);
@@ -4383,14 +4708,20 @@ mod dash_tests {
     #[test]
     fn a_rows_detail_wraps_under_it_and_two_strips_stand_apart() {
         let long = "first line of the detail\nsecond line, which is long enough that at forty columns it has to wrap onto further rows and then some more words to pass three rows";
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "row", "id": "r1", "text": "deploy", "detail": long, "target": "https://example.com"},
             {"type": "table", "id": "t", "columns": [{"key": "a", "kind": "runs"}, {"key": "b", "kind": "runs"}], "children": [
-                {"type": "tr", "id": "x", "cells": {"a": ["ok", "ok", "fail"], "b": ["ok", "skip", "ok"]}}]}]));
+                {"type": "tr", "id": "x", "cells": {"a": ["ok", "ok", "fail"], "b": ["ok", "skip", "ok"]}}]}]),
+        );
         let (text, drawn) = render_at(&d, 40, true, 0.0);
         let rows: Vec<&str> = text.lines().collect();
         let at = rows.iter().position(|l| l.contains("deploy")).unwrap();
-        assert!(rows[at + 1].contains("first line of the detail") && rows[at + 2].contains("second line, which is long"), "a newline is a line break: {text}");
+        assert!(
+            rows[at + 1].contains("first line of the detail") && rows[at + 2].contains("second line, which is long"),
+            "a newline is a line break: {text}"
+        );
         assert!(rows[at + 3].trim_end().ends_with('…') && !rows[at + 4].contains("words"), "three rows, then cut: {text}");
         assert!(drawn["r1"].buttons.iter().any(|b| b.3 == "mg:open/r1"), "a row with a target is its button");
         assert!(text.replace('\u{a0}', " ").contains("▪▪✗   ▪▪▪"), "three blanks between two strips, none between marks: {text}");
@@ -4398,16 +4729,23 @@ mod dash_tests {
 
     #[test]
     fn a_rule_is_a_dim_line_with_its_label_inset() {
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "rule", "id": "r0", "text": "Reviews"},
             {"type": "text", "id": "t", "text": "body"},
             {"type": "rule", "id": "r1"},
-            {"type": "rule", "id": "r2", "text": "Services"}]));
+            {"type": "rule", "id": "r2", "text": "Services"}]),
+        );
         let (text, dr) = render_at(&d, 30, false, 0.0);
         let rows: Vec<&str> = text.lines().collect();
         assert_eq!(rows[0], format!(" ── Reviews {}", "─".repeat(17)));
         assert_eq!(rows[2], format!(" {}", "─".repeat(28)), "no label: the whole width");
-        assert_eq!((rows[3], rows[4]), ("", format!(" ── Services {}", "─".repeat(16)).as_str()), "a labeled rule after content keeps a blank row above");
+        assert_eq!(
+            (rows[3], rows[4]),
+            ("", format!(" ── Services {}", "─".repeat(16)).as_str()),
+            "a labeled rule after content keeps a blank row above"
+        );
         assert_eq!((dr["r0"].lead, dr["r1"].lead, dr["r2"].lead), (0, 0, 1));
         let g = dr["r0"].grid.as_ref().unwrap();
         assert_eq!((g.get(1, 0).unwrap().style.fg, g.get(4, 0).unwrap().style.fg), (Some(EVERFOREST.bg4), Some(EVERFOREST.grey1)));
@@ -4419,26 +4757,44 @@ mod dash_tests {
         let ada = th.badge("ada");
         assert_eq!(
             markup("ask @[ada] about **it**"),
-            vec![("ask ".into(), Span::Plain), (format!("{}\u{a0}ada", ada.glyph), Span::Who(ada.color)), (" about ".into(), Span::Plain), ("it".into(), Span::Bold)]
+            vec![
+                ("ask ".into(), Span::Plain),
+                (format!("{}\u{a0}ada", ada.glyph), Span::Who(ada.color)),
+                (" about ".into(), Span::Plain),
+                ("it".into(), Span::Bold)
+            ]
         );
         assert_eq!(markup("@[Ada]")[0].1, Span::Who(ada.color), "case doesn't change the badge");
-        assert_eq!(markup("@[Ada Lovelace]")[0].0, format!("{}\u{a0}Ada\u{a0}Lovelace", th.badge("ada lovelace").glyph), "a full name stays one word");
+        assert_eq!(
+            markup("@[Ada Lovelace]")[0].0,
+            format!("{}\u{a0}Ada\u{a0}Lovelace", th.badge("ada lovelace").glyph),
+            "a full name stays one word"
+        );
         // what must stay literal: an address, an email, an empty or unclosed marker, a list
         for s in ["mail root@[::1] now", "ada@example.com", "@[]", "@[ada", "a @ b [c]", "@[ a]", "see @[a\nb]"] {
             assert_eq!(markup(s), vec![(s.to_string(), Span::Plain)], "{s:?}");
         }
-        let d = doc(1, json!([
+        let d = doc(
+            1,
+            json!([
             {"type": "bullet", "id": "b", "text": "review from @[ada] and @[grace] is still pending on this one"},
             {"type": "todo", "id": "t", "text": "ping @[ada]"},
-            {"type": "row", "id": "r", "who": "grace", "text": "pushed 3 commits", "meta": "main"}]));
+            {"type": "row", "id": "r", "who": "grace", "text": "pushed 3 commits", "meta": "main"}]),
+        );
         let (text, _) = render_at(&d, 34, false, 0.0);
         let (wide, dr) = render_at(&d, 60, false, 0.0);
         let grace = th.badge("grace");
         assert!(text.contains(&format!("{}\u{a0}ada", ada.glyph)) && text.contains(&format!("ping {}\u{a0}ada", ada.glyph)), "{text}");
         assert!(text.lines().count() >= 4, "the bullet wraps: {text}");
-        assert!(!text.lines().any(|l| l.trim_end().ends_with(ada.glyph.as_str()) || l.trim_end().ends_with(grace.glyph.as_str())), "a glyph never parts from its name:\n{text}");
+        assert!(
+            !text.lines().any(|l| l.trim_end().ends_with(ada.glyph.as_str()) || l.trim_end().ends_with(grace.glyph.as_str())),
+            "a glyph never parts from its name:\n{text}"
+        );
         let row = wide.lines().last().unwrap();
-        assert!(row.contains(&format!("{}\u{a0}grace pushed 3 commits", grace.glyph)) && row.ends_with("main"), "a no-break space after the symbol: {row}");
+        assert!(
+            row.contains(&format!("{}\u{a0}grace pushed 3 commits", grace.glyph)) && row.ends_with("main"),
+            "a no-break space after the symbol: {row}"
+        );
         let g = dr["r"].grid.as_ref().unwrap();
         assert_eq!(g.get(1 + TX, 0).unwrap().style.fg, Some(grace.color), "glyph and name in the name's color");
         assert_eq!(g.get(1 + TX + 2, 0).unwrap().style.fg, Some(grace.color));
@@ -4467,14 +4823,18 @@ mod dash_tests {
     #[test]
     fn pills_and_bars_draw_in_their_columns() {
         let (text, dr) = render_at(&statuses(json!({})), 80, false, 0.0);
-        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
-            " PR    Title                      Status     Reviewed",
-            " ───────────────────────────────────────────────────────────",
-            " #412  Cache the layout per table \u{e0b6}approved\u{e0b4} ━━━━━━━━━━  2/2",
-            " #7    Fix it                     \u{e0b6}merged\u{e0b4}   ━━━╸━━━━━━  1/3",
-            " #1024 \u{e0b6}urgent\u{e0b4}                   \u{e0b6}odd\u{e0b4}      ━━━━━━━━━━ 0/12",
-            " #9    No status yet",
-        ], "{text}");
+        assert_eq!(
+            text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(),
+            [
+                " PR    Title                      Status     Reviewed",
+                " ───────────────────────────────────────────────────────────",
+                " #412  Cache the layout per table \u{e0b6}approved\u{e0b4} ━━━━━━━━━━  2/2",
+                " #7    Fix it                     \u{e0b6}merged\u{e0b4}   ━━━╸━━━━━━  1/3",
+                " #1024 \u{e0b6}urgent\u{e0b4}                   \u{e0b6}odd\u{e0b4}      ━━━━━━━━━━ 0/12",
+                " #9    No status yet",
+            ],
+            "{text}"
+        );
         let p = &EVERFOREST;
         let th = theme::current();
         let at = |id: &str, x: u16| dr[id].grid.as_ref().unwrap().get(x, 0).unwrap().style;
@@ -4503,18 +4863,22 @@ mod dash_tests {
     fn narrow_pills_shorten_to_their_words_and_bars_to_their_number() {
         let d = statuses(json!({"cards": false}));
         let (text, _) = render_at(&d, 44, false, 0.0);
-        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
-            " PR    Title                Status Reviewed",
-            " ──────────────────────────────────────────",
-            " #412  Cache the layout pe… appro…      2/2",
-            " #7    Fix it               merged      1/3",
-            " #1024 \u{e0b6}urgent\u{e0b4}             odd        0/12",
-            " #9    No status yet",
-        ], "{text}");
+        assert_eq!(
+            text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(),
+            [
+                " PR    Title                Status Reviewed",
+                " ──────────────────────────────────────────",
+                " #412  Cache the layout pe… appro…      2/2",
+                " #7    Fix it               merged      1/3",
+                " #1024 \u{e0b6}urgent\u{e0b4}             odd        0/12",
+                " #9    No status yet",
+            ],
+            "{text}"
+        );
         let (text, dr) = render_at(&statuses(json!({"cards": true})), 44, false, 0.0);
         assert!(text.contains("● approved") && text.contains("2/2") && text.contains("● urgent"), "{text}");
         let g = dr["b"].grid.as_ref().unwrap();
-let dot = (0..g.w).map(|x| (x, 1)).filter(|&(x, y)| g.get(x, y).is_some_and(|c| c.style.fg == Some(EVERFOREST.purple))).count();
+        let dot = (0..g.w).map(|x| (x, 1)).filter(|&(x, y)| g.get(x, y).is_some_and(|c| c.style.fg == Some(EVERFOREST.purple))).count();
         assert_eq!(dot, 2, "the card's dot (and the blank after it) is in the status's color, its word is not:\n{text}");
     }
 
@@ -4523,7 +4887,13 @@ let dot = (0..g.w).map(|x| (x, 1)).filter(|&(x, y)| g.get(x, y).is_some_and(|c| 
     fn pills_and_bars_sort_and_count() {
         let d = statuses(json!({}));
         let t = &d.blocks[0];
-        let order = |s: &str| table_order(t, &BTreeMap::from([("t".to_string(), s.to_string())])).unwrap().into_iter().map(|i| t.children[i].id.as_str()).collect::<String>();
+        let order = |s: &str| {
+            table_order(t, &BTreeMap::from([("t".to_string(), s.to_string())]))
+                .unwrap()
+                .into_iter()
+                .map(|i| t.children[i].id.as_str())
+                .collect::<String>()
+        };
         assert_eq!(order("st"), "abcd", "approved, merged, odd, then the empty cell");
         assert_eq!(order("rev desc"), "abcd");
         assert_eq!(order("rev"), "cbad", "the emptiest first, no bar last");
@@ -4632,9 +5002,30 @@ mod note_tests {
         let state = State::default();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
-            doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &crate::components::NO_SORTS,
+            doc,
+            state: &state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: focus,
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: true,
+            hover: None,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &crate::components::NO_SORTS,
         };
         let (mut text, mut grids) = (String::new(), HashMap::new());
         fn go(cx: &Ctx, bs: &[Block], depth: usize, level: usize, w: u16, text: &mut String, grids: &mut HashMap<String, Grid>) {
@@ -4690,11 +5081,14 @@ mod note_tests {
     #[test]
     fn timers_line_up_their_labels_and_values_with_the_status_rows() {
         let p = &EVERFOREST;
-        let d = dash_tests::doc(1, json!([
+        let d = dash_tests::doc(
+            1,
+            json!([
             {"type": "status", "id": "s", "text": "unit tests", "state": "pass", "result": "412 passed"},
             {"type": "timer", "id": "t1", "label": "freeze lifts in", "until": "1970-01-01T01:00:00Z"},
             {"type": "timer", "id": "t2", "label": "soak running for", "since": "1970-01-01T00:00:00Z"},
-            {"type": "timer", "id": "t3", "since": "1970-01-01T00:00:00Z"}]));
+            {"type": "timer", "id": "t3", "since": "1970-01-01T00:00:00Z"}]),
+        );
         let (text, grids) = frame(&d, 80, None);
         let at = |id: &str, what: &str| {
             let l = grids[id].to_text().lines().next().unwrap().to_string();
@@ -4714,10 +5108,13 @@ mod note_tests {
     #[test]
     fn a_sparkline_with_no_result_starts_at_the_result_column() {
         let spark = json!([3, 5, 4, 8, 6, 9, 7]);
-        let d = dash_tests::doc(1, json!([
+        let d = dash_tests::doc(
+            1,
+            json!([
             {"type": "status", "id": "s", "text": "unit tests", "state": "pass", "result": "412 passed"},
             {"type": "status", "id": "bare", "text": "soak test", "state": "running", "spark": spark},
-            {"type": "status", "id": "res", "text": "load test", "state": "running", "result": "p99 80ms", "spark": spark}]));
+            {"type": "status", "id": "res", "text": "load test", "state": "running", "result": "p99 80ms", "spark": spark}]),
+        );
         let (text, grids) = frame(&d, 80, None);
         let line = |id: &str| grids[id].to_text().lines().next().unwrap().chars().collect::<Vec<char>>();
         let first_bar = |id: &str| line(id).iter().position(|c| ('▁'..='█').contains(c)).unwrap_or_else(|| panic!("no sparkline on {id}:\n{text}"));
@@ -4776,7 +5173,9 @@ mod note_tests {
     fn a_note_on_its_steps_row_follows_a_middle_dot() {
         let p = &EVERFOREST;
         let long = "a note far too long to sit beside the step text on its row, so it wraps below";
-        for (status, note, w) in [("done", "fails 3 in 20", 60), ("", "fails 3 in 20", 60), ("skipped", "fails 3 in 20", 60), ("done", long, 60), ("", long, 60)] {
+        for (status, note, w) in
+            [("done", "fails 3 in 20", 60), ("", "fails 3 in 20", 60), ("skipped", "fails 3 in 20", 60), ("done", long, 60), ("", long, 60)]
+        {
             let mut step = json!({"type": "todo", "id": "s1", "text": "Reproduce the upload", "note": note});
             if !status.is_empty() {
                 step["status"] = json!(status);
@@ -4796,7 +5195,10 @@ mod note_tests {
         }
         // after sulin's mark, an icon that draws over the blank after it, the dot keeps a blank
         // of its own: icon, blank, blank, dot. Seen on s4 in the plan board picture
-        let d = dash_tests::doc(1, json!([{"type": "todo", "id": "s4", "status": "blocked", "owner": "you", "text": "Ask ops", "note": "waiting on a reply"}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "todo", "id": "s4", "status": "blocked", "owner": "you", "text": "Ask ops", "note": "waiting on a reply"}]),
+        );
         let (text, grids) = frame(&d, 60, None);
         let row: Vec<char> = grids["s4"].to_text().lines().next().unwrap().chars().collect();
         let ux = row.iter().position(|&c| c.to_string() == icon::USER).unwrap_or_else(|| panic!("no mark:\n{text}"));
@@ -4805,7 +5207,8 @@ mod note_tests {
         // narrow: the text and the dot's row stay inside the width, and a note that no longer fits
         // beside the text with its dot drops below, dotless
         for w in 20..60u16 {
-            let d = dash_tests::doc(1, json!([{"type": "todo", "id": "s1", "status": "done", "text": "Reproduce the upload", "note": "fails 3 in 20"}]));
+            let d =
+                dash_tests::doc(1, json!([{"type": "todo", "id": "s1", "status": "done", "text": "Reproduce the upload", "note": "fails 3 in 20"}]));
             let (text, grids) = frame(&d, w, None);
             let rows: Vec<String> = grids["s1"].to_text().lines().map(|l| l.to_string()).collect();
             for r in &rows {
@@ -4825,7 +5228,10 @@ mod note_tests {
     fn a_code_block_is_colored_by_its_language_cut_or_wrapped() {
         let p = &EVERFOREST;
         let code = "// the cap\nstatic const int kCap = 5; const char* kName = \"a string long enough to be cut at the edge\";";
-        let d = dash_tests::doc(1, json!([{"type": "code", "id": "c", "language": "cpp", "text": code}, {"type": "code", "id": "plain", "language": "output", "text": "static 5"}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "code", "id": "c", "language": "cpp", "text": code}, {"type": "code", "id": "plain", "language": "output", "text": "static 5"}]),
+        );
         let fg = |g: &Grid, x: u16, y: u16| g.get(x, y).unwrap().style.fg;
         let (text, grids) = frame(&d, 40, None);
         let g = &grids["c"];
@@ -4877,17 +5283,27 @@ mod note_tests {
     #[test]
     fn a_suggested_answer_keeps_its_robot_at_every_width() {
         for suggest in ["Wait for the soak", "Ship without the cache"] {
-            let d = dash_tests::doc(1, json!([{"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?",
-                "options": ["Ship today", "Wait for the soak", "Ship without the cache"], "suggest": suggest}]));
+            let d = dash_tests::doc(
+                1,
+                json!([{"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?",
+                "options": ["Ship today", "Wait for the soak", "Ship without the cache"], "suggest": suggest}]),
+            );
             for w in 20..=104u16 {
                 let (text, _) = frame(&d, w, None);
                 let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
                 let robot = icon::ROBOT.chars().next().unwrap();
-                let (y, x) = rows.iter().enumerate().find_map(|(y, r)| r.iter().position(|&c| c == robot).map(|x| (y, x))).unwrap_or_else(|| panic!("no robot at w={w}, suggest {suggest}:\n{text}"));
+                let (y, x) = rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(y, r)| r.iter().position(|&c| c == robot).map(|x| (y, x)))
+                    .unwrap_or_else(|| panic!("no robot at w={w}, suggest {suggest}:\n{text}"));
                 // the robot follows its own answer (cut with … when the row is too short for it)
                 let before: String = rows[y][..x].iter().collect();
                 let label = before.trim_end().rsplit(icon::RADIO_OFF).next().unwrap().trim();
-                assert!(suggest.starts_with(label.trim_end_matches('…')) && !label.is_empty(), "the robot is on another answer at w={w}: {label:?}\n{text}");
+                assert!(
+                    suggest.starts_with(label.trim_end_matches('…')) && !label.is_empty(),
+                    "the robot is on another answer at w={w}: {label:?}\n{text}"
+                );
                 // and stands inside the card: at most the cell before the pad column, the ring whole
                 assert!(x as u16 <= w - 4, "the robot is in the pad or the ring at w={w}:\n{text}");
                 assert_eq!(rows[y].get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
@@ -4902,7 +5318,8 @@ mod note_tests {
     /// is shows in its colours, and a cell of code is worth more than the name.
     #[test]
     fn a_code_blocks_language_name_gives_way_to_its_first_line() {
-        let block = |first: &str| dash_tests::doc(1, json!([{"type": "code", "id": "c", "language": "python", "text": format!("{first}\n    return 1")}]));
+        let block =
+            |first: &str| dash_tests::doc(1, json!([{"type": "code", "id": "c", "language": "python", "text": format!("{first}\n    return 1")}]));
         let first_row = |d: &Doc, w: u16| frame(d, w, None).0.lines().next().unwrap().to_string();
         let short = block("def f():");
         assert!(first_row(&short, 46).ends_with("python") && first_row(&short, 46).chars().count() == 44, "{}", first_row(&short, 46));
@@ -4922,14 +5339,25 @@ mod note_tests {
     /// underlined through the blank before "for".
     #[test]
     fn a_links_underline_ends_with_its_label() {
-        let d = dash_tests::doc(1, json!([{"type": "text", "id": "n1", "target": "https://ci.example/run/8812", "text": "See [the run](https://ci.example/run/8812) for its log, and **bold words** after."}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "text", "id": "n1", "target": "https://ci.example/run/8812", "text": "See [the run](https://ci.example/run/8812) for its log, and **bold words** after."}]),
+        );
         for w in [80u16, 10] {
             let (text, grids) = frame(&d, w, None);
             let g = &grids["n1"];
             let rows: Vec<Vec<char>> = g.to_text().lines().map(|l| l.chars().collect()).collect();
             let marked = |x: u16, y: u16| g.get(x, y).is_some_and(|c| c.style.ul != vellum::style::Underline::None || c.style.link != 0);
-            let lined: String = (0..g.h).flat_map(|y| (0..g.w).map(move |x| (x, y))).filter(|&(x, y)| marked(x, y)).map(|(x, y)| rows[y as usize][x as usize]).collect();
-            assert_eq!(lined, if w == 80 { "the run" } else { "therun" }, "at w={w} (10: the label wraps between its words, and the row's end is not underlined):\n{text}");
+            let lined: String = (0..g.h)
+                .flat_map(|y| (0..g.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| marked(x, y))
+                .map(|(x, y)| rows[y as usize][x as usize])
+                .collect();
+            assert_eq!(
+                lined,
+                if w == 80 { "the run" } else { "therun" },
+                "at w={w} (10: the label wraps between its words, and the row's end is not underlined):\n{text}"
+            );
         }
     }
 
@@ -4977,10 +5405,13 @@ mod note_tests {
     fn a_graph_column_carries_its_lanes_down_a_wrapped_row() {
         // the focused row wraps its text: the lanes that leave it downward carry on beside it
         let long = "a title long enough to wrap onto a second line of the row";
-        let d = dash_tests::doc(1, json!([{"type": "table", "id": "st", "columns": [{"key": "g", "kind": "graph"}, {"key": "t"}], "children": [
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "table", "id": "st", "columns": [{"key": "g", "kind": "graph"}, {"key": "t"}], "children": [
             {"type": "tr", "id": "top", "after": ["base"], "cells": {"t": "top"}},
             {"type": "tr", "id": "mid", "after": ["base"], "cells": {"t": long}},
-            {"type": "tr", "id": "base", "cells": {"t": "base"}}]}]));
+            {"type": "tr", "id": "base", "cells": {"t": "base"}}]}]),
+        );
         let text = frame(&d, 40, Some("mid")).0;
         let rows: Vec<&str> = text.lines().skip(1).collect();
         assert!(rows.len() >= 4 && rows[1].starts_with(" │ ● a title") && rows[2].starts_with(" │ │ "), "{text}");
@@ -4990,11 +5421,39 @@ mod note_tests {
     fn italic_strike_and_link_spans() {
         let m = |s: &str| markup(s).into_iter().map(|(t, sp)| (t, sp)).collect::<Vec<_>>();
         let own = |v: &[(&str, Span)]| v.iter().map(|(t, sp)| (t.to_string(), *sp)).collect::<Vec<_>>();
-        assert_eq!(m("*a* _b_ ~~c~~ ***d***"), own(&[("a", Span::Italic), (" ", Span::Plain), ("b", Span::Italic), (" ", Span::Plain), ("c", Span::Strike), (" ", Span::Plain), ("d", Span::BoldItalic)]));
-        assert_eq!(m("**bold *both* `code`** and `a ** b * c`"), own(&[("bold ", Span::Bold), ("both", Span::BoldItalic), (" ", Span::Bold), ("code", Span::Code), (" and ", Span::Plain), ("a ** b * c", Span::Code)]));
-        assert_eq!(m("[the `guide`](docs/g.md) at https://example.com/x."), own(&[("the guide", Span::Link), (" at ", Span::Plain), ("https://example.com/x", Span::Link), (".", Span::Plain)]));
-        assert_eq!(links("[a](u1) <https://b.example> [a again](u1)"), [("a".to_string(), "u1".to_string()), ("https://b.example".to_string(), "https://b.example".to_string())]);
-        let d = dash_tests::doc(1, json!([{"type": "text", "id": "t", "text": "*i* ~~s~~ [l](https://example.com)", "target": "https://example.com"}]));
+        assert_eq!(
+            m("*a* _b_ ~~c~~ ***d***"),
+            own(&[
+                ("a", Span::Italic),
+                (" ", Span::Plain),
+                ("b", Span::Italic),
+                (" ", Span::Plain),
+                ("c", Span::Strike),
+                (" ", Span::Plain),
+                ("d", Span::BoldItalic)
+            ])
+        );
+        assert_eq!(
+            m("**bold *both* `code`** and `a ** b * c`"),
+            own(&[
+                ("bold ", Span::Bold),
+                ("both", Span::BoldItalic),
+                (" ", Span::Bold),
+                ("code", Span::Code),
+                (" and ", Span::Plain),
+                ("a ** b * c", Span::Code)
+            ])
+        );
+        assert_eq!(
+            m("[the `guide`](docs/g.md) at https://example.com/x."),
+            own(&[("the guide", Span::Link), (" at ", Span::Plain), ("https://example.com/x", Span::Link), (".", Span::Plain)])
+        );
+        assert_eq!(
+            links("[a](u1) <https://b.example> [a again](u1)"),
+            [("a".to_string(), "u1".to_string()), ("https://b.example".to_string(), "https://b.example".to_string())]
+        );
+        let d =
+            dash_tests::doc(1, json!([{"type": "text", "id": "t", "text": "*i* ~~s~~ [l](https://example.com)", "target": "https://example.com"}]));
         let (text, grids) = frame(&d, 40, None);
         assert_eq!(text, " i s l\n");
         let st = |x: u16| grids["t"].get(x, 0).unwrap().style;
@@ -5004,12 +5463,36 @@ mod note_tests {
     /// Item 6, the other way: a marker that does not hug its text is text, as before.
     #[test]
     fn markers_that_do_not_hug_text_stay_literal() {
-        for s in ["a lone * here", "a lone _ here", "snake_case_words and _private", "2 * 3 * 4", "2*3*4", "a ** b ** c", "*.rs and *.md", "f(*args, **kwargs)", "__init__", "~approx~ and a ~ b", "5 * (a) * 6", "**", "****", "*", "an unclosed *star", "an unclosed **bold", "x_1 and y_2", r"\*not italic\*", "user@[::1]", "a[i](x)"] {
+        for s in [
+            "a lone * here",
+            "a lone _ here",
+            "snake_case_words and _private",
+            "2 * 3 * 4",
+            "2*3*4",
+            "a ** b ** c",
+            "*.rs and *.md",
+            "f(*args, **kwargs)",
+            "__init__",
+            "~approx~ and a ~ b",
+            "5 * (a) * 6",
+            "**",
+            "****",
+            "*",
+            "an unclosed *star",
+            "an unclosed **bold",
+            "x_1 and y_2",
+            r"\*not italic\*",
+            "user@[::1]",
+            "a[i](x)",
+        ] {
             let got = markup(s);
             assert!(got.iter().all(|(_, sp)| *sp == Span::Plain), "{s:?} → {got:?}");
             assert_eq!(unmarked(s), s.replace('\\', ""), "{s:?}");
         }
-        assert_eq!(markup("**bold** and **Note:**text"), vec![("bold".into(), Span::Bold), (" and ".into(), Span::Plain), ("Note:".into(), Span::Bold), ("text".into(), Span::Plain)]);
+        assert_eq!(
+            markup("**bold** and **Note:**text"),
+            vec![("bold".into(), Span::Bold), (" and ".into(), Span::Plain), ("Note:".into(), Span::Bold), ("text".into(), Span::Plain)]
+        );
     }
 
     /// The sample note, end to end: every block of items 1 to 9 in one frame.
@@ -5080,7 +5563,9 @@ mod sort_tests {
         assert_eq!((order("took"), order("took desc")), ("bace".into(), "cabe".into()));
         assert_eq!(table_order(&t, &view("gone desc")), None, "a sort by a column the table lost is no sort");
         // a table with a graph column keeps its rows as written
-        let g: Block = serde_json::from_value(json!({"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name"}], "children": []})).unwrap();
+        let g: Block =
+            serde_json::from_value(json!({"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name"}], "children": []}))
+                .unwrap();
         assert!(sortable_columns(&g).is_empty() && table_sort(&g, &view("name")).is_none());
     }
 
@@ -5123,12 +5608,18 @@ mod sort_tests {
     /// sorted by. A table with titles offers each as a button, at the title's cells.
     #[test]
     fn cards_name_their_sort_on_the_rule_and_titles_are_buttons() {
-        let d = dash_tests::doc(1, json!([{"type": "table", "id": "t", "cards": true, "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
-            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "table", "id": "t", "cards": true, "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]),
+        );
         let (text, _) = dash_tests::render_at(&d, 40, true, 0.0);
         assert!(text.lines().next().unwrap().starts_with(" ── Score ▼ ──"), "{text}");
-        let d = dash_tests::doc(1, json!([{"type": "table", "id": "t", "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
-            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "table", "id": "t", "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]),
+        );
         let (text, dr) = dash_tests::render_at(&d, 40, true, 0.0);
         assert_eq!(text.lines().next().unwrap(), " Name Score ▼", "{text}");
         assert_eq!(dr["t"].buttons, [(1, 0, 4, "mg:sort/t/name".to_string()), (6, 0, 7, "mg:sort/t/n".to_string())]);
@@ -5206,16 +5697,47 @@ mod variant_tests {
         let state = State::default();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
-            doc: &doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focused.then_some("s"), pulse: &pulse,
-            pulse_period: 2.4, pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &NO_SORTS,
+            doc: &doc,
+            state: &state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: focused.then_some("s"),
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: true,
+            hover: None,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &NO_SORTS,
         };
         draw(&cx, &b, w, 0, false).grid.unwrap()
     }
 
     fn names(p: &Palette) -> Vec<(&'static str, Rgb)> {
-        vec![("ground", p.bg0), ("fg", p.fg), ("grey0", p.grey0), ("grey1", p.grey1), ("grey2", p.grey2), ("bg3", p.bg3), ("green", p.green),
-            ("yellow", p.yellow), ("red", p.red), ("purple", p.purple)]
+        vec![
+            ("ground", p.bg0),
+            ("fg", p.fg),
+            ("grey0", p.grey0),
+            ("grey1", p.grey1),
+            ("grey2", p.grey2),
+            ("bg3", p.bg3),
+            ("green", p.green),
+            ("yellow", p.yellow),
+            ("red", p.red),
+            ("purple", p.purple),
+        ]
     }
 
     /// `boxed` is the one answer to "does this section draw as a box": border, or a card or

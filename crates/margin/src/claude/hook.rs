@@ -120,7 +120,10 @@ pub fn unread(st: &Store, session: &str) -> Vec<Event> {
 /// hears only those of its own pane, so a key on some standing board never lands in an unrelated
 /// chat. Opening a target is never news to Claude.
 pub fn actions_for_session(st: &Store, art: &str, from: u64) -> Vec<Event> {
-    st.events_since(from).into_iter().filter(|e| e.artifact == art && crate::store::is_action(e) && crate::who::is_human(&e.by) && e.via != "emit" && !e.kind.ends_with(".open")).collect()
+    st.events_since(from)
+        .into_iter()
+        .filter(|e| e.artifact == art && crate::store::is_action(e) && crate::who::is_human(&e.by) && e.via != "emit" && !e.kind.ends_with(".open"))
+        .collect()
 }
 
 /// Mid-turn, an action younger than this waits: sulin often clicks and takes it back a moment
@@ -162,7 +165,13 @@ pub fn pending(all: &[Event], from: u64, now: f64, settle: f64) -> (Vec<Event>, 
         last.retain(|x| (x.artifact.as_str(), x.id.as_str(), family(&x.kind)) != (e.artifact.as_str(), e.id.as_str(), family(&e.kind)));
         last.push(e);
     }
-    let heard = |e: &Event| all.iter().filter(|x| x.seq <= from).filter(mine).filter(|x| x.artifact == e.artifact && x.id == e.id && family(&x.kind) == family(&e.kind)).last();
+    let heard = |e: &Event| {
+        all.iter()
+            .filter(|x| x.seq <= from)
+            .filter(mine)
+            .filter(|x| x.artifact == e.artifact && x.id == e.id && family(&x.kind) == family(&e.kind))
+            .last()
+    };
     let net = last
         .into_iter()
         .filter(|e| match heard(e) {
@@ -185,7 +194,11 @@ fn note_phrase(st: &Store, e: &Event) -> String {
     if !q.is_empty() {
         return format!("{r} {row} on {}", quote(q));
     }
-    let text = st.load(&e.artifact).ok().and_then(|d| d.find(row).map(|b| if b.s("text").is_empty() { b.s("title").to_string() } else { b.s("text").to_string() })).unwrap_or_default();
+    let text = st
+        .load(&e.artifact)
+        .ok()
+        .and_then(|d| d.find(row).map(|b| if b.s("text").is_empty() { b.s("title").to_string() } else { b.s("text").to_string() }))
+        .unwrap_or_default();
     format!("{r} {row} {}", quote(&text))
 }
 
@@ -227,9 +240,15 @@ pub fn label(tool: &str, input: &Value) -> String {
     let t = match tool {
         "Bash" => {
             let d = s("description");
-            if d.is_empty() { s("command") } else { d }
+            if d.is_empty() {
+                s("command")
+            } else {
+                d
+            }
         }
-        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("{tool} {}", file(if tool == "NotebookEdit" { "notebook_path" } else { "file_path" })),
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+            format!("{tool} {}", file(if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }))
+        }
         "Grep" | "Glob" => format!("{tool} {}", s("pattern")),
         "Agent" | "Task" => s("description"),
         "WebSearch" => s("query"),
@@ -278,11 +297,8 @@ pub fn run(kind: &str) -> Result<(), String> {
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     let v: Value = serde_json::from_str(&input).unwrap_or(json!({}));
-    let session = v["session_id"]
-        .as_str()
-        .map(String::from)
-        .or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok())
-        .unwrap_or_else(|| "default".into());
+    let session =
+        v["session_id"].as_str().map(String::from).or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).unwrap_or_else(|| "default".into());
     let cwd = v["cwd"].as_str().map(std::path::PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let st = project_store_for(&cwd);
     if !st.dir().exists() {
@@ -315,14 +331,20 @@ pub fn run(kind: &str) -> Result<(), String> {
     // the stop signal: refuse the tool call, and say why, for as long as it's up
     if kind == "pre-tool" && st.stopped_for(&session) {
         let why = "sulin pressed stop in the margin pane. Don't run more tools: say in two or three lines where you are and what you were about to do, then wait for them.";
-        println!("{}", json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::who::say(why)}}));
+        println!(
+            "{}",
+            json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::who::say(why)}})
+        );
         return Ok(());
     }
     // one subagent stopped from its row in the work overview
     let agent = v["agent_id"].as_str().unwrap_or("");
     if kind == "pre-tool" && !agent.is_empty() && st.agent_stopped(agent) {
         let why = "sulin stopped this subagent from the margin pane. Run no more tools: report what you have so far and end.";
-        println!("{}", json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::who::say(why)}}));
+        println!(
+            "{}",
+            json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": crate::who::say(why)}})
+        );
         return Ok(());
     }
     // his message ends a stop: from here he's talking
@@ -365,7 +387,11 @@ pub fn run(kind: &str) -> Result<(), String> {
         ("start", None) if v["agent_id"].as_str().unwrap_or("").is_empty() => {
             let docs = st.list();
             if !docs.is_empty() {
-                let names: Vec<String> = docs.iter().take(4).map(|d| format!("{} (“{}”, rev {}, updated {})", d.id, vellum::text::truncate(&d.title, 40), d.rev, d.updated)).collect();
+                let names: Vec<String> = docs
+                    .iter()
+                    .take(4)
+                    .map(|d| format!("{} (“{}”, rev {}, updated {})", d.id, vellum::text::truncate(&d.title, 40), d.rev, d.updated))
+                    .collect();
                 lines.push(format!("margin: this project already has {} board{}: {}{}. If one is this work's pane, keep using it: `margin claude link <art>` (then `margin show <art>`); don't start a second one for the same work.", docs.len(), if docs.len() == 1 { "" } else { "s" }, names.join("; "), if docs.len() > 4 { "; …" } else { "" }));
             }
         }
@@ -377,7 +403,10 @@ pub fn run(kind: &str) -> Result<(), String> {
             let tool = v["tool_name"].as_str().unwrap_or("");
             let n = link::tick(&st, l, link::is_pane_write(tool, &v["tool_input"]));
             if n == link::STALE || (n > link::STALE && (n - link::STALE) % link::STALE_AGAIN == 0) {
-                lines.push(format!("margin: {n} tool calls since you last wrote to your pane ({}); update it as you go (chain the write onto your next real step)", l.art));
+                lines.push(format!(
+                    "margin: {n} tool calls since you last wrote to your pane ({}); update it as you go (chain the write onto your next real step)",
+                    l.art
+                ));
             }
         }
         _ => {}
@@ -512,7 +541,8 @@ mod tests {
     fn actions_reach_only_the_session_that_keeps_the_board() {
         let st = crate::store::tests::temp_store();
         let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "ci", "title": "CI", "blocks": [
-            {"type": "row", "id": "j1", "text": "build", "target": "https://example.com/1", "actions": [{"key": "e", "name": "retry"}]}]})).unwrap();
+            {"type": "row", "id": "j1", "text": "build", "target": "https://example.com/1", "actions": [{"key": "e", "name": "retry"}]}]}))
+        .unwrap();
         st.put(doc, None).unwrap();
         st.put(crate::store::tests::plan(), None).unwrap();
         st.act("ci", "j1", "retry", None, crate::who::HUMAN, "key").unwrap();
@@ -542,7 +572,12 @@ mod tests {
 
     #[test]
     fn a_run_collapses_to_its_last_action() {
-        let all = [ev(1, 100.0, "Q1", "pick", "a"), ev(2, 101.0, "Q1", "pick", "b"), ev(3, 102.0, "t1", "tick", "next"), ev(4, 103.0, "t1", "tick", "skipped")];
+        let all = [
+            ev(1, 100.0, "Q1", "pick", "a"),
+            ev(2, 101.0, "Q1", "pick", "b"),
+            ev(3, 102.0, "t1", "tick", "next"),
+            ev(4, 103.0, "t1", "tick", "skipped"),
+        ];
         let (net, _) = pending(&all, 0, 200.0, 0.0);
         assert_eq!(net.iter().map(|e| e.value.as_str().unwrap()).collect::<Vec<_>>(), ["b", "skipped"]);
     }
@@ -588,7 +623,8 @@ mod tests {
         let d: crate::doc::Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [
             {"type": "claim", "id": "A1", "text": "one process"},
             {"type": "todo", "id": "t1", "text": "rests on it", "rests_on": ["A1"]},
-            {"type": "todo", "id": "t2", "text": "done already", "status": "done", "rests_on": ["A1"]}]})).unwrap();
+            {"type": "todo", "id": "t2", "text": "done already", "status": "done", "rests_on": ["A1"]}]}))
+        .unwrap();
         s.put(d, None).unwrap();
         let ev = s.decide("plan", "A1", "strike", json!(true), "mouse", None).unwrap();
         let line = describe(&s, &ev);
@@ -599,7 +635,10 @@ mod tests {
     #[test]
     fn claude_hears_when_sulin_finishes_his_step() {
         let s = crate::store::tests::temp_store();
-        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t4", "text": "try the build", "owner": "you"}]})).unwrap();
+        let d: crate::doc::Doc = serde_json::from_value(
+            json!({"id": "plan", "title": "p", "blocks": [{"type": "todo", "id": "t4", "text": "try the build", "owner": "you"}]}),
+        )
+        .unwrap();
         s.put(d, None).unwrap();
         let ev = s.decide("plan", "t4", "tick", json!("done"), "mouse", None).unwrap();
         let line = describe(&s, &ev);

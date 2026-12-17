@@ -84,7 +84,11 @@ pub const NO_PROVIDERS: &str = "<providers not installed: run margin pin from a 
 /// `providers/`) or a nix install (`bin/margin` → `share/margin/providers`).
 fn providers_beside(bin: &Path) -> Option<String> {
     let dir = bin.parent().unwrap_or(Path::new("."));
-    ["../../providers", "../share/margin/providers"].iter().map(|rel| dir.join(rel)).find(|p| p.join("jj").is_file()).map(|p| p.canonicalize().unwrap_or(p).display().to_string())
+    ["../../providers", "../share/margin/providers"]
+        .iter()
+        .map(|rel| dir.join(rel))
+        .find(|p| p.join("jj").is_file())
+        .map(|p| p.canonicalize().unwrap_or(p).display().to_string())
 }
 
 /// Where the shipped provider scripts are for the store at `home`, as a path that is safe to
@@ -97,7 +101,10 @@ pub fn providers_for(home: &Path) -> String {
     if pinned.join("jj").is_file() {
         return std::path::absolute(&pinned).unwrap_or(pinned).display().to_string();
     }
-    crate::pin::share_source().map(|d| d.join("providers").display().to_string()).or_else(|| providers_beside(&bin_path())).unwrap_or_else(|| NO_PROVIDERS.into())
+    crate::pin::share_source()
+        .map(|d| d.join("providers").display().to_string())
+        .or_else(|| providers_beside(&bin_path()))
+        .unwrap_or_else(|| NO_PROVIDERS.into())
 }
 
 /// A template with its placeholders filled.
@@ -207,7 +214,8 @@ mod tests {
     #[test]
     fn every_topic_file_is_listed() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skill/topics");
-        let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().trim_end_matches(".md").to_string()).collect();
+        let mut files: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().trim_end_matches(".md").to_string()).collect();
         files.sort();
         let mut names: Vec<String> = TOPICS.iter().map(|(n, _)| n.to_string()).collect();
         names.sort();
@@ -229,7 +237,10 @@ mod tests {
             assert!(flat.contains(must), "the skill doesn't say {must:?}");
         }
         let d = topic("dashboards").unwrap();
-        for kind in ["rule", "table", "tr", "runs", "timeline", "span", "meter", "row", "status", "link", "tabs", "section", "text", "bullet", "todo", "decided", "question", "claim"] {
+        for kind in [
+            "rule", "table", "tr", "runs", "timeline", "span", "meter", "row", "status", "link", "tabs", "section", "text", "bullet", "todo",
+            "decided", "question", "claim",
+        ] {
             assert!(d.contains(&format!("**{kind}**")), "dashboards doesn't describe {kind}");
             assert!(crate::doc::SCHEMA.iter().any(|k| k.name == kind), "{kind} is not a component type");
         }
@@ -239,12 +250,46 @@ mod tests {
         for key in ["zebra", "zebra_color", "rule_glyph", "rule_color", "emphasis", "who.glyphs", "who.colors", "who.names", "runs.gap"] {
             assert!(d.contains(key), "dashboards doesn't name the theme key {key}");
         }
-        for cmd in ["margin new", "margin apply", "margin handler add", "margin emit", "margin owner add", "margin data add", "margin open", "margin tab", "margin view", "margin purpose", "margin hints", "margin render", "margin example", "margin help handlers", "margin help integrate", "--project"] {
+        for cmd in [
+            "margin new",
+            "margin apply",
+            "margin handler add",
+            "margin emit",
+            "margin owner add",
+            "margin data add",
+            "margin open",
+            "margin tab",
+            "margin view",
+            "margin purpose",
+            "margin hints",
+            "margin render",
+            "margin example",
+            "margin help handlers",
+            "margin help integrate",
+            "--project",
+        ] {
             assert!(d.contains(cmd), "dashboards doesn't show {cmd}");
         }
         // the script contract and the line grammar live with handlers
         let h = topic("handlers").unwrap();
-        for must in ["--owns", "Exit 0", "jq -c", "\"op\": \"set\"", "\"op\": \"rm\"", "\"op\": \"move\"", "\"op\": \"add\"", "\"parent\"", "an array of ops", "\"toast\"", "\"emit\"", "Print the whole thing every run", "Write times, not ages", "margin handler run", "margin handler logs", "margin help integrate"] {
+        for must in [
+            "--owns",
+            "Exit 0",
+            "jq -c",
+            "\"op\": \"set\"",
+            "\"op\": \"rm\"",
+            "\"op\": \"move\"",
+            "\"op\": \"add\"",
+            "\"parent\"",
+            "an array of ops",
+            "\"toast\"",
+            "\"emit\"",
+            "Print the whole thing every run",
+            "Write times, not ages",
+            "margin handler run",
+            "margin handler logs",
+            "margin help integrate",
+        ] {
             assert!(h.contains(must), "handlers doesn't cover {must:?}");
         }
     }
@@ -281,10 +326,15 @@ mod tests {
             assert!(!SKILL.contains(gone), "the skill still teaches {gone:?}");
         }
         let example = SKILL.split("```fish\n").nth(1).unwrap().split("```").next().unwrap();
-        for must in ["margin rm plan ask", "section rules title=\"Rules in force\"", "bullet r1 \"1. ", "margin set plan r1 text=\"1. ", "margin rm plan t1"] {
+        for must in
+            ["margin rm plan ask", "section rules title=\"Rules in force\"", "bullet r1 \"1. ", "margin set plan r1 text=\"1. ", "margin rm plan t1"]
+        {
             assert!(example.contains(must), "the worked example doesn't show {must:?}");
         }
-        assert!(!example.contains("…\"") && !example.to_lowercase().contains("done\"") && !example.contains("tone"), "no cut text, no Done section, no decoration");
+        assert!(
+            !example.contains("…\"") && !example.to_lowercase().contains("done\"") && !example.contains("tone"),
+            "no cut text, no Done section, no decoration"
+        );
     }
 
     /// The diagrams topic records the house style, and its two examples obey it: every line of
@@ -301,7 +351,22 @@ mod tests {
     fn the_diagram_examples_obey_the_house_style() {
         use vellum::text::width;
         let d = topic("diagrams").unwrap();
-        for must in ["Fit the pane you write for", "wider than its pane wraps", "about 64 cells", "rounded light corners", "one space\n  inside each side", "through a joint", "touches the target's border", "above a horizontal edge, or breaking it", "one space to the right of a\n  vertical edge", "U+F0DA right, U+F0D9 left, U+F0D8 up, U+F0D7 down", "`► ◄ ▲ ▼`", "Pad every line to the same width", "No tabs, no emoji", "Prefer a tree, a numbered flow or a table"] {
+        for must in [
+            "Fit the pane you write for",
+            "wider than its pane wraps",
+            "about 64 cells",
+            "rounded light corners",
+            "one space\n  inside each side",
+            "through a joint",
+            "touches the target's border",
+            "above a horizontal edge, or breaking it",
+            "one space to the right of a\n  vertical edge",
+            "U+F0DA right, U+F0D9 left, U+F0D8 up, U+F0D7 down",
+            "`► ◄ ▲ ▼`",
+            "Pad every line to the same width",
+            "No tabs, no emoji",
+            "Prefer a tree, a numbered flow or a table",
+        ] {
             assert!(d.contains(must), "diagrams doesn't say {must:?}");
         }
         let examples: Vec<&str> = d.split("```text\n").skip(1).map(|c| c.split("\n```").next().unwrap()).collect();
@@ -332,7 +397,10 @@ mod tests {
                             let end = (x + 1..row.len()).find(|&i| g[y][i] == '╮').expect("a top-right corner");
                             let inner: String = g[y + 1][x + 1..end].iter().collect();
                             assert!(at(y + 1, x) == '│' && matches!(at(y + 1, end), '│' | '├'), "the box's sides: {inner:?}");
-                            assert!(inner.starts_with(' ') && inner.ends_with(' ') && inner.trim().len() == inner.len() - 2, "one space inside each side: {inner:?}");
+                            assert!(
+                                inner.starts_with(' ') && inner.ends_with(' ') && inner.trim().len() == inner.len() - 2,
+                                "one space inside each side: {inner:?}"
+                            );
                             assert!(at(y + 2, x) == '╰' && at(y + 2, end) == '╯', "rounded corners all round");
                         }
                         '├' => assert_eq!(at(y, x + 1), '─', "an edge leaves the side joint"),
@@ -402,7 +470,22 @@ mod tests {
         assert!(crate::DATA_HELP.contains("margin help dashboards") && crate::DATA_HELP.contains("Numbers that change often"));
         let d = topic("dashboards").unwrap();
         let sec = d.split("## Numbers that change often").nth(1).expect("the heading").split("\n## ").next().unwrap();
-        for must in ["margin data add", "margin data append", "--file", "--cap", "--expect-every", "\"data\": \"latency\"", "\"rows\": \"queue\"", "\"key\": \"id\"", "~[@latency.p95]", "~[@latency.p95:24]", "\"y\": \"outcome\"", "no new revision", "A dataset, or rows written by a handler or an owner?", "margin help integrate"] {
+        for must in [
+            "margin data add",
+            "margin data append",
+            "--file",
+            "--cap",
+            "--expect-every",
+            "\"data\": \"latency\"",
+            "\"rows\": \"queue\"",
+            "\"key\": \"id\"",
+            "~[@latency.p95]",
+            "~[@latency.p95:24]",
+            "\"y\": \"outcome\"",
+            "no new revision",
+            "A dataset, or rows written by a handler or an owner?",
+            "margin help integrate",
+        ] {
             assert!(sec.contains(must), "dashboards, Numbers that change often: {must:?} is missing");
         }
         let i = topic("integrate").unwrap();

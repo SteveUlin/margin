@@ -100,7 +100,9 @@ fn children(doc: &Value, id: &str) -> Vec<String> {
     fn find<'a>(bs: &'a Value, id: &str) -> Option<&'a Value> {
         bs.as_array()?.iter().find_map(|b| if b["id"] == json!(id) { Some(b) } else { find(&b["children"], id) })
     }
-    find(&doc["blocks"], id).map(|b| b["children"].as_array().into_iter().flatten().map(|c| c["id"].as_str().unwrap().to_string()).collect()).unwrap_or_default()
+    find(&doc["blocks"], id)
+        .map(|b| b["children"].as_array().into_iter().flatten().map(|c| c["id"].as_str().unwrap().to_string()).collect())
+        .unwrap_or_default()
 }
 
 const LAYOUT: &str = r#"{"title":"Runs","actions":[{"key":"X","name":"cancel"}],"blocks":[
@@ -122,7 +124,11 @@ fn an_owner_write_changes_neither_doc_json_nor_the_boards_rev() {
     t.ok(&["owner", "add", "queue", "--board", "runs", "--owns", "run"], "");
     let layout = t.file("runs/doc.json");
     for i in 0..12 {
-        assert_eq!(t.ok(&["apply", "runs", "--as", "queue"], &tr(&format!("run-{}", i % 4), &format!("job {i}"))).trim(), "runs rev 1", "the rev it prints is the board's");
+        assert_eq!(
+            t.ok(&["apply", "runs", "--as", "queue"], &tr(&format!("run-{}", i % 4), &format!("job {i}"))).trim(),
+            "runs rev 1",
+            "the rev it prints is the board's"
+        );
     }
     assert_eq!(t.file("runs/doc.json"), layout, "doc.json is byte for byte the layout writer's");
     let doc = t.doc("runs");
@@ -137,7 +143,10 @@ fn an_owner_write_changes_neither_doc_json_nor_the_boards_rev() {
     assert!(code == 1 && err.contains("stale base") && err.contains("layout is at rev 2"), "{err}");
     // the owner's file holds its rows, each under the layout block it sits in, and nothing else
     let owned = t.json_file("runs/owned/owner.queue.json");
-    assert_eq!((owned["by"].as_str(), owned["owns"].as_str(), owned["rev"].as_u64(), owned["blocks"].as_array().unwrap().len()), (Some("owner:queue"), Some("run"), Some(12), 4));
+    assert_eq!(
+        (owned["by"].as_str(), owned["owns"].as_str(), owned["rev"].as_u64(), owned["blocks"].as_array().unwrap().len()),
+        (Some("owner:queue"), Some("run"), Some(12), 4)
+    );
     assert!(owned["blocks"].as_array().unwrap().iter().all(|e| e["parent"] == json!("jobs") && e["block"]["type"] == json!("tr")));
     assert!(!t.file("runs/doc.json").contains("run-0"));
     // every other way to change the layout leaves the owner's file as it is
@@ -148,9 +157,16 @@ fn an_owner_write_changes_neither_doc_json_nor_the_boards_rev() {
     t.ok(&["apply", "runs"], r#"{"title":"Runs","blocks":[{"type":"table","id":"jobs","columns":[{"key":"name","title":"Job"}]},{"type":"text","id":"intro","text":"moved below"}]}"#);
     assert_eq!(t.file("runs/owned/owner.queue.json"), before);
     let doc = t.doc("runs");
-    assert_eq!((ids(&doc), doc["owned"]["owner:queue"]["rev"].as_u64()), (vec!["jobs".to_string(), "run-0".into(), "run-1".into(), "run-2".into(), "run-3".into(), "intro".into()], Some(12)));
+    assert_eq!(
+        (ids(&doc), doc["owned"]["owner:queue"]["rev"].as_u64()),
+        (vec!["jobs".to_string(), "run-0".into(), "run-1".into(), "run-2".into(), "run-3".into(), "intro".into()], Some(12))
+    );
     // still refused inside the prefix, in every form
-    for (argv, stdin) in [(vec!["set", "runs", "run-1", "detail=mine"], ""), (vec!["rm", "runs", "run-1"], ""), (vec!["apply", "runs"], r#"{"type":"tr","id":"run-9","parent":"jobs","cells":{"name":"x"}}"#)] {
+    for (argv, stdin) in [
+        (vec!["set", "runs", "run-1", "detail=mine"], ""),
+        (vec!["rm", "runs", "run-1"], ""),
+        (vec!["apply", "runs"], r#"{"type":"tr","id":"run-9","parent":"jobs","cells":{"name":"x"}}"#),
+    ] {
         let (code, _, err) = t.run(&argv, stdin);
         assert!(code == 1 && err.contains("belongs to owner `queue`"), "{argv:?}: {err}");
     }
@@ -194,7 +210,10 @@ fn two_owners_and_a_layout_writer_in_parallel_lose_nothing() {
         });
         s.spawn(|| {
             for i in 0..N {
-                t.ok(&["apply", "runs", "--as", "ci"], &json!({"type": "row", "id": format!("ci-{i}"), "text": "a check", "parent": "notes"}).to_string());
+                t.ok(
+                    &["apply", "runs", "--as", "ci"],
+                    &json!({"type": "row", "id": format!("ci-{i}"), "text": "a check", "parent": "notes"}).to_string(),
+                );
             }
         });
         s.spawn(|| {
@@ -210,7 +229,10 @@ fn two_owners_and_a_layout_writer_in_parallel_lose_nothing() {
     for pre in ["run-", "ci-", "l-"] {
         assert_eq!(all.iter().filter(|id| id.starts_with(pre)).count(), N, "{pre}: {all:?}");
     }
-    assert_eq!((doc["rev"].as_u64(), doc["owned"]["owner:queue"]["rev"].as_u64(), doc["owned"]["owner:ci"]["rev"].as_u64()), (Some(1 + N as u64), Some(N as u64), Some(N as u64)));
+    assert_eq!(
+        (doc["rev"].as_u64(), doc["owned"]["owner:queue"]["rev"].as_u64(), doc["owned"]["owner:ci"]["rev"].as_u64()),
+        (Some(1 + N as u64), Some(N as u64), Some(N as u64))
+    );
     assert_eq!(children(&doc, "jobs").len(), N);
     assert_eq!(t.ok(&["doctor"], "").lines().filter(|l| l.contains("owned") || l.contains("doc.json")).count(), 0, "nothing out of place");
 }
@@ -228,7 +250,11 @@ fn old_board(t: &Tmp) -> String {
         {"type": "section", "id": "jj", "title": "left by a runner that is gone", "children": [{"type": "row", "id": "jj-1", "text": "a change"}]}]});
     let text = serde_json::to_string_pretty(&stored).unwrap();
     std::fs::write(t.project().join("old/doc.json"), &text).unwrap();
-    std::fs::write(t.project().join("owners.json"), r#"{"owners": [{"name": "queue", "board": "old", "owns": "pr", "added": "2026-10-01T10:00:00Z", "last_write": "2026-11-01T10:00:00Z"}]}"#).unwrap();
+    std::fs::write(
+        t.project().join("owners.json"),
+        r#"{"owners": [{"name": "queue", "board": "old", "owns": "pr", "added": "2026-10-01T10:00:00Z", "last_write": "2026-11-01T10:00:00Z"}]}"#,
+    )
+    .unwrap();
     text
 }
 
@@ -243,15 +269,34 @@ fn an_old_single_file_board_migrates_on_the_first_owner_write() {
     assert_eq!((was["rev"].as_u64(), ids(&was)), (Some(41), ["head", "pr", "pr-1", "pr-2", "foot", "jj", "jj-1"].map(String::from).to_vec()));
     assert_eq!(t.file("old/doc.json"), before, "reading migrates nothing");
     let report = t.ok(&["doctor"], "");
-    assert!(report.contains("board old: 3 blocks under the prefix of owner queue are still in doc.json") && report.contains("old/owned/owner.queue.json"), "{report}");
+    assert!(
+        report.contains("board old: 3 blocks under the prefix of owner queue are still in doc.json") && report.contains("old/owned/owner.queue.json"),
+        "{report}"
+    );
     // the owner writes as it always did
     assert_eq!(t.ok(&["apply", "old", "--as", "queue"], r#"{"type":"tr","id":"pr-3","parent":"pr","cells":{"title":"Three"}}"#).trim(), "old rev 41");
     let layout = t.json_file("old/doc.json");
-    assert_eq!((layout["rev"].as_u64(), ids(&layout)), (Some(41), ["head", "foot", "jj", "jj-1"].map(String::from).to_vec()), "the layout: what nobody claims, at the rev it had");
+    assert_eq!(
+        (layout["rev"].as_u64(), ids(&layout)),
+        (Some(41), ["head", "foot", "jj", "jj-1"].map(String::from).to_vec()),
+        "the layout: what nobody claims, at the rev it had"
+    );
     let owned = t.json_file("old/owned/owner.queue.json");
-    assert_eq!((owned["rev"].as_u64(), owned["blocks"][0]["block"]["id"].as_str(), owned["blocks"][0]["after"].as_str(), owned["blocks"][0]["block"]["children"].as_array().unwrap().len()), (Some(2), Some("pr"), Some("head"), 3));
+    assert_eq!(
+        (
+            owned["rev"].as_u64(),
+            owned["blocks"][0]["block"]["id"].as_str(),
+            owned["blocks"][0]["after"].as_str(),
+            owned["blocks"][0]["block"]["children"].as_array().unwrap().len()
+        ),
+        (Some(2), Some("pr"), Some("head"), 3)
+    );
     let now = t.doc("old");
-    assert_eq!((now["rev"].as_u64(), ids(&now)), (Some(41), ["head", "pr", "pr-1", "pr-2", "pr-3", "foot", "jj", "jj-1"].map(String::from).to_vec()), "the same board, one row more, the table where it was");
+    assert_eq!(
+        (now["rev"].as_u64(), ids(&now)),
+        (Some(41), ["head", "pr", "pr-1", "pr-2", "pr-3", "foot", "jj", "jj-1"].map(String::from).to_vec()),
+        "the same board, one row more, the table where it was"
+    );
     assert!(!t.ok(&["doctor"], "").contains("still in doc.json"));
     // unclaimed rows are ordinary layout, and a base taken before the move still holds
     assert_eq!(t.ok(&["set", "old", "jj-1", "text=mine", "--base-rev", "41"], "").trim(), "old rev 42");
@@ -301,13 +346,20 @@ fn unregistering_returns_the_blocks_to_the_layout() {
     let out = t.ok(&["handler", "run", "fetch", "--events", &evs.display().to_string()], "");
     assert!(out.contains("runs: handler:fetch rev 1"), "a handler's run names its own file's rev: {out}");
     let doc = t.doc("runs");
-    assert_eq!((doc["rev"].as_u64(), children(&doc, "jobs"), children(&doc, "notes")), (Some(1), vec!["run-1".to_string(), "run-2".into()], vec!["n1".to_string(), "f-1".into()]));
+    assert_eq!(
+        (doc["rev"].as_u64(), children(&doc, "jobs"), children(&doc, "notes")),
+        (Some(1), vec!["run-1".to_string(), "run-2".into()], vec!["n1".to_string(), "f-1".into()])
+    );
     assert!(t.project().join("runs/owned/handler.fetch.json").exists());
     t.ok(&["owner", "rm", "queue"], "");
     t.ok(&["handler", "rm", "fetch"], "");
     let doc = t.doc("runs");
     assert!(doc.get("owned").is_none(), "nothing is owned: {doc}");
-    assert_eq!((children(&doc, "jobs"), children(&doc, "notes")), (vec!["run-1".to_string(), "run-2".into()], vec!["n1".to_string(), "f-1".into()]), "where they were");
+    assert_eq!(
+        (children(&doc, "jobs"), children(&doc, "notes")),
+        (vec!["run-1".to_string(), "run-2".into()], vec!["n1".to_string(), "f-1".into()]),
+        "where they were"
+    );
     assert!(t.file("runs/doc.json").contains("run-1") && t.file("runs/doc.json").contains("f-1"));
     assert_eq!(std::fs::read_dir(t.project().join("runs/owned")).map(|d| d.count()).unwrap_or(0), 0, "no file is left that nobody claims");
     // ordinary content now
@@ -330,7 +382,11 @@ fn rows_whose_container_left_the_layout_are_kept_and_reported() {
     assert!(!ids(&t.doc("runs")).iter().any(|i| i.starts_with("run-")), "not drawn");
     assert!(t.file("runs/owned/owner.queue.json").contains("run-1"), "and not lost");
     let report = t.ok(&["doctor"], "");
-    assert!(report.contains("note  board runs: 2 blocks of owner queue (run-1 run-2) are not drawn: the container \"jobs\" is no longer in the layout") && report.contains("runs/owned/owner.queue.json"), "{report}");
+    assert!(
+        report.contains("note  board runs: 2 blocks of owner queue (run-1 run-2) are not drawn: the container \"jobs\" is no longer in the layout")
+            && report.contains("runs/owned/owner.queue.json"),
+        "{report}"
+    );
     let (code, _, err) = t.run(&["apply", "runs", "--as", "queue"], &tr("run-3", "c"));
     assert!(code == 1 && err.contains("\"jobs\""), "{err}");
     t.ok(&["apply", "runs"], r#"{"type":"table","id":"jobs","columns":[{"key":"name","title":"Job"}]}"#);
@@ -377,13 +433,37 @@ fn every_example_keeps_its_board_when_its_handler_takes_its_rows() {
         let frame = t.ok(&["render", name, "--width", "100", "--height", "40"], "");
         let fetch_out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.fetch.out"));
         let sh = format!("cat >/dev/null; cat {}", fetch_out.display());
-        t.ok(&["handler", "add", &format!("{name}-refresh"), "--on", &format!("{name}.refresh"), "--board", name, "--owns", owns, "--", "sh", "-c", &sh], "");
+        t.ok(
+            &[
+                "handler",
+                "add",
+                &format!("{name}-refresh"),
+                "--on",
+                &format!("{name}.refresh"),
+                "--board",
+                name,
+                "--owns",
+                owns,
+                "--",
+                "sh",
+                "-c",
+                &sh,
+            ],
+            "",
+        );
         let file = format!("{name}/owned/handler.{name}-refresh.json");
         assert!(t.project().join(&file).exists(), "{name}: registering takes the rows under the prefix");
-        assert!(!ids(&t.json_file(&format!("{name}/doc.json"))).iter().any(|i| i == owns || i.starts_with(&format!("{owns}-"))), "{name}: none of them is left in the layout");
+        assert!(
+            !ids(&t.json_file(&format!("{name}/doc.json"))).iter().any(|i| i == owns || i.starts_with(&format!("{owns}-"))),
+            "{name}: none of them is left in the layout"
+        );
         let doc = t.doc(name);
         assert_eq!((ids(&doc), doc["rev"].as_u64()), (shipped.clone(), Some(1)), "{name}: the same board");
-        assert_eq!(t.ok(&["render", name, "--width", "100", "--height", "40"], "").lines().skip(1).collect::<Vec<_>>(), frame.lines().skip(1).collect::<Vec<_>>(), "{name}: the same frame");
+        assert_eq!(
+            t.ok(&["render", name, "--width", "100", "--height", "40"], "").lines().skip(1).collect::<Vec<_>>(),
+            frame.lines().skip(1).collect::<Vec<_>>(),
+            "{name}: the same frame"
+        );
         let evs = t.root.join("work/evs.jsonl");
         std::fs::write(&evs, format!("{{\"v\":1,\"seq\":7,\"at\":\"2026-11-10T10:00:00Z\",\"artifact\":\"{name}\",\"id\":\"\",\"kind\":\"{name}.refresh\",\"value\":null,\"by\":\"you\",\"via\":\"emit\"}}\n")).unwrap();
         let before = t.file(&file);
@@ -421,7 +501,10 @@ fn replace_makes_stdin_the_owners_whole_state() {
     // nothing on stdin is refused, with the way to say "no rows" in the message
     for empty in ["", "\n", "# nothing today\n"] {
         let (code, _, err) = t.run(&["apply", "runs", "--as", "queue", "--replace"], empty);
-        assert!(code == 1 && err.contains("nothing on stdin") && err.contains("echo '[]' | margin apply runs --as queue --replace"), "{empty:?}: {err}");
+        assert!(
+            code == 1 && err.contains("nothing on stdin") && err.contains("echo '[]' | margin apply runs --as queue --replace"),
+            "{empty:?}: {err}"
+        );
     }
     assert_eq!(children(&t.doc("runs"), "jobs"), ["run-2", "run-4", "ci-1"]);
     t.ok(&["apply", "runs", "--as", "queue", "--replace"], "[]\n");
@@ -444,7 +527,8 @@ fn clashing_actions_warn_on_stderr_and_never_refuse() {
     assert_eq!((code, out.trim(), err.as_str()), (0, "runs rev 1", ""), "a board that agrees");
     let clash = r#"{"title":"CI","actions":[{"key":"e","name":"refresh"}],"blocks":[
       {"type":"table","id":"jobs","columns":[{"key":"name"}],"actions":[{"key":"e","name":"retry"}]}]}"#;
-    let key = "warning: ci: the key 'e' runs \"retry\" on jobs (the block's own action), so the board's \"refresh\" on the same key cannot be run there\n";
+    let key =
+        "warning: ci: the key 'e' runs \"retry\" on jobs (the block's own action), so the board's \"refresh\" on the same key cannot be run there\n";
     let (code, out, err) = t.run(&["new", "ci"], clash);
     assert_eq!((code, out.trim(), err.as_str()), (0, "ci rev 1", key));
     let (code, out, err) = t.run(&["apply", "ci", "--json"], clash);
@@ -454,7 +538,10 @@ fn clashing_actions_warn_on_stderr_and_never_refuse() {
     assert_eq!(err, "warning: ci: the action \"retry\" has different keys: 'e' on jobs, 'r' on pr-1; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works\n");
     // an owner's row is not the layout's: its write says nothing, and the doctor sees the board whole
     t.ok(&["owner", "add", "queue", "--board", "ci", "--owns", "run"], "");
-    let (code, _, err) = t.run(&["apply", "ci", "--as", "queue"], r#"{"type":"tr","id":"run-1","parent":"jobs","cells":{"name":"a"},"actions":[{"key":"e","name":"cancel"}]}"#);
+    let (code, _, err) = t.run(
+        &["apply", "ci", "--as", "queue"],
+        r#"{"type":"tr","id":"run-1","parent":"jobs","cells":{"name":"a"},"actions":[{"key":"e","name":"cancel"}]}"#,
+    );
     assert_eq!((code, err.as_str()), (0, ""));
     let report = t.ok(&["doctor"], "");
     for must in [

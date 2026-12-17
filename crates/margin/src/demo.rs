@@ -183,7 +183,9 @@ pub fn live(st: &Store, speed: f64) {
             set("t5", "status", json!("done")),
             Op::Add {
                 parent: Some("decided".into()),
-                block: block(json!({"type": "decided", "id": "D3", "text": "Keep the seeded regression test in the suite", "by": "claude", "at": crate::util::now_rfc3339()})),
+                block: block(
+                    json!({"type": "decided", "id": "D3", "text": "Keep the seeded regression test in the suite", "by": "claude", "at": crate::util::now_rfc3339()}),
+                ),
                 before: Some("D1".into()),
                 after: None,
             },

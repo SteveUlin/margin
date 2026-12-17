@@ -112,22 +112,20 @@ pub fn parse_duration(s: &str) -> Option<f64> {
     let s = s.trim();
     let (num, unit) = s.split_at(s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len()));
     let v: f64 = num.parse().ok()?;
-    Some(v * match unit {
-        "" | "s" => 1.0,
-        "m" => 60.0,
-        "h" => 3600.0,
-        "d" => 86400.0,
-        _ => return None,
-    })
+    Some(
+        v * match unit {
+            "" | "s" => 1.0,
+            "m" => 60.0,
+            "h" => 3600.0,
+            "d" => 86400.0,
+            _ => return None,
+        },
+    )
 }
 
 /// `/home/me/project` → `home-me-project`.
 pub fn slug(path: &str) -> String {
-    let s: String = path
-        .trim_matches('/')
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' { c } else { '-' })
-        .collect();
+    let s: String = path.trim_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' { c } else { '-' }).collect();
     if s.is_empty() {
         "root".into()
     } else {
@@ -195,7 +193,9 @@ mod tests {
     use super::*;
     #[test]
     fn edit_distance_counts_single_character_edits() {
-        for (a, b, d) in [("plan", "plan", 0), ("plan", "paln", 2), ("reviews", "review", 1), ("margin", "margn", 1), ("a", "", 1), ("kitten", "sitting", 3)] {
+        for (a, b, d) in
+            [("plan", "plan", 0), ("plan", "paln", 2), ("reviews", "review", 1), ("margin", "margn", 1), ("a", "", 1), ("kitten", "sitting", 3)]
+        {
             assert_eq!(edit_distance(a, b), d, "{a} {b}");
         }
     }
@@ -215,7 +215,18 @@ mod tests {
         assert_eq!(parse_duration("5"), Some(5.0));
         assert_eq!(ago(130.0), "2m ago");
         assert!(valid_id("Q1") && valid_id("pr-412") && !valid_id("a.b") && !valid_id(""));
-        for (p, s, want) in [("reviews.*", "reviews.open", true), ("reviews.*", "reviews", false), ("*", "", true), ("*.open", "reviews.open", true), ("job.*", "jobs.x", false), ("a?c", "abc", true), ("a?c", "ac", false), ("reviews.open", "reviews.open", true), ("*o*n", "reviews.open", true), ("", "x", false)] {
+        for (p, s, want) in [
+            ("reviews.*", "reviews.open", true),
+            ("reviews.*", "reviews", false),
+            ("*", "", true),
+            ("*.open", "reviews.open", true),
+            ("job.*", "jobs.x", false),
+            ("a?c", "abc", true),
+            ("a?c", "ac", false),
+            ("reviews.open", "reviews.open", true),
+            ("*o*n", "reviews.open", true),
+            ("", "x", false),
+        ] {
             assert_eq!(glob_match(p, s), want, "{p} {s}");
         }
     }

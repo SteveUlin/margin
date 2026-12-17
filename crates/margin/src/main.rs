@@ -309,7 +309,8 @@ const HANDLER_HELP: &str = "handlers: commands the daemon runs when an event the
 
 fn handler_sub_help(sub: &str) -> Option<&'static str> {
     Some(match sub {
-        "add" | "set" => "margin handler add <name> --on <glob> [--on <glob>]... [--board B --owns PREFIX]
+        "add" | "set" => {
+            "margin handler add <name> --on <glob> [--on <glob>]... [--board B --owns PREFIX]
                    [--timeout 60s] [--retries 3] -- <cmd...>
   create: register a command for the events whose name matches a glob. A name that exists is
   refused (change it with margin handler set)
@@ -329,30 +330,41 @@ margin handler set <name> [--on <glob>...] [--board B --owns PREFIX | --board no
                   you have now. A first word of exactly `margin` runs this binary
   The command gets the pending matching events on stdin, one JSON object per line, and prints
   JSON lines; on exit 0 they are applied and its cursor moves. margin help handlers has it all
-",
-        "ls" => "margin handler ls [--json]
+"
+        }
+        "ls" => {
+            "margin handler ls [--json]
   each handler: its state (live, retrying, paused, stopped), the events it takes, its board,
   how many events wait for it, and its last run (`ran 2s ago · ok`, `failed 5s ago: <stderr>`)
   --json  {v, daemon: {running, pid}, handlers: [{name, on, cmd, board, owns, paused, state,
           cursor, pending, attempts, last_run, last_outcome, last_error}]}
-",
-        "rm" => "margin handler rm <name>
+"
+        }
+        "rm" => {
+            "margin handler rm <name>
   unregister a handler and forget its cursor. What it wrote stays on its board, unowned
-",
-        "pause" | "resume" => "margin handler pause <name>
+"
+        }
+        "pause" | "resume" => {
+            "margin handler pause <name>
 margin handler resume <name>
   stop dispatching to a handler without unregistering it (events wait at its cursor), or start again
-",
-        "logs" => "margin handler logs <name> [--follow] [--lines N]
+"
+        }
+        "logs" => {
+            "margin handler logs <name> [--follow] [--lines N]
   a line per run (`run: ok (1 event to seq 12, 1 line, wrote)`, `run: failed: …; retry 1 of 3 in 1s`),
   its stderr, rejected lines
-",
-        "run" => "margin handler run <name> [--events FILE] [--dry-run]
+"
+        }
+        "run" => {
+            "margin handler run <name> [--events FILE] [--dry-run]
   run a handler once, in the foreground, as the handler
   --events FILE  give it these events (JSON lines, as margin events --json prints them) instead
                  of the ones waiting at its cursor; its cursor is then left alone
   --dry-run      print what it would commit (ops, components, emits, the cursor move) and write nothing
-",
+"
+        }
         _ => return None,
     })
 }
@@ -480,7 +492,30 @@ struct Args {
 }
 
 const BOOL_FLAGS: &[&str] = &[
-    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--mouse", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create", "--undo", "--clear",
+    "--json",
+    "--ansi",
+    "--float",
+    "--split",
+    "--stacked",
+    "--focused",
+    "--mouse",
+    "--detail",
+    "--unread",
+    "--all",
+    "--brief",
+    "--stream",
+    "--follow",
+    "--replace",
+    "--dry-run",
+    "--yes",
+    "--no-commit",
+    "--stay",
+    "--fix",
+    "--tool",
+    "--show",
+    "--create",
+    "--undo",
+    "--clear",
 ];
 
 impl Args {
@@ -684,7 +719,9 @@ fn apply_cmd(st: &Store, art: &str, input: &str, a: &Args, whole: bool, mode: Wh
         if let Some(m) = v.as_object_mut() {
             m.remove("v");
             if let Some(k) = m.keys().find(|k| !["title", "kind", "blocks", "icon", "id", "hints", "purpose", "actions"].contains(&k.as_str())) {
-                return Err(format!("unknown envelope key {k:?}: an envelope is {{\"title\", \"kind\", \"blocks\", \"hints\", \"purpose\", \"actions\"}}"));
+                return Err(format!(
+                    "unknown envelope key {k:?}: an envelope is {{\"title\", \"kind\", \"blocks\", \"hints\", \"purpose\", \"actions\"}}"
+                ));
             }
         }
         v["id"] = json!(art);
@@ -876,7 +913,9 @@ fn main() {
     let r = if cmd == "handler" {
         handler_cmd(&a, rest)
     } else {
-        check_args(&shown, &a, spec.flags, spec.max_pos).and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set".into()) }).and_then(|_| run(&cmd, &a))
+        check_args(&shown, &a, spec.flags, spec.max_pos)
+            .and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set".into()) })
+            .and_then(|_| run(&cmd, &a))
     };
     // what a write had to say that is not an error (store::take_warnings): after the command's
     // own output, and the exit status stays the command's
@@ -1807,7 +1846,11 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
         for e in &evs {
             from = from.max(e.seq);
             if keep(e) {
-                let line = if a.has("--json") { serde_json::to_string(e).unwrap() } else { format!("{:>4} {} {}", e.seq, local_stamp(&e.at, now), who::say(&hook::describe(st, e))) };
+                let line = if a.has("--json") {
+                    serde_json::to_string(e).unwrap()
+                } else {
+                    format!("{:>4} {} {}", e.seq, local_stamp(&e.at, now), who::say(&hook::describe(st, e)))
+                };
                 let mut o = out.lock();
                 // a reader that has gone ends the command, quietly, before the cursor moves
                 if writeln!(o, "{line}").and_then(|_| o.flush()).is_err() {
@@ -1891,7 +1934,19 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             let mut h = match (sub, old.clone()) {
                 ("set", Some(h)) => h,
                 ("set", None) => return Err(handler::missing(&name)),
-                _ => Handler { name: name.clone(), cmd: Vec::new(), on: Vec::new(), board: String::new(), owns: String::new(), paused: false, cwd: cwd.clone(), path: String::new(), timeout: 60.0, retries: 3, added: util::now_rfc3339() },
+                _ => Handler {
+                    name: name.clone(),
+                    cmd: Vec::new(),
+                    on: Vec::new(),
+                    board: String::new(),
+                    owns: String::new(),
+                    paused: false,
+                    cwd: cwd.clone(),
+                    path: String::new(),
+                    timeout: 60.0,
+                    retries: 3,
+                    added: util::now_rfc3339(),
+                },
             };
             if !a.all("--on").is_empty() {
                 h.on = a.all("--on").into_iter().map(String::from).collect();
@@ -1924,7 +1979,12 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
                     st.claim_overlap(&h.board, &h.owns, ("handler", &name))?;
                 }
             }
-            let line = format!("handler {name}: on {} → {}{}", h.on.join(" "), h.cmd.join(" "), if h.board.is_empty() { String::new() } else { format!(" (writes {}, owns {:?})", h.board, h.owns) });
+            let line = format!(
+                "handler {name}: on {} → {}{}",
+                h.on.join(" "),
+                h.cmd.join(" "),
+                if h.board.is_empty() { String::new() } else { format!(" (writes {}, owns {:?})", h.board, h.owns) }
+            );
             if sub == "add" {
                 edit_registry(&st, |r| r.add(h.clone()))?;
                 // it hears what happens from now on: its cursor starts at the end of the log
@@ -1940,7 +2000,10 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             let h = edit_registry(&st, |r| r.remove(n))?;
             let _ = std::fs::remove_file(st.cursor_path(&h.cursor()));
             let _ = std::fs::remove_file(handler::status_path(&st, n));
-            println!("removed handler {n}{}", if h.board.is_empty() { String::new() } else { format!("; what it wrote stays in {}, unowned", h.board) });
+            println!(
+                "removed handler {n}{}",
+                if h.board.is_empty() { String::new() } else { format!("; what it wrote stays in {}, unowned", h.board) }
+            );
         }
         "pause" | "resume" => {
             let n = name()?;
@@ -1982,14 +2045,25 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             match running {
                 Some(p) if p > 0 => println!("daemon: running, pid {p}"),
                 Some(_) => println!("daemon: starting"),
-                None => println!("daemon: not running{}", if r.handlers.iter().any(|h| !h.paused) { " (the next event appended starts it; or: margin daemon)" } else { "" }),
+                None => println!(
+                    "daemon: not running{}",
+                    if r.handlers.iter().any(|h| !h.paused) { " (the next event appended starts it; or: margin daemon)" } else { "" }
+                ),
             }
             if r.handlers.is_empty() {
                 println!("no handlers in project {}", st.project);
             }
             for (h, s, state, pending) in &rows {
                 let board = if h.board.is_empty() { "-".to_string() } else { format!("{}/{}", h.board, h.owns) };
-                println!("{:<14} {:<9} {:<24} {:<16} waiting {:<3} {}", h.name, state, vellum::text::truncate(&format!("on {}", h.on.join(" ")), 24), board, pending, s.last_run_text(now));
+                println!(
+                    "{:<14} {:<9} {:<24} {:<16} waiting {:<3} {}",
+                    h.name,
+                    state,
+                    vellum::text::truncate(&format!("on {}", h.on.join(" ")), 24),
+                    board,
+                    pending,
+                    s.last_run_text(now)
+                );
             }
         }
         "logs" => {
@@ -2005,7 +2079,12 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             let (events, own) = match a.get("--events") {
                 Some(f) => {
                     let text = std::fs::read_to_string(f).map_err(|e| format!("--events {f}: {e}"))?;
-                    let evs = text.lines().filter(|l| !l.trim().is_empty()).enumerate().map(|(i, l)| serde_json::from_str::<store::Event>(l).map_err(|e| format!("--events {f}: line {}: {e}", i + 1))).collect::<Result<Vec<_>, _>>()?;
+                    let evs = text
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .enumerate()
+                        .map(|(i, l)| serde_json::from_str::<store::Event>(l).map_err(|e| format!("--events {f}: line {}: {e}", i + 1)))
+                        .collect::<Result<Vec<_>, _>>()?;
                     (evs, false)
                 }
                 None if a.has("--events") => return Err("--events needs a file of events (margin events --json > FILE)".into()),
@@ -2065,13 +2144,22 @@ fn owner_cmd(a: &Args) -> Result<(), String> {
         match a.get("--expect-every") {
             None => Ok(None),
             Some("none") => Ok(Some(None)),
-            Some(v) => util::parse_duration(v).map(|d| Some(Some(d))).ok_or_else(|| format!("bad --expect-every {v:?}: a duration such as 10m, 1h, or none")),
+            Some(v) => {
+                util::parse_duration(v).map(|d| Some(Some(d))).ok_or_else(|| format!("bad --expect-every {v:?}: a duration such as 10m, 1h, or none"))
+            }
         }
     };
     match sub {
         "add" => {
             let n = name()?;
-            let o = Owner { name: n.into(), board: a.get("--board").unwrap_or("").into(), owns: a.get("--owns").unwrap_or("").into(), expect_every: expect(a)?.flatten(), added: util::now_rfc3339(), last_write: String::new() };
+            let o = Owner {
+                name: n.into(),
+                board: a.get("--board").unwrap_or("").into(),
+                owns: a.get("--owns").unwrap_or("").into(),
+                expect_every: expect(a)?.flatten(),
+                added: util::now_rfc3339(),
+                last_write: String::new(),
+            };
             st.add_owner(o.clone())?;
             println!("owner {n}: owns {:?} in {}; it writes with: margin apply {} --as {n}", o.owns, o.board, o.board);
         }
@@ -2088,7 +2176,12 @@ fn owner_cmd(a: &Args) -> Result<(), String> {
                 o.expect_every = e;
             }
             st.set_owner(o.clone())?;
-            println!("owner {n}: owns {:?} in {}{}", o.owns, o.board, o.expect_every.map(|e| format!(", expected every {}", owner::fmt_secs(e))).unwrap_or_default());
+            println!(
+                "owner {n}: owns {:?} in {}{}",
+                o.owns,
+                o.board,
+                o.expect_every.map(|e| format!(", expected every {}", owner::fmt_secs(e))).unwrap_or_default()
+            );
         }
         "rm" => {
             let n = name()?;
@@ -2107,7 +2200,8 @@ fn owner_cmd(a: &Args) -> Result<(), String> {
                 println!("no owners in project {}", st.project);
             }
             for o in &r.owners {
-                let wrote = util::parse_rfc3339(&o.last_write).map(|t| format!("wrote {}", util::ago(now - t))).unwrap_or_else(|| "never wrote".into());
+                let wrote =
+                    util::parse_rfc3339(&o.last_write).map(|t| format!("wrote {}", util::ago(now - t))).unwrap_or_else(|| "never wrote".into());
                 let health = match (o.stale(now), o.expect_every) {
                     (Some(why), _) => format!("STALE: {why}"),
                     (None, Some(e)) => format!("{wrote} (expected every {})", owner::fmt_secs(e)),
@@ -2186,13 +2280,23 @@ fn data_cmd(a: &Args) -> Result<(), String> {
     match sub {
         "add" => {
             let n = name()?;
-            let d = Dataset { owner: owner.flatten(), cap: cap.flatten(), file: file.flatten(), expect_every: expect.flatten(), added: util::now_rfc3339() };
+            let d = Dataset {
+                owner: owner.flatten(),
+                cap: cap.flatten(),
+                file: file.flatten(),
+                expect_every: expect.flatten(),
+                added: util::now_rfc3339(),
+            };
             st.data_add(n, d.clone())?;
             println!("{}", describe(n, &d));
             match &d.file {
-                Some(f) if !std::path::Path::new(f).exists() => eprintln!("margin data: {f} is not there yet; a board bound to {n} says so until it is"),
+                Some(f) if !std::path::Path::new(f).exists() => {
+                    eprintln!("margin data: {f} is not there yet; a board bound to {n} says so until it is")
+                }
                 Some(_) => {}
-                None => println!("write it with: margin data append {n} <value>{}", d.owner.as_ref().map(|o| format!(" --as {o}")).unwrap_or_default()),
+                None => {
+                    println!("write it with: margin data append {n} <value>{}", d.owner.as_ref().map(|o| format!(" --as {o}")).unwrap_or_default())
+                }
             }
         }
         "set" => {
@@ -2242,7 +2346,10 @@ fn data_cmd(a: &Args) -> Result<(), String> {
             let p = st.data_path(n, d);
             let t = data::read_tail(&p, last, data::format_of(&p)).map_err(|e| format!("dataset {n}: cannot read {} ({e})", p.display()))?;
             if a.has("--json") {
-                println!("{}", json!({"v": 1, "name": n, "path": p.display().to_string(), "external": d.file.is_some(), "owner": d.owner, "cap": d.cap, "expect_every": d.expect_every, "stale": st.data_stale(n, d, util::epoch_now()).is_some(), "bytes": std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0), "bytes_read": t.bytes, "records": t.records}));
+                println!(
+                    "{}",
+                    json!({"v": 1, "name": n, "path": p.display().to_string(), "external": d.file.is_some(), "owner": d.owner, "cap": d.cap, "expect_every": d.expect_every, "stale": st.data_stale(n, d, util::epoch_now()).is_some(), "bytes": std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0), "bytes_read": t.bytes, "records": t.records})
+                );
                 return Ok(());
             }
             for r in &t.records {
@@ -2328,7 +2435,8 @@ fn unit_text(st: &Store) -> String {
 }
 
 fn has_systemd() -> bool {
-    std::path::Path::new("/run/systemd/system").exists() && std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("systemctl").is_file())).unwrap_or(false)
+    std::path::Path::new("/run/systemd/system").exists()
+        && std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("systemctl").is_file())).unwrap_or(false)
 }
 
 /// `margin daemon [install|uninstall|status]`.
@@ -2351,12 +2459,19 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
             store::write_atomic(&p, unit_text(&st).as_bytes()).map_err(|e| format!("{}: {e}", p.display()))?;
             println!("wrote {}", p.display());
             if has_systemd() {
-                println!("enable it (margin does not run systemctl for you):\n  systemctl --user daemon-reload && systemctl --user enable --now {unit}");
+                println!(
+                    "enable it (margin does not run systemctl for you):\n  systemctl --user daemon-reload && systemctl --user enable --now {unit}"
+                );
                 println!("it then starts when you log in and restarts if it fails; to have it running after a reboot before you log in:\n  loginctl enable-linger \"$USER\"");
             } else {
                 println!("systemd is not running here, so nothing will start that unit. Without it the daemon still comes back:");
                 println!("  - on demand: the next margin command that appends an event (emit, act, a key in the pane) starts it,\n    and handlers resume from their cursors, so nothing appended in between is lost");
-                println!("  - or at boot from cron:  @reboot {} daemon --stay --project {} --home {}", pin::stable_bin(&st.home).display(), st.project, std::path::absolute(&st.home).unwrap_or_else(|_| st.home.clone()).display());
+                println!(
+                    "  - or at boot from cron:  @reboot {} daemon --stay --project {} --home {}",
+                    pin::stable_bin(&st.home).display(),
+                    st.project,
+                    std::path::absolute(&st.home).unwrap_or_else(|_| st.home.clone()).display()
+                );
             }
             Ok(())
         }
@@ -2389,13 +2504,18 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
             // which binary it runs, and whether that is the pinned build (null: nothing pinned)
             let (exe, on_pin) = running.filter(|p| *p > 0).map(|p| daemon::binary(&st, p)).unwrap_or((None, None));
             if a.has("--json") {
-                println!("{}", json!({"v": 1, "project": st.project, "running": running.is_some(), "pid": running.unwrap_or(0), "since": up.map(util::rfc3339), "binary": exe.as_ref().map(|e| e.display().to_string()), "pinned": on_pin, "unit": {"name": unit, "installed": installed, "enabled": enabled}, "handlers": rows}));
+                println!(
+                    "{}",
+                    json!({"v": 1, "project": st.project, "running": running.is_some(), "pid": running.unwrap_or(0), "since": up.map(util::rfc3339), "binary": exe.as_ref().map(|e| e.display().to_string()), "pinned": on_pin, "unit": {"name": unit, "installed": installed, "enabled": enabled}, "handlers": rows})
+                );
                 return Ok(());
             }
             match (running, up) {
                 // it holds the lock and has not written its pid yet: just started
                 (Some(0), _) => println!("daemon: starting for project {}", st.project),
-                (Some(p), Some(t)) => println!("daemon: running for project {}, pid {p}, up since {} ({})", st.project, util::rfc3339(t), util::ago(now - t)),
+                (Some(p), Some(t)) => {
+                    println!("daemon: running for project {}, pid {p}, up since {} ({})", st.project, util::rfc3339(t), util::ago(now - t))
+                }
                 (Some(p), None) => println!("daemon: running for project {}, pid {p}", st.project),
                 _ => println!("daemon: not running for project {}", st.project),
             }
@@ -2422,7 +2542,20 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
                 println!("handlers: none (margin handler add …)");
             }
             for r in &rows {
-                println!("  {:<14} {:<9} {:<24} waiting {:<3} {}", r["name"].as_str().unwrap_or(""), r["state"].as_str().unwrap_or(""), vellum::text::truncate(&format!("on {}", r["on"].as_array().map(|v| v.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default()), 24), r["pending"], r["last"].as_str().unwrap_or(""));
+                println!(
+                    "  {:<14} {:<9} {:<24} waiting {:<3} {}",
+                    r["name"].as_str().unwrap_or(""),
+                    r["state"].as_str().unwrap_or(""),
+                    vellum::text::truncate(
+                        &format!(
+                            "on {}",
+                            r["on"].as_array().map(|v| v.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+                        ),
+                        24
+                    ),
+                    r["pending"],
+                    r["last"].as_str().unwrap_or("")
+                );
             }
             Ok(())
         }
@@ -2453,7 +2586,11 @@ fn handle_open(input: &str, cfg: &Config) -> Result<(), String> {
             if t.verb == "open" {
                 // mg:open/<artifact>: show that artifact where the host puts panes
                 let art = t.artifact.clone().unwrap_or_else(|| t.id.clone());
-                if st.exists(&t.id) { host::pick(cfg, None).open(&st, &t.id, &host::OpenOpts::default(), cfg).map(|_| ()) } else { Err(format!("{target}: no board {art:?} to show")) }
+                if st.exists(&t.id) {
+                    host::pick(cfg, None).open(&st, &t.id, &host::OpenOpts::default(), cfg).map(|_| ())
+                } else {
+                    Err(format!("{target}: no board {art:?} to show"))
+                }
             } else {
                 let art = t.artifact.clone().unwrap_or_else(|| e.artifact.clone());
                 select::apply_in(&st, &art, &t, "handler", cfg).map(|_| ())
@@ -2497,7 +2634,12 @@ fn tab_exists(st: &Store, entry: &str) -> Result<(), String> {
         let mut have = store::projects(&st.home);
         have.retain(|p| p != "zellij" && !p.starts_with('.'));
         have.sort();
-        return Err(format!("no project {:?} in {} (projects there: {})", fst.project, st.home.display(), if have.is_empty() { "none".to_string() } else { have.join(" ") }));
+        return Err(format!(
+            "no project {:?} in {} (projects there: {})",
+            fst.project,
+            st.home.display(),
+            if have.is_empty() { "none".to_string() } else { have.join(" ") }
+        ));
     }
     if !fst.exists(&board) {
         return Err(fst.missing(&board));
@@ -2545,7 +2687,8 @@ fn show_text(d: &Doc, s: &store::State, claims: &[store::Claim], delivered: u64)
         let dec = s.decisions.get(&b.id);
         let st = match (b.kind.as_str(), dec) {
             ("todo", _) => {
-                let rests: Vec<String> = components::rests_on(s, b).into_iter().map(|(c, struck)| if struck { format!("{c} STRUCK") } else { c }).collect();
+                let rests: Vec<String> =
+                    components::rests_on(s, b).into_iter().map(|(c, struck)| if struck { format!("{c} STRUCK") } else { c }).collect();
                 let r = if rests.is_empty() { String::new() } else { format!(" [rests on {}]", rests.join(", ")) };
                 format!("[{}]{r}", components::status_of(s, b))
             }
@@ -2553,30 +2696,50 @@ fn show_text(d: &Doc, s: &store::State, claims: &[store::Claim], delivered: u64)
             ("question", Some(d)) if d.kind == "answer" => format!("[sulin answered: {}]", crate::entry::told(&d.value)),
             ("question", None) if crate::entry::shape(b).is_some() && !b.flag("applied") => "[open; sulin types the answer in the pane]".to_string(),
             ("question", Some(d)) if d.kind == "talk" => "[open; sulin wants to talk about it in chat before picking]".to_string(),
-            ("question", Some(d)) if d.kind == "hold" => format!("[open; default {}; HELD by sulin: stop at {} and wait for their pick]", b.s("default"), if b.s("applies").is_empty() { "the point it applies" } else { b.s("applies") }),
-            ("question", _) if b.s("default").is_empty() => format!("[open{}]", if b.s("suggest").is_empty() { String::new() } else { format!("; you suggested {}", b.s("suggest")) }),
+            ("question", Some(d)) if d.kind == "hold" => format!(
+                "[open; default {}; HELD by sulin: stop at {} and wait for their pick]",
+                b.s("default"),
+                if b.s("applies").is_empty() { "the point it applies" } else { b.s("applies") }
+            ),
+            ("question", _) if b.s("default").is_empty() => {
+                format!("[open{}]", if b.s("suggest").is_empty() { String::new() } else { format!("; you suggested {}", b.s("suggest")) })
+            }
             ("question", _) => format!(
                 "[open; default {}{}{}]",
                 b.s("default"),
                 if b.s("applies").is_empty() { String::new() } else { format!("; taken at {}", b.s("applies")) },
                 if b.flag("applied") { ", applied" } else { "" }
             ),
-            ("claim", Some(d)) if d.kind == "strike" => format!("[STRUCK by sulin{}]", d.reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default()),
+            ("claim", Some(d)) if d.kind == "strike" => {
+                format!("[STRUCK by sulin{}]", d.reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default())
+            }
             ("diff", Some(d)) => format!("[{}]", d.value.as_str().unwrap_or("")),
             ("status", _) => format!("[{} {}]", b.s("state"), b.s("result")),
-            ("row", _) => [b.s("tag"), b.s("aside"), b.s("meta")].iter().filter(|x| !x.is_empty()).map(|x| format!("[{x}]")).collect::<Vec<_>>().join(" "),
+            ("row", _) => {
+                [b.s("tag"), b.s("aside"), b.s("meta")].iter().filter(|x| !x.is_empty()).map(|x| format!("[{x}]")).collect::<Vec<_>>().join(" ")
+            }
             _ => String::new(),
         };
         let text = [b.s("title"), b.s("text"), b.s("path")].into_iter().find(|t| !t.is_empty()).unwrap_or("");
         out += &format!("{pad}{} {} {} {}\n", b.kind, b.id, st, text);
         for (_, n) in store::notes_on(d, s, &b.id) {
             let q = n.value["quote"].as_str().unwrap_or("");
-            out += &format!("{pad}  NOTE from sulin: {}{}\n", n.value["r"].as_str().unwrap_or("?"), if q.is_empty() { String::new() } else { format!(" on “{q}”") });
+            out += &format!(
+                "{pad}  NOTE from sulin: {}{}\n",
+                n.value["r"].as_str().unwrap_or("?"),
+                if q.is_empty() { String::new() } else { format!(" on “{q}”") }
+            );
         }
         if let Some(pr) = b.f.get("proposal").filter(|v| v.is_object()) {
             let what = format!("{}{}", pr["verb"].as_str().unwrap_or("?"), pr["value"].as_str().map(|v| format!(" {v}")).unwrap_or_default());
             let state = match s.decisions.get(&format!("{}#proposal", b.id)) {
-                Some(d) if d.value["at"] == pr["at"] => if d.value["accepted"] == serde_json::json!(true) { "accepted by sulin" } else { "declined by sulin" },
+                Some(d) if d.value["at"] == pr["at"] => {
+                    if d.value["accepted"] == serde_json::json!(true) {
+                        "accepted by sulin"
+                    } else {
+                        "declined by sulin"
+                    }
+                }
                 _ => "open",
             };
             out += &format!("{pad}  proposal: {what} [{state}]\n");
@@ -2620,7 +2783,14 @@ fn render_view(d: &Doc, v: &mut store::View, sections: Vec<&str>, focus: Option<
 
 /// Replace an artifact's reminders (`margin hints`).
 fn set_hints(st: &Store, art: &str, hints: Vec<String>) -> Result<u64, String> {
-    set_doc_field(st, art, |d| if d.hints == hints { false } else { d.hints = hints.clone(); true })
+    set_doc_field(st, art, |d| {
+        if d.hints == hints {
+            false
+        } else {
+            d.hints = hints.clone();
+            true
+        }
+    })
 }
 
 /// Change a document-level field (`hints`, `purpose`): `change` edits the document and says
@@ -2687,7 +2857,8 @@ mod tests {
     #[test]
     fn unknown_flags_and_surplus_args_are_refused() {
         let spec = |n: &str| CMDS.iter().find(|c| c.name == n).unwrap();
-        for (cmd, v) in [("daemon", &["--foo"][..]), ("session", &["a", "b"]), ("set", &["a", "b", "c", "d", "--nope"]), ("daemon", &["status", "x"])] {
+        for (cmd, v) in [("daemon", &["--foo"][..]), ("session", &["a", "b"]), ("set", &["a", "b", "c", "d", "--nope"]), ("daemon", &["status", "x"])]
+        {
             let s = spec(cmd);
             assert!(check_args(cmd, &args(v), s.flags, s.max_pos).is_err(), "{cmd} {v:?}");
         }
@@ -2761,8 +2932,22 @@ mod tests {
                 let (state, view) = (st.state(art), store::View::default());
                 let mut sc = scene::Scene::new(&cfg);
                 let inp = scene::Input {
-                    doc: &d, state: &state, view: &view, delivered: 0, unread: 0, now: 1.0, wall: 1_794_000_000.0, cfg: &cfg, kitty: false,
-                    cell: (10, 20), focused_pane: false, mouse: false, project: "t", w, h: 400, activity: &[],
+                    doc: &d,
+                    state: &state,
+                    view: &view,
+                    delivered: 0,
+                    unread: 0,
+                    now: 1.0,
+                    wall: 1_794_000_000.0,
+                    cfg: &cfg,
+                    kitty: false,
+                    cell: (10, 20),
+                    focused_pane: false,
+                    mouse: false,
+                    project: "t",
+                    w,
+                    h: 400,
+                    activity: &[],
                 };
                 sc.frame(&inp);
             }
@@ -2856,7 +3041,12 @@ mod tests {
         mk("a1", &f);
         go("ask", &["a1", "Q1", "What should it be called?", "--placeholder", "a short name"], &f).unwrap();
         go("ask", &["a1", "Q2", "Anything else?", "--lines", "4"], &f).unwrap();
-        go("ask", &["a1", "F1", "Deploy", "--submit", "Go", "--fields", r#"[{"key":"env","kind":"choice","options":["staging","prod"]},{"key":"note"}]"#], &f).unwrap();
+        go(
+            "ask",
+            &["a1", "F1", "Deploy", "--submit", "Go", "--fields", r#"[{"key":"env","kind":"choice","options":["staging","prod"]},{"key":"note"}]"#],
+            &f,
+        )
+        .unwrap();
         let d = st.load("a1").unwrap();
         assert_eq!(crate::entry::shape(d.find("Q1").unwrap()), Some(crate::entry::Shape::Line));
         assert_eq!(crate::entry::shape(d.find("Q2").unwrap()), Some(crate::entry::Shape::Lines(4)));
@@ -2865,7 +3055,9 @@ mod tests {
         // one option is neither a pick nor a typed answer; a form's fields are checked on the way in
         assert!(go("ask", &["a1", "Q3", "Which?", "only"], &f).unwrap_err().contains("two or more options"));
         assert!(go("ask", &["a1", "Q3", "Which?", "a", "b", "--lines", "3"], &f).unwrap_err().contains("leave the options out"));
-        assert!(go("ask", &["a1", "F2", "Form", "--fields", r#"[{"key":"x","kind":"date"}]"#], &f).unwrap_err().contains("isn't one of text area toggle slider choice"));
+        assert!(go("ask", &["a1", "F2", "Form", "--fields", r#"[{"key":"x","kind":"date"}]"#], &f)
+            .unwrap_err()
+            .contains("isn't one of text area toggle slider choice"));
         assert!(go("ask", &["a1", "F2", "Form", "--fields", "{"], &f).unwrap_err().contains("--fields takes a JSON list"));
         // answered, by the token route (the pane's field sends the same decision)
         let cfg = crate::config::Config::default();
@@ -3038,7 +3230,8 @@ mod tests {
             {"type": "tabs", "id": "views", "children": [
                 {"type": "section", "id": "mine", "title": "Mine", "children": [{"type": "row", "id": "m1", "text": "one"}]},
                 {"type": "section", "id": "team", "title": "Team", "children": [{"type": "row", "id": "t1", "text": "two"}]}]},
-            {"type": "row", "id": "out", "text": "outside"}]})).unwrap();
+            {"type": "row", "id": "out", "text": "outside"}]}))
+        .unwrap();
         let mut v = store::View::default();
         render_view(&d, &mut v, vec!["team"], None).unwrap();
         assert_eq!(v.subtabs.get("views").map(String::as_str), Some("team"));
@@ -3048,7 +3241,9 @@ mod tests {
         assert_eq!((v.subtabs.get("views").map(String::as_str), v.focus.as_deref()), (Some("team"), Some("t1")));
         render_view(&d, &mut v, vec![], Some("out")).unwrap();
         assert_eq!(v.subtabs.get("views").map(String::as_str), Some("team"), "a focus outside the tabs leaves them");
-        for (sec, focus, names) in [(vec!["nope"], None, "nope"), (vec!["out"], None, "out"), (vec!["m1"], None, "m1"), (vec![], Some("gone"), "gone")] {
+        for (sec, focus, names) in
+            [(vec!["nope"], None, "nope"), (vec!["out"], None, "out"), (vec!["m1"], None, "m1"), (vec![], Some("gone"), "gone")]
+        {
             let e = render_view(&d, &mut v, sec, focus).unwrap_err();
             assert!(e.contains(&format!("{names:?}")), "{e}");
         }

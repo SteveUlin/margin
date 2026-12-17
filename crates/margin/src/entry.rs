@@ -102,13 +102,20 @@ pub fn specs(b: &Block) -> Result<Vec<Spec>, String> {
         if out.iter().any(|x| x.key == key) {
             return Err(format!("field {key:?}: two fields share this key"));
         }
-        if let Some(k) = o.keys().find(|k| !["key", "label", "kind", "required", "placeholder", "value", "rows", "on", "off", "min", "max", "step", "options", "other"].contains(&k.as_str())) {
-            return Err(format!("field {key:?}: no setting {k:?} (key label kind required placeholder value rows on off min max step options other)"));
+        if let Some(k) = o.keys().find(|k| {
+            !["key", "label", "kind", "required", "placeholder", "value", "rows", "on", "off", "min", "max", "step", "options", "other"]
+                .contains(&k.as_str())
+        }) {
+            return Err(format!(
+                "field {key:?}: no setting {k:?} (key label kind required placeholder value rows on off min max step options other)"
+            ));
         }
         let kind = match o.get("kind").and_then(|v| v.as_str()).unwrap_or("text") {
             "text" => SpecKind::Text,
             "area" => SpecKind::Area(n("rows", 3.0).clamp(2.0, MAX_LINES as f64) as u16),
-            "toggle" => SpecKind::Toggle(if s("off").is_empty() { "no".into() } else { s("off") }, if s("on").is_empty() { "yes".into() } else { s("on") }),
+            "toggle" => {
+                SpecKind::Toggle(if s("off").is_empty() { "no".into() } else { s("off") }, if s("on").is_empty() { "yes".into() } else { s("on") })
+            }
             "slider" => {
                 let (min, max, step) = (n("min", 0.0), n("max", 100.0), n("step", 1.0));
                 if min >= max || step <= 0.0 {
@@ -117,7 +124,11 @@ pub fn specs(b: &Block) -> Result<Vec<Spec>, String> {
                 SpecKind::Slider(min, max, step)
             }
             "choice" => {
-                let opts: Vec<String> = o.get("options").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                let opts: Vec<String> = o
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
                 if opts.is_empty() {
                     return Err(format!("field {key:?}: a choice needs options, a list of texts"));
                 }
@@ -126,7 +137,14 @@ pub fn specs(b: &Block) -> Result<Vec<Spec>, String> {
             k => return Err(format!("field {key:?}: kind {k:?} isn't one of {}", FIELD_KINDS.join(" "))),
         };
         let label = if s("label").is_empty() { key.clone() } else { s("label") };
-        out.push(Spec { key, label, kind, required: o.get("required").and_then(|v| v.as_bool()).unwrap_or(false), placeholder: s("placeholder"), value: o.get("value").cloned().unwrap_or(Value::Null) });
+        out.push(Spec {
+            key,
+            label,
+            kind,
+            required: o.get("required").and_then(|v| v.as_bool()).unwrap_or(false),
+            placeholder: s("placeholder"),
+            value: o.get("value").cloned().unwrap_or(Value::Null),
+        });
     }
     Ok(out)
 }
@@ -147,7 +165,9 @@ fn control(s: &Spec, prev: Option<&Value>) -> Control {
     let text = v.as_str().unwrap_or("");
     match &s.kind {
         SpecKind::Text => Control::Text(TextField::new().with_placeholder(&s.placeholder).with_max_len(MAX_ANSWER).with_text(text)),
-        SpecKind::Area(rows) => Control::Area(TextArea::new().with_placeholder(&s.placeholder).with_max_len(MAX_ANSWER).with_rows(*rows).with_text(text)),
+        SpecKind::Area(rows) => {
+            Control::Area(TextArea::new().with_placeholder(&s.placeholder).with_max_len(MAX_ANSWER).with_rows(*rows).with_text(text))
+        }
         SpecKind::Toggle(off, on) => Control::Toggle(Toggle::new(v.as_bool().unwrap_or(false)).with_labels(off, on)),
         SpecKind::Slider(min, max, step) => Control::Slider(Slider::new(*min, *max, *step, v.as_f64().unwrap_or(*min))),
         SpecKind::Choice(opts, other) => {
@@ -187,12 +207,18 @@ impl Draft {
         let text = prev.and_then(|v| v.as_str()).unwrap_or("");
         Some(match shape(b)? {
             Shape::Line => Draft::Line(TextField::new().with_placeholder(b.s("placeholder")).with_max_len(MAX_ANSWER).with_text(text)),
-            Shape::Lines(n) => Draft::Lines(TextArea::new().with_placeholder(b.s("placeholder")).with_max_len(MAX_ANSWER).with_rows(n).with_text(text)),
+            Shape::Lines(n) => {
+                Draft::Lines(TextArea::new().with_placeholder(b.s("placeholder")).with_max_len(MAX_ANSWER).with_rows(n).with_text(text))
+            }
             Shape::Form => {
                 let specs = specs(b).ok()?;
                 let fields = specs.iter().map(|s| {
                     let f = Field::new(&s.key, &s.label, control(s, prev.and_then(|v| v.get(&s.key))));
-                    if s.required { f.required() } else { f }
+                    if s.required {
+                        f.required()
+                    } else {
+                        f
+                    }
                 });
                 Draft::Form(Form::new(fields.collect(), if b.s("submit").is_empty() { "Send" } else { b.s("submit") }))
             }
@@ -338,7 +364,6 @@ impl Entry {
         }
         self.pane_focused = pane_focused;
         self.drafts.retain(|id, (hash, d)| {
-
             let Some(b) = doc.find(id).filter(|b| shape(b).is_some()) else { return false };
             if b.hash() != *hash {
                 match Draft::of(b, Some(&d.value())) {
@@ -421,7 +446,13 @@ pub fn answer_value(b: &Block, raw: &str) -> Result<Value, String> {
 /// One value on one line, for a row of the pane: text as it is, a toggle by its label.
 fn shown(spec: Option<&Spec>, v: &Value) -> String {
     match (v, spec.map(|s| &s.kind)) {
-        (Value::Bool(on), Some(SpecKind::Toggle(off_l, on_l))) => if *on { on_l.clone() } else { off_l.clone() },
+        (Value::Bool(on), Some(SpecKind::Toggle(off_l, on_l))) => {
+            if *on {
+                on_l.clone()
+            } else {
+                off_l.clone()
+            }
+        }
         (Value::String(t), _) => t.split_whitespace().collect::<Vec<_>>().join(" "),
         (Value::Null, _) => "—".into(),
         (v, _) => v.to_string(),
@@ -520,7 +551,9 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             (None, Shape::Form) => (None, "tab next · shift-tab back · esc leaves".into(), false),
         },
         (None, false, true) => (None, format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
-        (None, false, false) if cx.focused == Some(b.id.as_str()) => (None, format!("{} waiting on your answer · enter to type", icon::HOURGLASS), false),
+        (None, false, false) if cx.focused == Some(b.id.as_str()) => {
+            (None, format!("{} waiting on your answer · enter to type", icon::HOURGLASS), false)
+        }
         (None, false, false) => (None, format!("{} waiting on your answer", icon::HOURGLASS), false),
     };
     let pill_w = pill.as_ref().map(|t| width(t) + 3).unwrap_or(0);
@@ -593,7 +626,9 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     }
     y += body;
     let x = match &pill {
-        Some(t) => parts::pill(&mut g.pen(ground, a), bx, y, &truncate(t, bw.saturating_sub(2) as usize), parts::Pill { fill: p.purple, ink: p.bg0 }) + 1,
+        Some(t) => {
+            parts::pill(&mut g.pen(ground, a), bx, y, &truncate(t, bw.saturating_sub(2) as usize), parts::Pill { fill: p.purple, ink: p.bg0 }) + 1
+        }
         None => bx,
     };
     let (lx, ly) = if split { (bx, y + 1) } else { (x, y) };
@@ -646,7 +681,9 @@ mod tests {
     }
 
     fn line() -> Block {
-        block(json!({"type": "question", "id": "q1", "text": "What should the release be called?", "why": "It goes on the tag", "placeholder": "a short name"}))
+        block(
+            json!({"type": "question", "id": "q1", "text": "What should the release be called?", "why": "It goes on the tag", "placeholder": "a short name"}),
+        )
     }
 
     fn lines() -> Block {
@@ -678,9 +715,30 @@ mod tests {
         let doc: Doc = serde_json::from_value(json!({"id": "plan", "blocks": [serde_json::to_value(b).unwrap()]})).unwrap();
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         let cx = Ctx {
-            doc: &doc, state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered, flash: &flash,
-            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focused.then_some(b.id.as_str()), pulse: &pulse,
-            pulse_period: 2.4, pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry, linked: true, consumer: "Otto", sorts: &crate::components::NO_SORTS,
+            doc: &doc,
+            state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: focused.then_some(b.id.as_str()),
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: true,
+            hover: None,
+            flog: false,
+            entry,
+            linked: true,
+            consumer: "Otto",
+            sorts: &crate::components::NO_SORTS,
         };
         draw(&cx, b, w).grid.unwrap()
     }
@@ -691,7 +749,20 @@ mod tests {
 
     fn answered(id: &str, v: Value, seq: u64) -> State {
         let mut s = State::default();
-        s.decisions.insert(id.into(), Decision { kind: "answer".into(), value: v, by: crate::who::HUMAN.into(), at: "2026-12-15T10:00:00Z".into(), reason: None, via: Some("key".into()), seq, under: None, hash: None });
+        s.decisions.insert(
+            id.into(),
+            Decision {
+                kind: "answer".into(),
+                value: v,
+                by: crate::who::HUMAN.into(),
+                at: "2026-12-15T10:00:00Z".into(),
+                reason: None,
+                via: Some("key".into()),
+                seq,
+                under: None,
+                hash: None,
+            },
+        );
         s
     }
 
@@ -709,7 +780,10 @@ mod tests {
 
     #[test]
     fn a_form_that_cannot_be_drawn_is_refused_on_write_with_the_reason() {
-        let bad = |fields: Value| crate::doc::check_block(&serde_json::from_value(json!({"type": "question", "id": "f", "text": "?", "fields": fields})).unwrap()).unwrap_err();
+        let bad = |fields: Value| {
+            crate::doc::check_block(&serde_json::from_value(json!({"type": "question", "id": "f", "text": "?", "fields": fields})).unwrap())
+                .unwrap_err()
+        };
         assert!(bad(json!([])).contains("at least one field"));
         assert!(bad(json!("x")).contains("fields is a list"));
         assert!(bad(json!([{"label": "no key"}])).contains("needs a key"));
@@ -718,7 +792,8 @@ mod tests {
         assert!(bad(json!([{"key": "a", "kind": "choice"}])).contains("needs options"));
         assert!(bad(json!([{"key": "a", "kind": "slider", "min": 5, "max": 5}])).contains("min < max"));
         assert!(bad(json!([{"key": "a", "colour": "red"}])).contains("no setting \"colour\""));
-        let both: Block = serde_json::from_value(json!({"type": "question", "id": "f", "text": "?", "options": ["a", "b"], "fields": [{"key": "a"}]})).unwrap();
+        let both: Block =
+            serde_json::from_value(json!({"type": "question", "id": "f", "text": "?", "options": ["a", "b"], "fields": [{"key": "a"}]})).unwrap();
         assert!(crate::doc::check_block(&both).unwrap_err().contains("not both"));
     }
 
@@ -848,7 +923,10 @@ mod tests {
         let pick = block(json!({"type": "question", "id": "p", "text": "?", "options": ["a", "b"]}));
         assert!(answer_value(&pick, "a").unwrap_err().contains("mg:pick/p"));
         let f = form();
-        assert_eq!(answer_value(&f, r#"{"env": "staging", "owner": " ada "}"#), Ok(json!({"env": "staging", "replicas": 3, "migrate": false, "owner": "ada", "note": ""})));
+        assert_eq!(
+            answer_value(&f, r#"{"env": "staging", "owner": " ada "}"#),
+            Ok(json!({"env": "staging", "replicas": 3, "migrate": false, "owner": "ada", "note": ""}))
+        );
         assert!(answer_value(&f, r#"{"env": "staging"}"#).unwrap_err().contains("\"owner\" is required"));
         assert!(answer_value(&f, r#"{"env": "staging", "owner": "a", "replicas": 40}"#).unwrap_err().contains("\"replicas\" doesn't take 40"));
         assert!(answer_value(&f, r#"{"env": "staging", "owner": "a", "colour": 1}"#).unwrap_err().contains("no field \"colour\""));
@@ -948,7 +1026,27 @@ mod tests {
             (seed >> 33) % n
         };
         let blocks = [line(), lines(), form()];
-        let keys = [Key::Enter, Key::Esc, Key::Tab, Key::BackTab, Key::Up, Key::Down, Key::Left, Key::Right, Key::Backspace, Key::Delete, Key::Home, Key::End, Key::Char(' '), Key::Char('a'), Key::Char('語'), Key::Char('👍'), Key::Char('\u{301}'), Key::Char('w'), Key::Char('k')];
+        let keys = [
+            Key::Enter,
+            Key::Esc,
+            Key::Tab,
+            Key::BackTab,
+            Key::Up,
+            Key::Down,
+            Key::Left,
+            Key::Right,
+            Key::Backspace,
+            Key::Delete,
+            Key::Home,
+            Key::End,
+            Key::Char(' '),
+            Key::Char('a'),
+            Key::Char('語'),
+            Key::Char('👍'),
+            Key::Char('\u{301}'),
+            Key::Char('w'),
+            Key::Char('k'),
+        ];
         for case in 0..600 {
             let b = &blocks[rnd(3) as usize];
             let doc: Doc = serde_json::from_value(json!({"id": "plan", "blocks": [serde_json::to_value(b).unwrap()]})).unwrap();

@@ -51,7 +51,11 @@ pub fn overdue(every: Option<f64>, last: Option<f64>, added: Option<f64>, now: f
         return None;
     }
     let every = fmt_secs(every);
-    Some(if wrote { format!("last updated {}, expected every {every}", crate::util::ago(now - at)) } else { format!("never updated, expected every {every}") })
+    Some(if wrote {
+        format!("last updated {}, expected every {every}", crate::util::ago(now - at))
+    } else {
+        format!("never updated, expected every {every}")
+    })
 }
 
 /// A duration in the fewest words: `90s`, `10m`, `2h`, `0.3s`.
@@ -219,7 +223,14 @@ mod tests {
     use serde_json::json;
 
     fn owner(name: &str, owns: &str) -> Owner {
-        Owner { name: name.into(), board: "runs".into(), owns: owns.into(), expect_every: None, added: "2026-11-10T10:00:00Z".into(), last_write: String::new() }
+        Owner {
+            name: name.into(),
+            board: "runs".into(),
+            owns: owns.into(),
+            expect_every: None,
+            added: "2026-11-10T10:00:00Z".into(),
+            last_write: String::new(),
+        }
     }
 
     fn block(v: serde_json::Value) -> Vec<Op> {
@@ -233,7 +244,10 @@ mod tests {
         let st = temp_store();
         st.create(crate::doc::Doc { actions: json!([{"key": "X", "name": "cancel"}]), ..crate::doc::Doc::empty("runs") }).unwrap();
         st.create(crate::doc::Doc::empty("other")).unwrap();
-        assert!(st.apply_as("runs", "queue", &block(json!({"type": "row", "id": "run-1", "text": "a"}))).unwrap_err().starts_with("no owner \"queue\""));
+        assert!(st
+            .apply_as("runs", "queue", &block(json!({"type": "row", "id": "run-1", "text": "a"})))
+            .unwrap_err()
+            .starts_with("no owner \"queue\""));
         st.add_owner(owner("queue", "run")).unwrap();
         assert!(st.add_owner(owner("queue", "zz")).unwrap_err().contains("exists: change it with margin owner set queue"));
         assert!(st.add_owner(owner("second", "run-x")).unwrap_err().contains("overlaps owner queue"), "one id has one owner");
@@ -262,7 +276,10 @@ mod tests {
         two.extend(block(json!({"type": "row", "id": "elsewhere", "text": "c"})));
         assert!(st.apply_as("runs", "queue", &two).is_err());
         assert!(st.load("runs").unwrap().find("run-2").is_none(), "all or nothing");
-        assert!(st.apply_as("other", "queue", &block(json!({"type": "row", "id": "run-1", "text": "a"}))).unwrap_err().contains("owner queue is registered on runs, not other"));
+        assert!(st
+            .apply_as("other", "queue", &block(json!({"type": "row", "id": "run-1", "text": "a"})))
+            .unwrap_err()
+            .contains("owner queue is registered on runs, not other"));
         // everyone else is refused inside the prefix, with a message that names the owner
         let e = st.patch("runs", &[Op::Set { id: "run-1".into(), field: "text".into(), value: json!("mine") }], None).unwrap_err();
         assert!(e.contains("belongs to owner `queue`") && e.contains("margin apply runs --as queue"), "{e}");
