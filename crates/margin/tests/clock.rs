@@ -149,3 +149,26 @@ fn with_no_clock_handed_the_frame_follows_the_wall_clock() {
     // and the timer has run from its `since` to today: hours at least
     assert!(row(&text, "deploy window").matches(':').count() == 2, "{text}");
 }
+
+/// Past its `expires` a block is not in `margin render`'s frame, and its section counts it after
+/// its own note; one that expires after the handed clock is drawn; the board still holds both.
+#[test]
+fn a_block_past_its_expiry_is_not_rendered_and_its_section_counts_it() {
+    let t = Tmp::new("expires");
+    let board = r#"{"title": "Status", "blocks": [
+      {"type": "section", "id": "hosts", "title": "Hosts", "note": "3 hosts", "children": [
+        {"type": "row", "id": "h1", "text": "db1 up"},
+        {"type": "row", "id": "h2", "text": "db2 lagging", "expires": "2026-12-01T10:01:05Z"},
+        {"type": "row", "id": "h3", "text": "web1 deploying", "expires": "2026-12-01T10:30:00Z"}
+      ]}
+    ]}"#;
+    t.ok(Some(T0), &["new", "status"], board);
+    let text = t.ok(Some(T1), &["render", "status", "--width", "70", "--height", "12"], "");
+    assert!(!text.contains("db2 lagging"), "{text}");
+    assert!(text.contains("db1 up") && text.contains("web1 deploying"), "{text}");
+    let hosts = row(&text, "Hosts");
+    assert!(hosts.contains("3 hosts") && hosts.contains("+1 expired"), "{text}");
+    // before it expired it was drawn
+    assert!(t.ok(Some(T0), &["render", "status", "--width", "70", "--height", "12"], "").contains("db2 lagging"));
+    assert!(t.ok(None, &["show", "status", "--json"], "").contains("db2 lagging"), "the board keeps the expired row");
+}

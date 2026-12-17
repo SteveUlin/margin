@@ -461,6 +461,12 @@ pub struct Scene {
     /// unchanged. The app sets it before `set_doc` and `frame`.
     pub data_gen: u64,
     data_gen_seen: u64,
+    /// The blocks the frame left out because their `expires` passed (doc.rs `unexpired`): a
+    /// fingerprint of what is left, which changes with the revision unchanged, as `data_gen`
+    /// does, and the children each block lost, by its id (its header's "+N expired").
+    expired_key: u64,
+    expired_seen: u64,
+    expired: HashMap<String, usize>,
     /// What an action on a row came to, by block id: (the note, whether it is a warning). The
     /// app sets it after an action's key and clears it (app.rs `Sent`).
     pub sent: HashMap<String, (String, bool)>,
@@ -589,6 +595,9 @@ impl Scene {
             stale_data: HashMap::new(),
             data_gen: 0,
             data_gen_seen: 0,
+            expired_key: 0,
+            expired_seen: 0,
+            expired: HashMap::new(),
             sent: HashMap::new(),
             recap: None,
             stopped: false,
@@ -629,10 +638,15 @@ impl Scene {
 
     /// Take a new revision of the document: reconcile by id and start the animations it implies.
     pub fn set_doc(&mut self, doc: &Doc, state: &State, now: f64, m: Motion) {
-        if self.rev == Some(doc.rev) && self.data_gen_seen == self.data_gen && self.prev.as_ref().map(|p| p.id == doc.id).unwrap_or(false) {
+        if self.rev == Some(doc.rev)
+            && self.data_gen_seen == self.data_gen
+            && self.expired_seen == self.expired_key
+            && self.prev.as_ref().map(|p| p.id == doc.id).unwrap_or(false)
+        {
             return;
         }
         self.data_gen_seen = self.data_gen;
+        self.expired_seen = self.expired_key;
         let first = self.rev.is_none();
         let mut list = Vec::new();
         // rows that come from a dataset: they reconcile by id like any row (one that appears
@@ -964,6 +978,12 @@ impl Scene {
     }
 
     pub fn frame(&mut self, inp: &Input) -> Frame {
+        // the board as it stands at the wall clock: a block past its `expires` is not drawn, and
+        // goes as a removed block does (its row collapses, the focus moves on)
+        let pruned = crate::doc::unexpired(inp.doc, inp.wall);
+        self.expired_key = pruned.as_ref().map(|(d, _)| crate::util::fnv64(d.ids().join(" ").as_bytes())).unwrap_or(0);
+        self.expired = pruned.as_ref().map(|(_, lost)| lost.clone()).unwrap_or_default();
+        let inp = &Input { doc: pruned.as_ref().map(|(d, _)| d).unwrap_or(inp.doc), ..*inp };
         let m = inp.cfg.motion();
         let now = inp.now;
         let p = &EVERFOREST;
@@ -971,6 +991,10 @@ impl Scene {
         let mut g = Grid::new(w, h);
         g.fill(g.area(), Style::default().on(p.bg0));
         let mut wake = Wake::default();
+        // the next block to expire goes on time, with no key pressed
+        if let Some(at) = crate::doc::next_expiry(&inp.doc.blocks, inp.wall) {
+            wake.at(now + (at - inp.wall));
+        }
         let first_frame = self.visible_last.is_empty() && self.item_pos.is_empty();
         self.set_doc(inp.doc, inp.state, now, m);
         let items = self.flatten(inp.doc, inp.view, inp.state, now, m, first_frame, inp.delivered);
@@ -1197,6 +1221,9 @@ impl Scene {
                         bb.children.truncate(b.children.len());
                         bb.f.insert("_folded".into(), (*folded).into());
                         bb.f.insert("_gap".into(), (box_gap && !*folded && components::boxed(b)).into());
+                        if let Some(n) = self.expired.get(&b.id) {
+                            bb.f.insert("_expired".into(), (*n).into());
+                        }
                         &bb
                     } else if b.kind == "bullet" {
                         bb = b.clone();
@@ -6043,6 +6070,100 @@ mod tests {
         let rows: Vec<&str> = t.lines().collect();
         assert_eq!(sc.focus.as_deref(), Some("p11"));
         assert!(rows[top].contains("Title") && rows[top + 2].contains("row 11"), "{t}");
+    }
+
+    /// A frame at the clock `now` and the wall clock `wall`, the pane focused or not.
+    fn frame_at(sc: &mut Scene, doc: &Doc, now: f64, wall: f64, focused_pane: bool) -> Frame {
+        let (cfg, state, view) = (Config::default(), State::default(), View::default());
+        let inp = Input {
+            doc,
+            state: &state,
+            view: &view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 30,
+            activity: &[],
+        };
+        sc.frame(&inp)
+    }
+
+    /// A host list for a status page, drawn at wall 10000 (02:46:40 on the epoch's first day),
+    /// last written long before, so the title's age wakes the pane hourly, not sooner.
+    fn status_board() -> Doc {
+        serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "1970-01-01T00:00:00Z", "blocks": [
+            {"type": "section", "id": "hosts", "title": "Hosts", "note": "3 hosts", "children": [
+                {"type": "row", "id": "h1", "text": "db1 up"},
+                {"type": "row", "id": "h2", "text": "db2 lagging", "expires": "1970-01-01T02:45:40Z"},
+                {"type": "row", "id": "h3", "text": "web1 deploying", "expires": "1970-01-01T02:47:40Z"}]},
+            {"type": "section", "id": "past", "title": "Last night", "expires": "1970-01-01T02:00:00Z", "children": [
+                {"type": "row", "id": "p1", "text": "inside an expired section"}]},
+            {"type": "section", "id": "jobs", "title": "Jobs", "border": true, "children": [
+                {"type": "row", "id": "j1", "text": "backup ran", "expires": "1970-01-01T02:40:00Z"},
+                {"type": "row", "id": "j2", "text": "vacuum ran", "expires": "1970-01-01T02:41:00+00:00"}]},
+            {"type": "row", "id": "tail", "text": "the last row"}]}))
+        .unwrap()
+    }
+
+    /// Past its `expires` a block is not drawn, nor anything under it, and is not in the list
+    /// the focus and search walk; the board still holds it. A section counts the children it
+    /// lost after its own note, and a section whose children all expired still draws its
+    /// header with the count. A block that expires later is drawn, and the frame asks to be
+    /// woken by then, so the row goes on time with no key pressed.
+    #[test]
+    fn an_expired_block_is_not_drawn_and_its_section_counts_it() {
+        let doc = status_board();
+        let mut sc = Scene::new(&Config::default());
+        let f = frame_at(&mut sc, &doc, 100.0, 10000.0, false);
+        let t = f.grid.to_text();
+        for gone in ["db2 lagging", "Last night", "inside an expired section", "backup ran", "vacuum ran"] {
+            assert!(!t.contains(gone), "{gone:?} expired and is drawn:\n{t}");
+        }
+        for id in ["h2", "past", "p1", "j1", "j2"] {
+            assert!(!sc.order.iter().any(|o| o == id), "{id} is in the list: {:?}", sc.order);
+        }
+        for kept in ["db1 up", "web1 deploying", "the last row"] {
+            assert!(t.contains(kept), "{kept:?} is not drawn:\n{t}");
+        }
+        assert!(doc.find("h2").is_some() && doc.find("p1").is_some(), "the board keeps what expired");
+        let line = |t: &str, what: &str| t.lines().find(|l| l.contains(what)).unwrap_or_else(|| panic!("{what:?} not in:\n{t}")).to_string();
+        let hosts = line(&t, "Hosts");
+        assert!(hosts.contains("3 hosts") && hosts.contains("+1 expired"), "{hosts}");
+        assert!(hosts.find("3 hosts") < hosts.find("+1 expired"), "the count follows the section's own note: {hosts}");
+        assert!(line(&t, "Jobs").contains("+2 expired"), "a section whose rows all expired keeps its header and says so:\n{t}");
+        // the count is the quietest thing on the header
+        let y = t.lines().position(|l| l.contains("Hosts")).unwrap() as u16;
+        let x = width(&hosts[..hosts.find("+1").unwrap()]) as u16;
+        assert_eq!(f.grid.get(x, y).unwrap().style.fg, Some(EVERFOREST.grey0), "{hosts}");
+        // web1 expires at 10060: the frame wakes by then (the title's age alone would sleep an hour)
+        let at = f.wake.at.expect("a wake");
+        assert!(at <= 100.0 + 60.0 && at > 100.0, "woken at {at}");
+        // it goes as a removed row does: its row collapses, then it is gone
+        let t = frame_at(&mut sc, &doc, 161.0, 10061.0, false).grid.to_text();
+        assert!(line(&t, "Hosts").contains("+2 expired"), "{t}");
+        let t = frame_at(&mut sc, &doc, 171.0, 10071.0, false).grid.to_text();
+        assert!(!t.contains("web1 deploying"), "{t}");
+    }
+
+    /// The focus on a block when it expires moves on as it does when a block is removed: to the
+    /// nearest block still drawn (here the row above; the box below starts after a blank row).
+    #[test]
+    fn the_focus_on_an_expiring_block_moves_to_the_nearest_drawn_one() {
+        let doc = status_board();
+        let mut sc = Scene::new(&Config::default());
+        sc.focus = Some("h3".into());
+        frame_at(&mut sc, &doc, 100.0, 10000.0, true);
+        assert_eq!(sc.focus.as_deref(), Some("h3"));
+        frame_at(&mut sc, &doc, 161.0, 10061.0, true);
+        assert_eq!(sc.focus.as_deref(), Some("h1"), "the focus left with the row: {:?}", sc.order);
     }
 
     fn frame_with(sc: &mut Scene, doc: &Doc, view: &View, now: f64) -> Frame {

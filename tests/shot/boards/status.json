@@ -1,0 +1,15 @@
+{
+  "title": "Fleet status",
+  "purpose": "What is true right now; rows clear themselves when they stop being true",
+  "blocks": [
+    {"type": "section", "id": "hosts", "title": "Hosts", "note": "checked every 5m", "children": [
+      {"type": "row", "id": "db1", "glyph": "done", "text": "db1", "aside": "up 41d"},
+      {"type": "row", "id": "db2", "glyph": "fail", "text": "db2 replication lag 38s", "aside": "since 09:52", "expires": "2026-12-01T10:06:00Z"},
+      {"type": "row", "id": "web1", "glyph": "idle", "tone": "yellow", "text": "web1 deploying v2.14", "aside": "until 10:30", "expires": "2026-12-01T10:30:00Z"},
+      {"type": "row", "id": "web2", "glyph": "done", "text": "web2", "aside": "up 3d"}
+    ]},
+    {"type": "section", "id": "incidents", "title": "Incidents", "variant": "card", "children": [
+      {"type": "row", "id": "inc1", "glyph": "fail", "text": "checkout 502s", "aside": "resolved 09:58", "expires": "2026-12-01T10:05:00Z"}
+    ]}
+  ]
+}

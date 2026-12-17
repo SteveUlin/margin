@@ -32,6 +32,8 @@ handler, a script following the log, or a session's hooks can act on.
   stdin is everything the owner has, and its rows left out are removed). A *dataset* holds
   numbers that change often (`margin data add`, `margin data append`): a plot or a table bound
   to it by name reads it when the pane draws, so a live plot needs no write to the board.
+  A block with `expires` (an RFC 3339 time) stops being drawn once it passes, and its section
+  counts it (`+1 expired`), so a status page clears what is no longer true by itself.
   Whoever keeps rows current owns them; nobody else can overwrite them. `margin help integrate`
   has the cron and systemd recipes.
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints

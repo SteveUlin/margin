@@ -175,6 +175,14 @@ pub const DOC_FIELDS: &[(&str, Ty, &str)] = &[
     ("v", Ty::Num, "the format version, optional: 1"),
 ];
 
+/// The fields every component takes beside its own, as it takes `type` and `id`: checked on
+/// every write like a kind's own (`field_of`) and listed once by `margin schema`.
+pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[(
+    "expires",
+    Ty::Text,
+    "RFC 3339: past it the pane draws neither the block nor its children, and its section says +N expired; the board keeps it (rm removes it)",
+)];
+
 /// Kinds that carry sulin's decisions (tick, pick, strike, verdict): a write that leaves their id
 /// out gets one derived from the text, never from position.
 pub const DECIDABLE: &[&str] = &["todo", "question", "claim", "diff"];
@@ -222,10 +230,15 @@ pub fn did_you_mean<'a>(word: &str, cands: impl IntoIterator<Item = &'a str>) ->
     }
 }
 
+/// A field of kind `k`: one of its own, or one every kind takes (`COMMON_FIELDS`).
+pub fn field_of(k: &Kind, field: &str) -> Option<&'static (&'static str, Ty, &'static str)> {
+    k.fields.iter().chain(COMMON_FIELDS).find(|f| f.0 == field)
+}
+
 /// Check one field's value against the schema. `null` always passes: it deletes the field.
 pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
-    let Some((_, ty, _)) = k.fields.iter().find(|(f, _, _)| *f == field) else {
-        let fields: Vec<&str> = k.fields.iter().map(|f| f.0).collect();
+    let Some((_, ty, _)) = field_of(k, field) else {
+        let fields: Vec<&str> = k.fields.iter().chain(COMMON_FIELDS).map(|f| f.0).collect();
         return Err(format!(
             "unknown field {field:?} on {}{}; its fields: {}",
             k.name,
@@ -249,17 +262,22 @@ pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
             None => false,
         },
     };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("{} {field} must be {}, got {v}", k.name, ty.name()))
+    if !ok {
+        return Err(format!("{} {field} must be {}, got {v}", k.name, ty.name()));
+    }
+    // a time the pane could not read would never expire: refused, as a bad `--now` is
+    match v.as_str() {
+        Some(t) if field == "expires" && crate::util::parse_rfc3339(t).is_none() => {
+            Err(format!("{} expires {t:?} isn't an RFC 3339 time (2026-12-01T10:30:00Z, or with an offset: +01:00)", k.name))
+        }
+        _ => Ok(()),
     }
 }
 
 /// A CLI word as the field's value: text and enum fields keep the string as typed; other fields
 /// parse as JSON (numbers, bools, lists), falling back to the string, which the check then names.
 pub fn coerce(kind_name: &str, field: &str, raw: &str) -> Value {
-    match kind(kind_name).and_then(|k| k.fields.iter().find(|f| f.0 == field)).map(|f| f.1) {
+    match kind(kind_name).and_then(|k| field_of(k, field)).map(|f| f.1) {
         Some(Ty::Text) | Some(Ty::Enum(_)) => Value::String(raw.into()),
         _ => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.into())),
     }
@@ -832,10 +850,15 @@ pub fn schema_text(only: Option<&str>) -> Result<String, String> {
             return Ok(out);
         }
         out += "every component below also takes: type, id (letters, digits, - and _; unique in the board), and children where it holds them\n";
+        out += &field_text(COMMON_FIELDS);
     }
     for k in pick(only)? {
         let action = if k.action.is_empty() { String::new() } else { format!("; sulin: {}", k.action) };
         out += &format!("{}: {}{}{action}\n{}", k.name, k.about, if k.children { "; holds children" } else { "" }, field_text(k.fields));
+        // one kind asked for alone: the fields every kind takes are its too
+        if only.is_some() {
+            out += &field_text(COMMON_FIELDS);
+        }
     }
     Ok(out)
 }
@@ -850,7 +873,7 @@ pub fn schema_json(only: Option<&str>) -> Result<Value, String> {
     for k in pick(only)? {
         m.insert(k.name.into(), serde_json::json!({"about": k.about, "children": k.children, "action": k.action, "fields": field_json(k.fields)}));
     }
-    let mut out = serde_json::json!({"v": 1, "types": m});
+    let mut out = serde_json::json!({"v": 1, "types": m, "common": field_json(COMMON_FIELDS)});
     if only.is_none() {
         out["document"] = document;
     }
@@ -1007,6 +1030,52 @@ impl Op {
         ids.dedup();
         (ids, parent)
     }
+}
+
+/// When a block stops being drawn: its `expires`, read as `timer.until` is. A time that does not
+/// parse (a board written by hand, past the check) never expires.
+pub fn expires_at(b: &Block) -> Option<f64> {
+    b.opt("expires").and_then(crate::util::parse_rfc3339)
+}
+
+/// The board as the pane draws it at `wall`: every block whose `expires` is at or before `wall`
+/// left out, with its children. `None` when nothing has expired, so the caller draws the board
+/// it has without copying it. With the copy comes, by parent id, how many children each block
+/// lost (what a section's header counts as "+N expired"). The store's board is never touched:
+/// the writer owns its data, and a block that expired is still there to `set` or `rm`.
+pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<String, usize>)> {
+    let gone = |b: &Block| expires_at(b).is_some_and(|t| t <= wall);
+    let mut any = false;
+    walk(&d.blocks, &mut |b, _, _| any |= gone(b));
+    if !any {
+        return None;
+    }
+    fn prune(bs: &mut Vec<Block>, gone: &dyn Fn(&Block) -> bool, parent: &str, lost: &mut std::collections::HashMap<String, usize>) {
+        let before = bs.len();
+        bs.retain(|b| !gone(b));
+        if bs.len() < before && !parent.is_empty() {
+            lost.insert(parent.to_string(), before - bs.len());
+        }
+        for b in bs.iter_mut() {
+            let id = b.id.clone();
+            prune(&mut b.children, gone, &id, lost);
+        }
+    }
+    let (mut out, mut lost) = (d.clone(), std::collections::HashMap::new());
+    prune(&mut out.blocks, &gone, "", &mut lost);
+    Some((out, lost))
+}
+
+/// The earliest `expires` after `wall` among `blocks`: when the pane must draw again for a block
+/// to go on time.
+pub fn next_expiry(blocks: &[Block], wall: f64) -> Option<f64> {
+    let mut next: Option<f64> = None;
+    walk(blocks, &mut |b, _, _| {
+        if let Some(t) = expires_at(b).filter(|t| *t > wall) {
+            next = Some(next.map_or(t, |n| n.min(t)));
+        }
+    });
+    next
 }
 
 pub fn walk<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a Block, Option<&'a Block>, usize)) {
@@ -1757,5 +1826,41 @@ mod tests {
             json!({"id": "ci", "title": "CI", "actions": "nonsense", "blocks": [{"type": "row", "id": "a", "text": "t", "actions": [{"key": "toolong", "name": "x"}]}]}),
         );
         assert_eq!(action_warnings(&d), Vec::<String>::new());
+    }
+
+    /// `expires` is a field of every kind, an RFC 3339 time as `timer.until` is: the schema
+    /// takes it on any block (a write, a set, a whole board), refuses a time that does not
+    /// parse and anything that is not text, and lists it once, beside `id`, as every
+    /// component's.
+    #[test]
+    fn expires_is_a_time_every_kind_takes() {
+        let at = json!("2026-12-01T10:30:00Z");
+        for k in SCHEMA {
+            assert!(field_of(k, "expires").is_some(), "{} doesn't take expires", k.name);
+            assert_eq!(check_field(k, "expires", &at), Ok(()), "{}", k.name);
+            assert!(check_field(k, "expires", &json!(1796119325)).is_err(), "{}: a number passed as a time", k.name);
+        }
+        let block = |v: Value| -> Block { serde_json::from_value(v).unwrap() };
+        let row = |e: Value| block(json!({"type": "row", "id": "r", "text": "host", "expires": e}));
+        check_block(&row(at.clone())).unwrap();
+        let bad = check_block(&row(json!("tomorrow"))).unwrap_err();
+        assert!(bad.contains("r:") && bad.contains("expires") && bad.contains("RFC 3339"), "{bad}");
+        // a section and the rows of a table take it too, checked where they stand
+        let sec = block(json!({"type": "section", "id": "s", "title": "S", "expires": "2026-12-01T10:30:00+01:00", "children": [
+            {"type": "row", "id": "a", "text": "a", "expires": "not a time"}]}));
+        assert!(check_block(&sec).unwrap_err().contains("a:"), "a child's bad time is refused");
+        let table = json!({"type": "table", "id": "t", "columns": [{"key": "h", "title": "Host"}], "children": [
+            {"type": "tr", "id": "t1", "cells": {"h": "db1"}, "expires": "2026-12-01T10:30:00Z"}]});
+        check_block(&block(table)).unwrap();
+        // `margin set` goes through the same check
+        let mut d: Doc = serde_json::from_value(json!({"id": "x", "blocks": [{"type": "row", "id": "r", "text": "host"}]})).unwrap();
+        d.apply(&Op::Set { id: "r".into(), field: "expires".into(), value: at }).unwrap();
+        assert!(d.apply(&Op::Set { id: "r".into(), field: "expires".into(), value: json!("soon") }).unwrap_err().contains("RFC 3339"));
+        assert_eq!(coerce("row", "expires", "2026-12-01T10:30:00Z"), json!("2026-12-01T10:30:00Z"));
+        // said once, as every component's
+        let all = schema_text(None).unwrap();
+        assert_eq!(all.matches("expires").count(), 1, "{all}");
+        assert!(schema_text(Some("row")).unwrap().contains("expires"), "a single kind's schema names it too");
+        assert_eq!(schema_json(None).unwrap()["common"]["expires"]["type"], "text");
     }
 }

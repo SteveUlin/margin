@@ -1382,6 +1382,15 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
         }
     };
     let (x, bw) = section_box(w, depth);
+    // children that expired are counted after the note, where the border has room for both
+    // (the border shows its right-hand words whole or not at all); recoloured below
+    let gone = expired_note(b);
+    if !gone.is_empty() {
+        let both = if right.is_empty() { gone.clone() } else { format!("{right}  {gone}") };
+        if width(&both) + width(b.s("title")) + 12 <= bw as usize || right.is_empty() {
+            right = both;
+        }
+    }
     // without mouse reporting, a double-clicked token is the only pointer route to a fold: it
     // stands at the right end of the border, after the note where both fit
     if n > 0 && !cx.mouse {
@@ -1392,7 +1401,28 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     let ring = section_ring(p, b, cx.focused == Some(b.id.as_str()));
     let a = g.area();
     parts::section_row(&mut g.pen(g0, a), x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
+    // the border draws its words in one ink: the count takes the quieter one, where it was drawn
+    if !gone.is_empty() {
+        let row: Vec<String> = (0..w).map(|cx| g.get(cx, top).map(|c| c.sym.as_str(&mut [0; 4]).to_string()).unwrap_or_default()).collect();
+        let n = gone.chars().count();
+        if let Some(at) = (0..row.len().saturating_sub(n - 1)).rev().find(|&i| row[i..i + n].concat() == gone) {
+            for c in at..at + n {
+                if let Some(cell) = g.get_mut(c as u16, top) {
+                    cell.style.fg = Some(p.grey0);
+                }
+            }
+        }
+    }
     Drawn { grid: Some(g), lead: top, ..Default::default() }
+}
+
+/// "+N expired" for a section some of whose children expired (`_expired`, set by the scene from
+/// doc.rs `unexpired`), else "".
+fn expired_note(b: &Block) -> String {
+    match b.num("_expired").unwrap_or(0.0) as usize {
+        0 => String::new(),
+        n => format!("+{n} expired"),
+    }
 }
 
 /// The width of a status row's text column: the left half of the row, less its indent and
@@ -1455,11 +1485,16 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
             }
             let note = if open { b.s("note").to_string() } else { b.opt("summary").unwrap_or(b.s("note")).to_string() };
-            if !note.is_empty() {
-                let room = edge.saturating_sub(x + 3) as usize;
-                if room > 4 {
-                    right(&mut g, y, &truncate(&note, room), Style::fg(p.grey1).on(g0), edge.saturating_sub(1).max(1));
-                }
+            let (mut end, mut room) = (edge.saturating_sub(1).max(1), edge.saturating_sub(x + 3) as usize);
+            // children that expired are counted after the note, the quietest thing on the row;
+            // where both do not fit the count stays and the note is cut first
+            let gone = expired_note(b);
+            if !gone.is_empty() && room >= width(&gone) {
+                end = right(&mut g, y, &gone, Style::fg(p.grey0).on(g0), end).saturating_sub(1);
+                room = room.saturating_sub(width(&gone) + 2);
+            }
+            if !note.is_empty() && room > 4 {
+                right(&mut g, y, &truncate(&note, room), Style::fg(p.grey1).on(g0), end);
             }
             Drawn { grid: Some(g), lead: top, ..Default::default() }
         }
