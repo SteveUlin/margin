@@ -102,7 +102,7 @@ pub struct Kind {
 }
 
 /// What `actions` holds, said once for every type that takes it.
-const ACTIONS_NOTE: &str = "list of {key, name, label?}: with this block focused, the key appends the event <board>.<name> carrying the block's id and a snapshot of it; a handler registered for that name does the work (margin help handlers). key: one character the pane doesn't use itself; label: what the hint row shows (default: name). A table's actions apply to each of its rows";
+const ACTIONS_NOTE: &str = "list of {key, name, label?}: with this block focused, the key appends the event <board>.<name> carrying the block's id and a snapshot of it; a handler registered for that name does the work (margin help handlers). key: one character the pane doesn't use itself; label: what the hint row shows (default: name). A table's actions apply to each of its rows. A key the block's own list and a list behind it (its table's, the board's) give different names, or one name under different keys in different lists, is written and warned about on stderr (margin help dashboards)";
 
 /// `after`, wherever a kind takes it (todo, tr): one field, one meaning.
 const LINKS_NOTE: &str = "the rows this one follows: an id or a list of ids of rows in the same list (a section's todos, a table's rows); the pane draws each link as a lane (margin help graphs); an id that names no such row is ignored";
@@ -529,6 +529,71 @@ pub fn parse_actions(v: &Value, what: &str, reserved: &[char]) -> Result<Vec<Act
         out.push(Action { key: k, name: name.to_string(), label });
     }
     Ok(out)
+}
+
+/// A board's action lists read together, which `parse_actions` (one list at a time) cannot do.
+/// What the pane offers on a block is `Doc::actions_for`: the block's own actions, its table's
+/// when it is a row (its timeline's for a span), then the board's, the nearer one winning its
+/// key and its name. Two things in that are legal and probably not meant, and each is one line
+/// here, without the board's name (the caller says whose it is):
+///
+/// - a key a block's own list gives one name while a list behind it gives it another: the
+///   block's own wins there, and the other action has no key on that block;
+/// - one name under different keys in different lists: the same event from two keys, and where
+///   both lists reach one block only the nearer key works.
+///
+/// It warns and never refuses: every such board was accepted before this pass existed, and
+/// `Store::put_locked` saves first and asks this afterwards. A list that does not parse (a file
+/// edited by hand) has nothing to compare and says nothing.
+pub fn action_warnings(d: &Doc) -> Vec<String> {
+    let parse = |v: Option<&Value>| v.and_then(|v| parse_actions(v, "", &[]).ok()).unwrap_or_default();
+    let listed = |ids: &[&str]| match ids {
+        [a] => a.to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        _ => format!("{}, {}, {} and {} more", ids[0], ids[1], ids[2], ids.len() - 3),
+    };
+    let board = parse(Some(&d.actions));
+    // (key, the name that wins, the name that loses, whose that one is) -> the blocks it is on
+    let mut shadowed: Vec<((char, String, String, String), Vec<&str>)> = Vec::new();
+    // name -> each key it has, and where
+    let mut names: Vec<(String, Vec<(char, Vec<&str>)>)> = Vec::new();
+    let mut named = |a: &Action, at| {
+        let i = names.iter().position(|(n, _)| *n == a.name).unwrap_or_else(|| {
+            names.push((a.name.clone(), Vec::new()));
+            names.len() - 1
+        });
+        match names[i].1.iter_mut().find(|(k, _)| *k == a.key) {
+            Some((_, at_all)) => at_all.push(at),
+            None => names[i].1.push((a.key, vec![at])),
+        }
+    };
+    board.iter().for_each(|a| named(a, "the board"));
+    walk(&d.blocks, &mut |b, parent, _| {
+        let own = parse(b.f.get("actions"));
+        // what `actions_for` reads after the block's own, in its order
+        let mut behind: Vec<(Action, String)> = Vec::new();
+        if let Some(t) = parent.filter(|_| b.kind == "tr" || b.kind == "span") {
+            behind.extend(parse(t.f.get("actions")).into_iter().map(|a| (a, format!("the {} {:?}'s", t.kind, t.id))));
+        }
+        behind.extend(board.iter().map(|a| (a.clone(), "the board's".to_string())));
+        for a in &own {
+            named(a, b.id.as_str());
+            for (far, whose) in behind.iter().filter(|(far, _)| far.key == a.key && far.name != a.name) {
+                let k = (a.key, a.name.clone(), far.name.clone(), whose.clone());
+                match shadowed.iter_mut().find(|(x, _)| *x == k) {
+                    Some((_, ids)) => ids.push(b.id.as_str()),
+                    None => shadowed.push((k, vec![b.id.as_str()])),
+                }
+            }
+        }
+    });
+    let mut out: Vec<String> = shadowed.iter().map(|((key, near, far, whose), ids)| format!("the key {key:?} runs {near:?} on {} (the block's own action), so {whose} {far:?} on the same key cannot be run there", listed(ids))).collect();
+    for (name, keys) in names.iter().filter(|(_, keys)| keys.len() > 1) {
+        let each: Vec<String> = keys.iter().map(|(k, at)| format!("{k:?} on {}", listed(at))).collect();
+        out.push(format!("the action {name:?} has different keys: {}; each appends the same event {}.{name}, and where two of these lists apply to one block only the nearer one's key works", each.join(", "), d.id));
+    }
+    out
 }
 
 /// Check a block and its descendants against the schema, as a top-level block.
@@ -1487,5 +1552,65 @@ mod tests {
         assert_eq!(parse_input("{\"op\":\"rm\",\"id\":\"a\"}\n# c\n[{\"op\":\"rm\",\"id\":\"b\"}]").unwrap().len(), 2);
         assert!(parse_input("{\"op\":\"rm\",\"id\":\"a\"}\nnope").unwrap_err().starts_with("line 2"));
         assert!(parse_line(r#"{"what":1}"#).is_err());
+    }
+
+    // ------------------------------------------------------------ a block's actions as a set
+
+    fn board(v: Value) -> Doc {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// A key bound twice in the set a block is offered (its own actions, its table's when it
+    /// is a row, the board's), under different names: the nearer one wins the key (`actions_for`,
+    /// which is what the pane's key handler reads), and the warning says which and where.
+    #[test]
+    fn a_key_with_two_names_in_a_blocks_set_is_a_warning_that_says_which_wins() {
+        // a row's own against the board's
+        let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": [
+            {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "e", "name": "retry"}]}]}));
+        assert_eq!(action_warnings(&d), [r#"the key 'e' runs "retry" on pr-1 (the block's own action), so the board's "refresh" on the same key cannot be run there"#]);
+        assert_eq!(d.actions_for(Some("pr-1")).iter().map(|a| (a.key, a.name.as_str())).collect::<Vec<_>>(), [('e', "retry")], "the warning says what the pane does");
+        // a table's against the board's, and a row's own against its table's
+        let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": [
+            {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": [{"key": "e", "name": "retry"}, {"key": "X", "name": "cancel"}], "children": [
+                {"type": "tr", "id": "job-1", "cells": {"name": "a"}},
+                {"type": "tr", "id": "job-2", "cells": {"name": "b"}, "actions": [{"key": "X", "name": "drop"}]}]}]}));
+        assert_eq!(action_warnings(&d), [
+            r#"the key 'e' runs "retry" on job (the block's own action), so the board's "refresh" on the same key cannot be run there"#,
+            r#"the key 'X' runs "drop" on job-2 (the block's own action), so the table "job"'s "cancel" on the same key cannot be run there"#,
+        ]);
+        // many rows with the same clash are one line
+        let rows: Vec<Value> = (1..=6).map(|i| json!({"type": "row", "id": format!("r-{i}"), "text": "t", "actions": [{"key": "e", "name": "retry"}]})).collect();
+        let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": rows}));
+        assert_eq!(action_warnings(&d), [r#"the key 'e' runs "retry" on r-1, r-2, r-3 and 3 more (the block's own action), so the board's "refresh" on the same key cannot be run there"#]);
+    }
+
+    /// One action name on different keys in different lists of the board.
+    #[test]
+    fn a_name_on_different_keys_across_the_board_is_a_warning() {
+        let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "u", "name": "refresh"}], "blocks": [
+            {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": [{"key": "e", "name": "retry"}], "children": [{"type": "tr", "id": "job-1", "cells": {"name": "a"}}]},
+            {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "r", "name": "retry"}]},
+            {"type": "row", "id": "pr-2", "text": "two", "actions": [{"key": "r", "name": "retry"}, {"key": "U", "name": "refresh"}]}]}));
+        assert_eq!(action_warnings(&d), [
+            r#"the action "refresh" has different keys: 'u' on the board, 'U' on pr-2; each appends the same event ci.refresh, and where two of these lists apply to one block only the nearer one's key works"#,
+            r#"the action "retry" has different keys: 'e' on job, 'r' on pr-1 and pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#,
+        ]);
+    }
+
+    /// A board whose lists agree trips nothing: the same key for the same name at every level,
+    /// different keys for different names, and blocks with no actions at all.
+    #[test]
+    fn a_consistent_board_has_no_action_warnings() {
+        let d = board(json!({"id": "ci", "title": "CI", "actions": [{"key": "u", "name": "refresh"}], "blocks": [
+            {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": [{"key": "e", "name": "retry"}, {"key": "u", "name": "refresh"}], "children": [
+                {"type": "tr", "id": "job-1", "cells": {"name": "a"}, "actions": [{"key": "e", "name": "retry"}, {"key": "X", "name": "cancel"}]}]},
+            {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "e", "name": "retry"}]},
+            {"type": "text", "id": "note", "text": "plain"}]}));
+        assert_eq!(action_warnings(&d), Vec::<String>::new());
+        assert_eq!(action_warnings(&doc()), Vec::<String>::new());
+        // what is stored unparsed (an old file, edited by hand) warns of nothing and panics on nothing
+        let d = board(json!({"id": "ci", "title": "CI", "actions": "nonsense", "blocks": [{"type": "row", "id": "a", "text": "t", "actions": [{"key": "toolong", "name": "x"}]}]}));
+        assert_eq!(action_warnings(&d), Vec::<String>::new());
     }
 }

@@ -433,3 +433,36 @@ fn replace_makes_stdin_the_owners_whole_state() {
     assert!(code != 0 && err.contains("--replace goes with --as OWNER"), "{err}");
     assert_eq!(children(&t.doc("runs"), "jobs"), ["ci-1"]);
 }
+
+/// A board whose action lists disagree is still written: exit 0, the usual line on stdout, and
+/// one `warning:` line a clash on stderr. `margin doctor` says the same later, for the board
+/// as composed with its owners' rows. A board that agrees prints nothing on stderr.
+#[test]
+fn clashing_actions_warn_on_stderr_and_never_refuse() {
+    let t = Tmp::new("actions");
+    let (code, out, err) = t.run(&["new", "runs"], LAYOUT);
+    assert_eq!((code, out.trim(), err.as_str()), (0, "runs rev 1", ""), "a board that agrees");
+    let clash = r#"{"title":"CI","actions":[{"key":"e","name":"refresh"}],"blocks":[
+      {"type":"table","id":"jobs","columns":[{"key":"name"}],"actions":[{"key":"e","name":"retry"}]}]}"#;
+    let key = "warning: ci: the key 'e' runs \"retry\" on jobs (the block's own action), so the board's \"refresh\" on the same key cannot be run there\n";
+    let (code, out, err) = t.run(&["new", "ci"], clash);
+    assert_eq!((code, out.trim(), err.as_str()), (0, "ci rev 1", key));
+    let (code, out, err) = t.run(&["apply", "ci", "--json"], clash);
+    assert_eq!((code, out.trim(), err.as_str()), (0, r#"{"v":1,"artifact":"ci","rev":2}"#, key), "stdout is what it was");
+    let (code, out, err) = t.run(&["apply", "ci"], r#"{"type":"row","id":"pr-1","text":"one","actions":[{"key":"r","name":"retry"}]}"#);
+    assert_eq!((code, out.trim()), (0, "ci rev 3"));
+    assert_eq!(err, "warning: ci: the action \"retry\" has different keys: 'e' on jobs, 'r' on pr-1; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works\n");
+    // an owner's row is not the layout's: its write says nothing, and the doctor sees the board whole
+    t.ok(&["owner", "add", "queue", "--board", "ci", "--owns", "run"], "");
+    let (code, _, err) = t.run(&["apply", "ci", "--as", "queue"], r#"{"type":"tr","id":"run-1","parent":"jobs","cells":{"name":"a"},"actions":[{"key":"e","name":"cancel"}]}"#);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let report = t.ok(&["doctor"], "");
+    for must in [
+        "note  board ci: the key 'e' runs \"retry\" on jobs (the block's own action), so the board's \"refresh\" on the same key cannot be run there",
+        "note  board ci: the key 'e' runs \"cancel\" on run-1 (the block's own action), so the table \"jobs\"'s \"retry\" on the same key cannot be run there",
+        "note  board ci: the action \"retry\" has different keys: 'e' on jobs, 'r' on pr-1;",
+    ] {
+        assert!(report.contains(must), "{must}\n{report}");
+    }
+    assert!(!report.contains("board runs: the key") && !report.contains("board runs: the action"), "{report}");
+}

@@ -17,8 +17,9 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 6, 4, 7, 1, 2. (Items 3, the diagram width cap, and 5, `apply
---as --replace`, landed 2026-12-17 and left this file; the numbers are the survey's and stay.)
+Build order by value for cost: 4, 7, 1, 2. (Items 3, the diagram width cap, 5, `apply --as
+--replace`, and 6, the action lists read together, landed 2026-12-17 and left this file; the
+numbers are the survey's and stay.)
 
 ## 1. Name colours and badges consistent across panes, with no collisions
 
@@ -52,16 +53,6 @@ Build order by value for cost: 6, 4, 7, 1, 2. (Items 3, the diagram width cap, a
 - Alternative: a hook that sets the name from the session's status. It can call the command
   later, which is why the command comes first.
 - Risk: it fights a name typed by hand and the mark's saved original name.
-
-## 6. A block's action set validated as a whole
-
-- Today: `doc::parse_actions` checks each `actions` list alone (key shape, reserved keys,
-  duplicates in the list); `check_under` calls it per block and `put_locked` for the document's
-  list. Nothing checks across lists: a table's actions against its rows' own, a block's against
-  the document's, one name on different keys in different blocks.
-- Direction: one pass in `put_locked` over the effective set of each focusable block, which
-  warns and does not refuse. Size S to M.
-- Alternative: refuse. Not chosen first, because boards that are valid today would stop loading.
 
 ## 7. Images through Zellij, and the kitty id
 

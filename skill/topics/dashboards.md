@@ -178,6 +178,15 @@ margin view reviews services tracker          # the renderer itself, for a plain
   `name`. A row's own action wins over its table's, and the
   table's over the document's. Document-level actions go in the envelope: `"actions": [{"key":
   "u", "name": "refresh"}]` beside `title`.
+- The lists are also read together when the board is written, and what looks unmeant is a
+  `warning:` line on stderr: the write still lands and the exit status is 0. Two cases. A key
+  with one name in a block's own list and another in a list behind it (its table's, the
+  document's): `the key 'e' runs "retry" on pr-1 (the block's own action), so the board's
+  "refresh" on the same key cannot be run there`. And one name under different keys in different
+  lists: `the action "retry" has different keys: 'e' on job, 'r' on pr-1; …`, which is the same
+  event from two keys, and only the nearer key where both lists reach one block. A whole
+  document is told all of its own; ops and components only what they brought in; an owner's
+  `--as` write nothing. `margin doctor` lists them for every board, owners' rows included.
 - `open` is never declared: every block with a `target` has it, on enter.
 
 **(g) Purpose and hints** (in the envelope, or later; a whole-document write without them keeps them):

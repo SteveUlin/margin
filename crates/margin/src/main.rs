@@ -876,6 +876,11 @@ fn main() {
     } else {
         check_args(&shown, &a, spec.flags, spec.max_pos).and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set".into()) }).and_then(|_| run(&cmd, &a))
     };
+    // what a write had to say that is not an error (store::take_warnings): after the command's
+    // own output, and the exit status stays the command's
+    for w in store::take_warnings() {
+        eprintln!("warning: {}", who::say(&w));
+    }
     if let Err(e) = r {
         eprintln!("margin {shown}: {}", who::say(&e));
         std::process::exit(exit_code(&e));

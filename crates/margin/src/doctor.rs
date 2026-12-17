@@ -261,6 +261,13 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
             }
         }
     }
+    // a board's action lists read together, with its owners' rows in place: a write says this
+    // once on stderr, and only for the layout it wrote
+    for d in &docs {
+        for w in crate::doc::action_warnings(d) {
+            out.push(Finding { what: format!("board {}: {w}", d.id), fix: Fix::Note });
+        }
+    }
     // one writer per file: what of a board's owned files is not where it should be
     for d in &docs {
         let i = st.inspect(&d.id);

@@ -318,12 +318,37 @@ thread_local! {
     /// the measurements in the docs count them; a cache hit is neither).
     static FILE_READS: Cell<u64> = const { Cell::new(0) };
     static FILE_BYTES: Cell<u64> = const { Cell::new(0) };
+    /// See `take_warnings`.
+    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// (reads, bytes) of store files (doc.json, owned files, the registries) on this thread so far.
 #[cfg(test)]
 pub fn file_reads() -> (u64, u64) {
     (FILE_READS.with(|c| c.get()), FILE_BYTES.with(|c| c.get()))
+}
+
+/// What the layout writes on this thread had to say that was not an error, since the last
+/// call: one line each, starting with the board's name (today: `doc::action_warnings`). The
+/// writing command prints them on stderr and still exits 0. Why beside the result and not in
+/// it: a warning must never be in the way of a write that succeeded, and every caller that
+/// does not ask (the pane, a handler's commit, 150 tests) is then left as it was.
+pub fn take_warnings() -> Vec<String> {
+    WARNINGS.with(|w| w.take())
+}
+
+/// Leave warnings about board `a` for `take_warnings`. Bounded, and each line once: a process
+/// that never asks (the pane, the daemon) must not grow by one line a write.
+fn warn(a: &str, msgs: Vec<String>) {
+    WARNINGS.with(|w| {
+        let mut w = w.borrow_mut();
+        for m in msgs {
+            let line = format!("{a}: {m}");
+            if w.len() < 32 && !w.contains(&line) {
+                w.push(line);
+            }
+        }
+    })
 }
 
 fn stamp(p: &Path) -> Option<Stamp> {
@@ -1334,6 +1359,8 @@ impl Store {
             // the registries must read even here: a claim on this name may be waiting
             self.claims_strict(&d.id)?;
             let rev = self.save_doc_locked(&mut d, None, &self.author)?;
+            // after the save: what the lists say read together is advice, never a refusal
+            warn(&d.id, crate::doc::action_warnings(&d));
             // a new board that comes with rows under a prefix already claimed: into that
             // owner's file at once
             self.settle_locked(&d.id)?;
@@ -1383,6 +1410,7 @@ impl Store {
             }
         }
         let rev = self.save_doc_locked(&mut d, Some(&st.layout), &self.author)?;
+        warn(&d.id, crate::doc::action_warnings(&d));
         Ok((rev, kept))
     }
 
@@ -1696,6 +1724,12 @@ impl Store {
         }
         let content_changed = d.blocks != old.blocks || d.title != old.title;
         let rev = if content_changed { self.save_doc_locked(&mut d, Some(&old), &self.author)? } else { old.rev };
+        // ops are told what they brought in, not what the board already had: a script that
+        // sets one field a minute would otherwise hear the same line a minute
+        if content_changed {
+            let had = crate::doc::action_warnings(&old);
+            warn(a, crate::doc::action_warnings(&d).into_iter().filter(|m| !had.contains(m)).collect());
+        }
         if !status_writes.is_empty() {
             let mut st = self.state_rw(a)?;
             for (id, v) in status_writes {
@@ -3497,6 +3531,94 @@ pub mod tests {
         let d = s.load("dash").unwrap();
         let k = kids(&d, "jobs");
         assert_eq!((k.iter().filter(|i| i.starts_with("q-")).collect::<Vec<_>>(), k.iter().filter(|i| i.starts_with("ci-")).count()), (vec![&"q-11"], N), "{k:?}");
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    // ------------------------------------------------------------ action sets: warned, never refused
+
+    /// A board whose action lists disagree is written exactly as one that agrees: the write
+    /// succeeds, the rev moves, the document is stored as sent, and the warnings are left for
+    /// the command to print (`take_warnings`). Create, replace and ops alike; an op is told only
+    /// what it brought in.
+    #[test]
+    fn a_write_with_clashing_actions_lands_and_leaves_its_warnings() {
+        let s = temp_store();
+        take_warnings();
+        let clash = json!({"id": "ci", "title": "CI", "actions": [{"key": "e", "name": "refresh"}], "blocks": [
+            {"type": "row", "id": "pr-1", "text": "one", "actions": [{"key": "e", "name": "retry"}]}]});
+        let key = r#"ci: the key 'e' runs "retry" on pr-1 (the block's own action), so the board's "refresh" on the same key cannot be run there"#;
+        assert_eq!(s.create(serde_json::from_value(clash.clone()).unwrap()).unwrap(), 1);
+        assert_eq!(take_warnings(), [key]);
+        assert_eq!(take_warnings(), Vec::<String>::new(), "taken once");
+        let d = s.load("ci").unwrap();
+        assert_eq!((serde_json::to_value(&d.blocks).unwrap(), &d.actions), (clash["blocks"].clone(), &clash["actions"]), "stored as sent");
+        // a whole document again: told again, it is the document that says it
+        let mut again: Doc = serde_json::from_value(clash).unwrap();
+        again.title = "CI 2".into();
+        assert_eq!(s.replace(again, None).unwrap().0, 2);
+        assert_eq!(take_warnings(), [key]);
+        // an op that has nothing to do with it is told nothing
+        assert_eq!(s.patch("ci", &line(json!({"type": "text", "id": "note", "text": "n"})), None).unwrap(), 3);
+        assert_eq!(take_warnings(), Vec::<String>::new());
+        // an op that brings a second clash is told that one alone
+        assert_eq!(s.patch("ci", &line(json!({"type": "row", "id": "pr-2", "text": "two", "actions": [{"key": "r", "name": "retry"}]})), None).unwrap(), 4);
+        assert_eq!(take_warnings(), [r#"ci: the action "retry" has different keys: 'e' on pr-1, 'r' on pr-2; each appends the same event ci.retry, and where two of these lists apply to one block only the nearer one's key works"#]);
+        // a board with nothing to say leaves nothing
+        s.create(plan()).unwrap();
+        assert_eq!(take_warnings(), Vec::<String>::new());
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// The warnings never turn into an error: over 400 random boards with random action lists
+    /// (clashing keys, repeated names, reserved keys, malformed lists), a board is accepted
+    /// exactly when the checks from before this pass accept it.
+    #[test]
+    fn every_board_valid_before_the_action_pass_is_still_accepted() {
+        let s = temp_store();
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let (mut accepted, mut refused, mut warned) = (0, 0, 0);
+        for case in 0..400 {
+            let actions = |rnd: &mut dyn FnMut(u64) -> u64| -> Value {
+                match rnd(12) {
+                    0 => Value::Null,
+                    1 if rnd(4) == 0 => json!("nonsense"),
+                    _ => Value::Array(
+                        (0..rnd(3))
+                            .map(|_| {
+                                let (key, name) = (["e", "r", "X", "u", "e", "r", "X", "u", "e", "r", "j", "ee"][rnd(12) as usize], ["retry", "refresh", "cancel", "drop", "retry", "refresh", "cancel", "drop", "open"][rnd(9) as usize]);
+                                json!({"key": key, "name": name})
+                            })
+                            .collect(),
+                    ),
+                }
+            };
+            let rows: Vec<Value> = (0..rnd(3)).map(|i| json!({"type": "tr", "id": format!("job-{i}"), "cells": {"name": "x"}, "actions": actions(&mut rnd)})).collect();
+            let v = json!({"id": format!("b{case}"), "title": "B", "actions": actions(&mut rnd), "blocks": [
+                {"type": "table", "id": "job", "columns": [{"key": "name"}], "actions": actions(&mut rnd), "children": rows},
+                {"type": "row", "id": "pr-1", "text": "one", "actions": actions(&mut rnd)},
+                {"type": "status", "id": "st-1", "text": "s", "actions": actions(&mut rnd)}]});
+            let d: Doc = serde_json::from_value(v).unwrap();
+            // the checks as they were before the pass (read: put_locked at uwymzxko)
+            let before = {
+                let mut d = d.clone();
+                d.normalize().and_then(|_| d.blocks.iter().try_for_each(crate::doc::check_block)).and_then(|_| crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys()).map(|_| ()))
+            };
+            let now = s.create(d);
+            assert_eq!(now.as_ref().err(), before.as_ref().err(), "case {case}");
+            assert_eq!(now.is_ok(), before.is_ok(), "case {case}");
+            match now {
+                Ok(_) => accepted += 1,
+                Err(_) => refused += 1,
+            }
+            warned += usize::from(!take_warnings().is_empty());
+        }
+        assert!(accepted > 50 && refused > 50 && warned > 20, "the cases reach all three: {accepted} accepted, {refused} refused, {warned} warned");
         fs::remove_dir_all(&s.home).ok();
     }
 }
