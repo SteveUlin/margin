@@ -1459,11 +1459,9 @@ impl<'a> Sparkline<'a> {
         out
     }
 
-    /// Draw the strip at (x, y), `width` cells wide, on `ground`.
-    // eight with `self`: the grid, the ground and the clip are one `Pen` once the plots take one
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, g: &mut Grid, x: u16, y: u16, width: u16, st: &PlotStyle, ground: Rgb, clip: Rect) {
-        let mut pen = Pen::new(g, Rect::new(x, y, width, 1), ground, clip);
+    /// Draw the strip at (x, y), `width` cells wide, on the pen's ground.
+    pub fn draw(&self, pen: &mut Pen, x: u16, y: u16, width: u16, st: &PlotStyle) {
+        let mut pen = Pen::new(pen.g, Rect::new(x, y, width, 1), pen.ground, pen.clip);
         pen.pieces(x as i64, y as i64, &self.pieces(width, st));
     }
 }
@@ -2869,7 +2867,7 @@ mod tests {
         for w in 0..40 {
             assert_eq!(pieces_width(&Sparkline::new(&LAT).threshold(20.0).pieces(w, &s)), w as usize);
         }
-        assert_eq!(render(10, 1, |g, a| Sparkline::new(&[1.0, 2.0, 3.0]).draw(g, 2, 0, 5, &s, BG, a)), ["    ▁▅█"]);
+        assert_eq!(render(10, 1, |g, a| Sparkline::new(&[1.0, 2.0, 3.0]).draw(&mut g.pen(BG, a), 2, 0, 5, &s)), ["    ▁▅█"]);
     }
 
     #[test]
@@ -3371,7 +3369,7 @@ mod tests {
             (
                 "spark",
                 Box::new(|g: &mut Grid| {
-                    Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(g, r.x, r.y, r.w, s, BG, clip);
+                    Sparkline { values: a, bounds, bucket: Bucket::Mean, color: None, threshold: thr }.draw(&mut g.pen(BG, clip), r.x, r.y, r.w, s);
                     None
                 }),
             ),

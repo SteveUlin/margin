@@ -1088,7 +1088,7 @@ fn entries() -> Vec<Entry> {
         entry!(exact, "plot::Sparkline::pieces", "missing", Fixed([(20, 1), (12, 1), (5, 1)]), |s| Sparkline::new(&GAPPY).pieces(s.w, &st())),
         entry!(exact, "plot::Sparkline::pieces", "constant", Fixed([(14, 1), (8, 1), (3, 1)]), |s| Sparkline::new(&FLAT).pieces(s.w, &st())),
         entry!(exact, "plot::Sparkline::pieces", "empty", Fixed([(14, 1), (8, 1), (3, 1)]), |s| Sparkline::new(&[]).pieces(s.w, &st())),
-        entry!(rect, "plot::Sparkline::draw", "default", Fixed(STRIP), |s| Sparkline::new(&LATENCY).draw(&mut s.g, s.x, s.y, s.w, &st(), GROUND, s.clip)),
+        entry!(rect, "plot::Sparkline::draw", "default", Fixed(STRIP), |s| Sparkline::new(&LATENCY).draw(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, &st())),
         entry!(rect, "plot::LinePlot::draw", "one-series", Fixed(LINE), |s| LinePlot::new(&[Series::new("p99", &LATENCY)]).draw(&mut s.g, s.clip, &st(), GROUND, s.clip)),
         entry!(rect, "plot::LinePlot::draw", "two-series", Fixed(LINE), |s| LinePlot::new(&[ Series::new("p99", &LATENCY), Series::new("errors", &ERRORS) ]) .draw(&mut s.g, s.clip, &st(), GROUND, s.clip)),
         entry!(rect, "plot::LinePlot::draw", "threshold", Fixed(LINE), |s| LinePlot::new(&[Series::new("p99", &LATENCY)]).threshold(30.0).draw(&mut s.g, s.clip, &st(), GROUND, s.clip)),

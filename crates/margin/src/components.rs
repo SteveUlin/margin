@@ -517,7 +517,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             for (i, s) in raw.iter().enumerate() {
                 put(&mut g, ind, i as u16, &s.0, Style::fg(p.grey2).on(g0));
                 let x = ind + lw + if lw > 0 { 1 } else { 0 };
-                Sparkline::new(&s.1).color(color_of(i)).draw(&mut g, x, i as u16, pw.saturating_sub(lw + 1), &st, g0, clip);
+                Sparkline::new(&s.1).color(color_of(i)).draw(&mut g.pen(g0, clip), x, i as u16, pw.saturating_sub(lw + 1), &st);
             }
         }
         "heat" => {
