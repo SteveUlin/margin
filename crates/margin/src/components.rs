@@ -4463,6 +4463,28 @@ mod note_tests {
         }
     }
 
+    /// A code block's language name is decoration at the right of its first row, and it gives
+    /// way to the code: it is drawn only where the first line leaves it room, and a first line
+    /// that reaches it is never cut short for it. Decided 2026-12-17 on the first board
+    /// pictures, where the narrow blocks with a long first line carry no name: what the block
+    /// is shows in its colours, and a cell of code is worth more than the name.
+    #[test]
+    fn a_code_blocks_language_name_gives_way_to_its_first_line() {
+        let block = |first: &str| dash_tests::doc(1, json!([{"type": "code", "id": "c", "language": "python", "text": format!("{first}\n    return 1")}]));
+        let first_row = |d: &Doc, w: u16| frame(d, w, None).0.lines().next().unwrap().to_string();
+        let short = block("def f():");
+        assert!(first_row(&short, 46).ends_with("python") && first_row(&short, 46).chars().count() == 44, "{}", first_row(&short, 46));
+        let long = block("def backoff(n: int, cap: float = 60.0) -> float:");
+        let row = first_row(&long, 46);
+        assert!(!row.contains("python") && row.ends_with('…') && row.chars().count() == 44, "the code runs to the block's edge: {row}");
+        assert!(first_row(&long, 104).ends_with("python"), "with room, the name is back");
+        // the name never sits on the code: from where the two would meet, it is gone
+        for w in 20..=80u16 {
+            let row = first_row(&long, w);
+            assert!(!row.contains("python") || row.contains("float:   "), "the name is against the code at w={w}: {row}");
+        }
+    }
+
     /// A link's underline (and its hyperlink) covers its label and nothing else: the blank after
     /// the label is plain text. Seen in the first board pictures (2026-12-17): "the run " was
     /// underlined through the blank before "for".
