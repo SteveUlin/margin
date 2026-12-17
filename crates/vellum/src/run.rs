@@ -845,13 +845,13 @@ mod tests {
         assert_eq!(sent(&stage), [""; 0], "the same frame again: nothing");
         pad.picture = Some((0, 3));
         stage.frame(&mut pad, 0.2);
-        assert_eq!(sent(&stage), ["a=p,q=2"], "moved a row: placed again, no pixels");
+        assert_eq!(sent(&stage), ["a=d,d=i", "a=p,q=2"], "moved a row: its placement off, placed again, no pixels");
         pad.picture = Some((7, 3));
         stage.frame(&mut pad, 0.3);
         assert_eq!(sent(&stage), ["a=T,q=2"], "new pixels: sent under the same id");
         pad.clicked = Some((4, 3));
         stage.frame(&mut pad, 0.4);
-        assert_eq!(sent(&stage), ["a=p,q=2"], "a mark written on its first cell: it keeps the other");
+        assert_eq!(sent(&stage), ["a=d,d=i", "a=p,q=2"], "a mark written on its first cell: it keeps the other");
         assert!(stage.vt.graphics.last().unwrap().contains(",c=1,r=1"), "{:?}", stage.vt.graphics.last());
         assert!(stage.turn(&mut pad, Polled { resized: Some(size(14, 5)), ..Polled::default() }, 0.5));
         assert_eq!(sent(&stage), ["a=T,q=2"], "a whole redraw erased it: sent again");

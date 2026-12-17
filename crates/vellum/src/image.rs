@@ -1,18 +1,20 @@
 //! Images: kitty graphics placed at the cursor, and a halfblock fallback drawn into cells.
 //!
-//! Two ways to the terminal. A picture an app shows once (a PNG in a document) goes with
+//! Two ways to the terminal. A picture an app shows once, in one place, goes with
 //! [`kitty_place`] and comes down with [`kitty_delete`]. Pictures that live across frames
-//! and change, move and get cut by a scrolling window (a plot's body in pixels) go through a
-//! [`Layer`]: it is handed every [`Placed`] picture of the frame, and it sends pixels only
-//! when the terminal lacks them, a 50-byte placement for a move, and a delete for one that
-//! left. The run loop keeps one for the pictures an app returns with its frame
-//! (`run::Frame::pictures`, each a [`Shown`]). [`Reported`] collects what the terminal said
-//! it can do.
+//! and change, move and get cut by a scrolling window (a plot's body in pixels, a PNG in a
+//! document that scrolls) go through a [`Layer`]: it is handed every [`Placed`] picture of
+//! the frame, and it sends pixels only when the terminal lacks them, an 80-byte placement for
+//! a move, and a delete for one that left. The run loop keeps one for the pictures an app
+//! returns with its frame (`run::Frame::pictures`, each a [`Shown`]). [`Reported`] collects
+//! what the terminal said it can do.
 //!
 //! Zellij 0.45 implements the kitty protocol itself: it stores an image per pane and re-emits it to
 //! the host terminal (ran on 0.45.1). It refuses unicode placeholders and shared memory, so the one
 //! path is direct transmission placed at the cursor with `C=1` (cursor stays put). The image's
-//! content hash is its kitty id, so an unchanged image is never sent twice.
+//! content hash is its kitty id, so an unchanged image is never sent twice; two places that show
+//! the same image therefore share an id, and sending it again takes the other place's picture
+//! down (ran 2026-12-17, under Zellij and bare). A [`Layer`] gives each key an id of its own.
 
 use crate::color::Rgb;
 use crate::grid::{Grid, Sym};
@@ -421,8 +423,8 @@ struct Slot {
 /// - a picture new to the screen, or whose pixels changed, is transmitted and placed in one
 ///   command, compressed, under its key's id. The same id replaces the old pixels in place, so
 ///   there is no moment without the picture;
-/// - a picture that only moved, or is cut differently by its clip, is placed again by id: about
-///   50 bytes, no pixels;
+/// - a picture that only moved, or is cut differently by its clip, has its placement taken off
+///   and is placed again by id: about 80 bytes, no pixels;
 /// - a picture the frame no longer shows, or that its clip hides, is deleted from the terminal.
 ///
 /// The sequences go after the cells' in the same synchronized frame. A frame that repainted the
@@ -436,7 +438,9 @@ struct Slot {
 /// Ids here are 2^31 and up; [`Image::id`], which [`kitty_place`] uses, is below it, so the two
 /// never collide. Checked in Ghostty 1.4.1-dev bare and under Zellij 0.46.1 (ran 2026-12-15):
 /// compressed transmission, replacing an id in place, placing again to move, and a source
-/// rectangle all work in both.
+/// rectangle all work in both. Placing again without taking the placement off first left the
+/// old one on screen under Zellij (ran 2026-12-17: a scrolled image block and a scrolled plot
+/// both trailed their old places), so a move takes it off.
 #[derive(Debug, Default)]
 pub struct Layer {
     slots: Vec<Slot>,
@@ -484,6 +488,9 @@ impl Layer {
         if slot.content != Some(p.image.id) {
             out.push_str(&kitty_put(slot.id, Some(p.image), place));
         } else if slot.place != place {
+            // the old placement comes off first: Ghostty moves placement 1 when it is placed
+            // again, Zellij 0.46.1 kept both (ran 2026-12-17, a trail of the old places)
+            let _ = write!(out, "\x1b_Ga=d,d=i,i={},p=1,q=2\x1b\\", slot.id);
             out.push_str(&kitty_put(slot.id, None, place));
         }
         (slot.content, slot.place) = (Some(p.image.id), place);
@@ -706,7 +713,7 @@ mod layer_oracle {
     type Showing = (u16, u16, u16, u16, (u32, u32, u32, u32));
 
     /// A terminal that knows the sequences [`Layer`] emits and nothing else: CUP, and the kitty
-    /// graphics commands transmit-and-place, place and delete-image, with the keys `kitty_put`
+    /// graphics commands transmit-and-place, place, delete-image and delete-placement, with the keys `kitty_put`
     /// writes. It follows kitty's rules where terminals differ (sending an id again drops that
     /// id's placements; erasing the screen frees the pictures), and it panics on a sequence it
     /// does not know, on a placement of pixels it does not hold, and on a picture that leaves
@@ -781,13 +788,23 @@ mod layer_oracle {
             assert_eq!(keys.get("q"), Some(&"2"), "a command that lets the terminal reply");
             let id = num("i").expect("every command names its image");
             match keys["a"] {
-                "d" => {
-                    assert_eq!(keys.get("d"), Some(&"I"), "delete frees the pixels too");
-                    self.images.remove(&id);
-                    self.placed.remove(&id);
-                }
+                "d" => match keys.get("d") {
+                    Some(&"I") => {
+                        self.images.remove(&id);
+                        self.placed.remove(&id);
+                    }
+                    // the placement alone, before it is placed again
+                    Some(&"i") => {
+                        assert_eq!(keys.get("p"), Some(&"1"), "the one placement an image has");
+                        self.placed.remove(&id);
+                    }
+                    other => panic!("the model terminal does not know d={other:?}"),
+                },
                 "p" => {
                     assert!(payload.is_empty());
+                    // Zellij 0.46.1 kept an id's old placement beside the one placed again (ran
+                    // 2026-12-17), so a move takes the old one off first
+                    assert!(!self.placed.contains_key(&id), "image {id} placed again over its placement");
                     let img = self.images.get(&id).unwrap_or_else(|| panic!("image {id} placed, but the terminal does not hold it")).clone();
                     self.place(id, &img, &keys);
                 }
@@ -887,10 +904,15 @@ mod layer_oracle {
         assert_eq!(miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(payload.strip_suffix("\x1b\\").unwrap())).unwrap(), a.rgba);
         // the same frame again: nothing
         assert_eq!(step(&[at(&a, 3, 1)], false), "");
-        // moved: placed again by id, no pixels
-        assert_eq!(step(&[at(&a, 5, 2)], false), "\x1b[3;6H\x1b_Ga=p,q=2,i=2147483649,p=1,c=4,r=2,C=1\x1b\\");
+        // moved: its placement taken off, then placed again by id, no pixels. Placing an id's
+        // placement 1 again moves it on Ghostty; Zellij 0.46.1 kept the old one beside the new
+        // (ran 2026-12-17: an image block scrolled under Zellij left a trail of its old places)
+        assert_eq!(step(&[at(&a, 5, 2)], false), "\x1b_Ga=d,d=i,i=2147483649,p=1,q=2\x1b\\\x1b[3;6H\x1b_Ga=p,q=2,i=2147483649,p=1,c=4,r=2,C=1\x1b\\");
         // scrolled half off the top: the lower row of cells shows the lower half of the pixels
-        assert_eq!(step(&[at(&a, 5, -1)], false), "\x1b[1;6H\x1b_Ga=p,q=2,i=2147483649,p=1,x=0,y=5,w=12,h=5,c=4,r=1,C=1\x1b\\");
+        assert_eq!(
+            step(&[at(&a, 5, -1)], false),
+            "\x1b_Ga=d,d=i,i=2147483649,p=1,q=2\x1b\\\x1b[1;6H\x1b_Ga=p,q=2,i=2147483649,p=1,x=0,y=5,w=12,h=5,c=4,r=1,C=1\x1b\\"
+        );
         // new pixels: sent under the same id, which replaces the old ones where they are
         assert!(
             step(&[at(&b, 5, -1)], false).starts_with("\x1b[1;6H\x1b_Ga=T,q=2,f=32,o=z,i=2147483649,p=1,s=12,v=10,x=0,y=5,w=12,h=5,c=4,r=1,C=1,m=0;")
@@ -1010,7 +1032,8 @@ mod layer_oracle {
                 vt.sent - sent_before
             );
             if lacking == 0 {
-                assert!(out.len() <= 80 * KEYS.len(), "case {case}: {} bytes to move pictures", out.len());
+                // a move: the placement off (about 35 bytes) and placed again (about 50)
+                assert!(out.len() <= 120 * KEYS.len(), "case {case}: {} bytes to move pictures", out.len());
             }
             held = now;
         }
