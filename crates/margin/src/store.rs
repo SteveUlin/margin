@@ -1456,6 +1456,21 @@ impl Store {
     /// file's mtime (the owner's last write) moves whether or not the content changed. Returns
     /// the board's rev, which is the layout's: this write does not move it.
     pub fn apply_as(&self, board: &str, name: &str, ops: &[Op]) -> Result<u64, String> {
+        self.apply_as_locked(board, name, ops, false)
+    }
+
+    /// `margin apply <board> --as <owner> --replace`: `ops` are the owner's complete state, not
+    /// an update to it. They are applied to the layout as if the owner had never written, and
+    /// the result becomes its file: a row of its own that they do not send is gone (one that is
+    /// not drawn included, and a `*` owner's title), and a `set`, `rm` or `move` of such a row
+    /// is refused, because it is not part of the state being sent. One refused op and nothing is
+    /// written or removed. Nothing outside the owner's file is read for removal or written: the
+    /// layout, another owner's rows and a handler's rows stay. No ops at all is the empty state.
+    pub fn apply_as_replacing(&self, board: &str, name: &str, ops: &[Op]) -> Result<u64, String> {
+        self.apply_as_locked(board, name, ops, true)
+    }
+
+    fn apply_as_locked(&self, board: &str, name: &str, ops: &[Op], replacing: bool) -> Result<u64, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
         let reg = crate::owner::Registry::load_strict(&self.dir())?;
         let o = reg.get(name).cloned().ok_or_else(|| crate::owner::missing(name))?;
@@ -1463,7 +1478,7 @@ impl Store {
             return Err(format!("owner {name} is registered on {}, not {board}", o.board));
         }
         let c = Claim { feed: o.name.clone(), owns: o.owns.clone(), kind: "owner" };
-        let (changed, mut errs, rev) = self.owned_write_locked(board, &c, &[ops.to_vec()])?;
+        let (changed, mut errs, rev) = self.owned_write_locked(board, &c, &[ops.to_vec()], replacing)?;
         if !errs.is_empty() {
             return Err(errs.remove(0));
         }
@@ -1503,7 +1518,7 @@ impl Store {
                     // those ids are ordinary layout, and that is where its lines go
                     let r = match self.claims_strict(a) {
                         Ok(claims) => match claims.iter().find(|c| c.owns == *prefix) {
-                            Some(c) => self.owned_write_locked(a, c, groups).map(|(rev, errs, _)| (rev, errs)),
+                            Some(c) => self.owned_write_locked(a, c, groups, false).map(|(rev, errs, _)| (rev, errs)),
                             None => self.unclaimed_write_locked(a, groups, w),
                         },
                         Err(e) => Err(e),
@@ -1579,13 +1594,18 @@ impl Store {
     /// updates its board and never creates it: a missing one fails the write with the message
     /// that names `margin new`. Returns (the file's new rev when its blocks changed, what was
     /// rejected, the layout's rev).
-    fn owned_write_locked(&self, a: &str, c: &Claim, groups: &[Vec<Op>]) -> Result<(Option<u64>, Vec<String>, u64), String> {
+    ///
+    /// `replacing` (an owner's `--replace`): the groups are the writer's whole state. They are
+    /// applied to the layout alone, as if its file were empty, and what they make replaces the
+    /// file; with any group rejected nothing is written.
+    fn owned_write_locked(&self, a: &str, c: &Claim, groups: &[Vec<Op>], replacing: bool) -> Result<(Option<u64>, Vec<String>, u64), String> {
         let st = self.settle_locked(a)?;
         let i = st.claims.iter().position(|x| x == c).ok_or_else(|| format!("{} {} is not registered on {a} with the prefix {:?}: nothing was written", c.kind, c.feed, c.owns))?;
         let own = st.files[i].clone().unwrap_or_else(|| Owned::new(c));
         // the layout and this writer's blocks: all it may read or touch. Another owner's rows
         // are not here, so nothing it does can depend on them or move them
-        let (mut d, hidden) = compose(&st.layout, &[(c, &own)]);
+        let empty = Owned::new(c);
+        let (mut d, hidden) = compose(&st.layout, &[(c, if replacing { &empty } else { &own })]);
         let w = Writer::Named { by: c.by(), owns: c.owns.clone() };
         let mut errs = Vec::new();
         for g in groups {
@@ -1598,6 +1618,11 @@ impl Store {
                 Ok(()) => d = t,
                 Err(e) => errs.push(e),
             }
+        }
+        // a whole state with a line refused is not the state its writer meant: leaving the rest
+        // out would remove rows on the strength of a write that failed
+        if replacing && !errs.is_empty() {
+            return Ok((None, errs, st.layout.rev));
         }
         let title = (d.title != st.layout.title).then(|| d.title.clone());
         let mut out = [Vec::new()];
@@ -3354,6 +3379,124 @@ pub mod tests {
         s.remove_owner("all").unwrap();
         let d = s.load("live").unwrap();
         assert_eq!((d.title.as_str(), top(&d), d.owned.len()), ("Live now", vec!["anything"], 0));
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    // ------------------------------------------------------------ apply --as --replace
+
+    /// `--replace`: the ops are the owner's complete state. Its rows that they leave out are
+    /// removed, wherever they sat; what stays is in the order sent. The layout (doc.json and
+    /// its rev), another owner's rows, a handler's rows and unowned rows are not touched. A
+    /// plain `--as` write before and after still upserts and removes nothing.
+    #[test]
+    fn a_replacing_owner_write_removes_only_that_owners_rows_left_out() {
+        let s = dash();
+        let tr = |id: &str, name: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": name}}));
+        s.apply_as("dash", "queue", &[tr("q-1", "a"), tr("q-2", "b"), tr("q-3", "c"), line(json!({"type": "row", "id": "q-top", "text": "x", "parent": "top"}))].concat()).unwrap();
+        s.apply_as("dash", "ci", &[tr("ci-1", "ci"), line(json!({"type": "row", "id": "ci-top", "text": "y", "parent": "top"}))].concat()).unwrap();
+        let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
+        s.handler_commit("dash", &[tr("f-1", "f")], &w, &[], None);
+        // without the flag a partial write leaves the rest: today's behaviour
+        s.apply_as("dash", "queue", &tr("q-2", "b2")).unwrap();
+        assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["f-1", "q-1", "q-2", "q-3", "ci-1"]);
+        let others = |s: &Store| (fs::read(s.doc_path("dash")).unwrap(), fs::read(s.art("dash").join("owned/owner.ci.json")).unwrap(), fs::read(s.art("dash").join("owned/handler.fetch.json")).unwrap());
+        let before = others(&s);
+        let q_rev = s.load("dash").unwrap().owned["owner:queue"].rev;
+        assert_eq!(s.apply_as_replacing("dash", "queue", &[tr("q-4", "new"), tr("q-2", "b3")].concat()).unwrap(), 1, "the rev it returns is the layout's, unmoved");
+        let d = s.load("dash").unwrap();
+        assert_eq!((kids(&d, "jobs"), kids(&d, "top")), (vec!["f-1", "q-4", "q-2", "ci-1"], vec!["intro", "ci-top"]));
+        assert_eq!(d.find("q-2").unwrap().f["cells"]["name"], json!("b3"));
+        assert_eq!((top(&d), d.rev, d.owned["owner:queue"].rev), (vec!["top", "note", "jobs"], 1, q_rev + 1));
+        assert_eq!(others(&s), before, "doc.json, the other owner's file and the handler's file keep their bytes");
+        // the same state again costs no revision
+        s.apply_as_replacing("dash", "queue", &[tr("q-4", "new"), tr("q-2", "b3")].concat()).unwrap();
+        assert_eq!(s.load("dash").unwrap().owned["owner:queue"].rev, q_rev + 1);
+        // and a plain write after it upserts again
+        s.apply_as("dash", "queue", &tr("q-5", "e")).unwrap();
+        assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["f-1", "q-4", "q-2", "q-5", "ci-1"]);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// An empty state under `--replace` removes every row of that owner and of nobody else.
+    /// (The command refuses an empty stdin and takes `[]` for this: tests/owner_files.rs.)
+    #[test]
+    fn a_replacing_owner_write_of_nothing_clears_that_owner_alone() {
+        let s = dash();
+        let tr = |id: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": id}}));
+        s.apply_as("dash", "queue", &[tr("q-1"), tr("q-2")].concat()).unwrap();
+        s.apply_as("dash", "ci", &tr("ci-1")).unwrap();
+        s.apply_as_replacing("dash", "queue", &[]).unwrap();
+        let d = s.load("dash").unwrap();
+        assert_eq!((kids(&d, "jobs"), top(&d), kids(&d, "top"), d.rev), (vec!["ci-1"], vec!["top", "note", "jobs"], vec!["intro"], 1));
+        let q: Owned = serde_json::from_str(&fs::read_to_string(s.art("dash").join("owned/owner.queue.json")).unwrap()).unwrap();
+        assert_eq!((q.rev, q.blocks.len()), (2, 0));
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// All or nothing holds for the removals too: one refused op (outside the prefix, or a
+    /// `set` on a row this state does not hold) and the owner's file keeps its bytes.
+    #[test]
+    fn a_refused_replacing_write_removes_nothing() {
+        let s = dash();
+        let tr = |id: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": id}}));
+        s.apply_as("dash", "queue", &[tr("q-1"), tr("q-2")].concat()).unwrap();
+        let file = fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap();
+        let e = s.apply_as_replacing("dash", "queue", &[tr("q-9"), tr("x-1")].concat()).unwrap_err();
+        assert!(e.contains("\"x-1\" is outside its prefix"), "{e}");
+        // q-1 is the owner's, and not part of the state being sent: there is nothing to set
+        let e = s.apply_as_replacing("dash", "queue", &[tr("q-9"), line(json!({"op": "set", "id": "q-1", "fields": {"detail": "d"}}))].concat()).unwrap_err();
+        assert!(e.contains("q-1"), "{e}");
+        assert!(s.apply_as_replacing("dash", "queue", &tr("ci-1")).is_err());
+        assert!(s.apply_as_replacing("dash", "nobody", &[]).unwrap_err().starts_with("no owner"));
+        assert_eq!(fs::read(s.art("dash").join("owned/owner.queue.json")).unwrap(), file);
+        assert_eq!(kids(&s.load("dash").unwrap(), "jobs"), ["q-1", "q-2"]);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// The owner's rows that are not drawn (their container left the layout) are its rows too:
+    /// a replacing write that does not send them removes them. A whole-board owner's title is
+    /// part of its state in the same way: left out, the board shows the layout's title again.
+    #[test]
+    fn a_replacing_write_drops_hidden_rows_and_a_title_left_out() {
+        let s = dash();
+        let tr = |id: &str| line(json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": id}}));
+        s.apply_as("dash", "queue", &[tr("q-1"), tr("q-2")].concat()).unwrap();
+        s.patch("dash", &[Op::Rm { id: "jobs".into() }], None).unwrap();
+        assert_eq!(s.inspect("dash").hidden.len(), 1);
+        s.apply_as_replacing("dash", "queue", &line(json!({"type": "row", "id": "q-9", "text": "elsewhere", "parent": "top"}))).unwrap();
+        let q: Owned = serde_json::from_str(&fs::read_to_string(s.art("dash").join("owned/owner.queue.json")).unwrap()).unwrap();
+        assert_eq!(q.blocks.iter().map(|e| e.block.id.as_str()).collect::<Vec<_>>(), ["q-9"]);
+        assert!(s.inspect("dash").hidden.is_empty());
+
+        s.create(Doc::empty("live")).unwrap();
+        s.add_owner(owner("all", "live", "*")).unwrap();
+        let layout_title = s.load("live").unwrap().title;
+        s.apply_as("live", "all", &[vec![Op::Title { value: "Live now".into() }], line(json!({"type": "row", "id": "a", "text": "x"}))].concat()).unwrap();
+        s.apply_as_replacing("live", "all", &line(json!({"type": "row", "id": "b", "text": "y"}))).unwrap();
+        let d = s.load("live").unwrap();
+        assert_eq!((d.title.as_str(), top(&d)), (layout_title.as_str(), vec!["b"]));
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// Under the store's lock like every write: replacing writes of one owner beside plain
+    /// writes of another lose none of the other's rows, and the first owner ends on exactly the
+    /// last state it sent.
+    #[test]
+    fn replacing_writes_beside_another_owners_writes_lose_nothing() {
+        let s = dash();
+        const N: usize = 12;
+        let spawn = |f: Box<dyn Fn(&Store, usize) + Send>| {
+            let st = Store::new(s.home.clone(), s.project.clone());
+            std::thread::spawn(move || (0..N).for_each(|i| f(&st, i)))
+        };
+        let hs = vec![
+            spawn(Box::new(|st, i| drop(st.apply_as_replacing("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}}))).unwrap()))),
+            spawn(Box::new(|st, i| drop(st.apply_as("dash", "ci", &line(json!({"type": "tr", "id": format!("ci-{i}"), "parent": "jobs", "cells": {"name": "c"}}))).unwrap()))),
+        ];
+        hs.into_iter().for_each(|h| h.join().unwrap());
+        let d = s.load("dash").unwrap();
+        let k = kids(&d, "jobs");
+        assert_eq!((k.iter().filter(|i| i.starts_with("q-")).collect::<Vec<_>>(), k.iter().filter(|i| i.starts_with("ci-")).count()), (vec![&"q-11"], N), "{k:?}");
         fs::remove_dir_all(&s.home).ok();
     }
 }

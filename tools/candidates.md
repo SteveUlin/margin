@@ -17,8 +17,8 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 5, 6, 4, 7, 1, 2. (Item 3, the diagram width cap, landed
-2026-12-17 and left this file; the numbers are the survey's and stay.)
+Build order by value for cost: 6, 4, 7, 1, 2. (Items 3, the diagram width cap, and 5, `apply
+--as --replace`, landed 2026-12-17 and left this file; the numbers are the survey's and stay.)
 
 ## 1. Name colours and badges consistent across panes, with no collisions
 
@@ -52,15 +52,6 @@ Build order by value for cost: 5, 6, 4, 7, 1, 2. (Item 3, the diagram width cap,
 - Alternative: a hook that sets the name from the session's status. It can call the command
   later, which is why the command comes first.
 - Risk: it fights a name typed by hand and the mark's saved original name.
-
-## 5. "apply: stdin is the owner's state"
-
-- Today: `margin apply B --as OWNER` upserts ops and components inside the owner's prefix
-  (`Store::apply_as`); rows absent from stdin stay.
-- Direction (approved by sulin 2026-12-16): stdin is the owner's complete state, so the owner's
-  rows that are not in stdin are removed; behind a flag, because an owner that prints partial
-  updates would lose rows. Size S to M.
-- Other readings: a change to the help's wording only; a whole document under `--as`.
 
 ## 6. A block's action set validated as a whole
 

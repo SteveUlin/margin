@@ -212,6 +212,13 @@ margin owner ls                                                       # last wri
 - `--as` takes components and ops (the line grammar a handler prints, `margin help handlers`),
   all or nothing.
   A write that changes nothing makes no revision and still counts as a write.
+- A write is an update: a row the tool does not print stays. A tool that prints everything it
+  has each time adds `--replace`: `./list-runs | margin apply runs --as queue --replace`. stdin
+  is then the owner's whole state, in the order printed, and the owner's rows that stdin leaves
+  out are removed (a `set`, `rm` or `move` of a row not in this stdin is refused). Only the
+  owner's own ids are ever removed: the layout, another owner's rows and unowned rows stay. An
+  empty stdin is refused, because a tool that crashed prints nothing too; a tool with no rows
+  left prints `[]`. Leave `--replace` off a tool that prints partial updates.
 - One writer per file: the owner's rows are kept apart from the board's layout, so a write
   `--as queue` never moves the board's `rev`. Whoever edits the layout with `--base-rev N` (an
   AI assistant, usually) is refused only when the layout itself changed since N, however often

@@ -28,7 +28,8 @@ handler, a script following the log, or a session's hooks can act on.
 - **Handlers, owners and datasets** keep a board current. A *handler* is a command margin's
   daemon runs when an event is appended (`margin handler add`): a refresh that cron emits, or a
   key you press on a row. An *owner* is a program margin does not run, registered as the writer
-  of its rows (`margin owner add`, then `margin apply <board> --as <owner>`). A *dataset* holds
+  of its rows (`margin owner add`, then `margin apply <board> --as <owner>`; with `--replace`
+  stdin is everything the owner has, and its rows left out are removed). A *dataset* holds
   numbers that change often (`margin data add`, `margin data append`): a plot or a table bound
   to it by name reads it when the pane draws, so a live plot needs no write to the board.
   Whoever keeps rows current owns them; nobody else can overwrite them. `margin help integrate`

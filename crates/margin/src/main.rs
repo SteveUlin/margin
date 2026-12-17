@@ -172,7 +172,7 @@ global flags (before or after the command):
 ";
 
 const CMDS: &[Cmd] = &[
-    Cmd { name: "apply", help: "margin apply <board> [--base-rev N] [--json] < input\n  state from a script: update a board that exists. stdin is the line grammar a handler prints (margin help handlers), applied all-or-nothing\n    {\"op\":\"set\",\"id\":\"t1\",\"fields\":{\"status\":\"done\"}}       an op (add set rm move title replace)\n    [ {op}, {op} ]                                          an op array\n    {\"type\":\"todo\",\"id\":\"t1\",\"text\":\"…\",\"parent\":\"steps\"}  a component: upsert by id\n    {\"v\":1,\"title\":\"…\",\"blocks\":[…]}                        a whole document (replaces the one there)\n  several lines are one write. Components upsert by id (a script prints \"this is the state now\"); the\n  board itself must exist: a missing one is an error naming margin new, never created\n  --json prints {\"v\":1,\"artifact\",\"rev\"}; field names and values: margin schema\n  --as OWNER   write as a registered owner (margin owner add): only inside its id prefix, ops and\n               components only, and its last-write time moves even when nothing changed\n", flags: &["--base-rev", "--json", "--title", "--kind", "--as"], max_pos: Some(1) },
+    Cmd { name: "apply", help: "margin apply <board> [--base-rev N] [--json] < input\n  state from a script: update a board that exists. stdin is the line grammar a handler prints (margin help handlers), applied all-or-nothing\n    {\"op\":\"set\",\"id\":\"t1\",\"fields\":{\"status\":\"done\"}}       an op (add set rm move title replace)\n    [ {op}, {op} ]                                          an op array\n    {\"type\":\"todo\",\"id\":\"t1\",\"text\":\"…\",\"parent\":\"steps\"}  a component: upsert by id\n    {\"v\":1,\"title\":\"…\",\"blocks\":[…]}                        a whole document (replaces the one there)\n  several lines are one write. Components upsert by id (a script prints \"this is the state now\"); the\n  board itself must exist: a missing one is an error naming margin new, never created\n  --json prints {\"v\":1,\"artifact\",\"rev\"}; field names and values: margin schema\n  --as OWNER   write as a registered owner (margin owner add): only inside its id prefix, ops and\n               components only, and its last-write time moves even when nothing changed\n  --replace    with --as: stdin is the owner's whole state, not an update. Its rows that stdin\n               leaves out are removed (a set/rm/move of one is refused); the layout, other\n               owners' rows and unowned rows are never touched. All or nothing. An empty stdin\n               is refused: send [] to say the owner has no rows\n", flags: &["--base-rev", "--json", "--title", "--kind", "--as", "--replace"], max_pos: Some(1) },
     Cmd { name: "new", help: "margin new <board> [--title T] [--purpose P] [--kind K] [--json] [< doc.json]\n  create: the one command that makes a board. With a document on stdin ({\"title\", \"purpose\",\n  \"hints\", \"blocks\"}, or a bare array of blocks) it starts with that content; with a terminal, an\n  empty or a closed stdin it starts empty, titled <board> unless --title says otherwise; it never\n  waits on a stdin that stays open and silent (after 500 ms it starts empty and says so). A board that exists\n  is refused: change it with margin apply/add/set, or remove it with margin rm <board> --yes. Every\n  other writing command refuses a board that does not exist, so a mistyped name is an error\n  (with the nearest name), not a second board\n    margin new plan --title 'Fix flaky CI' --purpose 'test_sync passes 200 runs'\n    margin example reviews | margin new reviews\n", flags: &["--title", "--purpose", "--kind", "--json"], max_pos: Some(1) },
     Cmd { name: "schema", help: "margin schema [type|document] [--json]\n  the document's own fields (title, purpose, hints, kind, blocks), then the component types:\n  each field, its type, its allowed values and what it is (what every write is checked against)\n", flags: &["--json"], max_pos: Some(1) },
     Cmd { name: "add", help: "margin add <board> <parent|-> <type> <id> [text] [k=v ...] [--json '{...}'] [--before X|--after X] [--base-rev N]\n  create: one component under <parent> (- = top level). An id that exists is refused (change it\n  with margin set); the board must exist (margin new)\n", flags: &["--json", "--before", "--after", "--base-rev"], max_pos: None },
@@ -371,7 +371,8 @@ const OWNER_HELP: &str = "owners: programs margin does not run, registered as th
       gets the failure mark, and owner ls says so. margin runs nothing and restarts nothing: how
       long ago it wrote is the one thing margin knows about a program it does not run
   The program writes as often as it likes: `... | margin apply B --as <name>` (ops and components,
-  all or nothing; a write that changes nothing still counts as a write). margin help integrate
+  all or nothing; a write that changes nothing still counts as a write). With --replace stdin is
+  the owner's whole state: its rows that stdin leaves out are removed. margin help integrate
 ";
 
 const DATA_HELP: &str = "datasets: values a board displays, kept outside the document and read by the pane when it draws
@@ -906,12 +907,21 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 return Err(format!("--as writes ops and components inside {name}'s prefix, not a whole document"));
             }
             let ops = doc::parse_input(input.trim())?;
-            if ops.is_empty() {
+            let replace = a.has("--replace");
+            // under --replace no rows is a state an owner may mean, and it must say so: `[]`.
+            // Nothing on stdin is what a producer that died sends down a pipe, and taking that
+            // for "no rows" would empty the board because of a crash
+            let said_none = matches!(serde_json::from_str::<Value>(input.trim()), Ok(Value::Array(v)) if v.is_empty());
+            if ops.is_empty() && replace && !said_none {
+                return Err(format!("nothing on stdin: --replace would remove every row {name} owns, and a program that failed prints nothing too. To clear them on purpose send an empty list: echo '[]' | margin apply {art} --as {name} --replace"));
+            }
+            if ops.is_empty() && !replace {
                 return Err("nothing to apply".into());
             }
-            let rev = st.apply_as(art, name, &ops)?;
+            let rev = if replace { st.apply_as_replacing(art, name, &ops)? } else { st.apply_as(art, name, &ops)? };
             report(art, rev, a);
         }
+        "apply" if a.has("--replace") => return Err("--replace goes with --as OWNER: stdin is then that owner's whole state (margin apply --help). A whole document on stdin already replaces the layout".into()),
         "apply" => {
             let st = store(a);
             apply_cmd(&st, a.pos(0, "board")?, &stdin(), a, false, Whole::Replace)?;

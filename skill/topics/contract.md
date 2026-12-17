@@ -253,6 +253,10 @@ margin owner add fetcher --board reviews --owns ci --expect-every 10m   # once; 
 - A write is all or nothing. It moves the owner's own revision (`doc.owned["owner:fetcher"].rev`)
   and never the board's `rev`. One that changes nothing moves neither and still counts as a
   write for staleness. The `rev` that `margin apply --as` prints is the board's, unchanged.
+- Without `--replace` a write is an update: the owner's rows that stdin does not name stay.
+  With `--as fetcher --replace` stdin is the owner's whole state: its rows (and, for `--owns
+  '*'`, its title) that stdin leaves out are removed, and nothing outside its ids is. An empty
+  stdin is exit 1 and removes nothing; `[]` is the state with no rows.
 - An owner's block goes under one of its own blocks, at the top level, or under a block of the
   layout (`"parent": "<id>"`: the container it fills). A parent that is not in the layout is
   refused (exit 1) with a message that names it. The layout's writer may move or remove that

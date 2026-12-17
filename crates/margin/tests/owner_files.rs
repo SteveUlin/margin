@@ -394,3 +394,42 @@ fn every_example_keeps_its_board_when_its_handler_takes_its_rows() {
         assert!(!report.contains("owned/") && !report.contains("doc.json"), "{name}: {report}");
     }
 }
+
+/// `margin apply B --as OWNER --replace`: stdin is the owner's whole state, so its rows that
+/// stdin leaves out are removed, and nobody else's. Without the flag nothing is removed. An
+/// empty stdin is refused (a producer that died prints nothing); `[]` is how an owner says it
+/// has no rows. The flag means nothing without `--as` and is refused there.
+#[test]
+fn replace_makes_stdin_the_owners_whole_state() {
+    let t = Tmp::new("replace");
+    t.ok(&["new", "runs"], LAYOUT);
+    t.ok(&["owner", "add", "queue", "--board", "runs", "--owns", "run"], "");
+    t.ok(&["owner", "add", "ci", "--board", "runs", "--owns", "ci"], "");
+    t.ok(&["apply", "runs", "--as", "queue"], &format!("{}\n{}\n{}", tr("run-1", "a"), tr("run-2", "b"), tr("run-3", "c")));
+    t.ok(&["apply", "runs", "--as", "ci"], &tr("ci-1", "x"));
+    let layout = t.file("runs/doc.json");
+    // without the flag: an upsert, and the rest stays
+    t.ok(&["apply", "runs", "--as", "queue"], &tr("run-2", "b2"));
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["run-1", "run-2", "run-3", "ci-1"]);
+    assert_eq!(t.ok(&["apply", "runs", "--as", "queue", "--replace"], &format!("{}\n{}", tr("run-2", "b3"), tr("run-4", "d"))).trim(), "runs rev 1");
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["run-2", "run-4", "ci-1"]);
+    assert_eq!(t.file("runs/doc.json"), layout, "the layout is not the owner's");
+    // one bad line: nothing is written, nothing removed
+    let (code, _, err) = t.run(&["apply", "runs", "--as", "queue", "--replace"], &format!("{}\n{}", tr("run-9", "z"), tr("other-1", "z")));
+    assert!(code == 1 && err.contains("outside its prefix"), "{err}");
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["run-2", "run-4", "ci-1"]);
+    // nothing on stdin is refused, with the way to say "no rows" in the message
+    for empty in ["", "\n", "# nothing today\n"] {
+        let (code, _, err) = t.run(&["apply", "runs", "--as", "queue", "--replace"], empty);
+        assert!(code == 1 && err.contains("nothing on stdin") && err.contains("echo '[]' | margin apply runs --as queue --replace"), "{empty:?}: {err}");
+    }
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["run-2", "run-4", "ci-1"]);
+    t.ok(&["apply", "runs", "--as", "queue", "--replace"], "[]\n");
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["ci-1"], "the other owner's row stays");
+    // without the flag `[]` is what it was: nothing to apply
+    let (code, _, err) = t.run(&["apply", "runs", "--as", "ci"], "[]");
+    assert!(code == 1 && err.contains("nothing to apply"), "{err}");
+    let (code, _, err) = t.run(&["apply", "runs", "--replace"], &tr("x-1", "x"));
+    assert!(code != 0 && err.contains("--replace goes with --as OWNER"), "{err}");
+    assert_eq!(children(&t.doc("runs"), "jobs"), ["ci-1"]);
+}
