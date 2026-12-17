@@ -2453,11 +2453,12 @@ impl Scene {
         let p = &EVERFOREST;
         let top: u16 = if first { 0 } else { 1 };
         let mut g = Grid::new(w, 2 + top);
-        g.fill(g.area(), Style::default().on(p.bg0));
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, p.bg0, a);
         let x0: u16 = if depth > 0 { 3 } else { 1 };
         // the rule under the strip, the width of the block
         for x in x0..w.saturating_sub(1) {
-            g.put(x, top + 1, "─", Style::fg(p.bg2).on(p.bg0));
+            pen.put(x, top + 1, "─", Style::fg(p.bg2));
         }
         let on = subtab_active(b, inp.view).map(|c| c.id.as_str());
         let unseen = |c: &Block| {
@@ -2472,7 +2473,8 @@ impl Scene {
             tabs.iter().map(|(c, n)| 4 + width(&truncate(subtab_label(c), cap)) + if *n > 0 { 2 + n.to_string().len() } else { 0 }).sum::<usize>()
         };
         let cap = [40usize, 24, 16, 10, 6].into_iter().find(|&c| need(c) <= room).unwrap_or(4);
-        let clip = Rect::new(x0, top, w.saturating_sub(x0 + 1), 1);
+        // the strip's titles stop a cell short of the block's edge
+        let mut strip = pen.g.pen(pen.ground, Rect::new(x0, top, w.saturating_sub(x0 + 1), 1));
         let mut buttons = Vec::new();
         let mut x = x0;
         for (c, n) in &tabs {
@@ -2480,13 +2482,13 @@ impl Scene {
             let xs = x;
             let label = truncate(subtab_label(c), cap);
             if active {
-                x = parts::pill(&mut g.pen(p.bg0, clip), x, top, &format!(" {label} "), parts::Pill { fill: p.bg2, ink: p.fg });
+                x = parts::pill(&mut strip, x, top, &format!(" {label} "), parts::Pill { fill: p.bg2, ink: p.fg });
             } else {
-                x = g.put_clipped(x, top, &format!("  {label}"), Style::fg(p.grey1).on(p.bg0), clip);
+                x = strip.put(x, top, &format!("  {label}"), Style::fg(p.grey1));
                 if *n > 0 {
-                    x = g.put_clipped(x, top, &format!(" +{n}"), Style::fg(p.orange).on(p.bg0), clip);
+                    x = strip.put(x, top, &format!(" +{n}"), Style::fg(p.orange));
                 }
-                x = g.put_clipped(x, top, "  ", Style::default().on(p.bg0), clip);
+                x = strip.put(x, top, "  ", Style::default());
             }
             if x > xs {
                 buttons.push((xs, top, x - xs, format!("mg:subtab/{}/{}", b.id, c.id)));
