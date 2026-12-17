@@ -496,6 +496,9 @@ pub struct Scene {
     pub item_pos: HashMap<String, (i32, u16)>,
     /// Buttons on screen this frame: (x, y, width, token).
     pub hits: Vec<(u16, u16, u16, String)>,
+    /// The table headers held at the top of the view this frame: (first screen row, rows, the
+    /// table's id). Those rows are the table's, not the rows they cover (`item_at`).
+    stuck: Vec<(u16, u16, String)>,
     /// Boxes drawn over the list this frame (toasts), each with its token. A click inside one is
     /// its own, whatever button lies underneath.
     overlays: Vec<(Rect, String)>,
@@ -604,6 +607,7 @@ impl Scene {
             item_pos: HashMap::new(),
             view_top: 0,
             hits: Vec::new(),
+            stuck: Vec::new(),
             overlays: Vec::new(),
             hover: None,
             view_h: 0,
@@ -1627,8 +1631,11 @@ impl Scene {
         self.framed = true;
         if self.scroll_to_focus {
             if let Some(&(fy, fh)) = self.focus.as_ref().and_then(|f| self.item_pos.get(f)) {
-                if fy < self.scroll {
-                    self.scroll = fy;
+                // a row of a table whose header is held at the top of the view comes out from
+                // under it: the header's rows are not the row's to be seen in
+                let cover = self.focus.as_ref().and_then(|f| table_of(inp.doc, f)).and_then(|t| drawn.iter().find(|x| x.0.id == t.id)).map(|x| header_rows(&x.1, x.3)).unwrap_or(0) as i32;
+                if fy - cover < self.scroll {
+                    self.scroll = fy - cover;
                 } else if fy + fh as i32 > self.scroll + self.view_h as i32 {
                     self.scroll = fy + fh as i32 - self.view_h as i32;
                 }
@@ -1746,6 +1753,48 @@ impl Scene {
                     pictures.push(picture.shown_through(it.id.as_str(), rx as i32, sy, Rect::new(rx, top as u16, rw, (bottom - top) as u16)));
                 }
             }
+        }
+        // a table whose header has scrolled above the view while its rows are still in it: the
+        // header is drawn again on the view's first rows, over the rows there, and the table's
+        // last rows push it out as they come up. The view starts under the pane's pinned head,
+        // so the two never share a row
+        self.stuck.clear();
+        for k in 0..drawn.len() {
+            let (it, d, iy, rows) = &drawn[k];
+            let (Some(src), Some(tb)) = (&d.grid, inp.doc.find(&it.id).filter(|b| b.kind == "table" && !b.children.is_empty())) else { continue };
+            let hdr = header_rows(d, *rows);
+            let screen_y = |id: &str, y: i32| vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll;
+            let own = screen_y(&it.id, *iy) + d.lead as i32;
+            if hdr == 0 || own >= vtop as i32 {
+                continue;
+            }
+            // the table ends under its last row (a row that is leaving included)
+            let mut end = own + hdr as i32;
+            for (jt, _, jy, jrows) in &drawn[k + 1..] {
+                let row = match &jt.kind {
+                    Kind::Ghost(gi) => self.ghosts.get(*gi).is_some_and(|gh| gh.block.kind == "tr"),
+                    _ => tb.children.iter().any(|c| c.id == jt.id),
+                };
+                if !row {
+                    break;
+                }
+                end = screen_y(&jt.id, *jy) + *jrows as i32;
+            }
+            let at = (vtop as i32).min(end - hdr as i32);
+            let (first, last) = (at.max(vtop as i32), (at + hdr as i32).min(vbot as i32));
+            if first >= last {
+                continue;
+            }
+            g.blit(src, d.lead, hdr, ix, at, clip);
+            // what the header covers can no longer be pressed; the header's own buttons can
+            self.hits.retain(|h| !((h.1 as i32) >= first && (h.1 as i32) < last && h.0 >= ix && h.0 < ix.saturating_add(iw)));
+            for (bx, by, bw, tok) in &d.buttons {
+                let yy = at + *by as i32 - d.lead as i32;
+                if *by >= d.lead && yy >= first && yy < last {
+                    self.hits.push((ix + bx, yy as u16, *bw, tok.clone()));
+                }
+            }
+            self.stuck.push((first as u16, (last - first) as u16, it.id.clone()));
         }
         self.retained.tick(now, m, &mut wake, inp.cfg.fps);
         // after the tick, which drops the nodes that finished collapsing: pruned before it, a
@@ -2438,6 +2487,9 @@ impl Scene {
         if y < self.view_top || y >= self.view_top + self.view_h || self.overlays.iter().any(|(r, _)| y >= r.y && y < r.bottom()) {
             return None;
         }
+        if let Some((_, _, id)) = self.stuck.iter().find(|(sy, rows, _)| y >= *sy && y < sy + rows) {
+            return Some(id.as_str());
+        }
         let cy = (y - self.view_top) as i32 + self.scroll;
         self.item_pos
             .iter()
@@ -2517,6 +2569,24 @@ impl Scene {
     pub fn unseen_count(&self) -> usize {
         self.retained.nodes.values().filter(|n| n.unseen && !n.leaving).count()
     }
+}
+
+/// The table a row belongs to.
+fn table_of<'a>(doc: &'a Doc, row: &str) -> Option<&'a Block> {
+    let mut found = None;
+    crate::doc::walk(&doc.blocks, &mut |b, parent, _| {
+        if b.id == row {
+            found = parent.filter(|t| t.kind == "table");
+        }
+    });
+    found
+}
+
+/// The rows of a drawn table's item that are its header and can be held at the top of the
+/// view: the titles and the rule under them, without the blank rows above. 0 for a table with
+/// no titles (cards, a table of unnamed columns): a rule alone says nothing worth holding.
+fn header_rows(d: &components::Drawn, rows: u16) -> u16 {
+    Some(rows.saturating_sub(d.lead)).filter(|h| *h >= 2).unwrap_or(0)
 }
 
 fn components_resolved(inp: &Input, b: &Block) -> bool {
@@ -4737,5 +4807,94 @@ mod tests {
         let t = frame_text(&mut sc, &doc, 0.0);
         assert!(t.contains("── Reviews ──") && t.contains("PR  Title        N") && t.contains("#1  first        5") && t.contains("#22 the second 120"), "{t}");
         assert!(sc.focusable.contains(&"p1".to_string()) && sc.focusable.contains(&"p2".to_string()));
+    }
+
+    /// A table of `rows` rows after `before` lines of text and before `after` lines.
+    fn tall_table(before: usize, rows: usize, after: usize) -> Doc {
+        let mut blocks: Vec<serde_json::Value> = (0..before).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
+        let trs: Vec<serde_json::Value> = (0..rows).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"pr": format!("#{i}"), "title": format!("row {i}")}})).collect();
+        blocks.push(json!({"type": "table", "id": "prs", "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}], "children": trs}));
+        blocks.extend((0..after).map(|i| json!({"type": "text", "id": format!("a{i}"), "text": format!("after {i}")})));
+        serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap()
+    }
+
+    /// A table taller than the view keeps its header on the view's first rows while its rows
+    /// scroll under it: the titles and the rule, in the columns they had. The rows under the
+    /// header map to the table, not to the rows it hides. When the table's end comes up, its
+    /// last rows push the header out of the view, and after the table nothing of it is left.
+    #[test]
+    fn a_table_s_header_stays_at_the_top_while_its_rows_scroll() {
+        let doc = tall_table(3, 30, 20);
+        let mut sc = Scene::new(&Config::default());
+        let t0 = frame_text(&mut sc, &doc, 0.0);
+        let top = sc.view_top as usize;
+        let line = |t: &str, n: usize| t.lines().nth(top + n).unwrap().trim_end().to_string();
+        let (titles, rule) = (line(&t0, 3), line(&t0, 4));
+        assert!(titles.contains("PR") && titles.contains("Title") && rule.contains("────"), "{t0}");
+        assert!(line(&t0, 0).contains("before 0") && line(&t0, 5).contains("row 0"), "nothing sticks while the header is in view: {t0}");
+        // ten rows down: the header's own rows are 7 and 6 rows above the view; row 5 is first
+        sc.scroll_by(10);
+        let t = frame_text(&mut sc, &doc, 1.0);
+        assert_eq!((line(&t, 0), line(&t, 1)), (titles.clone(), rule.clone()), "{t}");
+        assert!(line(&t, 2).contains("row 7") && !t.contains("row 6") && !t.contains("row 5"), "the rows the header covers are not drawn: {t}");
+        assert_eq!(sc.item_at(sc.view_top), Some("prs"), "the header's rows are the table's");
+        assert_eq!(sc.item_at(sc.view_top + 1), Some("prs"));
+        assert_eq!(sc.item_at(sc.view_top + 2), Some("p7"));
+        // the table's end: its last two rows are all that is left in the view, and the header
+        // still covers them; one row further its titles have left and its rule is on the first
+        // row, pushed out by the table's end
+        let end = sc.item_pos["p29"].0;
+        sc.scroll = end - 1;
+        sc.anchor = None;
+        let t = frame_text(&mut sc, &doc, 2.0);
+        assert_eq!((line(&t, 0), line(&t, 1)), (titles.clone(), rule.clone()), "{t}");
+        assert!(line(&t, 2).contains("after 0"), "{t}");
+        sc.scroll = end;
+        sc.anchor = None;
+        let t = frame_text(&mut sc, &doc, 2.5);
+        assert_eq!(line(&t, 0), rule, "{t}");
+        assert!(line(&t, 1).contains("after 0") && !t.contains("Title"), "{t}");
+        assert_eq!((sc.item_at(sc.view_top), sc.item_at(sc.view_top + 1)), (Some("prs"), Some("a0")));
+        // past it: gone
+        sc.scroll = end + 1;
+        sc.anchor = None;
+        let t = frame_text(&mut sc, &doc, 3.0);
+        assert!(line(&t, 0).contains("after 0") && line(&t, 1).contains("after 1") && !t.contains("Title"), "{t}");
+    }
+
+    /// The pane's pinned head is above the list: a table's header sticks under it, on the
+    /// list's first row, never over it.
+    #[test]
+    fn a_stuck_header_sits_under_the_pane_s_pinned_head() {
+        let mut doc = tall_table(0, 30, 0);
+        doc.purpose = "Open pull requests".into();
+        let mut sc = Scene::new(&Config::default());
+        frame_text(&mut sc, &doc, 0.0);
+        assert!(sc.head_h > 0, "the purpose line is pinned");
+        sc.scroll_by(8);
+        let t = frame_text(&mut sc, &doc, 1.0);
+        let rows: Vec<&str> = t.lines().collect();
+        let top = sc.view_top as usize;
+        assert!(rows[..top].iter().any(|r| r.contains("Open pull requests")) && !rows[..top].iter().any(|r| r.contains("Title")), "{t}");
+        assert!(rows[top].contains("PR") && rows[top].contains("Title") && rows[top + 1].contains("────") && rows[top + 2].contains("row 8"), "{t}");
+    }
+
+    /// Moving the focus up onto a row the stuck header covers brings that row out from under
+    /// it: the focused row is always drawn.
+    #[test]
+    fn the_focus_never_hides_under_a_stuck_header() {
+        let doc = tall_table(0, 30, 0);
+        let mut sc = Scene::new(&Config::default());
+        frame_text(&mut sc, &doc, 0.0);
+        sc.focus = Some("p12".into());
+        sc.scroll = sc.item_pos["p12"].0;
+        sc.anchor = None;
+        frame_text(&mut sc, &doc, 1.0);
+        sc.move_focus(-1);
+        let t = frame_text(&mut sc, &doc, 2.0);
+        let top = sc.view_top as usize;
+        let rows: Vec<&str> = t.lines().collect();
+        assert_eq!(sc.focus.as_deref(), Some("p11"));
+        assert!(rows[top].contains("Title") && rows[top + 2].contains("row 11"), "{t}");
     }
 }

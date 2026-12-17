@@ -224,6 +224,9 @@ its own id.
 - Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (`false` turns off
   the stripes on alternate rows; they are on by default, from the config). The focused row takes
   a ground a step past the stripe, so it reads on a striped row and on a plain one.
+- **A long table keeps its header in view.** Once the titles scroll off the top of the pane they
+  stay on its first rows, over the table's rows, until the table's last row passes; the pane's
+  own pinned head stays above them. A table drawn as cards has no titles to hold.
 - **Narrow panes: rows become cards.** When the pane is too narrow to show every column (text at
   20 cells), each row draws as a card of a few lines instead of a table that hides columns: the
   columns before the first text column lead the first line (a state mark, an id), that text
