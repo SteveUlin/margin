@@ -187,7 +187,7 @@ scrolled: More lines than fit. It should scroll to the cursor's row and show tha
 [controls::toggle] An on/off switch.
 off: Off and unfocused.
 on: On and unfocused. On and off must be told apart without relying on colour alone.
-focused: On, with the labels "no" and "yes" and the keyboard here. Check the focus is visible.
+focused: On, with the labels "no" and "yes" and the keyboard here. The focus is a line under the switch and the label in bold. Check the line shows at every width, the too-narrow one included, where there is no label to embolden.
 
 [controls::slider] A number between two bounds, moved a step at a time.
 default: 40 of 100, unfocused. Check the knob's place matches the number shown.

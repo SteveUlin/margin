@@ -560,18 +560,21 @@ impl Toggle {
 }
 
 /// Draw a toggle on the first row of `r`: a three-cell switch, its knob at the right and lit
-/// when on, then the label of its state.
+/// when on, then the label of its state. With the keyboard ([`Focus::On`]) the switch is
+/// underlined and the label bold: the line is on the switch because a toggle cut to its switch,
+/// or to part of it, has no label left to show the focus.
 pub fn toggle(g: &mut Grid, r: Rect, t: &Toggle, o: &Opts, clip: Rect) {
     let own = Rect::new(r.x, r.y, r.w, r.h.min(1)).intersect(clip);
     g.fill(own, Style::default().on(o.ground));
     let dim = Style::fg(o.theme.dim).on(o.ground);
-    let knob = Style::fg(if t.on { o.theme.accent } else { o.theme.dim }).on(o.ground);
+    let focused = |st: Style| if o.focus == Focus::On { st.underline(Underline::Single, None) } else { st };
+    let knob = focused(Style::fg(if t.on { o.theme.accent } else { o.theme.dim }).on(o.ground));
     let x = if t.on {
         let x = g.put_clipped(r.x, r.y, "━━", knob, own);
         g.put_clipped(x, r.y, "●", knob, own)
     } else {
         let x = g.put_clipped(r.x, r.y, "●", knob, own);
-        g.put_clipped(x, r.y, "━━", dim, own)
+        g.put_clipped(x, r.y, "━━", focused(dim), own)
     };
     let label = if t.on { &t.on_label } else { &t.off_label };
     let st = if t.on { Style::fg(o.theme.text).on(o.ground) } else { dim };
@@ -1460,13 +1463,21 @@ mod tests {
         let off = row(22, |g, r, o, clip| toggle(g, r, &t, o, clip));
         assert_lines(
             &off,
-            &[" ●━━ keep the branch", "", ".aaabcccccccccccccccbbb.", "", "a = dim on ground", "b = - on ground", "c = dim on ground bold"],
+            &[" ●━━ keep the branch", "", ".aaabcccccccccccccccbbb.", "", "a = dim on ground ul=single", "b = - on ground", "c = dim on ground bold"],
         );
         assert_eq!(t.handle(&ch(' '), 0.0), Reply::Consumed);
         let on = row(22, |g, r, o, clip| toggle(g, r, &t, o, clip));
         assert_lines(
             &on,
-            &[" ━━● delete the branch", "", ".aaabcccccccccccccccccb.", "", "a = accent on ground", "b = - on ground", "c = text on ground bold"],
+            &[
+                " ━━● delete the branch",
+                "",
+                ".aaabcccccccccccccccccb.",
+                "",
+                "a = accent on ground ul=single",
+                "b = - on ground",
+                "c = text on ground bold",
+            ],
         );
         // too narrow: the switch and what fits of the label; narrower still, the switch cut
         assert_eq!(row(9, |g, r, o, clip| toggle(g, r, &t, o, clip)).lines().next(), Some(" ━━● dele…"));
@@ -1479,6 +1490,35 @@ mod tests {
             (t.handle(&key(Key::Enter), 0.0), t.handle(&key(Key::Esc), 0.0), t.handle(&ch('x'), 0.0)),
             (Reply::Submit, Reply::Cancel, Reply::Ignored)
         );
+    }
+
+    /// A toggle with the keyboard shows it on the switch itself, underlined, and not only in
+    /// the bold of its label: a toggle three cells wide has no label, and drew the same
+    /// focused as not (the gallery's `focused` picture at 3 cells, 2026-12-17). At every width
+    /// that draws anything, on or off, the focused toggle differs from the unfocused one.
+    #[test]
+    fn a_focused_toggle_shows_its_focus_at_every_width() {
+        let th = theme();
+        let shot = |w: u16, on: bool, focus: Focus| {
+            let mut g = Grid::new(w + 2, 1);
+            let a = g.area();
+            toggle(&mut g, Rect::new(1, 0, w, 1), &Toggle::new(on).with_labels("no", "yes"), &Opts { theme: &th, ground: P.bg1, focus }, a);
+            g.to_styled_text(&names())
+        };
+        assert_lines(&shot(3, true, Focus::On), &[" ━━●", "", ".aaa.", "", "a = accent on ground ul=single"]);
+        assert_lines(&shot(3, false, Focus::On), &[" ●━━", "", ".aaa.", "", "a = dim on ground ul=single"]);
+        assert_lines(&shot(3, true, Focus::Off), &[" ━━●", "", ".aaa.", "", "a = accent on ground"]);
+        // the blank between the switch and its label is not underlined: the line is the switch's
+        assert_lines(
+            &shot(8, true, Focus::On),
+            &[" ━━● yes", "", ".aaabcccb.", "", "a = accent on ground ul=single", "b = - on ground", "c = text on ground bold"],
+        );
+        for w in 1..=12 {
+            for on in [false, true] {
+                assert_ne!(shot(w, on, Focus::On), shot(w, on, Focus::Off), "{w} cells, on: {on}");
+                assert_eq!(shot(w, on, Focus::Resting), shot(w, on, Focus::Off), "resting, {w} cells: the keyboard is elsewhere");
+            }
+        }
     }
 
     #[test]
