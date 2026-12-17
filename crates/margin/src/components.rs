@@ -1264,6 +1264,19 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     Drawn { grid: Some(g), lead: top, ..Default::default() }
 }
 
+/// The width of a status row's text column: the left half of the row, less its indent and
+/// glyph. A timer's label uses the same column (`status_result_x`).
+fn status_text_width(w: u16, ind: u16) -> usize {
+    (w / 2).saturating_sub(ind + TX) as usize
+}
+
+/// Where a status row's result starts, given how wide its text came out: two cells after the
+/// text column, or after the text where it runs wider. The status rows and the labelled timers
+/// both place their value here, so a run of them shares one left edge.
+fn status_result_x(w: u16, ind: u16, text_w: u16) -> u16 {
+    (ind + TX + status_text_width(w, ind) as u16 + 2).max(ind + TX + text_w + 2)
+}
+
 fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     let g0 = cx.p.bg0;
     let ind: u16 = indent(depth);
@@ -1720,21 +1733,31 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 ((cx.wall - s).floor() as i64, false)
             };
             let col = if over { p.red } else { p.grey2 };
-            let mut x = put(&mut g, ind, 0, icon::CLOCK, Style::fg(col).on(g0));
-            x = put(&mut g, x + 1, 0, &parts::clock_text(secs), Style::fg(col).on(g0).bold_if(over));
-            if !b.s("label").is_empty() {
-                put(&mut g, x + 2, 0, b.s("label"), Style::fg(p.grey1).on(g0));
-            }
+            let value = parts::clock_text(secs);
+            let x = put(&mut g, ind, 0, icon::CLOCK, Style::fg(col).on(g0));
+            let label = b.s("label");
+            // labelled, it lays out as a status row: the label in the status text's column, the
+            // value in its result column, so a run of checks and timers shares two left edges
+            let vx = if label.is_empty() {
+                x + 1
+            } else {
+                // a label wider than the text column pushes the value along, as a long command
+                // does; it is cut only where the value would otherwise leave the row
+                let room = (w.saturating_sub(ind + TX + 2 + width(&value) as u16) as usize).max(status_text_width(w, ind));
+                let label = truncate(label, room);
+                put(&mut g, ind + TX, 0, &label, Style::fg(p.grey2).on(g0));
+                status_result_x(w, ind, width(&label) as u16)
+            };
+            put(&mut g, vx, 0, &value, Style::fg(col).on(g0).bold_if(over));
             Drawn { grid: Some(g), tick: Some(1.0), ..Default::default() }
         }
         "status" => {
             let state = b.s("state");
             // focused: the command and its result wrap, each in its own column
             let full = in_full(cx, b);
-            let cmdw = (w / 2).saturating_sub(ind + TX) as usize;
-            let cmd = fit_lines(b.s("text"), cmdw, full);
+            let cmd = fit_lines(b.s("text"), status_text_width(w, ind), full);
             let cmd_w = cmd.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
-            let rx = (ind + TX + cmdw as u16 + 2).max(ind + TX + cmd_w + 2);
+            let rx = status_result_x(w, ind, cmd_w);
             let res_cut = width(b.s("result")) > 14;
             let tok_w = if cx.mouse || b.opt("target").is_none() { 0 } else { width(&short("open", &b.id, None)) as u16 + 2 };
             let res = if full && res_cut { wrap(b.s("result"), w.saturating_sub(rx + 1 + tok_w).max(1) as usize) } else { vec![truncate(b.s("result"), 14).into_owned()] };
@@ -4411,6 +4434,32 @@ mod note_tests {
         let wide = wide.replace('\u{a0}', " ");
         assert_eq!(wide.lines().count(), 1, "{wide}");
         assert!(wide.contains("retry budget") && wide.contains("+212 -38 · 6 files"), "{wide}");
+    }
+
+    /// A timer reads as the status rows above it: its label in the status text's column, its
+    /// value in the status result's column, so labels and values each share one left edge.
+    /// Seen on the first `mixed` board picture (2026-12-17): the value came first and the
+    /// labels started wherever their values ended ("2:23:00  freeze lifts in", "47:00  soak
+    /// running for").
+    #[test]
+    fn timers_line_up_their_labels_and_values_with_the_status_rows() {
+        let p = &EVERFOREST;
+        let d = dash_tests::doc(1, json!([
+            {"type": "status", "id": "s", "text": "unit tests", "state": "pass", "result": "412 passed"},
+            {"type": "timer", "id": "t1", "label": "freeze lifts in", "until": "1970-01-01T01:00:00Z"},
+            {"type": "timer", "id": "t2", "label": "soak running for", "since": "1970-01-01T00:00:00Z"},
+            {"type": "timer", "id": "t3", "since": "1970-01-01T00:00:00Z"}]));
+        let (text, grids) = frame(&d, 80, None);
+        let at = |id: &str, what: &str| {
+            let l = grids[id].to_text().lines().next().unwrap().to_string();
+            l.find(what).map(|i| l[..i].chars().count()).unwrap_or_else(|| panic!("no {what:?} on {id}:\n{text}"))
+        };
+        let (tx, rx) = (at("s", "unit tests"), at("s", "412 passed"));
+        assert_eq!((at("t1", "freeze lifts in"), at("t2", "soak running for")), (tx, tx), "the labels start at the status text:\n{text}");
+        assert_eq!((at("t1", "1:00:00"), at("t2", "00:00")), (rx, rx), "the values start at the status result:\n{text}");
+        assert_eq!(grids["t1"].get(tx as u16, 0).unwrap().style.fg, Some(p.grey2), "the label is grey2:\n{text}");
+        // a timer with no label keeps the value beside its icon
+        assert!(at("t3", "00:00") < tx + 2, "{text}");
     }
 
     /// Item 6: italic, strike and link spans, alone and inside bold, drawn with the terminal's
