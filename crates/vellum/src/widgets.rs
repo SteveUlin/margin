@@ -88,6 +88,10 @@ pub struct Theme {
     pub who_colors: Vec<Rgb>,
     /// Overrides by lowercased name.
     pub who_names: HashMap<String, WhoOverride>,
+    /// Badges an app assigned by lowercased name, usually from [`Theme::badge_for_slot`] over a
+    /// registry of the names it has seen, so no two of them share a badge. A name with none
+    /// falls back to the hash.
+    pub who_assigned: HashMap<String, Mark>,
     pub runs: RunTheme,
 }
 
@@ -130,6 +134,7 @@ impl Theme {
             who_glyphs: WHO_GLYPHS.iter().map(|s| s.to_string()).collect(),
             who_colors,
             who_names: HashMap::new(),
+            who_assigned: HashMap::new(),
             runs: RunTheme {
                 ok: Mark::new("▪", p.green),
                 fail: Mark::new("✗", p.red),
@@ -141,15 +146,16 @@ impl Theme {
         }
     }
 
-    /// A name's badge: glyph and color from two different halves of the name's hash, so the
-    /// twelve glyphs and twelve colors give 144 pairs. The same name gives the same badge
-    /// everywhere, whatever its case. An override replaces either half.
+    /// A name's badge: its assigned mark ([`Theme::who_assigned`]) when it has one, else glyph
+    /// and color from two different halves of the name's hash, so the twelve glyphs and twelve
+    /// colors give 144 pairs. The same name gives the same badge everywhere, whatever its case.
+    /// An override replaces either half of either.
     pub fn badge(&self, name: &str) -> Mark {
         let key = name.trim().to_lowercase();
-        let h = name_hash(&key);
-        let pick = |n: usize, bits: u64| if n == 0 { 0 } else { (bits % n as u64) as usize };
-        let mut glyph = self.who_glyphs.get(pick(self.who_glyphs.len(), h >> 32)).cloned().unwrap_or_else(|| "●".into());
-        let mut color = self.who_colors.get(pick(self.who_colors.len(), h & 0xffff_ffff)).copied().unwrap_or_default();
+        let Mark { mut glyph, mut color } = match self.who_assigned.get(&key) {
+            Some(m) => m.clone(),
+            None => self.hashed_badge(&key),
+        };
         if let Some(o) = self.who_names.get(&key) {
             if let Some(g) = &o.glyph {
                 glyph = g.clone();
@@ -159,6 +165,28 @@ impl Theme {
             }
         }
         Mark { glyph, color }
+    }
+
+    /// The hash's badge of a lowercased, trimmed name.
+    fn hashed_badge(&self, key: &str) -> Mark {
+        let h = name_hash(key);
+        let pick = |n: usize, bits: u64| if n == 0 { 0 } else { (bits % n as u64) as usize };
+        let glyph = self.who_glyphs.get(pick(self.who_glyphs.len(), h >> 32)).cloned().unwrap_or_else(|| "●".into());
+        let color = self.who_colors.get(pick(self.who_colors.len(), h & 0xffff_ffff)).copied().unwrap_or_default();
+        Mark { glyph, color }
+    }
+
+    /// The badge of slot `k` in a registry of names: glyph `k % G` and color `(k + k / G) % C`
+    /// for `G` glyphs and `C` colors. The first `G * C` slots are all different pairs (with 12
+    /// and 12, 144), and each run of `G` slots from a multiple of `G` differs in both glyph and
+    /// color when `G <= C`, so the first twelve names an app sees are told apart by either half
+    /// alone. `None` from slot `G * C` on: the app falls back to the hash.
+    pub fn badge_for_slot(&self, k: usize) -> Option<Mark> {
+        let (g, c) = (self.who_glyphs.len(), self.who_colors.len());
+        if k >= g.saturating_mul(c) {
+            return None;
+        }
+        Some(Mark { glyph: self.who_glyphs[k % g].clone(), color: self.who_colors[(k + k / g) % c] })
     }
 
     /// An id's color (a PR number, a ticket key): hashed like a name's, with no glyph.
@@ -1355,6 +1383,60 @@ mod tests {
         assert_eq!(t.badge("ada"), Mark { glyph: hashed.glyph, color: Rgb(1, 2, 3) });
         assert_eq!(t.id_color("PR-12"), t.id_color("pr-12"));
         assert_eq!(text(&who_pieces(&t, "grace")), format!("{}\u{a0}grace", t.badge("grace").glyph));
+    }
+
+    /// Slot `k` is glyph `k % G` and colour `(k + k / G) % C`: the first `G * C` slots are all
+    /// different pairs, each run of `G` slots from a multiple of `G` (0 to 11, 12 to 23, ...)
+    /// differs in both halves, and there is no slot past the last pair. (Every `G` consecutive
+    /// slots cannot differ in both: sliding the window by one would force the colour to repeat
+    /// every `G` slots, leaving only `G` pairs.)
+    #[test]
+    fn slots_give_every_pair_once_and_neighbours_differ_in_both_halves() {
+        let t = th();
+        let (g, c) = (t.who_glyphs.len(), t.who_colors.len());
+        assert_eq!(g * c, 144);
+        let marks: Vec<Mark> = (0..g * c).map(|k| t.badge_for_slot(k).expect("a slot below G*C has a mark")).collect();
+        let pairs: std::collections::HashSet<(String, Rgb)> = marks.iter().map(|m| (m.glyph.clone(), m.color)).collect();
+        assert_eq!(pairs.len(), 144, "144 slots, 144 different pairs");
+        assert_eq!(t.badge_for_slot(144), None);
+        assert_eq!(t.badge_for_slot(usize::MAX), None);
+        assert_eq!(marks[0], Mark { glyph: t.who_glyphs[0].clone(), color: t.who_colors[0] });
+        assert_eq!(marks[13], Mark { glyph: t.who_glyphs[1].clone(), color: t.who_colors[2] });
+        for w in marks.chunks(g) {
+            let gs: std::collections::HashSet<&str> = w.iter().map(|m| m.glyph.as_str()).collect();
+            let cs: std::collections::HashSet<Rgb> = w.iter().map(|m| m.color).collect();
+            assert_eq!((gs.len(), cs.len()), (g, g), "a run of {g} slots differs in glyph and colour");
+        }
+        let mut empty = th();
+        empty.who_glyphs.clear();
+        assert_eq!(empty.badge_for_slot(0), None, "no glyphs, no slots");
+    }
+
+    /// An assigned name draws its assigned mark, whatever its case; an override still wins
+    /// half by half; a name nobody assigned keeps the hash's badge, so pictures drawn without
+    /// a registry do not move.
+    #[test]
+    fn an_assigned_badge_wins_over_the_hash_and_loses_to_an_override() {
+        let plain = th();
+        let mut t = th();
+        let slot = t.badge_for_slot(7).unwrap();
+        t.who_assigned.insert("ada".into(), slot.clone());
+        assert_eq!(t.badge("Ada "), slot);
+        assert_eq!(t.badge("grace"), plain.badge("grace"), "an unassigned name hashes as before");
+        // the fallback is today's hash, computed independently, so a change to it shows here
+        for n in ["grace", "linus", "Margaret", "ken"] {
+            assert_eq!(t.badge(n), hashed_badge(&plain, n), "{n}");
+        }
+        t.who_names.insert("ada".into(), WhoOverride { glyph: Some("λ".into()), color: None });
+        assert_eq!(t.badge("ada"), Mark { glyph: "λ".into(), color: slot.color }, "the override's glyph, the slot's colour");
+        t.who_names.insert("ada".into(), WhoOverride { glyph: None, color: Some(Rgb(1, 2, 3)) });
+        assert_eq!(t.badge("ada"), Mark { glyph: slot.glyph.clone(), color: Rgb(1, 2, 3) });
+    }
+
+    /// The hash's badge computed from the public pieces, independently of `badge`.
+    fn hashed_badge(t: &Theme, name: &str) -> Mark {
+        let h = name_hash(&name.trim().to_lowercase());
+        Mark { glyph: t.who_glyphs[((h >> 32) % 12) as usize].clone(), color: t.who_colors[((h & 0xffff_ffff) % 12) as usize] }
     }
 
     /// A badge's symbol and name are joined by a no-break space: one cell wide, never a place
