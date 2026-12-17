@@ -533,7 +533,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if kind == "bars" {
                 BarChart::new(&bars).draw(&mut g.pen(g0, clip), r, &st);
             } else {
-                picture = ColumnChart::new(&bars).draw(&mut g, r, &st, g0, clip);
+                picture = ColumnChart::new(&bars).draw(&mut g.pen(g0, clip), r, &st);
             }
         }
         "hist" => {

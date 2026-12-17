@@ -548,7 +548,7 @@ mod tests {
         let bars = [Bar::new("Mon", 3.0), Bar::new("Tue", 7.0), Bar::new("Wed", 12.0), Bar::new("Thu", 0.0), Bar::new("Fri", 15.0)];
         let mut g = Grid::new(24, 8);
         let a = g.area();
-        let p = ColumnChart::new(&bars).threshold(10.0).draw(&mut g, a, &s, BG, a).unwrap();
+        let p = ColumnChart::new(&bars).threshold(10.0).draw(&mut g.pen(BG, a), a, &s).unwrap();
         assert_eq!(g.to_text().lines().collect::<Vec<_>>(), ["", "15", "", "10", "", " 5", "", " 0", "   Mon Tue Wed Thu Fri"][1..]);
         assert_eq!(p.rect, Rect::new(3, 0, 21, 7));
         // each column over its name; the one over the threshold in the "over" color

@@ -106,7 +106,7 @@ fn page(w: u16, style: &PlotStyle, data: &Data) -> Page {
     let r = slot(&mut g, right, 13, 8, "columns: names under, a threshold");
     let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let bars: Vec<Bar> = days.iter().zip(&data.runs).map(|(d, v)| Bar::new(d, *v)).collect();
-    pictures.extend(ColumnChart::new(&bars).threshold(14.0).draw(&mut g, r, style, GROUND, all).map(|p| ("columns", p)));
+    pictures.extend(ColumnChart::new(&bars).threshold(14.0).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("columns", p)));
 
     let r = slot(&mut g, right, 23, 9, "histogram: the median marked");
     pictures.extend(Histogram::new(&data.samples).marker(Marker::Median).draw(&mut g, r, style, GROUND, all).map(|p| ("hist", p)));

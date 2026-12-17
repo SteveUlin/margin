@@ -2151,11 +2151,11 @@ impl<'a> ColumnChart<'a> {
         }
     }
 
-    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the columns are the returned
+    /// Draw into `r` on the pen's ground. With [`Marks::Pixels`] the columns are the returned
     /// [`Picture`]; `None` when everything drawn is in the grid.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> Option<Picture> {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return None;
         }
@@ -3114,13 +3114,13 @@ mod tests {
         let s = st();
         let bars = days();
         assert_eq!(
-            render(32, 6, |g, a| ColumnChart::new(&bars).draw(g, a, &s, BG, a)),
+            render(32, 6, |g, a| ColumnChart::new(&bars).draw(&mut g.pen(BG, a), a, &s)),
             ["  ▕", "20🭾", "  ▕        ▃▃▃     ███", "10🭾    ▃▃▃ ███ ▆▆▆ ███", "  ▕▅▅▅ ███ ███ ███ ███ ▂▂▂", "   Mon Tue Wed Thu Fri Sat Sun",]
         );
         // a threshold: a line behind the columns, and the columns over it change color
         let mut g = Grid::new(32, 6);
         let a = g.area();
-        ColumnChart::new(&bars).threshold(10.0).draw(&mut g, a, &s, BG, a);
+        ColumnChart::new(&bars).threshold(10.0).draw(&mut g.pen(BG, a), a, &s);
         // 10 is the top edge of its row: the line is that row's top eighth, level with the tick
         // and with the top of a column of 10; Wed and Fri fill the cell and are crossed, Tue
         // and Thu top out in it and keep it
@@ -3141,20 +3141,20 @@ mod tests {
         assert_eq!(style(11, 2), (Some(s.over), Some(BG)));
         // given widths; labels that would touch are skipped
         assert_eq!(
-            render(16, 4, |g, a| ColumnChart::new(&bars).widths(1, 1).labels(false, true).draw(g, a, &s, BG, a)),
+            render(16, 4, |g, a| ColumnChart::new(&bars).widths(1, 1).labels(false, true).draw(&mut g.pen(BG, a), a, &s)),
             ["    ▃   █", "  ▃ █ ▆ █", "▅ █ █ █ █ ▂", "Mon  Thu Sat"]
         );
         // one label of several reads as the chart's caption (`check…` under four columns):
         // without room for two, the row goes to the columns
         let named = services();
-        assert_eq!(render(10, 4, |g, a| ColumnChart::new(&named).draw(g, a, &s, BG, a)), ["200🭾▅", "150🭾█", "100🭾██", " 50🭾██▂"]);
+        assert_eq!(render(10, 4, |g, a| ColumnChart::new(&named).draw(&mut g.pen(BG, a), a, &s)), ["200🭾▅", "150🭾█", "100🭾██", " 50🭾██▂"]);
         // more columns than cells: one cell each, no gap, the newest kept
         let many: Vec<Bar> = (0..30).map(|i| Bar::new("", (i % 7) as f64)).collect();
-        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["6🭾 ▄█     ▄█", "4🭾███   ▄███", "2🭾███ ▄█████ ▄"]);
+        assert_eq!(render(14, 3, |g, a| ColumnChart::new(&many).draw(&mut g.pen(BG, a), a, &s)), ["6🭾 ▄█     ▄█", "4🭾███   ▄███", "2🭾███ ▄█████ ▄"]);
         // one row: a sparkline; nothing finite: says so; negatives draw nothing
-        assert_eq!(render(14, 1, |g, a| ColumnChart::new(&many).draw(g, a, &s, BG, a)), ["▂▅▇█▃▆█▃▆█▂▅▇█"]);
-        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("a", f64::NAN)]).draw(g, a, &s, BG, a)), [" no data", ""]);
-        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(g, a, &s, BG, a)), ["1.0🭾", "0.5🭾"]);
+        assert_eq!(render(14, 1, |g, a| ColumnChart::new(&many).draw(&mut g.pen(BG, a), a, &s)), ["▂▅▇█▃▆█▃▆█▂▅▇█"]);
+        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("a", f64::NAN)]).draw(&mut g.pen(BG, a), a, &s)), [" no data", ""]);
+        assert_eq!(render(9, 2, |g, a| ColumnChart::new(&[Bar::new("", -3.0), Bar::new("", -1.0)]).draw(&mut g.pen(BG, a), a, &s)), ["1.0🭾", "0.5🭾"]);
     }
 
     #[test]
@@ -3333,7 +3333,7 @@ mod tests {
                         x_labels: n.is_multiple_of(2),
                         threshold: thr,
                     }
-                    .draw(g, r, s, BG, clip)
+                    .draw(&mut g.pen(BG, clip), r, s)
                     .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
@@ -3485,7 +3485,7 @@ mod tests {
             let rows = render(w, h, |g, a| match kind {
                 0 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &st()),
                 1 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &blocks()),
-                2 => ColumnChart::new(&bars).draw(g, a, &st(), BG, a),
+                2 => ColumnChart::new(&bars).draw(&mut g.pen(BG, a), a, &st()),
                 3 => Histogram::new(&values).draw(g, a, &st(), BG, a),
                 _ => Scatter::new(&points).draw(g, a, &st(), BG, a),
             });
@@ -3671,7 +3671,7 @@ mod tests {
             let mut g = Grid::new(30, 6);
             let a = g.area();
             LinePlot::new(&[Series::new("p99", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g.pen(BG, a), r, &s);
-            ColumnChart::new(&bars).draw(&mut g, r, &s, BG, a);
+            ColumnChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
             Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g, r, &s, BG, a);
             Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g, r, &s, BG, a);
             BarChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
