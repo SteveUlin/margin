@@ -634,6 +634,16 @@ fn new_grid(w: u16, h: u16, ground: Rgb) -> Grid {
     g
 }
 
+/// The first `rows` rows of `g`, `top` blank rows of `ground` above them: a grid cut to what
+/// was drawn, or lowered under a gap.
+fn reframe(g: &Grid, rows: u16, top: u16, ground: Rgb) -> Grid {
+    let mut out = Grid::new(g.area().w, rows + top);
+    let a = out.area();
+    Pen::new(&mut out, a, ground, a);
+    out.blit(g, 0, rows, 0, top as i32, a);
+    out
+}
+
 /// An inline span of rich text.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Span {
@@ -3469,8 +3479,9 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         // a table that isn't in the doc (a ghost from before this pane opened) lays itself out
         .unwrap_or_else(|| Rc::new(table_layout_of(b, depth, w, &th, cx.sorts)));
     let empty = b.opt("empty").filter(|_| b.children.is_empty());
-    let mut g = new_grid(w, 2 + empty.is_some() as u16, g0);
+    let mut g = Grid::new(w, 2 + empty.is_some() as u16);
     let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
     let used = match &lay.cards {
         // cards carry no column titles: the rule alone, as wide as the cards, and on it the
         // column the cards are sorted by, since no title is there to carry the arrow
@@ -3479,10 +3490,10 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
                 .sort
                 .map(|(i, d)| format!("{} {}", if lay.cols[i].title.is_empty() { &lay.keys[i] } else { &lay.cols[i].title }, d.arrow()))
                 .unwrap_or_default();
-            widgets::rule(&mut g.pen(g0, a), lay.ind, 0, c.w, &by, &th);
+            widgets::rule(&mut pen, lay.ind, 0, c.w, &by, &th);
             1
         }
-        None => widgets::table_header(&mut g.pen(g0, a), lay.ind, 0, &lay.cols, &lay.slots, &th),
+        None => widgets::table_header(&mut pen, lay.ind, 0, &lay.cols, &lay.slots, &th),
     };
     // a title is the button that sorts by its column
     let mut buttons = Vec::new();
@@ -3497,23 +3508,17 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     }
     let mut rows = used;
     if let Some(e) = empty {
-        put(&mut g, lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1).on(g0).italic());
+        pen.put(lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1).italic());
         rows += 1;
     }
-    if rows < g.area().h {
-        let mut cut = new_grid(w, rows, g0);
-        let ca = cut.area();
-        cut.blit(&g, 0, rows, 0, 0, ca);
-        g = cut;
+    if rows < a.h {
+        g = reframe(&g, rows, 0, g0);
     }
     // in a note, a table stands a row clear of the paragraph above it
     let (par, prev) = family(cx, b);
     let top = prose_gap(par, prev, b).unwrap_or(0);
     if top > 0 {
-        let mut tall = new_grid(w, rows + top, g0);
-        let ta = tall.area();
-        tall.blit(&g, 0, rows, 0, top as i32, ta);
-        g = tall;
+        g = reframe(&g, rows, top, g0);
         buttons.iter_mut().for_each(|bt| bt.1 += top);
     }
     Drawn { grid: Some(g), lead: top, buttons, ..Default::default() }
@@ -3547,9 +3552,9 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
         })
         .collect();
     let Some(card) = &lay.cards else {
-        let mut g = new_grid(w, 2, g0);
+        let mut g = Grid::new(w, 2);
         let a = g.area();
-        widgets::table_footer(&mut g.pen(g0, a), lay.ind, 0, &lay.cols, &lay.slots, &cells, &th);
+        widgets::table_footer(&mut Pen::new(&mut g, a, g0, a), lay.ind, 0, &lay.cols, &lay.slots, &cells, &th);
         return Drawn { grid: Some(g), ..Default::default() };
     };
     let bold: Vec<Vec<Piece>> = cells.into_iter().map(|ps| ps.into_iter().map(|(s, st)| (s, st.bold())).collect()).collect();
@@ -3559,11 +3564,12 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     let lines: Vec<Vec<Piece>> =
         widgets::table_card(&th, &lay.cols, card, &bold, true).into_iter().filter(|l| l.iter().any(|(s, _)| !s.trim().is_empty())).collect();
     let rows = lines.len().clamp(1, 40) as u16;
-    let mut g = new_grid(w, rows + 1, g0);
+    let mut g = Grid::new(w, rows + 1);
     let a = g.area();
-    widgets::rule(&mut g.pen(g0, a), lay.ind, 0, card.w, "", &th);
+    let mut pen = Pen::new(&mut g, a, g0, a);
+    widgets::rule(&mut pen, lay.ind, 0, card.w, "", &th);
     for (y, l) in lines.iter().enumerate().take(rows as usize) {
-        widgets::put_pieces(&mut g.pen(g0, a), lay.ind, y as u16 + 1, l);
+        widgets::put_pieces(&mut pen, lay.ind, y as u16 + 1, l);
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
