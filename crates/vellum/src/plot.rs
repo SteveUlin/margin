@@ -15,7 +15,7 @@
 //!   columns). A plot too narrow for its labels uses its whole height for the data instead.
 //! - **Plots.** One-row plots return [`Piece`]s of an exact cell width, so they sit in a table
 //!   cell or a row ([`Sparkline::pieces`], [`heat_pieces`], [`box_pieces`], [`BarChart::rows`]);
-//!   the rest draw into a [`Grid`] within a [`Rect`] on the ground the caller supplies
+//!   the rest draw through a [`Pen`] within a [`Rect`], on its ground and inside its clip
 //!   ([`LinePlot`], [`ColumnChart`], [`Histogram`], [`Scatter`], [`Heatmap`]).
 //!
 //! On a terminal that shows images the same plots draw their marks as pixels: set
@@ -103,7 +103,6 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use crate::color::{Palette, Rgb, EVERFOREST};
-use crate::grid::Grid;
 use crate::image::{Picture, Reported};
 use crate::layout::Rect;
 use crate::pen::Pen;
@@ -493,7 +492,7 @@ impl Braille {
     /// Draw the lit cells with their top left at (x, y) on the pen's ground; blank cells are
     /// left alone.
     pub fn draw(&self, pen: &mut Pen, x: u16, y: u16) {
-        draw_cells(pen.g, x, y, self.w, self.h, pen.ground, pen.clip, |cx, cy| self.cell(cx, cy));
+        draw_cells(pen, x, y, self.w, self.h, |cx, cy| self.cell(cx, cy));
     }
 }
 
@@ -555,22 +554,23 @@ impl Blocks {
         }
     }
 
-    /// Draw the filled cells with their top left at (x, y) on `ground`; blank cells are left alone.
-    pub fn draw(&self, g: &mut Grid, x: u16, y: u16, ground: Rgb, clip: Rect) {
-        draw_cells(g, x, y, self.w, self.h, ground, clip, |cx, cy| self.cell(cx, cy));
+    /// Draw the filled cells with their top left at (x, y) on the pen's ground; blank cells are
+    /// left alone.
+    pub fn draw(&self, pen: &mut Pen, x: u16, y: u16) {
+        draw_cells(pen, x, y, self.w, self.h, |cx, cy| self.cell(cx, cy));
     }
 }
 
-/// Put a canvas's non-blank cells on the grid, visiting only the cells inside `clip`.
-// private: the grid, the ground and the clip are one `Pen` once the canvases take one
-#[allow(clippy::too_many_arguments)]
-fn draw_cells(g: &mut Grid, x: u16, y: u16, w: u16, h: u16, ground: Rgb, clip: Rect, cell: impl Fn(u16, u16) -> Option<(char, Rgb)>) {
-    let clip = clip.intersect(g.area()).intersect(Rect::new(x, y, w, h));
+/// Put a canvas's non-blank cells on the pen's ground, visiting only the cells inside both the
+/// pen's clip and the canvas.
+fn draw_cells(pen: &mut Pen, x: u16, y: u16, w: u16, h: u16, cell: impl Fn(u16, u16) -> Option<(char, Rgb)>) {
+    let mut pen = pen.g.pen(pen.ground, pen.clip.intersect(Rect::new(x, y, w, h)));
+    let clip = pen.clip;
     let mut b = [0u8; 4];
     for ty in clip.y..clip.bottom() {
         for tx in clip.x..clip.right() {
             if let Some((c, color)) = cell(tx - x, ty - y) {
-                g.put_clipped(tx, ty, c.encode_utf8(&mut b), Style::fg(color).on(ground), clip);
+                pen.put(tx, ty, c.encode_utf8(&mut b), Style::fg(color));
             }
         }
     }
@@ -1673,7 +1673,7 @@ impl<'a> LinePlot<'a> {
                     canvas.set(c as i32, e, color);
                 }
             }
-            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
+            canvas.draw(&mut pen, bx16, r.y);
             if let Some(t) = thr {
                 edge_threshold(&mut pen, &canvas, bx, by, (rows.frac(t) * canvas.levels() as f64).round() as i32, st);
             }
@@ -2022,7 +2022,7 @@ impl ColPlan {
             canvas.fill(x0 as i32, (x0 + bw - 1) as i32, self.eighths(v, gw), color(k, v));
         }
         if let Ok(bx16) = u16::try_from(bx) {
-            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
+            canvas.draw(pen, bx16, r.y);
         }
         if let Some(t) = thr.filter(|t| t.is_finite() && *t > 0.0 && self.scale(gw).holds(*t)) {
             edge_threshold(pen, &canvas, bx, r.y as i64, self.eighths(t, gw), st);
@@ -2608,7 +2608,7 @@ pub fn box_pieces(samples: &[f64], width: u16, bounds: Bounds, st: &PlotStyle) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::assert_lines;
+    use crate::grid::{assert_lines, Grid};
     use crate::widgets::pieces_width;
 
     const BG: Rgb = EVERFOREST.bg0;
@@ -2743,7 +2743,7 @@ mod tests {
         }
         b.set(-1, 4, c0);
         b.set(6, 4, c0);
-        assert_eq!(render(6, 2, |g, a| b.draw(g, 0, 0, BG, a)), ["   ▂▅█", "▁▄▇███"]);
+        assert_eq!(render(6, 2, |g, a| b.draw(&mut g.pen(BG, a), 0, 0)), ["   ▂▅█", "▁▄▇███"]);
         b.fill(0, 99, 99, c0);
         assert_eq!((b.height(0), b.height(5), b.height(6)), (16, 16, 0));
         b.fill(0, 5, -3, c0);
@@ -3661,7 +3661,7 @@ mod tests {
             }
             let mut g = Grid::new(gw, gh);
             c.draw(&mut g.pen(BG, clip), r.x, r.y);
-            k.draw(&mut g, r.x, r.y, BG, clip);
+            k.draw(&mut g.pen(BG, clip), r.x, r.y);
         }
     }
 

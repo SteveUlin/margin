@@ -334,7 +334,7 @@ impl Scatter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::assert_lines;
+    use crate::grid::{assert_lines, Grid};
 
     const BG: Rgb = EVERFOREST.bg0;
     const CELL: CellPx = CellPx { w: 10, h: 20 };
