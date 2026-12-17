@@ -1124,7 +1124,7 @@ fn entries() -> Vec<Entry> {
         entry!(picture, "plot::Scatter::draw", "pixels", Fixed(CHART), |s| Scatter::new(&points()).draw(&mut s.g.pen(GROUND, s.clip), s.clip, &st().marks(s.pixels))),
         entry!(exact, "plot::heat_pieces", "default", Fixed(STRIP), |s| plot::heat_pieces(&LATENCY, s.w, Bounds::default(), &st())),
         entry!(exact, "plot::heat_pieces", "missing", Fixed([(20, 1), (12, 1), (5, 1)]), |s| plot::heat_pieces(&GAPPY, s.w, Bounds::default(), &st())),
-        entry!(rect, "plot::Heatmap::draw", "default", Fixed([(40, 3), (28, 3), (9, 3)]), |s| Heatmap::new(&HEAT).draw(&mut s.g, s.clip, &st(), GROUND, s.clip)),
+        entry!(rect, "plot::Heatmap::draw", "default", Fixed([(40, 3), (28, 3), (9, 3)]), |s| Heatmap::new(&HEAT).draw(&mut s.g.pen(GROUND, s.clip), s.clip, &st())),
         entry!(exact, "plot::box_pieces", "default", Fixed([(32, 1), (20, 1), (5, 1)]), |s| plot::box_pieces(&samples(), s.w, Bounds::default(), &st())),
         entry!(exact, "plot::box_pieces", "empty", Fixed([(32, 1), (20, 1), (5, 1)]), |s| plot::box_pieces(&[], s.w, Bounds::default(), &st())),
         entry!(over, "plot::Braille::draw", "sine", Fixed([(40, 4), (24, 3), (8, 2)]), |s| sine(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),

@@ -522,7 +522,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
         "heat" => {
             let rows: Vec<(&str, &[f64])> = raw.iter().map(|s| (s.0.as_str(), s.1.as_slice())).collect();
-            Heatmap::new(&rows).draw(&mut g, r, &st, g0, clip);
+            Heatmap::new(&rows).draw(&mut g.pen(g0, clip), r, &st);
         }
         "bars" | "columns" => {
             let vals = raw.first().map(|s| s.1.clone()).unwrap_or_default();

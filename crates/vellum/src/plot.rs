@@ -2524,9 +2524,9 @@ impl<'a> Heatmap<'a> {
 
     /// Draw one strip a row into `r`, as many as fit; returns the rows used. With no finite
     /// value it says `no data` in the middle of `r`, as every plot does, and has used all of it.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> u16 {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> u16 {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return 0;
         }
@@ -3246,15 +3246,18 @@ mod tests {
         assert_eq!(text(&heat_pieces(&LAT, 4, Bounds::new(0.0, 40.0), &s)), "▒█▒▓", "longer: bucket means");
         let rows: [(&str, &[f64]); 2] = [("web", &LAT), ("db", &P50)];
         assert_eq!(
-            render(24, 3, |g, a| assert_eq!(Heatmap::new(&rows).draw(g, a, &s, BG, a), 2)),
+            render(24, 3, |g, a| assert_eq!(Heatmap::new(&rows).draw(&mut g.pen(BG, a), a, &s), 2)),
             ["web ░░░▒▒██▒░░░░▓█▓░", "db  ░░░░░░░░░░░░░░░░", ""]
         );
-        assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&rows).bounds(Bounds::new(0.0, 16.0)).draw(g, a, &s, BG, a), 1)), ["w… █████"]);
+        assert_eq!(
+            render(8, 1, |g, a| assert_eq!(Heatmap::new(&rows).bounds(Bounds::new(0.0, 16.0)).draw(&mut g.pen(BG, a), a, &s), 1)),
+            ["w… █████"]
+        );
         // resampled, a shorter row ends where its values end: blank, not the missing mark
         let uneven: [(&str, &[f64]); 2] = [("", &LAT), ("", &LAT[..8])];
-        assert_eq!(render(8, 2, |g, a| _ = Heatmap::new(&uneven).draw(g, a, &s, BG, a)), ["░░▓▓░░█▒", "░░▓▓"]);
-        assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 1)), ["no data"]);
-        assert_eq!(render(8, 3, |g, a| assert_eq!(Heatmap::new(&[]).draw(g, a, &s, BG, a), 3)), ["", "no data", ""]);
+        assert_eq!(render(8, 2, |g, a| _ = Heatmap::new(&uneven).draw(&mut g.pen(BG, a), a, &s)), ["░░▓▓░░█▒", "░░▓▓"]);
+        assert_eq!(render(8, 1, |g, a| assert_eq!(Heatmap::new(&[]).draw(&mut g.pen(BG, a), a, &s), 1)), ["no data"]);
+        assert_eq!(render(8, 3, |g, a| assert_eq!(Heatmap::new(&[]).draw(&mut g.pen(BG, a), a, &s), 3)), ["", "no data", ""]);
         // box rows: one scale for several rows, or each its own
         assert_eq!(text(&box_pieces(&LAT, 30, Bounds::new(0.0, 50.0), &s)), "       ├▒▒█▒▒▒▒▒▒▒────────┤   ");
         let samples = [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 9.0, f64::NAN];
@@ -3371,7 +3374,7 @@ mod tests {
             (
                 "heatmap",
                 Box::new(|g: &mut Grid| {
-                    Heatmap { rows: &rows, bounds }.draw(g, r, s, BG, clip);
+                    Heatmap { rows: &rows, bounds }.draw(&mut g.pen(BG, clip), r, s);
                     None
                 }),
             ),
@@ -3675,7 +3678,7 @@ mod tests {
             Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g.pen(BG, a), r, &s);
             Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g.pen(BG, a), r, &s);
             BarChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
-            Heatmap::new(&[("web", &LAT)]).draw(&mut g, r, &s, BG, a);
+            Heatmap::new(&[("web", &LAT)]).draw(&mut g.pen(BG, a), r, &s);
             assert_eq!(g.to_text().lines().count(), 6);
         }
     }
