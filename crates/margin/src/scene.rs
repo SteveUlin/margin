@@ -991,7 +991,8 @@ impl Scene {
         let (w, h) = (inp.w.max(20), inp.h.max(8));
         let mut g = Grid::new(w, h);
         let a = g.area();
-        g.fill(a, Style::default().on(p.bg0));
+        // the pane's pen: everything below writes on its ground or lends another from it
+        let mut pen = Pen::new(&mut g, a, p.bg0, a);
         let mut wake = Wake::default();
         // the next block to expire goes on time, with no key pressed
         if let Some(at) = crate::doc::next_expiry(&inp.doc.blocks, inp.wall) {
@@ -1672,36 +1673,36 @@ impl Scene {
         // the head's lines wrap (HEAD_WRAP rows each), but the list keeps at least 4 rows
         let head_max = (head.len() * if inp.view.head_folded { 1 } else { HEAD_WRAP }).min(full_h.saturating_sub(5) as usize) as u16;
         self.head_h = if glance {
-            let mut rows = self.draw_head(&mut g.pen(p.bg0, a), &head, inp, top..vbot_full.max(top), true, &mut wake);
+            let mut rows = self.draw_head(&mut pen, &head, inp, top..vbot_full.max(top), true, &mut wake);
             // the title bar has no room for what changed at this width: it closes the strip
             let y = top + rows;
             if y < vbot_full && !meta_fits {
-                let x = g.put(2, y, icon::CLOCK, Style::fg(p.grey1).on(p.bg0));
+                let x = pen.put(2, y, icon::CLOCK, Style::fg(p.grey1));
                 let mut x = x + 2;
                 if !meta_new.is_empty() {
-                    x = g.put(x, y, &meta_new, Style::fg(p.orange).on(p.bg0)) + 1;
-                    x = g.put(x, y, "·", Style::fg(p.grey1).on(p.bg0)) + 1;
+                    x = pen.put(x, y, &meta_new, Style::fg(p.orange)) + 1;
+                    x = pen.put(x, y, "·", Style::fg(p.grey1)) + 1;
                 }
-                g.put_clipped(x, y, &meta_age, Style::fg(p.grey1).on(p.bg0), Rect::new(0, y, w.saturating_sub(1), 1));
+                pen.g.pen(pen.ground, Rect::new(0, y, w.saturating_sub(1), 1)).put(x, y, &meta_age, Style::fg(p.grey1));
                 rows += 1;
             }
             rows
         } else if show_head {
-            let rows = self.draw_head(&mut g.pen(p.bg0, a), &head, inp, top..top + head_max, false, &mut wake);
+            let rows = self.draw_head(&mut pen, &head, inp, top..top + head_max, false, &mut wake);
             // a thin rule under it: the head is the pane's, the rows below scroll
             for x in 1..lw.saturating_sub(1) {
-                g.put(x, top + rows, "─", Style::fg(p.bg2).on(p.bg0));
+                pen.put(x, top + rows, "─", Style::fg(p.bg2));
             }
             // the rule folds the head (`zh`): a chevron at its left, down while open and up
             // while folded, and the whole rule answers a click
-            g.put(2, top + rows, if inp.view.head_folded { icon::CHEVRON_UP } else { icon::DOWN }, Style::fg(p.grey0).on(p.bg0));
-            g.put(3, top + rows, " ", Style::default().on(p.bg0));
+            pen.put(2, top + rows, if inp.view.head_folded { icon::CHEVRON_UP } else { icon::DOWN }, Style::fg(p.grey0));
+            pen.put(3, top + rows, " ", Style::default());
             if folded_needs > 0 {
                 // purple is his color: the one thing a folded head must not hide
                 let t = format!(" {folded_needs} need{} you ", if folded_needs == 1 { "s" } else { "" });
                 let x = lw.saturating_sub(width(&t) as u16 + 2);
                 if x > 6 {
-                    g.put(x, top + rows, &t, Style::fg(p.purple).on(p.bg0));
+                    pen.put(x, top + rows, &t, Style::fg(p.purple));
                 }
             }
             self.hits.push((1, top + rows, lw.saturating_sub(2), "mg:headfold".into()));
@@ -1781,7 +1782,7 @@ impl Scene {
             let Some(src) = &d.grid else { continue };
             let off = self.retained.get(&it.id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32;
             let sy = vtop as i32 + *iy + off - self.scroll;
-            g.blit(src, 0, *rows, ix, sy, clip);
+            pen.g.blit(src, 0, *rows, ix, sy, clip);
             for (bx, by, bw, tok) in &d.buttons {
                 let yy = sy + *by as i32;
                 if *by < *rows && yy >= vtop as i32 && yy < vbot as i32 {
@@ -1812,11 +1813,16 @@ impl Scene {
                         // table row's ground is the pane's or its stripe
                         let stripe = matches!(kind, Some("tr")).then(|| crate::theme::current().zebra_ground);
                         for x in rx..rx.saturating_add(rw) {
-                            if g.get(x, yy as u16).map(|c| c.style.bg == Some(p.bg0) || (stripe.is_some() && c.style.bg == stripe)).unwrap_or(false) {
-                                g.tint(Rect::new(x, yy as u16, 1, 1), fg0);
+                            if pen
+                                .g
+                                .get(x, yy as u16)
+                                .map(|c| c.style.bg == Some(p.bg0) || (stripe.is_some() && c.style.bg == stripe))
+                                .unwrap_or(false)
+                            {
+                                pen.g.tint(Rect::new(x, yy as u16, 1, 1), fg0);
                             }
                         }
-                        g.put(rx, yy as u16, "▌", Style::fg(p.purple).on(fg0));
+                        pen.on(fg0).put(rx, yy as u16, "▌", Style::fg(p.purple));
                     }
                 }
             }
@@ -1828,7 +1834,7 @@ impl Scene {
                     for r in 0..*rows {
                         let yy = sy + r as i32;
                         if yy >= vtop as i32 && yy < vbot as i32 {
-                            g.put(gx, yy as u16, "▎", Style::fg(col).on(p.bg0));
+                            pen.put(gx, yy as u16, "▎", Style::fg(col));
                         }
                     }
                 }
@@ -1853,23 +1859,23 @@ impl Scene {
                 if let Some((t, col)) = note {
                     let t = truncate(&t, rw.saturating_sub(4) as usize).into_owned();
                     let x = (rx + rw).saturating_sub(width(&t) as u16 + 1);
-                    g.put(x.saturating_sub(1), sy as u16, " ", Style::default().on(p.bg0));
-                    g.put(x, sy as u16, &t, Style::fg(col).on(p.bg0).italic());
+                    pen.put(x.saturating_sub(1), sy as u16, " ", Style::default());
+                    pen.put(x, sy as u16, &t, Style::fg(col).italic());
                 }
             }
             // `i`: the row's id at its right edge, over whatever sits there
             if self.show_ids && sy >= vtop as i32 && sy < vbot as i32 && !it.id.starts_with('~') {
                 let iw_ = width(&it.id) as u16;
                 let x = (rx + rw).saturating_sub(iw_ + 1);
-                g.put(x.saturating_sub(1), sy as u16, " ", Style::default().on(p.bg0));
-                g.put(x, sy as u16, &it.id, Style::fg(p.grey1).on(p.bg0).italic());
+                pen.put(x.saturating_sub(1), sy as u16, " ", Style::default());
+                pen.put(x, sy as u16, &it.id, Style::fg(p.grey1).italic());
             }
             // sulin's open notes on this row: the reaction's glyph in the gutter, over the bar
             if let Some((_, nd)) = crate::store::notes_on(inp.doc, inp.state, &it.id).first() {
                 let yy = sy;
                 if yy >= vtop as i32 && yy < vbot as i32 {
                     let gl = note_glyph(nd.value["r"].as_str().unwrap_or(""));
-                    g.put(gx, yy as u16, gl, Style::fg(p.purple).on(p.bg0).bold());
+                    pen.put(gx, yy as u16, gl, Style::fg(p.purple).bold());
                 }
             }
             if let Some(picture) = d.picture.take() {
@@ -1905,7 +1911,7 @@ impl Scene {
             {
                 continue;
             }
-            g.blit(src, 0, *rows, ix, at, clip);
+            pen.g.blit(src, 0, *rows, ix, at, clip);
             self.hits.retain(|h| !((h.1 as i32) >= at && h.1 < vbot && h.0 >= ix && h.0 < ix.saturating_add(iw)));
             self.stuck.push((at as u16, *rows, it.id.clone()));
         }
@@ -1942,7 +1948,7 @@ impl Scene {
             if first >= last {
                 continue;
             }
-            g.blit(src, d.lead, hdr, ix, at, clip);
+            pen.g.blit(src, d.lead, hdr, ix, at, clip);
             // what the header covers can no longer be pressed; the header's own buttons can
             self.hits.retain(|h| !((h.1 as i32) >= first && (h.1 as i32) < last && h.0 >= ix && h.0 < ix.saturating_add(iw)));
             for (bx, by, bw, tok) in &d.buttons {
@@ -1987,7 +1993,7 @@ impl Scene {
             }
             self.detail_max = lines.len().saturating_sub(body.h as usize);
             self.detail_scroll = self.detail_scroll.min(self.detail_max);
-            let hits = crate::detail::draw(&mut g, r, panel_side, &lines, self.detail_scroll, &buttons, p);
+            let hits = crate::detail::draw(pen.g, r, panel_side, &lines, self.detail_scroll, &buttons, p);
             if self.focus.is_some() {
                 self.hits.extend(hits);
             }
@@ -2004,7 +2010,7 @@ impl Scene {
             let sx = lw.saturating_sub(1);
             for y in vtop..vtop + self.view_h {
                 let on = y >= ty && y < ty + thumb;
-                g.put(sx, y, if on { "┃" } else { "│" }, Style::fg(if on { p.grey0 } else { p.bg2 }).on(p.bg0));
+                pen.put(sx, y, if on { "┃" } else { "│" }, Style::fg(if on { p.grey0 } else { p.bg2 }));
             }
         }
 
@@ -2016,7 +2022,7 @@ impl Scene {
             (_, false) => Ring::Flow { stops: stops.iter().map(|c| c.mix(p.bg3, 0.55)).collect(), period: inp.cfg.ring_period },
         };
         let ring_m = if focus_on && inp.cfg.ring == "flow" { m } else { Motion::off() };
-        parts::rule(&mut g.pen(p.bg0, a), boxr.x, boxr.y, boxr.w, &ring, now, ring_m);
+        parts::rule(&mut pen, boxr.x, boxr.y, boxr.w, &ring, now, ring_m);
         ring.wake(now, ring_m, &mut wake);
         // title pill and meta set into the top edge
         let ic = inp.doc.icon.clone().unwrap_or_else(|| icon::PLAN.to_string());
@@ -2028,11 +2034,11 @@ impl Scene {
             // the tabs stand where the title would: the tab on screen's label is the title, and
             // the others say where else to look. A strip (glance mode) gets the chooser
             let tw = w.saturating_sub(4 + if mw > 0 { mw + 2 } else { 0 });
-            let (hits, end) = crate::tabs::draw(&mut g.pen(p.bg0, Rect::new(2, 0, tw, 1)), &self.tabs, self.tab, focus_on, glance, p);
+            let (hits, end) = crate::tabs::draw(&mut pen.g.pen(pen.ground, Rect::new(2, 0, tw, 1)), &self.tabs, self.tab, focus_on, glance, p);
             self.hits.extend(hits.into_iter().map(|(x, bw, tok)| (x, 0, bw, tok)));
             end
         } else {
-            parts::pill(&mut g.pen(p.bg0, a), 2, 0, &title, parts::Pill { fill: pb, ink: pf })
+            parts::pill(&mut pen, 2, 0, &title, parts::Pill { fill: pb, ink: pf })
         };
         // since-you-looked badge beside the title: how many blocks carry a live change bar, readable
         // from across the tab. The count comes latched from flatten (unseen_n), so a handler writing
@@ -2043,7 +2049,7 @@ impl Scene {
         if inp.activity.iter().find(|x| x.agent.is_empty()).map(|x| x.state == "waiting").unwrap_or(false) {
             let pill = format!(" {} waiting on you ", icon::HOURGLASS);
             if tx + width(&pill) as u16 + 2 < w.saturating_sub(mw + 2) {
-                tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, &pill, parts::Pill { fill: p.purple, ink: p.bg0 });
+                tx = parts::pill(&mut pen, tx + 1, 0, &pill, parts::Pill { fill: p.purple, ink: p.bg0 });
             }
         }
         // the stop flag, while it is up: a filled red pill. Stopping itself is a key (`S`), the
@@ -2052,7 +2058,7 @@ impl Scene {
         if self.stopped && self.linked {
             let pill = " ⏹ STOPPED ";
             if tx + width(pill) as u16 + 2 < room0 {
-                tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, pill, parts::Pill { fill: p.red, ink: p.bg0 });
+                tx = parts::pill(&mut pen, tx + 1, 0, pill, parts::Pill { fill: p.red, ink: p.bg0 });
             }
         }
         // row notes: review mode says it is on (`c` turns it on and off: a mode with nothing on
@@ -2064,7 +2070,7 @@ impl Scene {
             // the short form where the long one has no room: the marker itself must not go
             for pill in [" ✎ REVIEW ", " ✎ "] {
                 if tx + width(pill) as u16 + 2 < room {
-                    tx = parts::pill(&mut g.pen(p.bg0, a), tx + 1, 0, pill, parts::Pill { fill: p.purple, ink: p.bg0 });
+                    tx = parts::pill(&mut pen, tx + 1, 0, pill, parts::Pill { fill: p.purple, ink: p.bg0 });
                     break;
                 }
             }
@@ -2072,15 +2078,15 @@ impl Scene {
         if draft > 0 {
             let t = format!(" {draft} note{} ", if draft == 1 { "" } else { "s" });
             if tx + width(&t) as u16 + 2 < room {
-                parts::tag(&mut g.pen(p.bg0, a), tx + 1, 0, &t, p.purple);
+                parts::tag(&mut pen, tx + 1, 0, &t, p.purple);
             }
         }
         if meta_fits {
             // "3 new" in the change bars' orange, the age dim beside it
             let x = w.saturating_sub(mw + 2);
-            g.put(x, 0, &meta, Style::fg(p.grey1).on(p.bg0));
+            pen.put(x, 0, &meta, Style::fg(p.grey1));
             if !meta_new.is_empty() {
-                g.put(x + 1, 0, &meta_new, Style::fg(p.orange).on(p.bg0));
+                pen.put(x + 1, 0, &meta_new, Style::fg(p.orange));
             }
         }
 
@@ -2094,11 +2100,12 @@ impl Scene {
                 // its own band: a faint blue (the author's colour) across the row, so what's happening
                 // now reads apart from the content above (sulin, 2026-11-08)
                 let band = p.blue.mix(p.bg0, 0.84);
-                g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(band));
+                pen.on(band).fill(Rect::new(1, help_y, w.saturating_sub(2), 1));
                 // its ends: Powerline's slanted-bottom caps in the band's colour (sulin picked them
                 // from a row of options, 2026-11-08)
-                g.put(1, help_y, STRIP_CAP_L, Style::fg(band).on(p.bg0));
-                g.put(w.saturating_sub(2), help_y, STRIP_CAP_R, Style::fg(band).on(p.bg0));
+                pen.put(1, help_y, STRIP_CAP_L, Style::fg(band));
+                pen.put(w.saturating_sub(2), help_y, STRIP_CAP_R, Style::fg(band));
+                let mut strip = pen.g.pen(band, r);
                 let age = (inp.wall - crate::util::parse_rfc3339(&act.since).unwrap_or(inp.wall)).max(0.0);
                 let (gl, gc, text, tc) = match act.state.as_str() {
                     "running" => (parts::spinner(now, m).to_string(), p.yellow, act.text.clone(), p.fg),
@@ -2106,7 +2113,7 @@ impl Scene {
                     "waiting" => (icon::HOURGLASS.to_string(), p.purple, format!("waiting on you: {}", act.text), p.purple),
                     _ => (icon::BULB.to_string(), p.grey1, if act.text.is_empty() { "thinking".to_string() } else { act.text.clone() }, p.grey1),
                 };
-                let x = g.put_clipped(3, help_y, &gl, Style::fg(gc).on(band).bold(), r);
+                let x = strip.put(3, help_y, &gl, Style::fg(gc).bold());
                 // no tool pill: the strip says what's happening in words, not which tool (sulin,
                 // 2026-11-08: "bash shouldn't have a pill in the bottom bar")
                 let mut right = components::age_short(age);
@@ -2120,8 +2127,8 @@ impl Scene {
                 }
                 let rw = vellum::text::width(&right) as u16;
                 let room = (r.x + r.w).saturating_sub(x + 2 + rw + 2) as usize;
-                g.put_clipped(x + 1, help_y, &vellum::text::truncate(&text, room), Style::fg(tc).on(band).italic_if(act.state == "thinking"), r);
-                g.put_clipped((r.x + r.w).saturating_sub(rw), help_y, &right, Style::fg(p.grey1).on(band), r);
+                strip.put(x + 1, help_y, &vellum::text::truncate(&text, room), Style::fg(tc).italic_if(act.state == "thinking"));
+                strip.put((r.x + r.w).saturating_sub(rw), help_y, &right, Style::fg(p.grey1));
                 // spinner frames while a tool runs, else the age's own pace
                 wake.every(now, if act.state == "running" && m.on { 0.1 } else { age_pace(age) });
             }
@@ -2129,13 +2136,12 @@ impl Scene {
         // the session this board was linked to is over: one quiet line where its strip was
         let ended_show = self.ended.is_some() && live.is_none() && h >= 12 && !focus_on && !glance && self.prompt.is_none() && !self.review;
         if let (Some(at), true) = (&self.ended, ended_show) {
-            g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            g.put_clipped(
+            pen.fill(Rect::new(1, help_y, w.saturating_sub(2), 1));
+            pen.g.pen(pen.ground, Rect::new(2, help_y, w.saturating_sub(3), 1)).put(
                 2,
                 help_y,
                 &format!("the session that kept this board ended at {at}"),
-                Style::fg(p.grey0).on(p.bg0),
-                Rect::new(2, help_y, w.saturating_sub(3), 1),
+                Style::fg(p.grey0),
             );
         }
         // toasts: full-width boxes at the bottom of the view, the oldest lowest and newer ones
@@ -2155,7 +2161,7 @@ impl Scene {
                 let border = if t.border.is_empty() { inp.cfg.toast_border.as_str() } else { t.border.as_str() };
                 // inset a cell from each side of the pane
                 let area = Rect::new(2, y, lw.saturating_sub(4), 3);
-                draw_toast(&mut g.pen(p.bg0, area), p, t, *left, area, style, border);
+                draw_toast(&mut pen.g.pen(pen.ground, area), p, t, *left, area, style, border);
                 self.hits.push((2, y, lw.saturating_sub(4), format!("mg:toast/{}", t.id)));
                 // the whole box, border and padding too: `hit_at` asks here first
                 self.overlays.push((Rect::new(2, y, lw.saturating_sub(4), 3), format!("mg:toast/{}", t.id)));
@@ -2166,10 +2172,11 @@ impl Scene {
         }
         // a search being typed takes the help row: `/query▏`
         if let Some(q) = self.prompt.as_deref().filter(|_| h >= 12) {
-            g.fill(Rect::new(1, help_y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
-            let x = g.put_clipped(2, help_y, "/", Style::fg(p.aqua).on(p.bg0).bold(), Rect::new(2, help_y, w.saturating_sub(3), 1));
-            let x = g.put_clipped(x, help_y, q, Style::fg(p.fg).on(p.bg0), Rect::new(2, help_y, w.saturating_sub(3), 1));
-            g.put_clipped(x, help_y, "▏", Style::fg(p.aqua).on(p.bg0), Rect::new(2, help_y, w.saturating_sub(3), 1));
+            pen.fill(Rect::new(1, help_y, w.saturating_sub(2), 1));
+            let mut line = pen.g.pen(pen.ground, Rect::new(2, help_y, w.saturating_sub(3), 1));
+            let x = line.put(2, help_y, "/", Style::fg(p.aqua).bold());
+            let x = line.put(x, help_y, q, Style::fg(p.fg));
+            line.put(x, help_y, "▏", Style::fg(p.aqua));
         }
         // a card being typed into has the keys: the help row shows the field's, since none of
         // the pane's own does anything until he leaves it
@@ -2177,14 +2184,14 @@ impl Scene {
         let plain =
             |keys: &[(&str, &str)]| keys.iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d.to_string(), act: None }).collect::<Vec<_>>();
         if let Some(keys) = &typing_keys {
-            self.draw_help(&mut g.pen(p.bg0, a), &plain(keys), help_y, 1, p);
+            self.draw_help(&mut pen, &plain(keys), help_y, 1, p);
         }
         // help line: only the keys that do something on the focused component (k9s, gitui)
         if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && self.review && !glance {
             // review mode: the reactions, then how to leave
             let keys =
                 [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
-            self.draw_help(&mut g.pen(p.bg0, a), &plain(&keys), help_y, 1, p);
+            self.draw_help(&mut pen, &plain(&keys), help_y, 1, p);
         }
         if h >= 12
             && self.prompt.is_none()
@@ -2199,7 +2206,7 @@ impl Scene {
             // still, and one more frame to give them their rows
             let pairs = self.help_pairs(inp, &described);
             let want = pair_rows(&pairs.iter().map(HelpPair::width).collect::<Vec<_>>(), help_w, help_cap).len().max(1) as u16;
-            self.draw_help(&mut g.pen(p.bg0, a), &pairs, help_top, help_h, p);
+            self.draw_help(&mut pen, &pairs, help_top, help_h, p);
             let refit = want != help_h || !main_help;
             if refit && !self.help_refit {
                 wake.at(now);
@@ -2211,21 +2218,21 @@ impl Scene {
         // the reminders: the author's keys in aqua (the pane's own keys below are grey)
         for (i, row) in hint_rows.iter().enumerate() {
             let y = help_top - hints_h + i as u16;
-            let clip = Rect::new(2, y, w.saturating_sub(4), 1);
+            let mut line = pen.g.pen(pen.ground, Rect::new(2, y, w.saturating_sub(4), 1));
             let mut x = 2u16;
             for (s, k) in row {
                 let st = match k {
-                    HintRun::Key => Style::fg(p.aqua).on(p.bg0).bold(),
-                    HintRun::Text => Style::fg(p.grey2).on(p.bg0),
-                    HintRun::Sep => Style::fg(p.bg4).on(p.bg0),
+                    HintRun::Key => Style::fg(p.aqua).bold(),
+                    HintRun::Text => Style::fg(p.grey2),
+                    HintRun::Sep => Style::fg(p.bg4),
                 };
-                x = g.put_clipped(x, y, s, st, clip);
+                x = line.put(x, y, s, st);
             }
         }
         // a half-typed count or sequence, vim's showcmd
         if !self.pending_keys.is_empty() && h >= 12 {
             let pw = width(&self.pending_keys) as u16;
-            g.put(w.saturating_sub(pw + 2), help_y, &self.pending_keys, Style::fg(p.yellow).on(p.bg0).bold());
+            pen.put(w.saturating_sub(pw + 2), help_y, &self.pending_keys, Style::fg(p.yellow).bold());
         }
 
         // the Lip Gloss status bar
@@ -2272,7 +2279,7 @@ impl Scene {
             StatusBar { key: &format!("{} MARGIN", icon::LEAF), key_bg: None, text: &inp.doc.id, dim_text: &project_label(inp.project), nuggets };
         // glance mode: no status bar, the strip is the title and the head
         if !glance {
-            parts::status_bar(&mut g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
+            parts::status_bar(pen.g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
         }
         let _ = self.loaded_at;
         Frame { grid: g, pictures, wake }
