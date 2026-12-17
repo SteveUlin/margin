@@ -1095,20 +1095,66 @@ fn quote_depth(b: &Block) -> u16 {
     b.num("quote").unwrap_or(0.0).clamp(0.0, 4.0) as u16
 }
 
-/// Cut `s` into pieces of at most `max` cells, at any character: how a code line wraps.
-fn hard_wrap(s: &str, max: usize) -> Vec<String> {
+/// Wrap a code line into rows of at most `max` cells, breaking between tokens: at the last
+/// place that fits after a run of blanks, or where punctuation meets an identifier (after `(`,
+/// `,`, `.` or `:`, before a `.` or the `-` of `->`). Never inside a run of letters, digits and
+/// `_`, never inside a two-character operator (`->`, `::`, `=>`, `==` and their kin), never
+/// before a blank (blanks at a break end the row before) or a zero-width mark. A token wider
+/// than the row is cut where the row ends. The rows are an exact partition of the line's
+/// characters, because the highlighter's roles are looked up by character offset; no hanging
+/// indent, for the same reason. A character wider than `max` takes a row of its own.
+pub(crate) fn code_wrap(s: &str, max: usize) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut at = 0;
+    code_rows(&chars, max)
+        .into_iter()
+        .map(|n| {
+            let r: String = chars[at..at + n].iter().collect();
+            at += n;
+            r
+        })
+        .collect()
+}
+
+/// `code_wrap` on a line's characters: how many characters each row takes (at least one row,
+/// the lengths summing to the line's). For a caller whose cells carry more than a character
+/// (a diff's cells with their tints).
+pub(crate) fn code_rows(chars: &[char], max: usize) -> Vec<usize> {
     let max = max.max(1);
-    let (mut out, mut cur, mut cw) = (Vec::new(), String::new(), 0);
-    for c in s.chars() {
-        let w = width(c.encode_utf8(&mut [0u8; 4]));
-        if cw + w > max && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-            cw = 0;
+    let cw = |c: char| width(c.encode_utf8(&mut [0u8; 4]));
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    // the operators whose two characters stay on one row
+    const PAIRS: [&str; 12] = ["->", "::", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "+=", "-="];
+    // may a row end before chars[i]?
+    let breaks_before = |i: usize| {
+        let (a, b) = (chars[i - 1], chars[i]);
+        if b.is_whitespace() || cw(b) == 0 {
+            return false;
         }
-        cur.push(c);
-        cw += w;
+        if a.is_whitespace() {
+            return true;
+        }
+        if word(a) && word(b) {
+            return false;
+        }
+        let mut pair = String::from(a);
+        pair.push(b);
+        !PAIRS.contains(&pair.as_str())
+    };
+    let (mut out, mut s, mut used, mut i) = (Vec::new(), 0, 0, 0);
+    while i < chars.len() {
+        let w = cw(chars[i]);
+        if used + w > max && i > s {
+            let b = (s + 1..=i).rev().find(|&b| breaks_before(b)).unwrap_or(i);
+            out.push(b - s);
+            s = b;
+            used = chars[s..i].iter().map(|&c| cw(c)).sum();
+            continue;
+        }
+        used += w;
+        i += 1;
     }
-    out.push(cur);
+    out.push(chars.len() - s);
     out
 }
 
@@ -1383,7 +1429,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 .iter()
                 .enumerate()
                 .flat_map(|(n, l)| {
-                    let cut = if full { hard_wrap(l, room) } else { vec![truncate(l, room).into_owned()] };
+                    let cut = if full { code_wrap(l, room) } else { vec![truncate(l, room).into_owned()] };
                     let mut at = 0;
                     cut.into_iter()
                         .map(|s| {
@@ -4379,6 +4425,78 @@ let dot = (0..g.w).map(|x| (x, 1)).filter(|&(x, y)| g.get(x, y).is_some_and(|c| 
     }
 }
 
+#[cfg(test)]
+mod code_wrap_tests {
+    use super::*;
+
+    /// A code line breaks at the last boundary that fits: after a run of blanks, or where
+    /// punctuation meets an identifier; never inside a word or a two-character operator.
+    #[test]
+    fn a_code_line_breaks_between_tokens() {
+        assert_eq!(code_wrap("pub fn backoff(n: u32, max: Duration) -> Duration {", 38), ["pub fn backoff(n: u32, max: Duration) ", "-> Duration {"]);
+        // the blank before `->` is not there: the break goes before `-`, never between `-` and `>`
+        assert_eq!(code_wrap("fn f(n: u32)->Duration", 13), ["fn f(n: u32)", "->Duration"]);
+        for op in ["->", "::", "=>", "=="] {
+            let s = format!("aaaa{op}bbbb");
+            for max in 2..s.len() {
+                assert!(code_wrap(&s, max).iter().all(|r| !r.ends_with(&op[..1]) || r.ends_with(op)), "{op} cut at {max}: {:?}", code_wrap(&s, max));
+            }
+        }
+        assert_eq!(code_wrap("let answer = compute(the, whole, thing);", 23), ["let answer = compute(", "the, whole, thing);"]);
+        assert_eq!(code_wrap("x.unwrap_or(0)", 9), ["x.", "unwrap_or", "(0)"]);
+        // an identifier longer than the row is cut where the row ends
+        let long = "a".repeat(60);
+        assert_eq!(code_wrap(&long, 20), [&long[..20], &long[20..40], &long[40..]]);
+        // a line that fits, and an empty one, are one row
+        assert_eq!(code_wrap("ok", 20), ["ok"]);
+        assert_eq!(code_wrap("", 20), [""]);
+    }
+
+    /// xorshift64*: a fixed seed, so a failure reproduces.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            (self.next() >> 11) % n.max(1)
+        }
+    }
+
+    /// For any line: the rows are an exact partition of its characters (the highlighter's roles
+    /// are looked up by character offset), no row is wider than the room, and no row breaks
+    /// inside a word unless that word alone is wider than the room.
+    #[test]
+    fn fuzz_code_rows_partition_the_line_and_fit() {
+        let alphabet: Vec<char> = "abcXYZ_09 (),.:;->=<\"'{}[]!&|+*/ \t".chars().chain(['界', '漢', '字', 'ｱ']).collect();
+        let mut rng = Rng(0x5eed_c0de);
+        for case in 0..4000 {
+            let n = rng.below(90) as usize;
+            let s: String = (0..n).map(|_| alphabet[rng.below(alphabet.len() as u64) as usize]).collect();
+            let max = 2 + rng.below(40) as usize;
+            let rows = code_wrap(&s, max);
+            assert_eq!(rows.concat(), s, "case {case}: the rows drop or add characters at {max}: {rows:?}");
+            assert!(!rows.is_empty(), "case {case}");
+            for r in &rows {
+                assert!(width(r) <= max, "case {case}: a row is wider than {max}: {r:?} in {rows:?}");
+            }
+            for pair in rows.windows(2) {
+                let (a, b) = (pair[0].chars().last().unwrap(), pair[1].chars().next().unwrap());
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                if word(a) && word(b) {
+                    // only a word that alone is wider than the row is cut
+                    let run_w: usize = pair[0].chars().rev().take_while(|&c| word(c)).chain(pair[1].chars().take_while(|&c| word(c))).map(|c| width(c.encode_utf8(&mut [0u8; 4]))).sum();
+                    assert!(run_w > max, "case {case}: a word that fits is cut at {max}: {rows:?}");
+                }
+            }
+        }
+    }
+}
+
 /// Notes written by `margin doc`: the inline markup, and a document's blocks drawn together.
 #[cfg(test)]
 mod note_tests {
@@ -4548,6 +4666,32 @@ mod note_tests {
         assert!(rows.len() >= 4 && rows.concat().replace(['▏', '┊', ' '], "").contains("cutattheedge\";"), "{full}");
         let last = grids["c"].area().h - 1;
         assert_eq!(fg(&grids["c"], 3, last), Some(p.aqua), "{full}");
+        // every row of the wrapped line after its first is dotted, and each starts where a token
+        // of the source line starts: never inside a word
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let line: Vec<char> = code.lines().nth(1).unwrap().chars().collect();
+        let mut at = 0;
+        for (i, row) in rows[1..].iter().filter(|r| !r.is_empty()).enumerate() {
+            assert!(row.starts_with(if i == 0 { " ▏ " } else { " ┊ " }), "{full}");
+            let t: Vec<char> = row.chars().skip(3).collect();
+            let k = (at..line.len()).find(|&k| line[k..].starts_with(&t)).unwrap_or_else(|| panic!("row {i} is not the line's next run:\n{full}"));
+            assert!(k == 0 || !(word(line[k - 1]) && word(t[0])), "a word is cut before row {i}:\n{full}");
+            at = k + t.len();
+        }
+        // the string keeps its color on every row it runs across, its quotes included
+        let mut inside = false;
+        for y in 1..=last {
+            let row: Vec<char> = full.lines().nth(y as usize).unwrap().chars().collect();
+            for (x, &c) in row.iter().enumerate().skip(3) {
+                if c == '"' {
+                    inside = !inside;
+                }
+                if inside || c == '"' {
+                    assert_eq!(fg(&grids["c"], x as u16, y), Some(p.aqua), "{c:?} at {x},{y} is in the string:\n{full}");
+                }
+            }
+        }
+        assert!(!inside, "{full}");
         // a label that names no language draws as before: one color
         assert_eq!((fg(&grids["plain"], 3, 1), fg(&grids["plain"], 10, 1)), (Some(p.aqua), Some(p.aqua)));
     }
@@ -4714,7 +4858,8 @@ mod note_tests {
         let rest = lines(4);
         assert_eq!(&rest[1..6], ["   See the guide first.", "", "   ▏ let answer = compute(t…", "   ▏ ok", ""], "{rest:#?}");
         assert_eq!(&lines(0)[1..5], ["   See the guide first.", "   https://example.com/a/long", "   /path/guide.html", ""]);
-        assert_eq!(&lines(1)[3..6], ["   ▏ let answer = compute(th", "   ┊ e, whole, thing);", "   ▏ ok"]);
+        // it breaks between tokens, never inside a word, and the row it continues on is dotted
+        assert_eq!(&lines(1)[3..6], ["   ▏ let answer = compute(", "   ┊ the, whole, thing);", "   ▏ ok"]);
         let on_link = lines(3);
         assert!(on_link.iter().any(|l| l.trim() == "https://a.example") && !on_link.iter().any(|l| l.trim() == "https://b.example"), "{on_link:#?}");
         // the paragraph opens its one link; each of the other paragraph's two has a row
