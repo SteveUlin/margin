@@ -211,3 +211,23 @@ key = "b"
 label = "One letter as soon as the pill does not fit"
 note = "A tidy column of single letters; two statuses with the same first letter differ only by colour."
 pictures = ["tests/shot/questions/Q7.b.widgets.table_pill--soft--too-narrow.png", "tests/shot/questions/Q7.b.widgets.table_pill--solid--too-narrow.png"]
+
+[[question]]
+id = "Q8"
+ask = "When a step's note sits on the same row as the step, should a small dot stand between them, or only a wider gap?"
+why = "Every plan shows notes this way (\"slow link · fails 3 in 20\"); with two blanks alone the note read as part of the step."
+applied = "a"
+status = "open"
+where = "crates/margin/src/components.rs: draw_kind, arm \"todo\", the note after the text"
+
+[[question.option]]
+key = "a"
+label = "Text · note: a dim dot with one blank each side"
+note = "The note reads as its own phrase on every step; one more mark on the row."
+pictures = ["margin.board--plan--wide", "margin.board--plan--narrow"]
+
+[[question.option]]
+key = "b"
+label = "Text, four blanks, note: no mark"
+note = "Quieter, but the gap is the only thing that parts them, and a wrapped step's row can end near it."
+pictures = ["tests/shot/questions/Q8.b.margin.board--plan--wide.png", "tests/shot/questions/Q8.b.margin.board--plan--narrow.png"]

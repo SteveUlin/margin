@@ -1722,8 +1722,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     rich(&mut g, cx, tx, y, runs, base, false, st != "done")
                 };
             }
+            // an icon last on the row draws over the blank after it (two cells), so what follows
+            // keeps a blank of its own past that
+            let mut after_icon = false;
             if mine || own {
                 x = put(&mut g, x + 1, ly, icon::USER, Style::fg(p.purple).on(g0));
+                after_icon = true;
             }
             // open questions whose default is taken when this step starts: `? Q1`, yellow, or
             // purple while sulin holds it
@@ -1742,6 +1746,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
                 let a = g.area();
                 x = parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, if held { p.purple } else { p.yellow });
+                after_icon = false;
             }
             // the claims it rests on: a dim id while they stand, red and crossed once struck
             for (c, struck) in rests_on(cx.state, b) {
@@ -1752,6 +1757,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
                 let a = g.area();
                 x = if struck { parts::tag(&mut g.pen(g0, a), x + 1, ly, &t, p.red) } else { put(&mut g, x + 2, ly, &t, Style::fg(p.grey0).on(g0).italic()) };
+                after_icon = false;
             }
             let edge = w.saturating_sub(right_w);
             let aside = b.s("note");
@@ -1760,11 +1766,15 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let note_ink = if matches!(st.as_str(), "done" | "skipped") { p.grey0 } else { p.grey1 };
             let mut used = ly + 1;
             if !aside.is_empty() {
-                // the note follows the text when it fits whole, else it takes its own lines below
-                let room = edge.saturating_sub(x + 2) as usize;
+                // the note follows the text when it fits whole, set apart by a dim middle dot
+                // (text, blank, dot, blank, note): the dimmer ink alone still read as one
+                // sentence. Else it takes its own lines below, with no dot
+                let x = x + after_icon as u16;
+                let room = edge.saturating_sub(x + 3) as usize;
                 if width(aside) <= room {
                     if room > 3 {
-                        put(&mut g, x + 2, ly, &truncate(aside, room), Style::fg(note_ink).on(g0));
+                        put(&mut g, x + 1, ly, "·", Style::fg(p.grey0).on(g0));
+                        put(&mut g, x + 3, ly, &truncate(aside, room), Style::fg(note_ink).on(g0));
                     }
                 } else {
                     for l in wrap(aside, w.saturating_sub(tx + 2) as usize).iter().take(3) {
@@ -4730,6 +4740,57 @@ mod note_tests {
                 assert_eq!(st(nx + k, ny).fg, Some(note_ink), "status {status:?}: the note's ink\n{styled}");
                 assert!(!st(nx + k, ny).italic, "the note is not italic\n{styled}");
             }
+        }
+    }
+
+    /// A note on its step's row is set apart by a mark: the text, one blank, a middle dot in
+    /// grey0, one blank, the note, on every step, open or done. A note that wraps below its text
+    /// gets no dot. Seen in the plan board picture (2026-12-17): with only the dimmer ink, the
+    /// narrow picture still read "slow link  fails 3 in 20" as one sentence.
+    #[test]
+    fn a_note_on_its_steps_row_follows_a_middle_dot() {
+        let p = &EVERFOREST;
+        let long = "a note far too long to sit beside the step text on its row, so it wraps below";
+        for (status, note, w) in [("done", "fails 3 in 20", 60), ("", "fails 3 in 20", 60), ("skipped", "fails 3 in 20", 60), ("done", long, 60), ("", long, 60)] {
+            let mut step = json!({"type": "todo", "id": "s1", "text": "Reproduce the upload", "note": note});
+            if !status.is_empty() {
+                step["status"] = json!(status);
+            }
+            let d = dash_tests::doc(1, json!([step]));
+            let (text, grids) = frame(&d, w, None);
+            let g = &grids["s1"];
+            let rows: Vec<String> = g.to_text().lines().map(|l| l.to_string()).collect();
+            if note == long {
+                assert!(rows.iter().all(|r| !r.contains('·')), "status {status:?}: a note below its text has no dot:\n{text}");
+                continue;
+            }
+            let row = rows.iter().find(|r| r.contains("upload")).unwrap_or_else(|| panic!("no text:\n{text}"));
+            assert!(row.contains("upload · fails 3 in 20"), "status {status:?}: text, blank, dot, blank, note:\n{text}");
+            let dx = row.chars().position(|c| c == '·').unwrap() as u16;
+            assert_eq!(g.get(dx, 0).unwrap().style.fg, Some(p.grey0), "status {status:?}: the dot is grey0:\n{text}");
+        }
+        // after sulin's mark, an icon that draws over the blank after it, the dot keeps a blank
+        // of its own: icon, blank, blank, dot. Seen on s4 in the plan board picture
+        let d = dash_tests::doc(1, json!([{"type": "todo", "id": "s4", "status": "blocked", "owner": "you", "text": "Ask ops", "note": "waiting on a reply"}]));
+        let (text, grids) = frame(&d, 60, None);
+        let row: Vec<char> = grids["s4"].to_text().lines().next().unwrap().chars().collect();
+        let ux = row.iter().position(|&c| c.to_string() == icon::USER).unwrap_or_else(|| panic!("no mark:\n{text}"));
+        let rest: String = row[ux + 1..].iter().collect();
+        assert!(rest.starts_with("  · waiting on a reply"), "the mark, two blanks, the dot:\n{text}");
+        // narrow: the text and the dot's row stay inside the width, and a note that no longer fits
+        // beside the text with its dot drops below, dotless
+        for w in 20..60u16 {
+            let d = dash_tests::doc(1, json!([{"type": "todo", "id": "s1", "status": "done", "text": "Reproduce the upload", "note": "fails 3 in 20"}]));
+            let (text, grids) = frame(&d, w, None);
+            let rows: Vec<String> = grids["s1"].to_text().lines().map(|l| l.to_string()).collect();
+            for r in &rows {
+                assert!(width(r) <= w as usize, "{w}: a row overflows:\n{text}");
+                if r.contains('·') {
+                    assert!(r.contains(" · fails 3 in 20"), "{w}: a dot without its note after it:\n{text}");
+                }
+            }
+            let words = rows.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(words.contains("fails 3 in 20"), "{w}: the note is lost:\n{text}");
         }
     }
 
