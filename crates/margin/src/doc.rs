@@ -147,7 +147,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "rule", about: "a horizontal line: a break between parts of a dashboard", children: false, action: "",
         fields: &[("text", Ty::Text, "a label inset at the left")] },
     Kind { name: "table", about: "a table: a header and aligned columns; its children are tr rows", children: true, action: "",
-        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red), align?: left right center, width?: cells, optional?: true marks a column a narrow table can do without: with cards: false it is dropped first, rightmost first; otherwise the rows become cards before any column is dropped, wrap?: true to wrap its text in the column over up to 3 lines instead of cutting it to one (a number: that many lines; the focused row always shows all of it), summary?: true on a runs column to end each strip with its failure count such as 1/6}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("sort", Ty::Text, "the order the rows are drawn in until the reader sorts them himself: a column's key, smallest first, or the key and desc for largest first (\"age\", \"score desc\"). Numbers and quantities sort as numbers (35m before 2h), text without case, an empty cell last either way. The rows stay as written; in the pane a click on a column's title or s on a row sorts by another column, and that choice is the pane's, kept across updates. Not in a table with a graph column"), ("cards", Ty::Bool, "true: draw each row as a card of a few lines (the title, the short cells, long text under them) at any width; false: never, a narrow pane drops the optional columns from the right and then cuts text. Default: cards as soon as the pane is too narrow to show every column, so nothing is hidden"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red), align?: left right center, width?: cells, optional?: true marks a column a narrow table can do without: with cards: false it is dropped first, rightmost first; otherwise the rows become cards before any column is dropped, wrap?: true to wrap its text in the column over up to 3 lines instead of cutting it to one (a number: that many lines; the focused row always shows all of it), summary?: true on a runs column to end each strip with its failure count such as 1/6, total?: sum count avg min max, this column's cell in the table's totals row, computed from its rows: count counts the cells that hold something (any column); the others read the numbers of a text or num column and print the result as the column prints them (the same fraction, unit and currency mark; cells in different units have no total), and sum adds a diff column's two counts}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("sort", Ty::Text, "the order the rows are drawn in until the reader sorts them himself: a column's key, smallest first, or the key and desc for largest first (\"age\", \"score desc\"). Numbers and quantities sort as numbers (35m before 2h), text without case, an empty cell last either way. The rows stay as written; in the pane a click on a column's title or s on a row sorts by another column, and that choice is the pane's, kept across updates. Not in a table with a graph column"), ("totals", Ty::Any, "the cells of a totals row under the last row, an object keyed by column key: {\"title\": \"Total\", \"lines\": 1204}. Drawn in bold under a thin rule, each cell in its column, never striped or sorted, and kept at the bottom of the pane while a long table scrolls. A column can compute its own cell instead (the column's total: sum count avg min max); a cell given here wins over a computed one"), ("cards", Ty::Bool, "true: draw each row as a card of a few lines (the title, the short cells, long text under them) at any width; false: never, a narrow pane drops the optional columns from the right and then cuts text. Default: cards as soon as the pane is too narrow to show every column, so nothing is hidden"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "tr", about: "one table row, only inside a table; give it a stable id so a rewrite reconciles", children: false, action: "open (enter, or a click on the › a table row with a target ends in)",
         fields: &[("cells", Ty::Any, "object keyed by column key: text (**bold** `code` @[name]), a number, a name (who), an id, a list of ok fail skip running or null (runs), an RFC 3339 time (age), a row glyph name (state), a file path such as src/util.rs:41 (path), a list of two counts [added, removed] or text such as +128 -41 (diff)"), ("target", Ty::Text, "URL or mg: token, opened on click"), ("detail", Ty::Text, "longer text about the row, shown in the detail panel (d)"), ("after", Ty::Any, LINKS_NOTE), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "runs", about: "a run strip: the last n outcomes as small squares, oldest left, a cross for a failure", children: false, action: "",
@@ -259,6 +259,8 @@ pub fn coerce(kind_name: &str, field: &str, raw: &str) -> Value {
 
 /// A table column's kinds: how its cells are read and drawn.
 pub const COL_KINDS: &[&str] = &["text", "num", "who", "id", "runs", "age", "state", "graph", "path", "diff"];
+/// What a column's `total` can compute over its rows for the table's totals row.
+pub const TOTAL_FNS: &[&str] = &["sum", "count", "avg", "min", "max"];
 const ALIGNS: &[&str] = &["left", "right", "center"];
 
 /// A run strip's values: a list of outcome names, null where nothing ran.
@@ -289,7 +291,7 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
             return Err(format!("{id}: two columns share the key {key:?}"));
         }
         for f in o.keys() {
-            let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap"];
+            let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap", "total"];
             if !known.contains(&f.as_str()) {
                 return Err(format!("{id}: column {key:?} has an unknown field {f:?}{}; its fields: {}", did_you_mean(f, known.iter().copied()), known.join(" ")));
             }
@@ -320,6 +322,16 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
             Some(n) if n.as_u64().is_some_and(|n| (1..=40).contains(&n)) => {}
             Some(x) => return Err(format!("{id}: column {key:?} wrap must be true, false or a number of lines from 1 to 40, got {x}")),
         }
+        match o.get("total") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(f)) if !TOTAL_FNS.contains(&f.as_str()) => return Err(format!("{id}: column {key:?} total {f:?}: one of {}{}", TOTAL_FNS.join(" "), did_you_mean(f, TOTAL_FNS.iter().copied()))),
+            Some(Value::String(_)) if kind == "graph" => return Err(format!("{id}: column {key:?} total: a graph column has no cells to total")),
+            Some(Value::String(f)) if f != "count" && !(matches!(kind.as_str(), "text" | "num") || (kind == "diff" && f == "sum")) => {
+                return Err(format!("{id}: column {key:?} total {f:?}: only a text or num column has numbers to {f} (a diff column: sum); this one is {kind}. count works on any column, and the table's totals field takes a cell you computed yourself"))
+            }
+            Some(Value::String(_)) => {}
+            Some(x) => return Err(format!("{id}: column {key:?} total must be one of {}, got {x}", TOTAL_FNS.join(" "))),
+        }
         match o.get("summary") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => {}
             Some(Value::Bool(true)) if kind == "runs" => {}
@@ -329,6 +341,26 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
         out.push((key.to_string(), kind));
     }
     Ok(out)
+}
+
+/// A table's `totals`: an object of cells for its totals row, each under a column's key and
+/// shaped as a row's cell in that column is (text or a number; a diff column also takes
+/// `[added, removed]`).
+fn check_totals(table: &Block, cols: &[(String, String)]) -> Result<(), String> {
+    let id = &table.id;
+    let Some(v) = table.f.get("totals").filter(|v| !v.is_null()) else { return Ok(()) };
+    let cells = v.as_object().ok_or_else(|| format!("{id}: totals must be an object of cells keyed by column key, such as {{\"title\": \"Total\", \"lines\": 1204}}, got {v}"))?;
+    for (k, cell) in cells {
+        let Some((_, kind)) = cols.iter().find(|(key, _)| key == k) else {
+            let keys: Vec<&str> = cols.iter().map(|(k, _)| k.as_str()).collect();
+            return Err(format!("{id}: totals cell {k:?} names no column{}; the table's columns: {}", did_you_mean(k, keys.iter().copied()), keys.join(" ")));
+        };
+        let pair = kind == "diff" && cell.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|n| n.is_u64()));
+        if !(cell.is_string() || cell.is_number() || cell.is_null() || pair) {
+            return Err(format!("{id}: totals cell {k:?} must be text or a number{}, got {cell}", if kind == "diff" { ", or [added, removed]" } else { "" }));
+        }
+    }
+    Ok(())
 }
 
 /// A table's `sort`: the key of one of its columns, then nothing, `asc` or `desc`. A graph
@@ -498,6 +530,7 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
             }
         }
         check_sort(b, &cols)?;
+        check_totals(b, &cols)?;
     }
     if b.kind == "runs" {
         if let Some(v) = b.f.get("values").filter(|v| !v.is_null()) {
@@ -1311,6 +1344,21 @@ mod tests {
         assert!(sorted(json!(3), two.clone()).is_err(), "a sort is text");
         let e = sorted(json!("pr"), json!([{"key": "g", "kind": "graph"}, {"key": "pr"}])).unwrap_err();
         assert!(e.contains("graph column") && e.contains("drop sort"), "{e}");
+        // a totals row: cells under the table's own keys, and functions a column can compute
+        let totals = |t: Value, cols: Value| check_block(&block(json!({"type": "table", "id": "t", "totals": t, "columns": cols})));
+        let three = json!([{"key": "pr", "total": "count"}, {"key": "n", "kind": "num", "total": "avg"}, {"key": "d", "kind": "diff", "total": "sum"}]);
+        totals(json!({"pr": "Total", "n": 12.5, "d": [3, 4]}), three.clone()).unwrap();
+        totals(json!({"d": "+3 -4"}), three.clone()).unwrap();
+        assert!(totals(json!({"nn": 1}), three.clone()).unwrap_err().contains("names no column (did you mean n?)"));
+        assert!(totals(json!({"n": [1, 2]}), three.clone()).unwrap_err().contains("must be text or a number, got"));
+        assert!(totals(json!(["Total"]), three.clone()).unwrap_err().contains("keyed by column key"));
+        let e = totals(Value::Null, json!([{"key": "n", "total": "summ"}])).unwrap_err();
+        assert!(e.contains("one of sum count avg min max (did you mean sum?)"), "{e}");
+        let e = totals(Value::Null, json!([{"key": "ci", "kind": "runs", "total": "sum"}])).unwrap_err();
+        assert!(e.contains("only a text or num column") && e.contains("count works on any column"), "{e}");
+        totals(Value::Null, json!([{"key": "ci", "kind": "runs", "total": "count"}])).unwrap();
+        assert!(totals(Value::Null, json!([{"key": "d", "kind": "diff", "total": "avg"}])).is_err());
+        assert!(totals(Value::Null, json!([{"key": "g", "kind": "graph", "total": "count"}])).unwrap_err().contains("no cells to total"));
         // the table's own shape
         let with = |cols: Value| block(json!({"type": "table", "id": "t", "columns": cols}));
         assert!(check_block(&with(json!([{"title": "no key"}]))).unwrap_err().contains("needs a key"));

@@ -221,7 +221,7 @@ its own id.
               "ci": ["ok", "ok", "fail", "running"], "age": "2026-11-10T16:05:00Z"}}]}
 ```
 
-- Table fields: `columns`, `empty` (text shown while it has no rows), `sort` (below), `zebra` (`false` turns off
+- Table fields: `columns`, `empty` (text shown while it has no rows), `sort` and `totals` (below), `zebra` (`false` turns off
   the stripes on alternate rows; they are on by default, from the config). The focused row takes
   a ground a step past the stripe, so it reads on a striped row and on a plain one.
 - **A long table keeps its header in view.** Once the titles scroll off the top of the pane they
@@ -238,6 +238,17 @@ its own id.
   selected wherever it lands, and the choice survives every update that keeps the column.
   `"sort": "age"` or `"sort": "score desc"` on the table is the order it opens in, and what the
   third click returns to. A table with a `graph` column keeps its rows as written.
+- **A totals row.** A column with `"total": "sum"` (or `count`, `avg`, `min`, `max`) gets its
+  cell in a last row under a thin rule, in bold, in the column's own alignment: the sum stands
+  under the numbers it adds, printed as they are (the same fraction, `$`, `%` or unit, commas).
+  `count` counts the cells that hold something and works on any column; the others read the
+  numbers of a `text` or `num` column (text that is no number is passed over; cells in different
+  units, `35m` and `2h`, have no total), and `sum` adds a `diff` column's two counts. The table's
+  `"totals": {"title": "Total", "cost": "$21.75"}` gives cells you computed yourself, by column
+  key; a given cell wins over a computed one. The row is no row: no stripe, no focus, it stays
+  last however the rows are sorted, and while a long table scrolls it stays on the pane's last
+  rows as the header stays on the first. Under cards it is one more card under a rule. A table
+  with no rows has none.
 - **Narrow panes: rows become cards.** When the pane is too narrow to show every column (text at
   20 cells), each row draws as a card of a few lines instead of a table that hides columns: the
   columns before the first text column lead the first line (a state mark, an id), that text
@@ -248,7 +259,7 @@ its own id.
   `"cards": false` never does: the table stays one line a row, its `optional` columns drop
   from the right as the pane narrows, and then text is cut. A table with a `graph` column
   stays a table.
-- A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?}`. `align`: `left` `right`
+- A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?, total?}`. `align`: `left` `right`
   `center` (`num`, `age` and `runs` default to right). `width`: fix it at this many cells.
   `optional: true`: a column the table can do without; it drops first in a narrow pane, in a
   table that says `"cards": false` (otherwise the rows become cards first). `wrap: true`: wrap this

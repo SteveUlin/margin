@@ -79,6 +79,8 @@ enum Kind {
     /// The bottom border of a bordered section (its id), the row after its last child: with
     /// the section folded it is the row under the top border, and the two are a closed loop.
     BoxEnd(String),
+    /// A table's totals row (the table's id, its depth), the row after its last `tr`.
+    TableFoot(String, usize),
     Ghost(usize),
     OrphanHead(usize),
     /// The consumer's latest recap of the work, the pane's first row.
@@ -798,6 +800,9 @@ impl Scene {
                     }
                     continue;
                 }
+                if b.kind == "table" && !chain.is_empty() {
+                    out.insert(format!("~foot-{}", b.id), chain.clone());
+                }
                 let bordered = b.kind == "section" && b.flag("border");
                 if bordered {
                     chain.push((b.id.clone(), depth));
@@ -842,6 +847,10 @@ impl Scene {
                 }
                 if b.kind == "section" && b.flag("border") {
                     out.push(Item { id: format!("~end-{}", b.id), kind: Kind::BoxEnd(b.id.clone()), focusable: false });
+                }
+                // a table's totals, under its last row while its rows show
+                if b.kind == "table" && !folded && components::has_totals(b) {
+                    out.push(Item { id: format!("~foot-{}", b.id), kind: Kind::TableFoot(b.id.clone(), depth), focusable: false });
                 }
             }
         }
@@ -1233,6 +1242,10 @@ impl Scene {
                     }
                     components::Drawn { grid: Some(gg), buttons, ..Default::default() }
                 }
+                Kind::TableFoot(tid, depth) => match inp.doc.find(tid) {
+                    Some(t) => components::draw_table_foot(&cx, t, cw, depth.saturating_sub(base)),
+                    None => components::Drawn::default(),
+                },
                 Kind::Ghost(i) => {
                     let gh = &self.ghosts[*i];
                     components::draw(&cx, &gh.block, cw, gh.depth.saturating_sub(base), false)
@@ -1495,8 +1508,10 @@ impl Scene {
             // a ghost draws only through its leaving node: once that is gone it has no height
             let gone = if matches!(it.kind, Kind::Ghost(_)) { 0.0 } else { 1.0 };
             // (a box's bottom row comes and goes with its section)
+            // (and a table's totals row with its table)
             let shown_as = match &it.kind {
                 Kind::BoxEnd(sid) => sid,
+                Kind::TableFoot(tid, _) => tid,
                 _ => &it.id,
             };
             let reveal = self.retained.get(shown_as).map(|n| n.reveal.value(now, m)).unwrap_or(gone)
@@ -1638,10 +1653,13 @@ impl Scene {
                 // a row of a table whose header is held at the top of the view comes out from
                 // under it: the header's rows are not the row's to be seen in
                 let cover = self.focus.as_ref().and_then(|f| table_of(inp.doc, f)).and_then(|t| drawn.iter().find(|x| x.0.id == t.id)).map(|x| header_rows(&x.1, x.3)).unwrap_or(0) as i32;
+                // and from over a totals row held at the bottom
+                let foot = self.focus.as_ref().and_then(|f| table_of(inp.doc, f)).and_then(|t| drawn.iter().find(|x| matches!(&x.0.kind, Kind::TableFoot(tid, _) if *tid == t.id))).map(|x| x.3).unwrap_or(0) as i32;
+                let foot = if self.view_h as i32 - cover - foot >= FOOT_ROOM { foot } else { 0 };
                 if fy - cover < self.scroll {
                     self.scroll = fy - cover;
-                } else if fy + fh as i32 > self.scroll + self.view_h as i32 {
-                    self.scroll = fy + fh as i32 - self.view_h as i32;
+                } else if fy + fh as i32 + foot > self.scroll + self.view_h as i32 {
+                    self.scroll = fy + fh as i32 + foot - self.view_h as i32;
                 }
             }
             self.scroll_to_focus = false;
@@ -1758,11 +1776,33 @@ impl Scene {
                 }
             }
         }
+        // a table's totals row that is below the view while rows of its table are in it: drawn
+        // on the view's last rows, over the rows there, so the sums of a long table are in
+        // sight with its rows. Not in a view too short to show `FOOT_ROOM` rows of the table
+        // between a held header and it (ran in a 12-row pane, 2026-12-16: header and totals
+        // left one line for the rows), nor before the table's first row has come into view
+        // above it, nor for a table the view could show whole: a four-row table at the foot of
+        // the pane showed one row over its held totals and read as a one-row table (a shot,
+        // 2026-12-16), where a line of scrolling shows all of it
+        self.stuck.clear();
+        for (it, d, iy, rows) in &drawn {
+            let (Some(src), Kind::TableFoot(tid, _)) = (&d.grid, &it.kind) else { continue };
+            let screen_y = |id: &str, y: i32| vtop as i32 + y + self.retained.get(id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32 - self.scroll;
+            let Some((_, td, ty, trows)) = drawn.iter().find(|x| x.0.id == *tid) else { continue };
+            let body = screen_y(tid, *ty) + *trows as i32;
+            let at = vbot as i32 - *rows as i32;
+            let whole = screen_y(&it.id, *iy) + *rows as i32 - (screen_y(tid, *ty) + td.lead as i32);
+            if *rows == 0 || screen_y(&it.id, *iy) <= at || body + 1 > at || whole <= vbot as i32 - vtop as i32 || vtop as i32 + header_rows(td, *trows) as i32 + FOOT_ROOM > at {
+                continue;
+            }
+            g.blit(src, 0, *rows, ix, at, clip);
+            self.hits.retain(|h| !((h.1 as i32) >= at && h.1 < vbot && h.0 >= ix && h.0 < ix.saturating_add(iw)));
+            self.stuck.push((at as u16, *rows, it.id.clone()));
+        }
         // a table whose header has scrolled above the view while its rows are still in it: the
         // header is drawn again on the view's first rows, over the rows there, and the table's
         // last rows push it out as they come up. The view starts under the pane's pinned head,
         // so the two never share a row
-        self.stuck.clear();
         for k in 0..drawn.len() {
             let (it, d, iy, rows) = &drawn[k];
             let (Some(src), Some(tb)) = (&d.grid, inp.doc.find(&it.id).filter(|b| b.kind == "table" && !b.children.is_empty())) else { continue };
@@ -1777,6 +1817,7 @@ impl Scene {
             for (jt, _, jy, jrows) in &drawn[k + 1..] {
                 let row = match &jt.kind {
                     Kind::Ghost(gi) => self.ghosts.get(*gi).is_some_and(|gh| gh.block.kind == "tr"),
+                    Kind::TableFoot(tid, _) => *tid == it.id,
                     _ => tb.children.iter().any(|c| c.id == jt.id),
                 };
                 if !row {
@@ -2498,8 +2539,9 @@ impl Scene {
         if y < self.view_top || y >= self.view_top + self.view_h || self.overlays.iter().any(|(r, _)| y >= r.y && y < r.bottom()) {
             return None;
         }
-        if let Some((_, _, id)) = self.stuck.iter().find(|(sy, rows, _)| y >= *sy && y < sy + rows) {
-            return Some(id.as_str());
+        // (a held totals row is no block's row)
+        if let Some((_, _, id)) = self.stuck.iter().rev().find(|(sy, rows, _)| y >= *sy && y < sy + rows) {
+            return Some(id.as_str()).filter(|id| !id.starts_with('~'));
         }
         let cy = (y - self.view_top) as i32 + self.scroll;
         self.item_pos
@@ -2586,6 +2628,10 @@ impl Scene {
 fn table_of<'a>(doc: &'a Doc, row: &str) -> Option<&'a Block> {
     doc.parent_of(row).filter(|t| t.kind == "table")
 }
+
+/// The rows of a table a view must have left, under a held header, for the table's totals row
+/// to be held at its bottom.
+const FOOT_ROOM: i32 = 4;
 
 /// The rows of a drawn table's item that are its header and can be held at the top of the
 /// view: the titles and the rule under them, without the blank rows above. 0 for a table with
@@ -4980,5 +5026,164 @@ mod tests {
         assert!(rows(&sc) == "p1 p4 p2 p3" && t.contains("N ▲"), "{t}");
         frame_with(&mut sc, &own, &view, 1.0);
         assert_eq!(rows(&sc), "p2 p1 p4 p3");
+    }
+
+    /// A table with totals ends in a totals row: a thin rule, then each total in bold under its
+    /// column, the sum lined up with the numbers it adds. A cell the board gives wins over a
+    /// computed one. The row is not a row: no stripe where the next row's would be, no focus,
+    /// no block under the pointer, and it stays last however the rows are sorted. A table with
+    /// no rows has none.
+    #[test]
+    fn a_table_s_totals_row_sits_under_its_last_row_apart_from_the_body() {
+        let table = |rows: usize| -> Doc {
+            let all = [
+                json!({"type": "tr", "id": "p1", "cells": {"title": "beta", "n": 5, "cost": "$1.50", "d": [10, 2]}}),
+                json!({"type": "tr", "id": "p2", "cells": {"title": "Alpha", "n": 120, "cost": "$20.25", "d": [1, 0]}}),
+                json!({"type": "tr", "id": "p3", "cells": {"title": "gamma", "cost": "$3.00", "d": [100, 40]}})];
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+                {"type": "table", "id": "prs", "totals": {"title": "**Total**"}, "columns": [
+                    {"key": "title", "title": "Title", "total": "count"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"},
+                    {"key": "cost", "title": "Cost", "total": "avg"}, {"key": "d", "title": "+/-", "kind": "diff", "total": "sum"}],
+                 "children": all[..rows].to_vec()},
+                {"type": "text", "id": "after", "text": "after the table"}]})).unwrap()
+        };
+        let doc = table(3);
+        let mut sc = Scene::new(&Config::default());
+        let f = frame_with(&mut sc, &doc, &View::default(), 0.0);
+        let t = f.grid.to_text();
+        let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+        let y = (sc.view_top as i32 + sc.item_pos["~foot-prs"].0) as usize;
+        assert_eq!(
+            &lines[y - 5..y + 2],
+            ["  Title   N   Cost      +/-", "  ─────────────────────────", "  beta    5  $1.50  +10  -2", "  Alpha 120 $20.25   +1  -0", "  gamma      $3.00 +100 -40", "  ─────────────────────────", "  Total 125  $8.25 +111 -42"],
+            "{t}"
+        );
+        assert!(lines[y].contains("────") && lines[y + 1].contains("Total") && lines[y + 1].contains("125") && lines[y + 1].contains("$8.25") && lines[y + 1].contains("+111") && lines[y + 1].contains("-42"), "{t}");
+        assert!(lines[y + 2].contains("after the table"), "{t}");
+        // the sum ends where its column's numbers end
+        let end = |row: &str, what: &str| row.find(what).map(|i| row[..i].chars().count() + what.chars().count());
+        assert_eq!(end(lines[y + 1], "125"), end(lines[y - 2], "120"), "{t}");
+        assert_eq!(end(lines[y + 1], "$8.25"), end(lines[y - 2], "$20.25"), "{t}");
+        // bold, on the pane's ground though a fourth row would be striped; no focus, no block
+        let x = lines[y + 1].find("Total").unwrap() as u16;
+        let cell = f.grid.get(x, y as u16 + 1).unwrap();
+        assert!(cell.style.bold && cell.style.bg != Some(crate::theme::current().zebra_ground), "{:?}", cell.style);
+        assert!(!sc.focusable.iter().any(|i| i.contains("foot")) && sc.item_at(y as u16 + 1).is_none());
+        // sorted: the totals are still the last row
+        let mut view = View::default();
+        view.sorts.insert("prs".into(), "n desc".into());
+        frame_with(&mut sc, &doc, &view, 1.0);
+        assert!(sc.item_pos["~foot-prs"].0 > ["p1", "p2", "p3"].iter().map(|r| sc.item_pos[*r].0).max().unwrap());
+        // no rows: nothing to total
+        let mut sc = Scene::new(&Config::default());
+        let t = frame_with(&mut sc, &table(0), &View::default(), 0.0).grid.to_text();
+        assert!(!sc.item_pos.contains_key("~foot-prs") && !t.contains("Total"), "{t}");
+    }
+
+    /// The totals of a table longer than the view stay on the view's last rows while its rows
+    /// scroll, as the header stays on the first; the focus never hides under them; and at the
+    /// table's end the totals are where they belong, under the last row.
+    #[test]
+    fn a_long_table_s_totals_stay_at_the_bottom_of_the_view() {
+        let rows: Vec<serde_json::Value> = (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title", "total": "count"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows},
+            {"type": "text", "id": "after", "text": "after the table"}]})).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let t = frame_with(&mut sc, &doc, &View::default(), 0.0).grid.to_text();
+        let lines: Vec<String> = t.lines().map(|l| l.trim_end().to_string()).collect();
+        let last = (sc.view_top + sc.view_h) as usize - 1;
+        assert!(lines[last - 1].contains("────") && lines[last].contains("30") && lines[last].contains("435"), "{t}");
+        assert!(lines[last - 2].contains("row ") && sc.item_at(last as u16).is_none(), "{t}");
+        // the focus moves down onto the row the totals cover: it comes out above them
+        let covered = sc.item_pos.iter().filter(|(id, _)| id.starts_with('p')).map(|(id, &(y, _))| (y, id.clone())).filter(|(y, _)| sc.view_top as i32 + *y - sc.scroll >= last as i32 - 1).min().unwrap().1;
+        sc.focus = Some(covered.clone());
+        sc.scroll_to_focus = true;
+        let t = frame_with(&mut sc, &doc, &View::default(), 1.0).grid.to_text();
+        let lines: Vec<String> = t.lines().map(|l| l.trim_end().to_string()).collect();
+        let title = doc.find(&covered).unwrap().f["cells"]["title"].as_str().unwrap().to_string();
+        assert!(lines[last - 2].contains(&title) && lines[last - 1].contains("────") && lines[last].contains("435"), "{covered}: {t}");
+        // the table's end: header held at the top, totals in their own place, then what follows
+        sc.focus = Some("p29".into());
+        sc.scroll = sc.total_h;
+        sc.anchor = None;
+        let t = frame_with(&mut sc, &doc, &View::default(), 2.0).grid.to_text();
+        let lines: Vec<String> = t.lines().map(|l| l.trim_end().to_string()).collect();
+        assert!(lines[sc.view_top as usize].contains("Title") && lines[last].contains("after the table") && lines[last - 1].contains("435") && lines[last - 3].contains("row 29"), "{t}");
+    }
+
+    /// Under cards the totals are a rule and one card of their own: each total where its
+    /// column's cell is in the cards above, a number with its column's title.
+    #[test]
+    fn under_cards_the_totals_are_a_card_of_their_own() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "table", "id": "prs", "cards": true, "totals": {"title": "Total"}, "columns": [{"key": "title", "title": "Title"}, {"key": "n", "title": "Lines", "kind": "num", "total": "sum"}], "children": [
+                {"type": "tr", "id": "p1", "cells": {"title": "beta", "n": 5}}, {"type": "tr", "id": "p2", "cells": {"title": "Alpha", "n": 120}}]}]})).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = frame_with(&mut sc, &doc, &View::default(), 0.0);
+        let t = f.grid.to_text();
+        let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+        let y = (sc.view_top as i32 + sc.item_pos["~foot-prs"].0) as usize;
+        assert!(lines[y - 1].contains("Alpha") && lines[y - 1].ends_with("120"), "{t}");
+        assert!(lines[y].trim().chars().all(|c| c == '─') && lines[y].contains("────"), "{t}");
+        assert!(lines[y + 1].contains("Total") && lines[y + 1].ends_with("125"), "{t}");
+        assert_eq!(lines[y + 1].find("125").map(|i| i + 3), lines[y - 1].find("120").map(|i| i + 3), "the sum under the numbers: {t}");
+    }
+
+    /// The totals card leaves out a card line none of whose columns has a total: here the
+    /// title's line and the short cells' line, so the note's total is the line under the rule.
+    #[test]
+    fn the_totals_card_has_no_blank_lines() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "table", "id": "prs", "cards": true, "totals": {"note": "all told"}, "columns": [{"key": "title", "title": "Title"}, {"key": "by", "title": "By", "kind": "who"}, {"key": "note", "title": "Note"}], "children": [
+                {"type": "tr", "id": "p1", "cells": {"title": "beta", "by": "ada", "note": "a note long enough to have a line of its own in the card"}}]}]})).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = frame_with(&mut sc, &doc, &View::default(), 0.0);
+        let t = f.grid.to_text();
+        let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+        let y = (sc.view_top as i32 + sc.item_pos["~foot-prs"].0) as usize;
+        assert!(lines[y].contains("────") && lines[y + 1].contains("all told"), "{t}");
+    }
+
+    /// A view too short for a held header, four rows and the totals holds the header only: the
+    /// totals come when the table's end does.
+    #[test]
+    fn a_short_view_does_not_hold_the_totals() {
+        let rows: Vec<serde_json::Value> = (0..30).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows}]})).unwrap();
+        let frame = |sc: &mut Scene, h: u16, now: f64| {
+            let (cfg, state, view) = (Config::default(), State::default(), View::default());
+            let inp = Input {
+                doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
+                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h, activity: &[],
+            };
+            sc.frame(&inp).grid.to_text()
+        };
+        let mut sc = Scene::new(&Config::default());
+        let t = frame(&mut sc, 12, 0.0);
+        assert!(sc.view_h < 2 + 4 + 2 && !t.contains("435"), "{}: {t}", sc.view_h);
+        let mut sc = Scene::new(&Config::default());
+        let t = frame(&mut sc, 13, 0.0);
+        assert!(sc.view_h == 2 + 4 + 2 && t.contains("435"), "{}: {t}", sc.view_h);
+    }
+
+    /// A table the view could show whole keeps its totals where they are: cut by the pane's
+    /// last rows, it shows its rows down to the edge, not one row over a held totals row.
+    #[test]
+    fn a_table_that_fits_the_view_does_not_hold_its_totals() {
+        let mut blocks: Vec<serde_json::Value> = (0..12).map(|i| json!({"type": "text", "id": format!("b{i}"), "text": format!("before {i}")})).collect();
+        let rows: Vec<serde_json::Value> = (0..6).map(|i| json!({"type": "tr", "id": format!("p{i}"), "cells": {"title": format!("row {i}"), "n": i}})).collect();
+        blocks.push(json!({"type": "table", "id": "prs", "columns": [{"key": "title", "title": "Title"}, {"key": "n", "title": "N", "kind": "num", "total": "sum"}], "children": rows}));
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap();
+        let (cfg, state, view) = (Config::default(), State::default(), View::default());
+        let inp = Input {
+            doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 24, activity: &[],
+        };
+        let mut sc = Scene::new(&Config::default());
+        let t = sc.frame(&inp).grid.to_text();
+        assert!(t.contains("row 0") && t.contains("row 2") && !t.contains("row 5"), "the table is cut by the view's end: {t}");
+        assert!(!t.lines().any(|l| l.split_whitespace().next() == Some("15")), "and its totals are not held over its rows: {t}");
     }
 }

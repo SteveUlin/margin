@@ -1125,6 +1125,36 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
     1 + titled as u16
 }
 
+/// A table's footer, the row of totals under its last row: a thin rule on row `y`, the header's
+/// rule again, and under it `cells` (by column, as [`table_cell`] takes them) in bold, each in
+/// its column's slot and alignment, so a sum stands under the numbers it adds. Returns the rows
+/// used, 2. It owns those rows for the table's width, on `ground`: the footer is not a row of
+/// the body, so it takes no stripe, and the rule and the weight set it apart.
+// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
+#[allow(clippy::too_many_arguments)]
+pub fn table_footer(
+    g: &mut Grid,
+    x0: u16,
+    y: u16,
+    cols: &[Column],
+    slots: &[Slot],
+    cells: &[Vec<Piece>],
+    th: &Theme,
+    ground: Rgb,
+    clip: Rect,
+) -> u16 {
+    let w = table_width(slots);
+    rule(g, x0, y, w, "", th, ground, clip);
+    let y = y.saturating_add(1);
+    g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
+    for s in slots {
+        let Some(c) = cols.get(s.col) else { continue };
+        let ps = cells.get(s.col).map(|ps| ps.iter().map(|(t, st)| (t.clone(), st.bold())).collect()).unwrap_or_default();
+        table_cell(g, x0, y, *s, c.align, ps, ground, clip);
+    }
+    2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1348,10 +1378,20 @@ mod tests {
                     })
                     .collect();
                 let slots = table_layout(&cols, below(&mut s, 40));
-                let rows = table_header(&mut g, x0, y, &cols, &slots, &th(), ground, clip);
-                assert_eq!(rows, 1 + slots.iter().any(|s| !cols[s.col].title.is_empty() || cols[s.col].sort.is_some()) as u16, "case {case}");
-                let own: Vec<Rect> = (0..rows).map(|r| Rect::new(x0, y.saturating_add(r), table_width(&slots), 1).intersect(clip)).collect();
-                check("header", case, &g, &before, &own);
+                // the header, or the footer with a cell for some of the columns
+                let (what, rows) = if below(&mut s, 2) == 0 {
+                    let rows = table_header(&mut g, x0, y, &cols, &slots, &th(), ground, clip);
+                    assert_eq!(rows, 1 + slots.iter().any(|s| !cols[s.col].title.is_empty() || cols[s.col].sort.is_some()) as u16, "case {case}");
+                    ("header", rows)
+                } else {
+                    let cells: Vec<Vec<Piece>> =
+                        (0..below(&mut s, 6)).map(|_| vec![(TEXTS[below(&mut s, 6) as usize].to_string(), Style::default())]).collect();
+                    ("footer", table_footer(&mut g, x0, y, &cols, &slots, &cells, &th(), ground, clip))
+                };
+                // (rows past the grid's last, or the one after `u16::MAX`, are nobody's)
+                let own: Vec<Rect> =
+                    (0..rows).filter_map(|r| y.checked_add(r)).map(|yy| Rect::new(x0, yy, table_width(&slots), 1).intersect(clip)).collect();
+                check(what, case, &g, &before, &own);
             }
         }
     }
@@ -1839,6 +1879,54 @@ mod tests {
         assert_eq!(table_header(&mut Grid::new(8, 2), 0, 0, &bare, &table_layout(&bare, 8), &t, bg, a), 1);
         let cut = truncate_pieces(vec![("ab".into(), Style::default()), ("cdef".into(), Style::default().bold())], 4);
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
+    }
+
+    /// A footer is a thin rule and under it the totals in bold, each in its column's slot and
+    /// alignment: a sum ends where its column's numbers end. Wide, natural and too narrow: it
+    /// is as wide as the table, a cell too long for its slot is cut with `…`, a column the
+    /// layout dropped takes its total with it, and a column with no total is blank.
+    #[test]
+    fn a_footer_is_a_rule_over_bold_totals_in_their_columns() {
+        let t = th();
+        let bg = EVERFOREST.bg0;
+        let cols = vec![
+            col("name", 9),
+            Column { title: "who".into(), natural: 4, min: 4, optional: true, ..Default::default() },
+            Column { title: "n".into(), natural: 5, min: 5, align: Align::Right, ..Default::default() },
+        ];
+        let fg = Style::fg(EVERFOREST.fg);
+        let cells = vec![vec![("Total of 3".to_string(), fg)], vec![], vec![("1,204".to_string(), fg)]];
+        let footer = |w: u16, grid_w: u16| {
+            let mut g = Grid::new(grid_w, 2);
+            let a = g.area();
+            let slots = table_layout(&cols, w);
+            assert_eq!(table_footer(&mut g, 0, 0, &cols, &slots, &cells, &t, bg, a), 2);
+            g.to_styled_text(&[("fg", EVERFOREST.fg), ("line", t.rule_color), ("ground", bg)])
+        };
+        // wide: the table takes its natural 20 cells of the 30; the long label is cut to its slot
+        assert_lines(
+            &footer(30, 24),
+            &[
+                "────────────────────",
+                "Total of…      1,204",
+                "",
+                "aaaaaaaaaaaaaaaaaaaa....",
+                "bbbbbbbbbccccccbbbbb....",
+                "",
+                "a = line on ground",
+                "b = fg on ground bold",
+                "c = - on ground",
+            ],
+        );
+        // natural
+        assert_eq!(footer(20, 20).lines().take(2).collect::<Vec<_>>(), ["────────────────────", "Total of…      1,204"]);
+        // too narrow: the optional column is gone, the sum still ends on the table's edge
+        assert_eq!(footer(15, 20).lines().take(2).collect::<Vec<_>>(), ["───────────────", "Total of… 1,204"]);
+        // no cells at all: the rule and a blank row on the ground, still two rows
+        let mut g = Grid::new(8, 2);
+        let a = g.area();
+        assert_eq!(table_footer(&mut g, 0, 0, &cols, &table_layout(&cols, 8), &[], &t, bg, a), 2);
+        assert!((0..8).all(|x| g.get(x, 1).unwrap().style.bg == Some(bg)));
     }
 
     /// The column a table is sorted by ends its title in an arrow, a blank after the title: up

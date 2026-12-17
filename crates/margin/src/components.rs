@@ -2368,6 +2368,130 @@ pub(crate) struct TableLayout {
     graph: HashMap<String, crate::graph::Row>,
     /// The column the rows are sorted by and the direction (`table_sort`).
     sort: Option<(usize, Sort)>,
+    /// Per column: its cell in the totals row (`table_totals`). All `Total::None` in a table
+    /// with no totals row.
+    totals: Vec<Total>,
+}
+
+/// One cell of a table's totals row.
+#[derive(Clone, Debug, PartialEq)]
+enum Total {
+    /// Nothing under this column.
+    None,
+    /// Text or a number, as the board gave it or as computed from the column.
+    Text(String),
+    /// A `diff` column's lines added and removed.
+    Diff(u64, u64),
+}
+
+/// The functions a column's `total` can name (doc.rs checks the word).
+pub const TOTAL_FNS: &[&str] = &["sum", "count", "avg", "min", "max"];
+
+/// Does a table end in a totals row? It does when it has rows and a column asks for a total
+/// or the table gives a cell in `totals`.
+pub fn has_totals(t: &Block) -> bool {
+    let asked = t.f.get("columns").and_then(|v| v.as_array()).is_some_and(|cs| cs.iter().any(|c| c["total"].is_string()));
+    !t.children.is_empty() && (asked || t.f.get("totals").and_then(|v| v.as_object()).is_some_and(|o| !o.is_empty()))
+}
+
+/// A cell that reads as a number: what stands before the digits (`$`, `~`), the value, the
+/// digits of its fraction, what follows (`%`, `ms`, ` GB`), and whether it groups thousands
+/// with commas. None for an empty cell and for text that is no number.
+fn quantity_parts(v: Option<&serde_json::Value>) -> Option<(String, f64, usize, String, bool)> {
+    let text = cell_text(v);
+    let t = text.trim();
+    let (neg, body) = match t.strip_prefix(['-', '−']) {
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let lead = body.len() - body.trim_start_matches(['$', '€', '£', '~', '<', '>', '#']).len();
+    let (prefix, rest) = body.split_at(lead);
+    let digits = rest.chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).count();
+    let (num, suffix) = rest.split_at(digits);
+    if !num.starts_with(|c: char| c.is_ascii_digit()) || suffix.trim().chars().count() > 4 || suffix.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let n: f64 = num.replace(',', "").parse().ok().filter(|n: &f64| n.is_finite())?;
+    let frac = num.split_once('.').map_or(0, |(_, f)| f.len());
+    Some((prefix.to_string(), if neg { -n } else { n }, frac, suffix.to_string(), num.contains(',')))
+}
+
+/// `n` printed with `frac` digits after the point, its thousands grouped with commas when
+/// `grouped`.
+fn number_printed(n: f64, frac: usize, grouped: bool) -> String {
+    let s = format!("{:.*}", frac.min(12), n.abs());
+    let (int, tail) = s.split_once('.').map_or((s.as_str(), None), |(i, f)| (i, Some(f)));
+    let mut out = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if grouped && i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{}{out}{}", if n < 0.0 { "-" } else { "" }, tail.map(|f| format!(".{f}")).unwrap_or_default())
+}
+
+/// What a column of `kind` comes to under `func` (one of `TOTAL_FNS`) over its rows' cells.
+/// `count` counts the cells that hold something, in any column. The others read the cells
+/// that are numbers (a cell of other text is passed over) and print the result as the column
+/// prints its numbers: the longest fraction among them (an average: at least one digit), their
+/// sign or currency mark and their unit, commas if they have them. Cells in different units
+/// (`35m` and `2h`) have no sum: nothing is shown rather than a wrong number. A `diff` column
+/// sums its two counts.
+fn column_total(kind: ColKind, func: &str, cells: &[Option<&serde_json::Value>]) -> Total {
+    let filled = |v: &Option<&serde_json::Value>| match v {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::String(s)) => !s.trim().is_empty(),
+        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+        Some(_) => true,
+    };
+    if func == "count" {
+        return Total::Text(cells.iter().filter(|v| filled(v)).count().to_string());
+    }
+    if kind == ColKind::Diff {
+        let counts: Vec<(u64, u64)> = cells.iter().filter_map(|v| diff_counts(*v)).collect();
+        return match func {
+            "sum" if !counts.is_empty() => Total::Diff(counts.iter().map(|c| c.0).sum(), counts.iter().map(|c| c.1).sum()),
+            _ => Total::None,
+        };
+    }
+    if !matches!(kind, ColKind::Text | ColKind::Num) {
+        return Total::None;
+    }
+    let parts: Vec<(String, f64, usize, String, bool)> = cells.iter().filter_map(|v| quantity_parts(*v)).collect();
+    let Some((prefix, _, _, suffix, _)) = parts.first().cloned() else { return Total::None };
+    if parts.iter().any(|p| p.0 != prefix || p.3 != suffix) {
+        return Total::None;
+    }
+    let vals = parts.iter().map(|p| p.1);
+    let n = match func {
+        "sum" => vals.sum::<f64>(),
+        "avg" => vals.sum::<f64>() / parts.len() as f64,
+        "min" => vals.fold(f64::INFINITY, f64::min),
+        "max" => vals.fold(f64::NEG_INFINITY, f64::max),
+        _ => return Total::None,
+    };
+    let frac = parts.iter().map(|p| p.2).max().unwrap_or(0).max((func == "avg") as usize);
+    let printed = number_printed(n, frac, parts.iter().any(|p| p.4));
+    let (sign, digits) = printed.strip_prefix('-').map_or(("", printed.as_str()), |d| ("-", d));
+    Total::Text(format!("{sign}{prefix}{digits}{suffix}"))
+}
+
+/// A table's totals row, a cell a column (`Total::None` where the row is blank): the cell the
+/// table gives in `totals` under the column's key, else what the column's `total` function
+/// comes to over the rows.
+fn table_totals(t: &Block, keys: &[String], kinds: &[ColKind], specs: &[serde_json::Value]) -> Vec<Total> {
+    let given = t.f.get("totals").and_then(|v| v.as_object());
+    keys.iter()
+        .zip(kinds)
+        .zip(specs)
+        .map(|((key, kind), spec)| match (given.and_then(|g| g.get(key)).filter(|v| !v.is_null()), spec["total"].as_str()) {
+            (Some(v), _) if *kind == ColKind::Diff => diff_counts(Some(v)).map_or(Total::None, |(a, d)| Total::Diff(a, d)),
+            (Some(v), _) => Some(cell_text(Some(v))).filter(|s| !s.is_empty()).map_or(Total::None, Total::Text),
+            (None, Some(func)) if has_totals(t) => column_total(*kind, func, &t.children.iter().map(|r| cell_of(r, key)).collect::<Vec<_>>()),
+            _ => Total::None,
+        })
+        .collect()
 }
 
 /// A runs cell's failure count as a `summary: true` column prints it: `1/6`, and whether the
@@ -2687,6 +2811,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
     let specs = t.f.get("columns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let (mut keys, mut kinds, mut cols, mut sum_w, mut pad) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut graph, mut graph_w) = (HashMap::new(), None::<u16>);
+    let mut totals: Vec<Total> = Vec::new();
     for c in &specs {
         let key = c["key"].as_str().unwrap_or("").to_string();
         let kind = col_kind(c);
@@ -2727,6 +2852,26 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         } else {
             (0, 0)
         };
+        // the totals row is a row of the column too: its cell is measured with the others
+        let total = table_totals(t, std::slice::from_ref(&key), &[kind], std::slice::from_ref(c)).pop().unwrap_or(Total::None);
+        let col_pad = match &total {
+            Total::Diff(a, d) => {
+                let (aw, dw) = (col_pad.0.max(widgets::diff_count_width(*a) as u16), col_pad.1.max(widgets::diff_count_width(*d) as u16));
+                natural = aw + 1 + dw;
+                (aw, dw)
+            }
+            Total::Text(s) if quantity && align == Align::Right => {
+                let tail = (widgets::number_tail(s).min(u16::MAX as usize) as u16).max(col_pad.1);
+                natural = natural.max((width(&widgets::number_padded(s, tail as usize)).min(u16::MAX as usize)) as u16);
+                (col_pad.0, tail)
+            }
+            Total::Text(s) => {
+                natural = natural.max(markup(s).iter().map(|(s, _)| width(s)).sum::<usize>().min(u16::MAX as usize) as u16);
+                col_pad
+            }
+            Total::None => col_pad,
+        };
+        totals.push(total);
         pad.push(col_pad);
         let fixed = c["width"].as_u64().map(|n| n.clamp(1, 500) as u16);
         // a runs column's failure count: as wide as the widest count of any row, plus a blank
@@ -2777,7 +2922,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         None => graph_w.is_none() && !t.children.is_empty() && (hides || !widgets::table_fits(&cols, avail)),
     };
     let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph, sort }
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph, sort, totals }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -2901,6 +3046,49 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         buttons.iter_mut().for_each(|bt| bt.1 += top);
     }
     Drawn { grid: Some(g), lead: top, buttons, ..Default::default() }
+}
+
+/// A table's totals row, the item after its last row: a thin rule and the totals in bold, each
+/// under its column (`widgets::table_footer`). No stripe, no focus, no sort: it is not a row.
+/// Under cards it is the rule and one card of the totals, so a sum keeps the place and the
+/// title its column's cells have in every card above. Nothing at all when no total came to
+/// anything.
+pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
+    let p = cx.p;
+    let g0 = p.bg0;
+    let th = theme::current();
+    let lay = with_tables(cx, w, |c| c.tables.get(&t.id).or_else(|| c.old_tables.get(&t.id)).cloned()).unwrap_or_else(|| Rc::new(table_layout_of(t, depth, w, &th, cx.sorts)));
+    if lay.totals.iter().all(|t| *t == Total::None) {
+        return Drawn::default();
+    }
+    let cells: Vec<Vec<Piece>> = (0..lay.cols.len())
+        .map(|i| match &lay.totals[i] {
+            Total::None => Vec::new(),
+            Total::Diff(a, d) => widgets::diff_pieces(&th, *a, *d, lay.pad[i].0 as usize, lay.pad[i].1 as usize),
+            Total::Text(s) if lay.pad[i].1 > 0 || lay.kinds[i] == ColKind::Num => vec![(widgets::number_padded(s, lay.pad[i].1 as usize), Style::fg(p.fg))],
+            Total::Text(s) if lay.kinds[i] == ColKind::Text => markup(s).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
+            Total::Text(s) => vec![(s.clone(), Style::fg(p.fg))],
+        })
+        .collect();
+    let Some(card) = &lay.cards else {
+        let mut g = new_grid(w, 2, g0);
+        let a = g.area();
+        widgets::table_footer(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &cells, &th, g0, a);
+        return Drawn { grid: Some(g), ..Default::default() };
+    };
+    let bold: Vec<Vec<Piece>> = cells.into_iter().map(|ps| ps.into_iter().map(|(s, st)| (s, st.bold())).collect()).collect();
+    // a card line whose columns have no total is left out: the totals card is as short as
+    // what it says (a blank line between its title and its sums, in a Zellij shot at 44
+    // columns, 2026-12-16)
+    let lines: Vec<Vec<Piece>> = widgets::table_card(&th, &lay.cols, card, &bold, true).into_iter().filter(|l| l.iter().any(|(s, _)| !s.trim().is_empty())).collect();
+    let rows = lines.len().clamp(1, 40) as u16;
+    let mut g = new_grid(w, rows + 1, g0);
+    let a = g.area();
+    widgets::rule(&mut g, lay.ind, 0, card.w, "", &th, g0, a);
+    for (y, l) in lines.iter().enumerate().take(rows as usize) {
+        widgets::put_pieces(&mut g, lay.ind, y as u16 + 1, l, g0, a);
+    }
+    Drawn { grid: Some(g), ..Default::default() }
 }
 
 /// One table row: each cell in its column's slot, cut with `…` (a table is the one place text
@@ -4173,5 +4361,45 @@ mod sort_tests {
         assert_eq!(dr["t"].buttons, [(1, 0, 4, "mg:sort/t/name".to_string()), (6, 0, 7, "mg:sort/t/n".to_string())]);
         let (_, dr) = dash_tests::render_at(&d, 40, false, 0.0);
         assert!(dr["t"].buttons.is_empty(), "no mouse: no buttons");
+    }
+}
+
+#[cfg(test)]
+mod total_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// What each function comes to over a column, printed as the column prints its numbers.
+    #[test]
+    fn a_column_s_total_is_printed_as_its_numbers_are() {
+        let total = |kind: ColKind, func: &str, cells: serde_json::Value| {
+            let cells = cells.as_array().unwrap().clone();
+            match column_total(kind, func, &cells.iter().map(|c| Some(c).filter(|c| !c.is_null())).collect::<Vec<_>>()) {
+                Total::Text(s) => s,
+                Total::Diff(a, d) => format!("+{a} -{d}"),
+                Total::None => "-".into(),
+            }
+        };
+        let nums = json!([5, 120, null, 0.5]);
+        assert_eq!(["sum", "count", "avg", "min", "max"].map(|f| total(ColKind::Num, f, nums.clone())), ["125.5", "3", "41.8", "0.5", "120.0"]);
+        assert_eq!(total(ColKind::Num, "sum", json!([1, 2, 3])), "6", "whole numbers stay whole");
+        assert_eq!(total(ColKind::Num, "avg", json!([1, 2])), "1.5");
+        assert_eq!(total(ColKind::Num, "avg", json!([2, 4])), "3.0", "an average always shows a fraction");
+        // the cells' own dress: a currency mark, a unit, commas, a sign
+        assert_eq!(total(ColKind::Text, "sum", json!(["$1.50", "$20.25", ""])), "$21.75");
+        assert_eq!(total(ColKind::Text, "sum", json!(["$1.50", "-$20.25"])), "-$18.75");
+        assert_eq!(total(ColKind::Text, "avg", json!(["12%", "40%"])), "26.0%");
+        assert_eq!(total(ColKind::Text, "sum", json!(["1,204", "9,000", "12"])), "10,216");
+        assert_eq!(total(ColKind::Text, "max", json!(["1.2 GB", "0.75 GB"])), "1.20 GB");
+        // text that is no number is passed over; nothing numeric, or mixed units: no total
+        assert_eq!(total(ColKind::Text, "sum", json!(["12", "n/a", "3"])), "15");
+        assert_eq!(total(ColKind::Text, "sum", json!(["n/a", "soon"])), "-");
+        assert_eq!(total(ColKind::Text, "sum", json!(["35m", "2h"])), "-", "minutes and hours do not add as written");
+        assert_eq!(total(ColKind::Text, "count", json!(["35m", "", null, "2h"])), "2");
+        // a diff column sums both counts; a strip counts its rows and has nothing to sum
+        assert_eq!(total(ColKind::Diff, "sum", json!([[128, 41], "+2 -2", null])), "+130 -43");
+        assert_eq!(total(ColKind::Runs, "count", json!([["ok"], [], ["fail", "ok"]])), "2");
+        assert_eq!(total(ColKind::Runs, "sum", json!([["ok"]])), "-");
+        assert_eq!(number_printed(-1234567.891, 2, true), "-1,234,567.89");
     }
 }

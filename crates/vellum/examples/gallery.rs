@@ -366,7 +366,8 @@ impl Entry {
 /// · `lines` rows of pieces, each as wide as its text · `picture` the same, and it may return its marks as a picture
 /// · `over` nothing, it draws over a ground the caller painted · `owns(r)` nothing, it claims `r`
 /// · `text` a string · `kitty` an escape sequence for the slot · `after_strip` and
-/// `table(cols, theme, selected)` are `over` with the neighbours the component is seen beside.
+/// `table(cols, theme, selected)` are `over` with the neighbours the component is seen beside;
+/// `under_table(cols, theme)` is `over` with a table's header and rows above it.
 macro_rules! entry {
     ($kind:ident $(($($arg:expr),*))?, $name:literal, $state:literal, $sizes:expr, |$s:ident| $call:expr) => {
         Entry { name: $name, state: $state, call: stringify!($call), sizes: $sizes, zellij: false, draw: |$s: &mut Stage| entry!(@$kind $(($($arg),*))? $s, $call) }
@@ -427,6 +428,13 @@ macro_rules! entry {
     (@after_strip $s:ident, $call:expr) => {{
         $s.ground();
         $s.strip();
+        let _ = $call;
+    }};
+    (@under_table($cols:expr, $th:expr) $s:ident, $call:expr) => {{
+        $s.ground();
+        let slots = widgets::table_layout(&$cols, $s.w);
+        let used = widgets::table_header(&mut $s.g, $s.x, $s.y, &$cols, &slots, &$th, GROUND, $s.clip);
+        $s.table_rows(&$cols, &$th, None, used);
         let _ = $call;
     }};
     (@table($cols:expr, $th:expr, $selected:expr) $s:ident, $call:expr) => {{
@@ -636,6 +644,11 @@ fn sorted(by: usize, dir: widgets::Sort) -> Vec<Column> {
     let mut c = cols();
     c[by].sort = Some(dir);
     c
+}
+
+/// The review table's totals: how many rows, what stands out, and the runs that failed.
+fn totals() -> Vec<Vec<Piece>> {
+    vec![vec![("4".into(), Style::fg(P.fg))], vec![("open, 1 failing".into(), Style::fg(P.fg))], Vec::new(), vec![("4/18".into(), Style::fg(P.red))]]
 }
 
 /// The same columns with no titles: the header is its rule alone.
@@ -951,6 +964,8 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th(), GROUND, s.clip)).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th(), GROUND, s.clip)),
+        entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g, s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)).zellij(),
+        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))], GROUND, s.clip)),
