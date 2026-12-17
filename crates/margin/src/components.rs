@@ -385,9 +385,10 @@ fn put(g: &mut Grid, x: u16, y: u16, s: &str, st: Style) -> u16 {
     g.put(x, y, s, st)
 }
 
-fn right(g: &mut Grid, y: u16, s: &str, st: Style, w: u16) -> u16 {
+/// `s` ending one cell before `w`, on the pen's ground; returns where it starts.
+fn right(pen: &mut Pen, y: u16, s: &str, st: Style, w: u16) -> u16 {
     let x = w.saturating_sub(width(s) as u16 + 1);
-    g.put(x, y, s, st);
+    pen.put(x, y, s, st);
     x
 }
 
@@ -1457,7 +1458,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // breathing room above a top-level section, or an open nested one; a run of folded
             // nested sections stays tight so it reads as one list
             let top = if quiet || first || (depth > 0 && !open) { 0 } else { 1 };
-            let mut g = new_grid(w, 1 + top, g0);
+            let mut g = Grid::new(w, 1 + top);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             let y = top;
             let x0 = indent(depth);
             let (ch, chc) = if open && !quiet {
@@ -1468,14 +1471,13 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 (icon::RIGHT, p.grey1)
             };
             let heavy = |s: Style| if quiet { s } else { s.bold() };
-            put(&mut g, x0, y, ch, heavy(Style::fg(chc).on(g0)));
+            pen.put(x0, y, ch, heavy(Style::fg(chc)));
             // headers carry colour so the eye finds them: green at the top level, blue nested
             let tc = if quiet { p.grey2 } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) };
-            let mut x = put(&mut g, x0 + 2, y, b.s("title"), heavy(Style::fg(tc).on(g0)));
+            let mut x = pen.put(x0 + 2, y, b.s("title"), heavy(Style::fg(tc)));
             let n = b.children.len();
             if n > 0 && counted(b) && !quiet {
-                let a = g.area();
-                x = parts::tag(&mut g.pen(g0, a), x + 1, y, &format!("{n}"), p.grey2);
+                x = parts::tag(&mut pen, x + 1, y, &format!("{n}"), p.grey2);
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
             let mut edge = w;
@@ -1484,7 +1486,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 let tw = width(&t) as u16;
                 if w > x + tw + 4 {
                     edge = w.saturating_sub(tw + 1);
-                    tok(&mut g, cx, edge, y, &t, g0, fl(cx, &b.id));
+                    parts::token(&mut pen, edge, y, &t, p, fl(cx, &b.id));
                 }
             }
             let note = if open { b.s("note").to_string() } else { b.opt("summary").unwrap_or(b.s("note")).to_string() };
@@ -1493,11 +1495,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // where both do not fit the count stays and the note is cut first
             let gone = expired_note(b);
             if !gone.is_empty() && room >= width(&gone) {
-                end = right(&mut g, y, &gone, Style::fg(p.grey0).on(g0), end).saturating_sub(1);
+                end = right(&mut pen, y, &gone, Style::fg(p.grey0), end).saturating_sub(1);
                 room = room.saturating_sub(width(&gone) + 2);
             }
             if !note.is_empty() && room > 4 {
-                right(&mut g, y, &truncate(&note, room), Style::fg(p.grey1).on(g0), end);
+                right(&mut pen, y, &truncate(&note, room), Style::fg(p.grey1), end);
             }
             Drawn { grid: Some(g), lead: top, ..Default::default() }
         }
@@ -1537,9 +1539,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // a block type margin no longer has (`margin tail`, removed 2026-11): a board made
             // before then still loads, and what is left of the block is its title, dim
             let title = fit_lines(b.s("title"), w.saturating_sub(ind + 1) as usize, in_full(cx, b));
-            let mut g = new_grid(w, title.len().max(1) as u16, g0);
+            let mut g = Grid::new(w, title.len().max(1) as u16);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             for (i, l) in title.iter().enumerate() {
-                put(&mut g, ind, i as u16, l, Style::fg(p.grey1).on(g0));
+                pen.put(ind, i as u16, l, Style::fg(p.grey1));
             }
             Drawn { grid: Some(g), ..Default::default() }
         }
@@ -2165,7 +2169,7 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     }
     let (gl, gc) = if by_you { (icon::USER, p.purple) } else { (icon::ROBOT, p.blue) };
     if !when.is_empty() {
-        let tx = right(g, y, &when, Style::fg(p.grey0).on(g0), w);
+        let tx = right(&mut g.pen(g0, g.area()), y, &when, Style::fg(p.grey0), w);
         put(g, tx.saturating_sub(2), y, gl, Style::fg(gc).on(g0));
     } else {
         put(g, w.saturating_sub(2), y, gl, Style::fg(gc).on(g0));
@@ -3754,7 +3758,7 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         widgets::symbol_guard(&mut g.pen(g0, a), end, 0);
     }
     if let Some((text, newest_failed)) = widgets::run_summary(&vals).filter(|_| b.flag("summary")) {
-        right(&mut g, 0, &text, Style::fg(if newest_failed { p.red } else { p.grey1 }).on(g0), w);
+        right(&mut g.pen(g0, a), 0, &text, Style::fg(if newest_failed { p.red } else { p.grey1 }), w);
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
