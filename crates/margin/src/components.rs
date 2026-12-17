@@ -531,7 +531,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             let bars: Vec<Bar> =
                 vals.iter().enumerate().map(|(i, v)| Bar::new(&names[i], *v).color(raw[0].2.unwrap_or_else(|| st.series_color(i)))).collect();
             if kind == "bars" {
-                BarChart::new(&bars).draw(&mut g, r, &st, g0, clip);
+                BarChart::new(&bars).draw(&mut g.pen(g0, clip), r, &st);
             } else {
                 picture = ColumnChart::new(&bars).draw(&mut g, r, &st, g0, clip);
             }

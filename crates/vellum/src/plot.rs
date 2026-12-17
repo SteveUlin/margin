@@ -1932,9 +1932,9 @@ impl<'a> BarChart<'a> {
 
     /// Draw one bar a row into `r`, as many as fit; returns the rows used. With no bars it says
     /// `no data` in the middle of `r`, as every plot does, and has used all of it.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> u16 {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> u16 {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return 0;
         }
@@ -3068,7 +3068,7 @@ mod tests {
         let s = st();
         let bars = services();
         let chart = BarChart::new(&bars).threshold(100.0);
-        let draw = |w: u16| render(w, 4, |g, a| assert_eq!(chart.draw(g, a, &s, BG, a), 4));
+        let draw = |w: u16| render(w, 4, |g, a| assert_eq!(chart.draw(&mut g.pen(BG, a), a, &s), 4));
         assert_eq!(
             draw(30),
             ["checkout █████████████████ 184", "search   █████████          97", "auth     █▏                 12", "cart                         0"]
@@ -3097,11 +3097,14 @@ mod tests {
         }
         assert_eq!(text(&bar_pieces(5.0, f64::NAN, 3, s.axis)), "   ");
         // more bars than rows: the first ones; none at all says so
-        assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&bars).values(false).draw(g, a, &s, BG, a), 2)), ["checkout ███", "search   █▋"]);
+        assert_eq!(
+            render(12, 2, |g, a| assert_eq!(BarChart::new(&bars).values(false).draw(&mut g.pen(BG, a), a, &s), 2)),
+            ["checkout ███", "search   █▋"]
+        );
         // no bars: `no data` in the middle of the rectangle, which is then all used, as the
         // line plot's is (it sat on the first row of a taller one)
-        assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 2)), ["  no data", ""]);
-        assert_eq!(render(12, 4, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 4)), ["", "  no data", "", ""]);
+        assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&[]).draw(&mut g.pen(BG, a), a, &s), 2)), ["  no data", ""]);
+        assert_eq!(render(12, 4, |g, a| assert_eq!(BarChart::new(&[]).draw(&mut g.pen(BG, a), a, &s), 4)), ["", "  no data", "", ""]);
         assert_eq!(render(12, 4, |g, a| _ = LinePlot::new(&[]).draw(&mut g.pen(BG, a), a, &s)), ["", "  no data", "", ""]);
         assert_eq!(text(&BarChart::new(&[Bar::new("a", 5.0), Bar::new("b", f64::NAN)]).max(10.0).rows(10, &s)[1]), "b        –");
     }
@@ -3314,7 +3317,7 @@ mod tests {
             (
                 "bars",
                 Box::new(|g: &mut Grid| {
-                    BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(g, r, s, BG, clip);
+                    BarChart { bars: &bars, max: bounds.max, values: n.is_multiple_of(2), threshold: thr }.draw(&mut g.pen(BG, clip), r, s);
                     None
                 }),
             ),
@@ -3671,7 +3674,7 @@ mod tests {
             ColumnChart::new(&bars).draw(&mut g, r, &s, BG, a);
             Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g, r, &s, BG, a);
             Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g, r, &s, BG, a);
-            BarChart::new(&bars).draw(&mut g, r, &s, BG, a);
+            BarChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
             Heatmap::new(&[("web", &LAT)]).draw(&mut g, r, &s, BG, a);
             assert_eq!(g.to_text().lines().count(), 6);
         }
