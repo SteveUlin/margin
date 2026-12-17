@@ -3464,7 +3464,7 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
             widgets::rule(&mut g.pen(g0, a), lay.ind, 0, c.w, &by, &th);
             1
         }
-        None => widgets::table_header(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &th, g0, a),
+        None => widgets::table_header(&mut g.pen(g0, a), lay.ind, 0, &lay.cols, &lay.slots, &th),
     };
     // a title is the button that sorts by its column
     let mut buttons = Vec::new();

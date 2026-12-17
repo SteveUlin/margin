@@ -1143,24 +1143,22 @@ fn title_pieces(th: &Theme, c: &Column, w: u16) -> Vec<Piece> {
 
 /// A table's header: the titles in bold on row `y` (when any column has one), and a thin rule
 /// under them. Returns the rows used: 2 with titles, 1 without. It owns those rows for the
-/// table's width: each cell is on `ground`, the blank between two columns included. The column
-/// the rows are sorted by ([`Column::sort`]) ends its title in an arrow.
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-#[allow(clippy::too_many_arguments)]
-pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slot], th: &Theme, ground: Rgb, clip: Rect) -> u16 {
+/// table's width: each cell is on the pen's ground, the blank between two columns included.
+/// The column the rows are sorted by ([`Column::sort`]) ends its title in an arrow.
+pub fn table_header(pen: &mut Pen, x0: u16, y: u16, cols: &[Column], slots: &[Slot], th: &Theme) -> u16 {
     let titled = slots.iter().any(|s| cols.get(s.col).is_some_and(|c| !c.title.is_empty() || c.sort.is_some()));
     let mut y = y;
     let w = table_width(slots);
     if titled {
-        g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
+        pen.fill(Rect::new(x0, y, w, 1));
         for s in slots {
             let Some(c) = cols.get(s.col) else { continue };
-            table_cell(&mut g.pen(ground, clip), x0, y, *s, c.align, title_pieces(th, c, s.w));
+            table_cell(pen, x0, y, *s, c.align, title_pieces(th, c, s.w));
         }
         y = y.saturating_add(1);
     }
     // `rule` owns its cells and cuts a wide glyph at the table's edge
-    rule(&mut g.pen(ground, clip), x0, y, w, "", th);
+    rule(pen, x0, y, w, "", th);
     1 + titled as u16
 }
 
@@ -1656,7 +1654,7 @@ mod tests {
                 let slots = table_layout(&cols, below(&mut s, 40));
                 // the header, or the footer with a cell for some of the columns
                 let (what, rows) = if below(&mut s, 2) == 0 {
-                    let rows = table_header(&mut g, x0, y, &cols, &slots, &th(), ground, clip);
+                    let rows = table_header(&mut g.pen(ground, clip), x0, y, &cols, &slots, &th());
                     assert_eq!(rows, 1 + slots.iter().any(|s| !cols[s.col].title.is_empty() || cols[s.col].sort.is_some()) as u16, "case {case}");
                     ("header", rows)
                 } else {
@@ -2188,7 +2186,7 @@ mod tests {
         let mut g = Grid::new(14, 3);
         let a = g.area();
         let bg = EVERFOREST.bg0;
-        assert_eq!(table_header(&mut g, 1, 0, &cols, &slots, &t, bg, a), 2);
+        assert_eq!(table_header(&mut g.pen(bg, a), 1, 0, &cols, &slots, &t), 2);
         table_cell(&mut g.pen(bg, a), 1, 2, slots[0], Align::Left, vec![("abcdefghij".into(), Style::default())]);
         table_cell(&mut g.pen(bg, a), 1, 2, slots[1], Align::Right, vec![("7".into(), Style::default())]);
         assert_lines(
@@ -2209,7 +2207,7 @@ mod tests {
         );
         // no titles: the rule alone
         let bare = vec![col("", 4)];
-        assert_eq!(table_header(&mut Grid::new(8, 2), 0, 0, &bare, &table_layout(&bare, 8), &t, bg, a), 1);
+        assert_eq!(table_header(&mut Grid::new(8, 2).pen(bg, a), 0, 0, &bare, &table_layout(&bare, 8), &t), 1);
         let cut = truncate_pieces(vec![("ab".into(), Style::default()), ("cdef".into(), Style::default().bold())], 4);
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
     }
@@ -2398,7 +2396,7 @@ mod tests {
             let mut g = Grid::new(w, 2);
             let a = g.area();
             let slots = table_layout(cols, w);
-            assert_eq!(table_header(&mut g, 0, 0, cols, &slots, &t, bg, a), 2);
+            assert_eq!(table_header(&mut g.pen(bg, a), 0, 0, cols, &slots, &t), 2);
             (g.to_styled_text(&[("header", t.header), ("arrow", t.emphasis), ("line", t.rule_color), ("ground", bg)]), table_width(&slots))
         };
         // wide: the arrow a blank after its title; the right-aligned column's title and arrow
@@ -2430,17 +2428,17 @@ mod tests {
         let narrow = vec![Column { sort: Some(Sort::Asc), flex: true, min: 1, ..col("a long title", 12) }];
         let mut g = Grid::new(6, 2);
         let a = g.area();
-        table_header(&mut g, 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 6 }], &t, bg, a);
+        table_header(&mut g.pen(bg, a), 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 6 }], &t);
         assert_eq!(g.to_text().lines().next(), Some("a l… ▲"));
         let mut g = Grid::new(2, 2);
         let a = g.area();
-        table_header(&mut g, 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 2 }], &t, bg, a);
+        table_header(&mut g.pen(bg, a), 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 2 }], &t);
         assert_eq!(g.to_text().lines().next(), Some("▲"));
         // a sorted column with no title: the arrow alone, and the header has its title row
         let bare = vec![Column { sort: Some(Sort::Desc), ..col("", 4) }];
         let mut g = Grid::new(6, 2);
         let a = g.area();
-        assert_eq!(table_header(&mut g, 0, 0, &bare, &table_layout(&bare, 6), &t, bg, a), 2);
+        assert_eq!(table_header(&mut g.pen(bg, a), 0, 0, &bare, &table_layout(&bare, 6), &t), 2);
         assert_eq!(g.to_text().lines().next(), Some("▼"));
     }
 

@@ -461,7 +461,7 @@ macro_rules! entry {
     (@under_table($cols:expr, $th:expr) $s:ident, $call:expr) => {{
         $s.ground();
         let slots = widgets::table_layout(&$cols, $s.w);
-        let used = widgets::table_header(&mut $s.g, $s.x, $s.y, &$cols, &slots, &$th, GROUND, $s.clip);
+        let used = widgets::table_header(&mut $s.g.pen(GROUND, $s.clip), $s.x, $s.y, &$cols, &slots, &$th);
         $s.table_rows(&$cols, &$th, None, used);
         let _ = $call;
     }};
@@ -1027,10 +1027,10 @@ fn entries() -> Vec<Entry> {
         entry!(pieces, "widgets::run_pieces", "gapped", Fixed([(27, 1), (23, 1), (9, 1)]), |s| widgets::run_pieces(&gapped(), &RUNS, s.w)),
         entry!(pieces, "widgets::run_pieces", "empty", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &[], s.w)),
         entry!(after_strip, "widgets::symbol_guard", "after-a-strip", Fixed([(14, 1), (9, 1), (5, 1)]), |s| widgets::symbol_guard(&mut s.g, s.x + 8, s.y, GROUND, s.clip)).zellij(),
-        entry!(table(cols(), th(), None), "widgets::table_header", "with-rows", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)).zellij(),
-        entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
-        entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(cols(), th(), None), "widgets::table_header", "with-rows", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())).zellij(),
+        entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())),
+        entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th())),
+        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))])),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))])),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))])),
@@ -1164,8 +1164,8 @@ fn entries() -> Vec<Entry> {
         entry!(lines, "widgets::wrap_pieces", "three-lines", Fixed([(48, 3), (30, 3), (12, 3)]), |s| widgets::wrap_pieces(&[("A handler's timeout. ".into(), Style::fg(P.fg).bold()), ("Not drawn, so it does not break a snapshot, but a test of it sleeps.".into(), Style::fg(P.fg))], s.w as usize, 3)),
         entry!(lines, "widgets::wrap_pieces", "path", Fixed([(40, 3), (20, 3), (9, 3)]), |s| widgets::wrap_pieces(&widgets::path_pieces(&th(), "crates/margin/src/components.rs:2147", usize::MAX), s.w as usize, 3)),
         entry!(lines, "widgets::wrap_pieces", "wide-glyphs", Fixed([(40, 2), (14, 2), (5, 2)]), |s| widgets::wrap_pieces(&[("日本語のタイトルも折り返す and Latin".into(), Style::fg(P.fg))], s.w as usize, 2)),
-        entry!(table(cols(), th(), Some(1)), "widgets::table_header", "selected-on-a-stripe", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
-        entry!(table(cols(), th(), Some(2)), "widgets::table_header", "selected-on-the-ground", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(cols(), th(), Some(1)), "widgets::table_header", "selected-on-a-stripe", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())),
+        entry!(table(cols(), th(), Some(2)), "widgets::table_header", "selected-on-the-ground", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())),
         entry!(rows, "widgets::table_card", "review", Fixed([(76, 1), (36, 2), (16, 4)]), |s| widgets::table_card(&th(), &card_cols(), &widgets::card_layout(&card_cols(), s.w), &card_cells(), false)).zellij(),
         entry!(rows, "widgets::table_card", "focused", Fixed([(76, 1), (36, 3), (16, 7)]), |s| widgets::table_card(&th(), &card_cols(), &widgets::card_layout(&card_cols(), s.w), &card_cells(), true)),
         entry!(rows, "widgets::table_card", "search-hit", Fixed([(64, 3), (40, 3), (18, 3)]), |s| widgets::table_card(&th(), &hit_cols(), &widgets::card_layout(&hit_cols(), s.w), &hit_cells(s.w), false)),
@@ -1182,8 +1182,8 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "full", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(1.0, "100%"), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "empty", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.0, "0%"), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "a-count", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &BarCell { label_w: 5, ..bar_cell(0.3, "3/10") }, GROUND, s.clip)),
-        entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th(), GROUND, s.clip)).zellij(),
-        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th(), GROUND, s.clip)),
+        entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th())).zellij(),
+        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th())),
         entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g, s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)),
     ]
