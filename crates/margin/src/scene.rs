@@ -1289,13 +1289,14 @@ impl Scene {
                     // the bottom border; while the section is folded the loop's second row,
                     // and a click on it opens the section as one on the top border does
                     let mut gg = Grid::new(iw, 1);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
                     let mut buttons = Vec::new();
                     if let (Some((_, left, right)), Some(b)) = (own_end, inp.doc.find(sid)) {
                         let folded = is_folded(sid);
-                        let (a, ring) = (gg.area(), side_ring(sid));
+                        let ring = side_ring(sid);
                         let bw = (right + 1).saturating_sub(left);
-                        parts::section_row(&mut gg.pen(p.bg0, a), left, 0, bw, &components::section_look(p, b, 0, !folded, "", &ring), 1, 2, now, m);
+                        parts::section_row(&mut pen, left, 0, bw, &components::section_look(p, b, 0, !folded, "", &ring), 1, 2, now, m);
                         if folded {
                             buttons.push((left, 0, bw, format!("mg:boxend/{sid}")));
                         }
@@ -1315,16 +1316,17 @@ impl Scene {
                     let (text, when) = self.recap.clone().unwrap_or_default();
                     let lines = vellum::text::wrap(&text, iw.saturating_sub(4) as usize);
                     let mut gg = Grid::new(iw, lines.len() as u16 + 1);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
-                    gg.put(1, 0, "↺", Style::fg(p.blue).on(p.bg0).bold());
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
+                    pen.put(1, 0, "↺", Style::fg(p.blue).bold());
                     for (i, l) in lines.iter().enumerate() {
-                        gg.put(3, i as u16, l, Style::fg(p.grey2).on(p.bg0).italic());
+                        pen.put(3, i as u16, l, Style::fg(p.grey2).italic());
                     }
                     if !when.is_empty() {
                         let ww = width(&when) as u16;
                         let last = lines.last().map(|l| width(l) as u16 + 3).unwrap_or(3);
                         let y = if last + ww + 2 < iw { lines.len().saturating_sub(1) as u16 } else { lines.len() as u16 };
-                        gg.put(iw.saturating_sub(ww + 1), y, &when, Style::fg(p.grey0).on(p.bg0));
+                        pen.put(iw.saturating_sub(ww + 1), y, &when, Style::fg(p.grey0));
                     }
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
@@ -1340,38 +1342,39 @@ impl Scene {
                         }
                     }
                     let mut gg = Grid::new(iw, 2);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
                     // a fold chevron like a section's: the block folds on a click, and by itself
                     // once nothing is running
                     let folded = self.agents_folded.unwrap_or(run + wait == 0);
                     let (ch, chc) = if folded { (icon::RIGHT, p.grey1) } else { (icon::DOWN, p.purple) };
-                    gg.put(1, 1, ch, Style::fg(chc).on(p.bg0).bold());
-                    gg.put(3, 1, icon::ROBOT, Style::fg(p.blue).on(p.bg0).bold());
-                    let x = gg.put(
+                    pen.put(1, 1, ch, Style::fg(chc).bold());
+                    pen.put(3, 1, icon::ROBOT, Style::fg(p.blue).bold());
+                    let x = pen.put(
                         3 + components::TX,
                         1,
                         if self.agents_title.is_empty() { "Workers" } else { &self.agents_title },
-                        Style::fg(p.green).on(p.bg0).bold(),
+                        Style::fg(p.green).bold(),
                     );
                     let counts: Vec<String> = [(run, "running"), (wait, "waiting"), (done, "done")]
                         .into_iter()
                         .filter(|(n, _)| *n > 0)
                         .map(|(n, l)| format!("{n} {l}"))
                         .collect();
-                    gg.put(x + 2, 1, &counts.join(" · "), Style::fg(p.grey1).on(p.bg0));
+                    pen.put(x + 2, 1, &counts.join(" · "), Style::fg(p.grey1));
                     components::Drawn { grid: Some(gg), buttons: vec![(0, 1, iw, "mg:agents".into())], ..Default::default() }
                 }
                 Kind::AgentGroup(gi) => {
                     let g = &self.agents[*gi];
                     let mut gg = Grid::new(iw, 1);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
-                    let label = format!("fan-out · {}/{} done", g.done(), g.agents.len());
-                    let x = gg.put(3, 0, &label, Style::fg(p.grey2).on(p.bg0));
                     let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
+                    let label = format!("fan-out · {}/{} done", g.done(), g.agents.len());
+                    let x = pen.put(3, 0, &label, Style::fg(p.grey2));
                     let bw = iw.saturating_sub(x + 4).min(20);
                     if bw > 4 {
                         parts::progress_bar(
-                            &mut gg.pen(p.bg2, a),
+                            &mut pen.on(p.bg2),
                             x + 2,
                             0,
                             bw,
@@ -1542,16 +1545,18 @@ impl Scene {
                 }
                 Kind::OrphanHead(n) => {
                     let mut gg = Grid::new(iw, 2);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
-                    let x = gg.put(1, 1, icon::WARN, Style::fg(p.yellow).on(p.bg0));
-                    gg.put(x + 1, 1, &format!("Orphaned decisions ({n}): what you decided on was removed"), Style::fg(p.grey2).on(p.bg0).bold());
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
+                    let x = pen.put(1, 1, icon::WARN, Style::fg(p.yellow));
+                    pen.put(x + 1, 1, &format!("Orphaned decisions ({n}): what you decided on was removed"), Style::fg(p.grey2).bold());
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
                 Kind::Orphan(id) => {
                     let mut gg = Grid::new(iw, 1);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
                     let d = &inp.state.decisions[id];
-                    gg.put(3, 0, &format!("{id}  {} {}", d.kind, d.value), Style::fg(p.grey1).on(p.bg0));
+                    pen.put(3, 0, &format!("{id}  {} {}", d.kind, d.value), Style::fg(p.grey1));
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
             };
@@ -1563,14 +1568,14 @@ impl Scene {
                     let ends = own_end.is_some();
                     let mut gg = Grid::new(iw, src.h);
                     let a = gg.area();
-                    gg.fill(a, Style::default().on(p.bg0));
-                    gg.blit(&src, 0, src.h, if ends { 0 } else { ox }, 0, a);
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
+                    pen.g.blit(&src, 0, src.h, if ends { 0 } else { ox }, 0, a);
                     for (sid, left, right) in &around {
                         let (ring, bw) = (side_ring(sid), (right + 1).saturating_sub(*left));
                         if let Some(b) = inp.doc.find(sid) {
                             let look = components::section_look(p, b, 0, true, "", &ring);
                             for y in 0..src.h {
-                                parts::section_row(&mut gg.pen(p.bg0, a), *left, y, bw, &look, 1, 3, now, m);
+                                parts::section_row(&mut pen, *left, y, bw, &look, 1, 3, now, m);
                             }
                         }
                     }
