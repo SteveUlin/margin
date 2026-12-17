@@ -1459,7 +1459,8 @@ impl Scene {
                         }
                     }
                     let mut gg = Grid::new(iw, 1 + more.len() as u16);
-                    gg.fill(gg.area(), Style::default().on(p.bg0));
+                    let a = gg.area();
+                    let mut pen = Pen::new(&mut gg, a, p.bg0, a);
                     // the glyph: a check once finished, a still pause while it waits, else the
                     // spinner, whose frames go through `tick` so the motion and on-screen filter
                     // below applies to it like any other row
@@ -1468,7 +1469,7 @@ impl Scene {
                         Phase::Waiting => (icon::PAUSE.to_string(), p.grey1, None),
                         _ => (parts::spinner(now, m).to_string(), p.yellow, Some(0.1)),
                     };
-                    gg.put(ind, 0, &gl, Style::fg(gc).on(p.bg0).bold());
+                    pen.put(ind, 0, &gl, Style::fg(gc).bold());
                     // the clocks on the row (elapsed, how long it has waited) at the pace an age
                     // changes; a running agent is looked at every half minute at least, so the
                     // turn to waiting shows without a reload
@@ -1482,17 +1483,16 @@ impl Scene {
                     // rows with "45s" and "1h04" sit in one column
                     const TIME_SLOT: u16 = 5;
                     let tw = width(&right) as u16;
-                    gg.put(iw.saturating_sub(tw + 1), 0, &right, Style::fg(p.grey1).on(p.bg0));
+                    pen.put(iw.saturating_sub(tw + 1), 0, &right, Style::fg(p.grey1));
                     let mut edge = iw.saturating_sub(tw.max(TIME_SLOT) + 1);
                     if !ag.finished && inp.mouse {
-                        let a = gg.area();
                         let bx = edge.saturating_sub(8);
-                        let e = parts::tag(&mut gg.pen(p.bg0, a), bx, 0, " stop ", p.red);
+                        let e = parts::tag(&mut pen, bx, 0, " stop ", p.red);
                         buttons.insert(0, (bx, 0, e - bx, format!("mg:stopagent/{}", ag.id)));
                         edge = bx;
                     }
                     // who: a label, cut to its column (opened, the row says it in full)
-                    gg.put(tx, 0, &truncate(&who, who_room.min(edge.saturating_sub(tx + 1) as usize)), Style::fg(p.fg).on(p.bg0).bold());
+                    pen.put(tx, 0, &truncate(&who, who_room.min(edge.saturating_sub(tx + 1) as usize)), Style::fg(p.fg).bold());
                     // the phase word, in its phase's color: the kinds of work read apart down the
                     // column. Waiting is dim (nothing is happening) and says for how long
                     let (word, pc) = match phase {
@@ -1510,9 +1510,9 @@ impl Scene {
                     let plan = ag.progress.as_ref().filter(|_| cols.count_x + cols.count_w < edge);
                     let mut after_plan = "";
                     if cols.phase_x + (width(&word) as u16) < edge {
-                        let x = gg.put(cols.phase_x, 0, &word, Style::fg(pc).on(p.bg0));
+                        let x = pen.put(cols.phase_x, 0, &word, Style::fg(pc));
                         if plan.is_none() && !why.is_empty() && x + (width(&why) as u16) < edge {
-                            gg.put(x, 0, &why, Style::fg(p.grey1).on(p.bg0));
+                            pen.put(x, 0, &why, Style::fg(p.grey1));
                         } else {
                             after_plan = &why;
                         }
@@ -1521,25 +1521,20 @@ impl Scene {
                     if let Some(pr) = plan {
                         let bar = pr.bar(AGENT_BAR_W as usize);
                         let full = bar.chars().filter(|c| *c == '▰').count();
-                        let x = gg.put(cols.bar_x, 0, &"▰".repeat(full), Style::fg(if pr.done >= pr.total { p.green } else { p.grey2 }).on(p.bg0));
-                        gg.put(x, 0, &"▱".repeat(AGENT_BAR_W as usize - full), Style::fg(p.bg4).on(p.bg0));
-                        let x = gg.put(cols.count_x, 0, &format!("{}/{}", pr.done, pr.total), Style::fg(p.grey2).on(p.bg0));
+                        let x = pen.put(cols.bar_x, 0, &"▰".repeat(full), Style::fg(if pr.done >= pr.total { p.green } else { p.grey2 }));
+                        pen.put(x, 0, &"▱".repeat(AGENT_BAR_W as usize - full), Style::fg(p.bg4));
+                        let x = pen.put(cols.count_x, 0, &format!("{}/{}", pr.done, pr.total), Style::fg(p.grey2));
                         if !after_plan.is_empty() && x + (width(after_plan) as u16) < edge {
-                            gg.put(x, 0, after_plan, Style::fg(p.grey1).on(p.bg0));
+                            pen.put(x, 0, after_plan, Style::fg(p.grey1));
                         }
                     }
                     for (i, (node, nc, text, tc)) in more.iter().enumerate() {
                         let y = 1 + i as u16;
                         if let Some(ch) = node {
                             let mut buf = [0u8; 4];
-                            gg.put(
-                                ind,
-                                y,
-                                crate::graph::glyph(*ch, inp.cfg.graph_glyphs == "flog").encode_utf8(&mut buf),
-                                Style::fg(*nc).on(p.bg0).bold(),
-                            );
+                            pen.put(ind, y, crate::graph::glyph(*ch, inp.cfg.graph_glyphs == "flog").encode_utf8(&mut buf), Style::fg(*nc).bold());
                         }
-                        gg.put(tx, y, text, Style::fg(*tc).on(p.bg0));
+                        pen.put(tx, y, text, Style::fg(*tc));
                     }
                     components::Drawn { grid: Some(gg), buttons, tick: spin, ..Default::default() }
                 }
