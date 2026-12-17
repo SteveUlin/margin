@@ -517,7 +517,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             (Some(r), _) => (None, r, true),
             (None, Shape::Line) => (None, "enter sends · esc leaves".into(), false),
             (None, Shape::Lines(_)) => (None, "alt-enter sends · esc leaves".into(), false),
-            (None, Shape::Form) => (None, "tab moves on · esc leaves".into(), false),
+            (None, Shape::Form) => (None, "tab next · shift-tab back · esc leaves".into(), false),
         },
         (None, false, true) => (None, format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
         (None, false, false) if cx.focused == Some(b.id.as_str()) => (None, format!("{} waiting on your answer · enter to type", icon::HOURGLASS), false),

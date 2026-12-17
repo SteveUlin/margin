@@ -83,14 +83,17 @@ id = "Q2"
 ask = "In a form, should Enter in a one-line field move to the next field, or send the whole form?"
 why = "It decides whether a form can be sent half-filled by habit."
 applied = "a"
-status = "open"
-where = "crates/vellum/src/controls.rs: Form::handle; the ignored spec open_enter_in_a_form_field asserts option b"
+status = "answered"
+answer = "a"
+answered = "2026-12-16"
+said = "A if there is a form enter moves to the next cell works, tab and shift tab would also be nice"
+where = "crates/vellum/src/controls.rs: Form::handle; the specs enter_in_a_forms_field_moves_to_the_next_and_only_the_button_sends and tab_and_shift_tab_leave_every_control_of_a_form_the_area_included"
 pictures = ["controls.form--focused--natural"]
 
 [[question.option]]
 key = "a"
 label = "Enter moves to the next field; only Enter on the button sends"
-note = "A form is never sent before you reach its button."
+note = "A form is never sent before you reach its button. Tab and Shift-Tab move forward and back, out of a multi-line box too (there Enter starts a line)."
 pictures = []
 
 [[question.option]]

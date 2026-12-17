@@ -531,6 +531,15 @@ mod tests {
         assert_eq!(p.feed(b"\x1b[105;5u", 0.0), vec![Event::Key(Key::Char('i'), Mods { ctrl: true, ..Default::default() })]);
         assert_eq!(p.feed(b"\x1b[27u", 0.0), vec![Event::Key(Key::Esc, Mods::default())]);
         assert_eq!(p.feed(b"\x1b[5~", 0.0), vec![Event::Key(Key::PageUp, Mods::default())]);
+        // Shift-Tab: CSI Z, or Tab with shift once the kitty keyboard flag is on (ran 2026-12-16, Ghostty bare and under Zellij)
+        assert_eq!(
+            p.feed(b"\t\x1b[Z\x1b[9;2u", 0.0),
+            vec![
+                Event::Key(Key::Tab, Mods::default()),
+                Event::Key(Key::BackTab, Mods { shift: true, ..Default::default() }),
+                Event::Key(Key::Tab, Mods { shift: true, ..Default::default() })
+            ]
+        );
     }
     #[test]
     fn esc_alone_needs_flush() {

@@ -954,7 +954,8 @@ impl Field {
 /// the focus.
 ///
 /// `Tab` and `Shift-Tab` move the focus round; so do `↓` and `↑` wherever the focused control
-/// has no use for them. `Enter` in a control moves on to the next, and on the button submits:
+/// has no use for them. `Enter` in a control moves on to the next (in a text area it starts a
+/// line, and `Alt-Enter` moves on), and on the button submits:
 /// [`Form::handle`] replies [`Reply::Submit`] once every required control holds something,
 /// and otherwise marks the blank ones and moves the focus to the first. `Esc` cancels.
 #[derive(Clone, Debug, PartialEq)]
@@ -2091,17 +2092,40 @@ mod tests {
         }
     }
 
-    /// OPEN: what does Enter do in a form's text field? Today it moves to the next control,
-    /// and only Enter on the button submits, so a form is never sent half-filled by habit. The
-    /// other option is a web form's: Enter in any single-line field submits (this spec asserts
-    /// that one, so it fails until sulin picks).
+    /// sulin, 2026-12-16: "if there is a form enter moves to the next cell works, tab and shift
+    /// tab would also be nice". A form is never sent before its button.
     #[test]
-    #[ignore = "open question: does Enter in a form's field move to the next field, or submit the form?"]
-    fn open_enter_in_a_form_field() {
+    fn enter_in_a_forms_field_moves_to_the_next_and_only_the_button_sends() {
         let mut f = Form::new(
             vec![Field::new("a", "A", Control::Text(TextField::new().with_text("x"))), Field::new("b", "B", Control::Text(TextField::new()))],
             "Send",
         );
-        assert_eq!(f.handle(&key(Key::Enter), 0.0), Reply::Submit, "Enter in a field submits");
+        assert_eq!((f.handle(&key(Key::Enter), 0.0), f.focus()), (Reply::Consumed, 1), "Enter in a field moves on");
+        assert_eq!((f.handle(&key(Key::Enter), 0.0), f.focus()), (Reply::Consumed, 2), "from the last field, to the button");
+        assert_eq!(f.handle(&key(Key::Enter), 0.0), Reply::Submit, "Enter on the button sends");
+        assert_eq!(f.values(), [("a", Value::Text("x".into())), ("b", Value::Text(String::new()))]);
+    }
+
+    /// Tab is never text in a form: a tab typed into an answer would be invisible there and is
+    /// four blanks when pasted, so the area gives the key up and the form moves the focus.
+    #[test]
+    fn tab_and_shift_tab_leave_every_control_of_a_form_the_area_included() {
+        let mut f = Form::new(
+            vec![
+                Field::new("a", "A", Control::Text(TextField::new().with_text("x"))),
+                Field::new("n", "N", Control::Area(TextArea::new().with_text("one\ntwo"))),
+                Field::new("c", "C", Control::Choice(Choice::new(&["p", "q"]).with_other("other…"))),
+            ],
+            "Send",
+        );
+        let mut press = |ev: Event| (f.handle(&ev, 0.0), f.focus());
+        assert_eq!(press(key(Key::Tab)), (Reply::Consumed, 1), "into the area");
+        assert_eq!(press(key(Key::Tab)), (Reply::Consumed, 2), "and out of it");
+        // Shift-Tab as a terminal sends it: CSI Z, or Tab with shift under the kitty keyboard protocol
+        assert_eq!(press(key(Key::BackTab)), (Reply::Consumed, 1), "back into the area");
+        assert_eq!(press(shift(Key::Tab)), (Reply::Consumed, 0), "and out of it backwards");
+        assert_eq!(press(shift(Key::Tab)), (Reply::Consumed, 3), "round to the button");
+        assert_eq!(press(key(Key::Tab)), (Reply::Consumed, 0), "and round to the first field");
+        assert_eq!(f.values()[..2], [("a", Value::Text("x".into())), ("n", Value::Text("one\ntwo".into()))], "no Tab was typed");
     }
 }
