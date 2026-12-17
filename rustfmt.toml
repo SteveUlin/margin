@@ -3,6 +3,6 @@
 # (100 columns, short one-liners broken up): measured on vellum on 2026-12-15, the defaults
 # rewrite about 3900 lines in 350 places, this file 460 lines in 54. The tables, snapshots and fuzz
 # cases here read as rows, and the defaults turn each row into a column.
-# `tools/check` enforces it on vellum; crates/margin is not formatted yet.
+# `tools/check` enforces it on the workspace (both crates since 2026-12-17).
 max_width = 150
 use_small_heuristics = "Max"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # check: the gate. One command that says whether a change may be called done:
 #
-#   fmt     cargo fmt -p vellum --check                        (style: rustfmt.toml)
-#   clippy  cargo clippy -p vellum --all-targets -- -D warnings
+#   fmt     cargo fmt --all --check                            (style: rustfmt.toml)
+#   clippy  cargo clippy --workspace --all-targets -- -D warnings
 #   test    cargo test --workspace                             (vellum and margin, doctests too)
 #   questions tools/gallery --questions: the file of questions for sulin parses and its stored
 #           pictures exist (tools/gallery_questions.toml; no shots, well under a second)
@@ -17,11 +17,10 @@
 # passes prints one line; a step that fails prints its output. Exit 0 when all passed, 1
 # otherwise. CLAUDE.md says when to run it and what each step is for.
 #
-# fmt and clippy cover vellum only: crates/margin is neither formatted nor clippy-clean yet
-# (672 fmt hunks, 61 warnings on 2026-12-15), and a gate that is red before you start
-# teaches everyone to skip it. Its tests do run: a vellum change can break margin's drawing.
-# The gallery is opt-in for the same reason and one more: it adds about 50 s, and only a change
-# to what a component draws can move a picture. A picture nobody approved yet does not fail it.
+# fmt and clippy cover both crates since 2026-12-17, when crates/margin was formatted and made
+# clippy-clean. The gallery is opt-in: it adds about 50 s, and only a change to what a component
+# draws can move a picture. A picture nobody approved yet does not fail it, because a gate that
+# is red before you start teaches everyone to skip it.
 set -uo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 repo=$(dirname "$here")
@@ -32,7 +31,7 @@ for arg in "$@"; do
   case "$arg" in
     --shots) shots=1 ;;
     --gallery) gallery=1 ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "check: unknown argument $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -80,8 +79,8 @@ summary() {
   awk '/^test result:/ { p += $4 } /\.\.\. ignored, open question/ { q++ } END { printf ": %d passed, %d open questions waiting as ignored specs", p, q }' "$out/test.log"
 }
 
-step fmt "Fix: cargo fmt -p vellum" cargo fmt -p vellum --check
-step clippy "Fix what it names; an allow needs its reason beside it" cargo clippy -p vellum --all-targets -- -D warnings
+step fmt "Fix: cargo fmt --all" cargo fmt --all --check
+step clippy "Fix what it names; an allow needs its reason beside it" cargo clippy --workspace --all-targets -- -D warnings
 # Tests never touch the real store: cargo marks every test process (.cargo/config.toml), and a
 # margin under the mark refuses the account's ~/.local/state/margin. Naming the store here
 # covers the one case that rule cannot see, a real store that $XDG_STATE_HOME moved.

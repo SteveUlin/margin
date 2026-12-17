@@ -161,10 +161,10 @@ It enters the dev shell and a 6 GB memory scope by itself, runs every step even 
 fails, prints one line for a step that passed and the step's output for one that failed, and
 exits 0 only when all passed.
 
-- **fmt**: `cargo fmt -p vellum --check`, to the style in `rustfmt.toml` (150 columns, one-line
+- **fmt**: `cargo fmt --all --check`, to the style in `rustfmt.toml` (150 columns, one-line
   calls). Why that style: it is the one the code was already written in; rustfmt's defaults
-  would have rewritten about 3900 lines of vellum, this one 460. Fix with `cargo fmt -p vellum`.
-- **clippy**: `cargo clippy -p vellum --all-targets -- -D warnings`. An `allow` carries its
+  would have rewritten about 3900 lines of vellum, this one 460. Fix with `cargo fmt --all`.
+- **clippy**: `cargo clippy --workspace --all-targets -- -D warnings`. An `allow` carries its
   reason beside it. `too_many_arguments` is on for the crate since 2026-12-15 (sulin: a part
   with 8 or 9 arguments takes a `Pen` and names its colours in a struct, `parts::Pill`,
   `parts::Ramp`); seven functions in `widgets.rs` and `plot.rs` each carry an allow that says
@@ -184,9 +184,8 @@ exits 0 only when all passed.
   reviewer has read a picture nothing is approved, and a gate that starts red is a gate people skip. The
   default run still holds the gallery to the code: its tests (in `cargo test`) fail on a public
   component with no entry and on an entry that panics or does not fit its page.
-- **Not gated**: fmt and clippy on `crates/margin` (672 fmt hunks, 61 clippy warnings, ran
-  2026-12-15). Why: a gate that is red before a session starts teaches it to skip the gate.
-  Widen the two commands in `tools/check` once margin is clean.
+- **Both crates are gated**: fmt and clippy cover `crates/margin` as well as vellum since
+  2026-12-17, when margin was formatted and made clippy-clean.
 
 ## The gallery: sessions decide looks, sulin answers questions
 
