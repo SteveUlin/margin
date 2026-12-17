@@ -3007,7 +3007,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             }
             (None, ColKind::Runs) => (natural + count, widgets::runs_width(RUNS_MIN, th.runs.gap) + count, false),
             (None, ColKind::Graph) => (graph_w.unwrap_or(1), graph_w.unwrap_or(1), false),
-            // squeezed, a pill is its mark and a bar its number
+            // squeezed, a pill is its word cut short, then one letter, and a bar its number
             (None, ColKind::Pill) => (natural, natural.min(1), false),
             (None, ColKind::Bar) => (natural, label_w.unwrap_or(0).min(natural), false),
             (None, _) => (natural, natural, false),
@@ -3301,7 +3301,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         if let Some((word, own)) = cell_pill(kind, value) {
             let color = pill_color(p, dress, &word, own);
             let look = vellum::parts::Pill { fill: color.mix(ground, PILL_SOFT), ink: color };
-            // a pill column too narrow for its widest pill is a column of marks, every row
+            // a pill column too narrow for its widest pill is a column of bare words, every row
             let short = kind == ColKind::Pill && slot.w < lay.cols[slot.col].natural;
             widgets::table_pill(&mut g, lay.ind, 0, *slot, lay.cols[slot.col].align, &widgets::PillCell { text: &word, mark: "", look, accent: color, short }, ground, a);
             continue;
@@ -4298,18 +4298,20 @@ mod dash_tests {
         assert_eq!(at("b", bar_x + 11).bg, Some(th.zebra_ground), "the stripe under the number");
     }
 
-    /// Too narrow, with cards off: the bar goes before its number, then the pill is its mark,
-    /// a dot in the status's color. As cards: the dot and the word, the bar's number.
+    /// Too narrow, with cards off: the bar goes before its number, then every pill of the
+    /// column is its word without a body, cut to the column where it is longer (until
+    /// 2026-12-17 a dot in the status's color alone, which said nothing without the color).
+    /// As cards: the dot and the word, the bar's number.
     #[test]
-    fn narrow_pills_shorten_to_a_mark_and_bars_to_their_number() {
+    fn narrow_pills_shorten_to_their_words_and_bars_to_their_number() {
         let d = statuses(json!({"cards": false}));
         let (text, _) = render_at(&d, 44, false, 0.0);
         assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
             " PR    Title                Status Reviewed",
             " ──────────────────────────────────────────",
-            " #412  Cache the layout pe… ●           2/2",
-            " #7    Fix it               ●           1/3",
-            " #1024 \u{e0b6}urgent\u{e0b4}             ●          0/12",
+            " #412  Cache the layout pe… appro…      2/2",
+            " #7    Fix it               merged      1/3",
+            " #1024 \u{e0b6}urgent\u{e0b4}             odd        0/12",
             " #9    No status yet",
         ], "{text}");
         let (text, dr) = render_at(&statuses(json!({"cards": true})), 44, false, 0.0);

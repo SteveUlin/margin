@@ -692,7 +692,7 @@ fn bar_cell(frac: f32, label: &str) -> BarCell<'_> {
     BarCell { frac, label, label_w: 4, fill: Ramp { from: P.blue, to: P.blue }, track: P.bg4, ink: P.fg }
 }
 
-/// The columns of the status table: a name, a status pill (down to its mark), a bar with its
+/// The columns of the status table: a name, a status pill (down to one letter), a bar with its
 /// share (down to the share alone).
 fn status_cols() -> Vec<Column> {
     vec![
@@ -954,7 +954,7 @@ const STATUS: [(u16, u16); 3] = [(64, 1), (40, 1), (18, 1)];
 const STRIP: [(u16, u16); 3] = [(32, 1), (24, 1), (8, 1)];
 const CHART: [(u16, u16); 3] = [(48, 8), (30, 7), (10, 4)];
 const TABLE_AT: [(u16, u16); 3] = [(64, 6), (44, 6), (18, 6)];
-/// A pill cell: wider than the pill, exactly the pill, and too narrow for it.
+/// A pill cell: wider than the pill, exactly the pill, and too narrow for it (the word alone, cut).
 const PILL_AT: [(u16, u16); 3] = [(16, 1), (9, 1), (5, 1)];
 /// A bar cell: wider than it wants, what it wants, and too narrow for a bar.
 const CELL_BAR_AT: [(u16, u16); 3] = [(24, 1), (15, 1), (7, 1)];
@@ -1173,7 +1173,8 @@ fn entries() -> Vec<Entry> {
         // 1 to 13 pixels (ran 2026-12-16).
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "soft", Fixed(PILL_AT), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &soft_pill("failing", P.red, GROUND), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "solid", Fixed(PILL_AT), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &PillCell { text: "merged", mark: "", look: Pill { fill: P.purple, ink: P.bg0 }, accent: P.purple, short: false }, GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "right-with-a-mark", Fixed([(16, 1), (10, 1), (5, 1)]), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, &PillCell { mark: "✓", ..soft_pill("approved", P.green, GROUND) }, GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "right-with-a-mark", Fixed([(16, 1), (10, 1), (3, 1)]), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, &PillCell { mark: "✓", ..soft_pill("approved", P.green, GROUND) }, GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "one-cell", Fixed([(3, 1), (2, 1), (1, 1)]), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &soft_pill("failing", P.red, GROUND), GROUND, s.clip)),
         entry!(status_rows, "widgets::table_pill", "in-rows", Fixed([(46, 4), (30, 4), (14, 4)]), |s| widgets::table_pill(&mut s.g, s.x, s.y, widgets::table_layout(&status_cols(), s.w)[1], Align::Left, &soft_pill("merged", P.purple, GROUND), GROUND, s.clip)).zellij(),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "partial", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.45, "45%"), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "full", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(1.0, "100%"), GROUND, s.clip)),

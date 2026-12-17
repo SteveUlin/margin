@@ -1135,18 +1135,24 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
 pub struct PillCell<'a> {
     /// The pill's word. Empty: the cell is blank.
     pub text: &'a str,
-    /// What stands for the pill in a slot too narrow for it, one cell wide. Empty: `●`.
+    /// What stands for the pill in a slot too narrow for a cut word, one cell wide. Empty (or
+    /// not one cell): the word's first letter.
     pub mark: &'a str,
     /// The body and the text on it.
     pub look: Pill,
-    /// The status's own colour: the lone mark is drawn in it (a soft pill's body is too faint
-    /// to carry a mark, and a solid pill's ink is the ground's colour).
+    /// The status's own colour: the word without its body and the lone mark are drawn in it (a
+    /// soft pill's body is too faint to carry them, and a solid pill's ink is the ground's
+    /// colour).
     pub accent: Rgb,
-    /// Draw the mark even where the whole pill would fit. A caller sets it on every pill of a
-    /// column whose widest pill does not fit: a column of marks with one short word spelled
-    /// out among them reads as one row being different.
+    /// Draw the word without its body even where the whole pill would fit. A caller sets it on
+    /// every pill of a column whose widest pill does not fit: a column of bare words with one
+    /// short word on a body among them reads as one row being different.
     pub short: bool,
 }
+
+/// The fewest cells a pill's word is cut to: three letters and the `…`. In fewer the cell is
+/// one mark, since `m…` says no more than `m`.
+pub const PILL_WORD_MIN: u16 = 4;
 
 /// The cells a pill cell takes whole: its word and the two caps.
 pub fn pill_cell_width(text: &str) -> u16 {
@@ -1159,8 +1165,10 @@ pub fn pill_cell_width(text: &str) -> u16 {
 /// Draw a status pill in its slot, aligned as the column is. The cell owns its slot: every
 /// cell of it is on `ground` but the pill's body, which is on its fill, so a stripe or a
 /// selection shows beside the pill and under its round caps. In a slot too narrow for the
-/// whole pill it shortens to its mark, one cell in the status's colour: a cut pill (`mer…`)
-/// says less than a dot of the right colour.
+/// whole pill it gives way in steps, each bold in the status's colour and each readable
+/// without it: the word with no body, cut with `…` while it has [`PILL_WORD_MIN`] cells
+/// (`merg…`), then one cell, the caller's mark or the word's first letter (`m`). The body goes
+/// first because its caps cost two cells of the word; the colour alone is never the signal.
 // the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
 #[allow(clippy::too_many_arguments)]
 pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell: &PillCell, ground: Rgb, clip: Rect) {
@@ -1171,8 +1179,17 @@ pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell:
     if full == 0 || slot.w == 0 {
         return;
     }
-    let mark = if width(cell.mark) == 1 { cell.mark } else { "●" };
-    let w = if full <= slot.w && !cell.short { full } else { 1 };
+    let whole = full <= slot.w && !cell.short;
+    // what stands in the slot: the word (on its body, or bare and cut to the slot), or one cell
+    let word_fits = slot.w >= PILL_WORD_MIN || slot.w as usize >= width(cell.text);
+    let first = crate::text::graphemes(cell.text).next().filter(|(_, w)| *w == 1).map(|(g, _)| g);
+    let shown = match () {
+        _ if whole => cell.text.to_string(),
+        _ if word_fits => crate::text::truncate(cell.text, slot.w as usize).into_owned(),
+        _ if width(cell.mark) == 1 => cell.mark.to_string(),
+        _ => first.unwrap_or("●").to_string(),
+    };
+    let w = if whole { full } else { width(&shown).min(slot.w as usize) as u16 };
     let pad = slot.w - w;
     let x = left.saturating_add(match align {
         Align::Left => 0,
@@ -1180,10 +1197,10 @@ pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell:
         Align::Center => pad / 2,
     });
     let mut pen = g.pen(ground, own);
-    if w > 1 {
-        parts::pill(&mut pen, x, y, cell.text, cell.look);
+    if whole {
+        parts::pill(&mut pen, x, y, &shown, cell.look);
     } else {
-        pen.put(x, y, mark, Style::fg(cell.accent).bold());
+        pen.put(x, y, &shown, Style::fg(cell.accent).bold());
     }
 }
 
@@ -2052,10 +2069,14 @@ mod tests {
 
     /// A status pill in a cell: the word on its body between two round caps, aligned as its
     /// column is, the rest of the slot on the row's ground (the caps too: they are the body's
-    /// colour drawn on the ground). Exactly fitting, it fills the slot. One cell too narrow, it
-    /// is its mark alone in the status's colour, never a cut word. An empty pill is a blank cell.
+    /// colour drawn on the ground). Exactly fitting, it fills the slot. Too narrow, it gives way
+    /// in steps that each read without colour: the word with no body, cut with `…` down to
+    /// four cells, then one cell that is the caller's mark or the word's first letter. Until
+    /// 2026-12-17 the only step was a `●` in the status's colour, so a narrow status column
+    /// was a column of dots that said nothing to a reader who cannot tell the colours apart
+    /// (a reviewer's note on a table at 44 columns). An empty pill is a blank cell.
     #[test]
-    fn a_pill_cell_is_whole_or_its_mark() {
+    fn a_pill_cell_gives_way_to_its_word_then_to_one_cell() {
         let p = &EVERFOREST;
         let (ground, fill) = (p.bg1, p.purple);
         let cell = PillCell { text: "merged", mark: "", look: Pill { fill, ink: p.bg0 }, accent: fill, short: false };
@@ -2082,19 +2103,35 @@ mod tests {
             &[&format!(" {l}merged{r}"), "", ".abbbbbba...", "", "a = fill on ground", "b = ink on fill bold"],
         );
         assert_eq!(pill_cell_width("merged"), 8);
-        // too narrow by one cell: the mark, in the status's colour, where the column aligns it
-        assert_lines(&draw(7, Align::Left, &cell), &[" ●", "", ".abbbbbb....", "", "a = fill on ground bold", "b = - on ground"]);
-        assert_eq!(draw(7, Align::Right, &cell).lines().next().unwrap(), "       ●");
+        // too narrow by one cell: the word without its body, bold in the status's colour,
+        // where the column aligns it
+        assert_lines(&draw(7, Align::Left, &cell), &[" merged", "", ".aaaaaab....", "", "a = fill on ground bold", "b = - on ground"]);
+        assert_eq!(draw(7, Align::Right, &cell).lines().next().unwrap(), "  merged");
+        // narrower than the word: cut with `…`, down to four cells
+        assert_lines(&draw(5, Align::Left, &cell), &[" merg…", "", ".aaaaa......", "", "a = fill on ground bold"]);
+        assert_eq!(draw(4, Align::Center, &cell).lines().next().unwrap(), " mer…");
+        // under four cells a cut word is one letter and the `…`: one cell says as much. It is
+        // the word's first letter, or the caller's mark
+        assert_lines(&draw(3, Align::Left, &cell), &[" m", "", ".abb........", "", "a = fill on ground bold", "b = - on ground"]);
+        assert_eq!(draw(3, Align::Right, &cell).lines().next().unwrap(), "   m");
+        assert_eq!(draw(1, Align::Left, &cell).lines().next().unwrap(), " m");
         assert_eq!(draw(3, Align::Left, &PillCell { mark: "✓", ..cell }).lines().next().unwrap(), " ✓");
-        assert_eq!(
-            draw(10, Align::Right, &PillCell { short: true, ..cell }).lines().next().unwrap(),
-            "          ●",
-            "short: the mark, with room to spare"
-        );
+        assert_eq!(draw(5, Align::Left, &PillCell { mark: "✓", ..cell }).lines().next().unwrap(), " merg…", "the word while it has four cells");
         assert_eq!(
             draw(3, Align::Left, &PillCell { mark: "too wide", ..cell }).lines().next().unwrap(),
-            " ●",
-            "a mark that is not one cell is the dot"
+            " m",
+            "a mark that is not one cell is not used"
+        );
+        // a word that fits whole is the word, however narrow the slot
+        assert_eq!(draw(3, Align::Left, &PillCell { text: "ok", ..cell }).lines().next().unwrap(), " ok");
+        assert_eq!(draw(1, Align::Left, &PillCell { text: "ok", ..cell }).lines().next().unwrap(), " o");
+        // a first letter two cells wide cannot be the one cell: the dot stands for it
+        assert_eq!(draw(3, Align::Left, &PillCell { text: "日本語のタイトル", ..cell }).lines().next().unwrap(), " ●");
+        assert_eq!(draw(5, Align::Left, &PillCell { text: "日本語のタイトル", ..cell }).lines().next().unwrap(), " 日本…");
+        // short: the word without its body, with room to spare for the pill
+        assert_lines(
+            &draw(10, Align::Right, &PillCell { short: true, ..cell }),
+            &["     merged", "", ".aaaabbbbbb.", "", "a = - on ground", "b = fill on ground bold"],
         );
         // nothing to say: a blank cell on the ground, and no width asked for
         assert_lines(&draw(6, Align::Left, &PillCell { text: "", ..cell }), &["", "", ".aaaaaa.....", "", "a = - on ground"]);
