@@ -83,7 +83,7 @@ fn column(g: &mut Grid, x: u16, y: u16, w: u16, max_lanes: u16, selected: Option
         Meter { thresholds: &[40.0], resets_in: Some(6.0 * 86400.0), ..Meter::new("weekly", 52.5, 50.0, "h") },
     ];
     let h = group_rows(&meters, w);
-    draw_group(g, Rect::new(x, y + rows, w, h), &meters, &MeterStyle::new(p), p.bg0, clip);
+    draw_group(&mut g.pen(p.bg0, clip), Rect::new(x, y + rows, w, h), &meters, &MeterStyle::new(p));
     rows + h
 }
 

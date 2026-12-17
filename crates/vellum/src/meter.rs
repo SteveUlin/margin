@@ -34,12 +34,11 @@
 //! let tokens = Meter { thresholds: &[800e3], rate: Some(245.0), ..Meter::new("tokens", 412e3, 1e6, "tok") };
 //! let mut g = Grid::new(72, 1);
 //! let area = g.area();
-//! draw_group(&mut g, area, &[tokens], &MeterStyle::default(), vellum::color::EVERFOREST.bg0, area);
+//! draw_group(&mut g.pen(vellum::color::EVERFOREST.bg0, area), area, &[tokens], &MeterStyle::default());
 //! assert!(g.to_text().trim_end().ends_with("412k / 1M tok  41%  full in 40m"));
 //! ```
 
 use crate::color::{Palette, Rgb, EVERFOREST};
-use crate::grid::Grid;
 use crate::layout::Rect;
 use crate::pen::Pen;
 use crate::style::Style;
@@ -578,17 +577,17 @@ pub fn group_rows(meters: &[Meter], width: u16) -> u16 {
     meters.iter().map(|m| m.rows(&cols) as u32).sum::<u32>().min(u16::MAX as u32) as u16
 }
 
-/// Draw a stack of meters in shared columns. Returns the rows used (at most `r.h`).
-pub fn draw_group(g: &mut Grid, r: Rect, meters: &[Meter], st: &MeterStyle, ground: Rgb, clip: Rect) -> u16 {
-    let clip = clip.intersect(r);
-    g.fill(clip, Style::default().on(ground));
+/// Draw a stack of meters in shared columns, through the pen: on its ground, inside its clip.
+/// Returns the rows used (at most `r.h`).
+pub fn draw_group(pen: &mut Pen, r: Rect, meters: &[Meter], st: &MeterStyle) -> u16 {
+    let pen = &mut Pen::new(pen.g, r, pen.ground, pen.clip);
     let cols = layout(meters, r.w);
     let mut y = 0u16;
     for m in meters {
         if y >= r.h {
             break;
         }
-        y += m.draw(&mut g.pen(ground, clip), Rect::new(r.x, r.y.saturating_add(y), r.w, r.h - y), &cols, st);
+        y += m.draw(pen, Rect::new(r.x, r.y.saturating_add(y), r.w, r.h - y), &cols, st);
     }
     y
 }
@@ -597,7 +596,7 @@ pub fn draw_group(g: &mut Grid, r: Rect, meters: &[Meter], st: &MeterStyle, grou
 mod tests {
     use super::*;
     use crate::color::EVERFOREST as P;
-    use crate::grid::assert_lines;
+    use crate::grid::{assert_lines, Grid};
 
     fn st() -> MeterStyle {
         MeterStyle::new(&P)
@@ -630,7 +629,7 @@ mod tests {
     fn draw(meters: &[Meter], w: u16) -> Grid {
         let mut g = Grid::new(w, group_rows(meters, w));
         let area = g.area();
-        let rows = draw_group(&mut g, area, meters, &st(), P.bg0, area);
+        let rows = draw_group(&mut g.pen(P.bg0, area), area, meters, &st());
         assert_eq!(rows, g.h, "a group takes the rows it asks for");
         g
     }
@@ -901,7 +900,7 @@ mod tests {
         let m = Meter::new("m", 52.5, 100.0, "");
         let mut g = Grid::new(width_for(m, 20), 1);
         let area = g.area();
-        draw_group(&mut g, area, &[m], &odd, P.bg0, area);
+        draw_group(&mut g.pen(P.bg0, area), area, &[m], &odd);
         assert_eq!(g.to_text().chars().skip(2).take(20).collect::<String>(), format!("{}╸{}", "━".repeat(10), "━".repeat(9)));
     }
 
@@ -1081,7 +1080,7 @@ mod tests {
             let r = Rect::new(at(&mut s, 20), at(&mut s, 4), at(&mut s, 110), at(&mut s, 14));
             let clip = if below(&mut s, 3) == 0 { Rect::new(at(&mut s, 30), at(&mut s, 4), at(&mut s, 60), at(&mut s, 8)) } else { g.area() };
             let before = g.clone();
-            let rows = draw_group(&mut g, r, &meters, &style, ground, clip);
+            let rows = draw_group(&mut g.pen(ground, clip), r, &meters, &style);
             let own = r.intersect(clip);
             for cy in 0..g.h {
                 for cx in 0..g.w {
