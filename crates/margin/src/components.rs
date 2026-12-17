@@ -1649,17 +1649,20 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             }
             let edge = w.saturating_sub(right_w);
             let aside = b.s("note");
+            // the note is one step dimmer than the text it follows: a done step's text is
+            // already grey1, so its note goes to grey0 or the two read as one sentence
+            let note_ink = if matches!(st.as_str(), "done" | "skipped") { p.grey0 } else { p.grey1 };
             let mut used = ly + 1;
             if !aside.is_empty() {
                 // the note follows the text when it fits whole, else it takes its own lines below
                 let room = edge.saturating_sub(x + 2) as usize;
                 if width(aside) <= room {
                     if room > 3 {
-                        put(&mut g, x + 2, ly, &truncate(aside, room), Style::fg(p.grey1).on(g0));
+                        put(&mut g, x + 2, ly, &truncate(aside, room), Style::fg(note_ink).on(g0));
                     }
                 } else {
                     for l in wrap(aside, w.saturating_sub(tx + 2) as usize).iter().take(3) {
-                        put(&mut g, tx, used, l, Style::fg(p.grey1).on(g0));
+                        put(&mut g, tx, used, l, Style::fg(note_ink).on(g0));
                         used += 1;
                     }
                 }
@@ -4481,6 +4484,47 @@ mod note_tests {
         let rx = s[..s.find("412 passed").unwrap()].chars().count();
         assert_eq!(first_bar("bare"), rx, "no result: the sparkline starts at the result column:\n{text}");
         assert_eq!(first_bar("res"), rx + "p99 80ms".len() + 2, "with a result: two cells after it:\n{text}");
+    }
+
+    /// A step's note is one step dimmer than the text it follows: on a done or skipped step,
+    /// whose text is grey1, the note is grey0, so it does not run into the text; on an open
+    /// step it stays grey1. Not italic. Both where the note fits on the text's row and where it
+    /// wraps below. Seen in the plan board picture (2026-12-17): "…on a slow link  fails 3 in
+    /// 20" read as one sentence.
+    #[test]
+    fn a_done_steps_note_is_dimmer_than_its_text() {
+        let p = &EVERFOREST;
+        let long = "a note far too long to sit beside the step text on its row, so it wraps below";
+        for (status, note, text_ink, note_ink) in [
+            ("done", "fails 3 in 20", p.grey1, p.grey0),
+            ("skipped", "fails 3 in 20", p.grey1, p.grey0),
+            ("", "fails 3 in 20", p.fg, p.grey1),
+            ("done", long, p.grey1, p.grey0),
+            ("", long, p.fg, p.grey1),
+        ] {
+            let mut step = json!({"type": "todo", "id": "s1", "text": "Reproduce the upload", "note": note});
+            if !status.is_empty() {
+                step["status"] = json!(status);
+            }
+            let d = dash_tests::doc(1, json!([step]));
+            let (text, grids) = frame(&d, 60, None);
+            let g = &grids["s1"];
+            let styled = g.to_styled_text(&[("ground", p.bg0), ("fg", p.fg), ("grey0", p.grey0), ("grey1", p.grey1), ("grey2", p.grey2)]);
+            let rows: Vec<Vec<char>> = g.to_text().lines().map(|l| l.chars().collect()).collect();
+            let find = |s: &str| {
+                let first: Vec<char> = s.chars().take(6).collect();
+                rows.iter().enumerate().find_map(|(y, r)| r.windows(first.len()).position(|w| w == first.as_slice()).map(|x| (x as u16, y as u16)))
+            };
+            let (tx, ty) = find("Reproduce").unwrap_or_else(|| panic!("no text:\n{text}"));
+            let (nx, ny) = find(note).unwrap_or_else(|| panic!("no note:\n{text}"));
+            assert_eq!(ny > ty, note == long, "the long note wraps below, the short one stays on the row:\n{text}");
+            let st = |x: u16, y: u16| g.get(x, y).unwrap().style;
+            assert_eq!(st(tx, ty).fg, Some(text_ink), "status {status:?}: the text's ink\n{styled}");
+            for k in 0..6 {
+                assert_eq!(st(nx + k, ny).fg, Some(note_ink), "status {status:?}: the note's ink\n{styled}");
+                assert!(!st(nx + k, ny).italic, "the note is not italic\n{styled}");
+            }
+        }
     }
 
     /// Item 6: italic, strike and link spans, alone and inside bold, drawn with the terminal's
