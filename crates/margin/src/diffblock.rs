@@ -341,8 +341,26 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         Side([(Option<u64>, Rgb, Rgb, Vec<Cell>); 2]),
     }
     let mut lines: Vec<Line> = Vec::new();
+    // stacked: one side of a row as its drawn lines, the sign and the number on the first only
+    let uni_w = cw.saturating_sub(6) as usize;
+    let uni = |lines: &mut Vec<Line>, sign: char, no: Option<u64>, (ground, nc, rows): (Rgb, Rgb, Vec<Vec<Cell>>)| {
+        for (k, c) in rows.into_iter().enumerate() {
+            lines.push(Line::Uni(if k == 0 { sign } else { ' ' }, no.filter(|_| k == 0), ground, nc, c));
+        }
+    };
+    // stacked, a run of changed rows reads removed then added, as a unified diff does. The rows
+    // are in difftastic's alignment, where an inserted line can stand above the changed line it
+    // belongs with (`5 +`, then `5 -` and `6 +`: seen in a shot, 2026-12-17), so a row that is
+    // only an addition waits here until the run's next removal is drawn, or the run ends.
+    let mut held: Vec<usize> = Vec::new();
+    let flush = |lines: &mut Vec<Line>, held: &mut Vec<usize>| {
+        for j in held.drain(..) {
+            uni(lines, '+', rs[j].r, one(&rs[j].rt, &rcol[j], &rs[j].rc, false, uni_w));
+        }
+    };
     for (i, r) in rs.iter().enumerate() {
         if r.gap {
+            flush(&mut lines, &mut held);
             lines.push(Line::Gap);
         } else if side {
             let (lg, ln, lrows) = one(&r.lt, &lcol[i], &r.lc, true, half.saturating_sub(4) as usize);
@@ -352,25 +370,23 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 lines.push(Line::Side([(no(r.l), lg, ln, lrows.get(k).cloned().unwrap_or_default()), (no(r.r), rg, rn, rrows.get(k).cloned().unwrap_or_default())]));
             }
         } else {
-            let maxw = cw.saturating_sub(6) as usize;
-            let mut uni = |sign: char, no: Option<u64>, (ground, nc, rows): (Rgb, Rgb, Vec<Vec<Cell>>)| {
-                for (k, c) in rows.into_iter().enumerate() {
-                    lines.push(Line::Uni(if k == 0 { sign } else { ' ' }, no.filter(|_| k == 0), ground, nc, c));
-                }
-            };
             match (r.lc.is_some(), r.rc.is_some()) {
-                (false, false) => uni(' ', r.r, one(&r.rt, &rcol[i], &None, false, maxw)),
-                (lch, rch) => {
-                    if lch {
-                        uni('-', r.l, one(&r.lt, &lcol[i], &r.lc, true, maxw));
-                    }
+                (false, true) => held.push(i),
+                (false, false) => {
+                    flush(&mut lines, &mut held);
+                    uni(&mut lines, ' ', r.r, one(&r.rt, &rcol[i], &None, false, uni_w));
+                }
+                (true, rch) => {
+                    uni(&mut lines, '-', r.l, one(&r.lt, &lcol[i], &r.lc, true, uni_w));
+                    flush(&mut lines, &mut held);
                     if rch {
-                        uni('+', r.r, one(&r.rt, &rcol[i], &r.rc, false, maxw));
+                        uni(&mut lines, '+', r.r, one(&r.rt, &rcol[i], &r.rc, false, uni_w));
                     }
                 }
             }
         }
     }
+    flush(&mut lines, &mut held);
     let empty = lines.is_empty();
     let hidden = lines.len().saturating_sub(max_rows);
     lines.truncate(max_rows);
@@ -545,6 +561,39 @@ mod tests {
         let l: Vec<&str> = wide.lines().collect();
         assert!(l[2].contains("2 int cap = 1;") && l[2].contains("│  2 int cap = 300;"), "{wide}");
         assert!(l[4].trim_start().starts_with("│  4 return cap;"), "{wide}");
+    }
+
+    /// Stacked, a run of changed rows reads removed then added, as a unified diff does: a line
+    /// that is only added and stands before a removed one in the rows (difftastic aligns an
+    /// inserted line above the changed line it belongs with) is drawn after that removal. Seen
+    /// in the first board pictures (2026-12-17): `5 +`, `5 -`, `6 +`. Side by side keeps the
+    /// rows as they are aligned.
+    #[test]
+    fn stacked_a_run_of_changes_reads_removed_then_added() {
+        let row = |l: Option<u64>, r: Option<u64>, lt: Option<&str>, rt: Option<&str>| json!({"l": l, "r": r, "lt": lt, "rt": rt, "lc": lt.filter(|_| lt != rt).map(|_| json!([])), "rc": rt.filter(|_| lt != rt).map(|_| json!([]))});
+        let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "adds": 4, "dels": 2, "rows": [
+            row(Some(4), Some(4), Some("fn f() {"), Some("fn f() {")),
+            row(None, Some(5), None, Some("let a = 1;")),
+            row(Some(5), Some(6), Some("old(a)"), Some("new(a)")),
+            row(Some(6), Some(7), Some("}"), Some("}")),
+            row(None, Some(8), None, Some("// added alone")),
+            row(Some(7), Some(9), Some("end"), Some("end")),
+            row(None, Some(10), None, Some("x")),
+            row(None, Some(11), None, Some("y")),
+            row(Some(8), None, Some("gone"), None),
+        ]})).unwrap();
+        let (t, _) = text(&b, 50, None);
+        let lines: Vec<&str> = t.lines().skip(1).take(10).collect();
+        assert_eq!(
+            lines,
+            [
+                "   4   fn f() {", "   5 - old(a)", "   5 + let a = 1;", "   6 + new(a)", "   7   }", "   8 + // added alone", "   9   end", "   8 - gone", "  10 + x", "  11 + y"
+            ],
+            "{t}"
+        );
+        let (wide, _) = text(&b, 120, None);
+        let l: Vec<&str> = wide.lines().collect();
+        assert!(l[2].trim_start().starts_with("│  5 let a = 1;") && l[3].contains("5 old(a)") && l[3].contains("│  6 new(a)"), "{wide}");
     }
 
     #[test]
