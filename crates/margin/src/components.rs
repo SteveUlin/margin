@@ -1233,29 +1233,28 @@ fn target_rows(cx: &Ctx, b: &Block, x: u16, w: u16) -> Vec<String> {
 }
 
 /// Draw `target_rows` from row `y`, and return the block's buttons: with the mouse on, every row
-/// from `top` down opens the target.
-#[allow(clippy::too_many_arguments)]
-fn draw_target(g: &mut Grid, cx: &Ctx, b: &Block, x: u16, top: u16, y: u16, rows: &[String], w: u16) -> Vec<(u16, u16, u16, String)> {
+/// from `top` down opens the target. The pen holds the block's whole grid.
+fn draw_target(pen: &mut Pen, cx: &Ctx, b: &Block, x: u16, top: u16, y: u16, rows: &[String]) -> Vec<(u16, u16, u16, String)> {
     if b.opt("target").is_none() {
         return Vec::new();
     }
-    let p = cx.p;
+    let (p, w) = (cx.p, pen.clip.w);
     for (i, l) in rows.iter().enumerate() {
-        put(g, x, y + i as u16, l, Style::fg(p.grey1).on(p.bg0));
+        pen.put(x, y + i as u16, l, Style::fg(p.grey1));
     }
     let t = short("open", &b.id, None);
     if cx.mouse {
-        return (top..g.area().h).map(|r| (x, r, w.saturating_sub(x + 1), t.clone())).collect();
+        return (top..pen.clip.h).map(|r| (x, r, w.saturating_sub(x + 1), t.clone())).collect();
     }
     if !rows.is_empty() {
-        tok(g, cx, w.saturating_sub(width(&t) as u16 + 1), y, &t, p.bg0, fl(cx, &b.id));
+        parts::token(pen, w.saturating_sub(width(&t) as u16 + 1), y, &t, p, fl(cx, &b.id));
     }
     Vec::new()
 }
 
 /// The hyperlink number for a block's `target` when it is a web address (0: none).
-fn href(g: &mut Grid, b: &Block) -> u16 {
-    b.opt("target").filter(|t| t.starts_with("http")).map(|t| g.link(t)).unwrap_or(0)
+fn href(pen: &mut Pen, b: &Block) -> u16 {
+    b.opt("target").filter(|t| t.starts_with("http")).map(|t| pen.g.link(t)).unwrap_or(0)
 }
 
 /// Draw one block. `w` is the grid width (content + 2), `depth` its nesting, `first` whether it's
@@ -1517,29 +1516,21 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let x = ind + 2 * q;
             let lines = wrap_runs(&markup(b.s("text")), w.saturating_sub(x + 1) as usize);
             let url = target_rows(cx, b, x, w);
-            let mut g = new_grid(w, gap + (lines.len() + url.len()) as u16, g0);
-            let link = href(&mut g, b);
+            let mut g = Grid::new(w, gap + (lines.len() + url.len()) as u16);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
+            let link = href(&mut pen, b);
             // the bars run through the blank row between two paragraphs of one quote
             let above = prev.filter(|pv| pv.kind == "text").map(quote_depth).unwrap_or(0).min(q);
-            for y in 0..g.area().h {
+            for y in 0..a.h {
                 for k in 0..(if y < gap { above } else { q }) {
-                    put(&mut g, ind + 2 * k, y, "▎", Style::fg(p.grey0).on(g0));
+                    pen.put(ind + 2 * k, y, "▎", Style::fg(p.grey0));
                 }
             }
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(
-                    &mut g.pen(p.bg0, g.area()),
-                    cx,
-                    x,
-                    gap + i as u16,
-                    l,
-                    base,
-                    style == "note",
-                    b.s("tone").is_empty() && style != "warn",
-                    link,
-                );
+                rich_linked(&mut pen, cx, x, gap + i as u16, l, base, style == "note", b.s("tone").is_empty() && style != "warn", link);
             }
-            let buttons = draw_target(&mut g, cx, b, x, gap, gap + lines.len() as u16, &url, w);
+            let buttons = draw_target(&mut pen, cx, b, x, gap, gap + lines.len() as u16, &url);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
         }
         "tail" => {
@@ -1649,13 +1640,15 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let tc = if b.s("tone").is_empty() { tc } else { gc };
             let lines = wrap_runs(&markup(text), w.saturating_sub(tx + 1) as usize);
             let url = target_rows(cx, b, tx, w);
-            let mut g = new_grid(w, (lines.len() + url.len()) as u16 + gap, g0);
-            let link = href(&mut g, b);
-            put(&mut g, x, gap, glyph, Style::fg(gc).on(g0).bold());
+            let mut g = Grid::new(w, (lines.len() + url.len()) as u16 + gap);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
+            let link = href(&mut pen, b);
+            pen.put(x, gap, glyph, Style::fg(gc).bold());
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(&mut g.pen(p.bg0, g.area()), cx, tx, gap + i as u16, l, tc, false, b.s("tone").is_empty(), link);
+                rich_linked(&mut pen, cx, tx, gap + i as u16, l, tc, false, b.s("tone").is_empty(), link);
             }
-            let buttons = draw_target(&mut g, cx, b, tx, gap, gap + lines.len() as u16, &url, w);
+            let buttons = draw_target(&mut pen, cx, b, tx, gap, gap + lines.len() as u16, &url);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
         }
         "todo" => {
