@@ -503,23 +503,24 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     if let Some((grid, picture)) = kept {
         return Drawn { grid: Some(grid), tick, picture, ..Default::default() };
     }
-    let mut g = new_grid(w, h, g0);
+    let mut g = Grid::new(w, h);
     let r = Rect::new(ind, 0, pw, h);
     let clip = g.area();
+    let mut pen = Pen::new(&mut g, clip, g0, clip);
     let mut picture = None;
     match kind {
         "spark" => {
             // label, then the strip: one row a series
             let lw = raw.iter().map(|s| width(&s.0)).max().unwrap_or(0) as u16;
             for (i, s) in raw.iter().enumerate() {
-                put(&mut g, ind, i as u16, &s.0, Style::fg(p.grey2).on(g0));
+                pen.put(ind, i as u16, &s.0, Style::fg(p.grey2));
                 let x = ind + lw + if lw > 0 { 1 } else { 0 };
-                Sparkline::new(&s.1).color(color_of(i)).draw(&mut g.pen(g0, clip), x, i as u16, pw.saturating_sub(lw + 1), &st);
+                Sparkline::new(&s.1).color(color_of(i)).draw(&mut pen, x, i as u16, pw.saturating_sub(lw + 1), &st);
             }
         }
         "heat" => {
             let rows: Vec<(&str, &[f64])> = raw.iter().map(|s| (s.0.as_str(), s.1.as_slice())).collect();
-            Heatmap::new(&rows).draw(&mut g.pen(g0, clip), r, &st);
+            Heatmap::new(&rows).draw(&mut pen, r, &st);
         }
         "bars" | "columns" => {
             let vals = raw.first().map(|s| s.1.clone()).unwrap_or_default();
@@ -528,15 +529,15 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             let bars: Vec<Bar> =
                 vals.iter().enumerate().map(|(i, v)| Bar::new(&names[i], *v).color(raw[0].2.unwrap_or_else(|| st.series_color(i)))).collect();
             if kind == "bars" {
-                BarChart::new(&bars).draw(&mut g.pen(g0, clip), r, &st);
+                BarChart::new(&bars).draw(&mut pen, r, &st);
             } else {
-                picture = ColumnChart::new(&bars).draw(&mut g.pen(g0, clip), r, &st);
+                picture = ColumnChart::new(&bars).draw(&mut pen, r, &st);
             }
         }
         "hist" => {
             let empty = Vec::new();
             let samples = raw.first().map(|s| &s.1).unwrap_or(&empty);
-            picture = Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut g.pen(g0, clip), r, &st);
+            picture = Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut pen, r, &st);
         }
         _ => {
             let series: Vec<Series> = raw.iter().enumerate().map(|(i, s)| Series::new(&s.0, &s.1).color(color_of(i))).collect();
@@ -547,7 +548,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if let Some(t) = b.num("threshold") {
                 lp = lp.threshold(t);
             }
-            picture = lp.draw(&mut g.pen(g0, clip), r, &st);
+            picture = lp.draw(&mut pen, r, &st);
         }
     }
     if let Some(from) = drawn_from {
