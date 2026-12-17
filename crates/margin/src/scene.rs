@@ -1128,7 +1128,9 @@ impl Scene {
         // its width (the box's inside less a blank cell each side)
         let mut insets: HashMap<String, (u16, u16)> = HashMap::new();
         let mut prev_id = String::new();
-        let mut prev_open_end = false;
+        // what the item above was: none (this is the first), a folded box's bottom row, or
+        // anything else drawn
+        let mut prev_folded_end: Option<bool> = None;
         let is_folded = |sid: &str| {
             inp.view.folds.get(sid).copied().unwrap_or_else(|| inp.doc.find(sid).map(|b| components::default_folded(inp.state, b)).unwrap_or(false))
         };
@@ -1140,9 +1142,14 @@ impl Scene {
             // a box's own bottom row spans the box: it is not inside it
             let own_end = if matches!(it.kind, Kind::BoxEnd(_)) { around.pop() } else { None };
             let first_in_box = around.last().map(|(sid, _, _)| *sid == prev_id).unwrap_or(false);
+            // an open box stands a row apart from whatever is drawn above it, except right
+            // under its parent's header (the header leads into it), after a folded box (folded
+            // boxes stack tight, and the folded one ends in its own border) and as the first
+            // item of the board
+            let under_parent = inp.doc.find(&prev_id).map(|pb| pb.kind == "section" && pb.children.iter().any(|c| c.id == it.id)).unwrap_or(false);
+            let after_folded = std::mem::replace(&mut prev_folded_end, Some(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid))));
+            let box_gap = after_folded == Some(false) && !under_parent;
             prev_id.clone_from(&it.id);
-            // an open box right under an open box gets a blank row above it
-            let after_open_box = std::mem::replace(&mut prev_open_end, matches!(&it.kind, Kind::BoxEnd(sid) if !is_folded(sid)));
             if boxed {
                 insets.insert(it.id.clone(), (ox, cw));
             }
@@ -1168,7 +1175,7 @@ impl Scene {
                         bb = b.clone();
                         bb.children.truncate(b.children.len());
                         bb.f.insert("_folded".into(), (*folded).into());
-                        bb.f.insert("_gap".into(), (after_open_box && !*folded && b.flag("border")).into());
+                        bb.f.insert("_gap".into(), (box_gap && !*folded && b.flag("border")).into());
                         &bb
                     } else if b.kind == "bullet" {
                         bb = b.clone();
@@ -3096,6 +3103,45 @@ mod tests {
         assert_eq!(rows(&[]), "╭│╰ ╭│╰ ╭│╰", "all open: a row apart");
         assert_eq!(rows(&["o2"]), "╭│╰╭╰╭│╰   ", "a folded one sits tight against both neighbours");
         assert_eq!(rows(&["o1", "o2", "o3"]), "╭╰╭╰╭╰     ", "all folded: two rows each, nothing between");
+    }
+
+    /// An open box stands a row apart from whatever is drawn above it, not only from another
+    /// open box: seen on the first `mixed` board picture (2026-12-17), where the Notes box
+    /// started flush under the decided row before it. Directly under its parent's header, the
+    /// board's first item and after a folded box it sits tight, and a folded box always does.
+    #[test]
+    fn an_open_box_stands_a_row_apart_from_the_row_above_it() {
+        let (cfg, state) = (Config::default(), State::default());
+        let boxed = |id: &str, folded: bool| json!({"type": "section", "id": id, "title": id, "border": true, "folded": folded, "count": false, "children": [{"type": "text", "id": format!("{id}a"), "text": "words"}]});
+        let rows = |blocks: serde_json::Value| {
+            let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap();
+            let view = View::default();
+            let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+                cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+            let t = Scene::new(&cfg).frame(&inp).grid.to_text();
+            // each row of the list by its first glyph: a top border, a side, a bottom border, a
+            // blank, or a letter for a row of text
+            let s: String = t.lines().skip(2).map(|l| l.trim().chars().next().unwrap_or(' ')).take(9).collect();
+            (s, t)
+        };
+        // the first glyph of the row after the one holding `what`: ' ' for a blank row
+        let next = |t: &str, what: &str| {
+            let mut ls = t.lines().skip_while(|l| !l.contains(what));
+            ls.next().unwrap_or_else(|| panic!("no {what:?}:\n{t}"));
+            ls.next().map(|l| l.trim().chars().next().unwrap_or(' ')).unwrap_or(' ')
+        };
+        let todo = json!({"type": "todo", "id": "t", "text": "step"});
+        let (_, t) = rows(json!([todo, boxed("b", false)]));
+        assert_eq!(next(&t, "step"), ' ', "a row then an open box: one blank between\n{t}");
+        assert!(t.lines().skip_while(|l| !l.contains("step")).nth(2).unwrap().trim().starts_with('╭'), "and only one\n{t}");
+        let (_, t) = rows(json!([todo, boxed("b", true)]));
+        assert_eq!(next(&t, "step"), '╭', "a row then a folded box: none\n{t}");
+        let (s, t) = rows(json!([boxed("b", false)]));
+        assert!(s.starts_with("╭│╰"), "the board's first item: none\n{t}");
+        let (_, t) = rows(json!([{"type": "section", "id": "p", "title": "Parent", "children": [boxed("b", false)]}]));
+        assert_eq!(next(&t, "Parent"), '╭', "under its parent's header: none\n{t}");
+        let (s, t) = rows(json!([boxed("f", true), boxed("b", false)]));
+        assert!(s.starts_with("╭╰╭│╰"), "after a folded box: none\n{t}");
     }
 
     /// `count: false` on a section takes its count away: the pill after an unbordered title,

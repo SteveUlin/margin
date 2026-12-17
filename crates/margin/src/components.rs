@@ -1237,8 +1237,8 @@ pub fn section_box(w: u16, depth: usize) -> (u16, u16) {
 /// (scene.rs), since each child is a row of its own in the list.
 fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn {
     let (p, g0) = (cx.p, cx.p.bg0);
-    // a blank row above an open box that follows an open box (the scene says so, `_gap`): two
-    // open boxes read apart, and folded ones stack with nothing between
+    // a blank row above an open box that follows something drawn (the scene says so, `_gap`):
+    // an open box reads apart from what is above it, and folded ones stack with nothing between
     let top = b.flag("_gap") as u16;
     let mut g = new_grid(w, 1 + top, g0);
     let n = b.children.len();

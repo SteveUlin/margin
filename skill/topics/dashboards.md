@@ -437,7 +437,8 @@ border, the children between its sides. Folded, the box is two rows, the top bor
 bottom border under it, a closed loop with the title kept; its right end then shows `summary`,
 else `note`, else "3 items". Use it where each section is one thing to deal with and put away
 (a finding of a review, a host of a status page): folded boxes stack with nothing between them,
-open ones stand a row apart. A click anywhere on the top border folds and unfolds (so does one
+an open one stands a row apart from what is drawn above it (except right under its parent's
+title, or under a folded box). A click anywhere on the top border folds and unfolds (so does one
 on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` / `zR` for all.
 
 ```json

@@ -1,4 +1,4 @@
-──  PR #482 findings ────────────────────────────────────────────────────────────────── 8s ago ──
+──  PR #482 findings ────────────────────────────────────────────────────────────────── 5s ago ──
                                                                                                     
     One pull request, a box a finding: what is wrong, the change, the comment to post. Fold what   
      is dealt with                                                                                  
