@@ -17,20 +17,10 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 1, 2. (Items 3, the diagram width cap, 4, `margin tab-name`,
-5, `apply --as --replace`, 6, the action lists read together, and 7, images through Zellij,
-landed 2026-12-17 and left this file; the numbers are the survey's and stay.)
-
-## 1. Name colours and badges consistent across panes, with no collisions
-
-- Today: `Theme::badge` (vellum `widgets.rs`) hashes the lowercased name and picks one of 12
-  glyphs and one of 12 colours independently; `who_names` in the config overrides. Panes agree,
-  because the hash is stable and the config shared. Two names can collide: 144 pairs, and the
-  test asks only for 11 distinct of 12 names.
-- Direction (approved by sulin 2026-12-16): a registry file per project in the store that gives
-  each new name the first free glyph and colour pair, in order of first sight. Size M.
-- Alternative: keep the hash (stable without a file, collisions possible).
-- Risk: a badge then depends on arrival order, and two panes race on the file (lock it).
+Build order by value for cost: 2. (Items 1, a badge registry per project, 3, the diagram width
+cap, 4, `margin tab-name`, 5, `apply --as --replace`, 6, the action lists read together, and 7,
+images through Zellij, landed 2026-12-17 and left this file; the numbers are the survey's and
+stay.)
 
 ## 2. A two-column layout block
 

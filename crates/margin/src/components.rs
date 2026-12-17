@@ -861,7 +861,12 @@ fn inline_toks(s: &str, out: &mut Vec<Tok>) {
         if rest.starts_with("@[") && !alnum(prev) {
             if let Some(name) = rest[2..].find(']').map(|e| &rest[2..2 + e]).filter(|n| who_name(n)) {
                 flush(&mut plain, out);
-                let m = theme::current().badge(name);
+                MENTIONS.with(|m| {
+                    if let Some(v) = m.borrow_mut().as_mut() {
+                        v.push(name.to_string());
+                    }
+                });
+                let m = theme::badge(&theme::current(), name);
                 // no-break spaces: a badge wraps as one word, glyph and name together, and the
                 // one after the glyph keeps every badge's symbol the same size (SYMBOL_SPACE)
                 out.push((format!("{}{}{}", m.glyph, widgets::SYMBOL_SPACE, name.replace(' ', "\u{a0}")), Span::Who(m.color), None));
@@ -977,6 +982,30 @@ pub fn markup(s: &str) -> Vec<(String, Span)> {
         }
     }
     out
+}
+
+thread_local! {
+    /// While `mentions` runs: the names of the `@[name]` mentions the parser meets.
+    static MENTIONS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// The names a text mentions (`@[name]`), in order, as `markup` reads them: the parser itself
+/// reports each one, so a mention here is exactly a badge there.
+pub fn mentions(s: &str) -> Vec<String> {
+    MENTIONS.with(|m| *m.borrow_mut() = Some(Vec::new()));
+    let mut toks = Vec::new();
+    inline_toks(s, &mut toks);
+    MENTIONS.with(|m| m.borrow_mut().take()).unwrap_or_default()
+}
+
+/// Is a table column's kind `who` (each cell a name drawn as its badge)?
+pub fn is_who_column(c: &serde_json::Value) -> bool {
+    col_kind(c) == ColKind::Who
+}
+
+/// A table row's cell in column `key` as the text it draws.
+pub fn cell_text_of(row: &Block, key: &str) -> String {
+    cell_text(cell_of(row, key))
 }
 
 /// The links in a text, in order: (label, URL). `margin doc` reads them to give a paragraph its
@@ -2337,7 +2366,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     }
     // whose row it is: the name's badge, before the text
     if let Some(n) = b.opt("who") {
-        let ps = widgets::truncate_pieces(widgets::who_pieces(&theme::current(), n), 18);
+        let ps = widgets::truncate_pieces(theme::who_pieces(&theme::current(), n), 18);
         x = widgets::put_pieces(&mut g, x, 0, &ps, g0, a) + 1;
     }
     // right edge: a live age, else meta
@@ -2775,7 +2804,7 @@ fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16
     let w = match kind {
         ColKind::Text => markup(&cell_text(v)).iter().map(|(s, _)| width(s)).sum(),
         ColKind::Num | ColKind::Id | ColKind::Path => width(&cell_text(v)),
-        ColKind::Who => widgets::pieces_width(&widgets::who_pieces(th, &cell_text(v))),
+        ColKind::Who => widgets::pieces_width(&theme::who_pieces(th, &cell_text(v))),
         ColKind::Runs => widgets::runs_width(outcomes(v).len().min(RUNS_MAX), th.runs.gap) as usize,
         ColKind::Age => AGE_W as usize,
         // an icon and a blank: nerd-font icons draw wider than their cell
@@ -2799,7 +2828,7 @@ fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value
         ColKind::Text => markup(&cell_text(v)).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
         ColKind::Num => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
         ColKind::Diff => diff_counts(v).map(|(a, d)| widgets::diff_pieces(th, a, d, pad.0 as usize, pad.1 as usize)).unwrap_or_default(),
-        ColKind::Who => widgets::who_pieces(th, &cell_text(v)),
+        ColKind::Who => theme::who_pieces(th, &cell_text(v)),
         ColKind::Id => widgets::id_pieces(th, &cell_text(v)),
         ColKind::Path => widgets::path_pieces(th, &cell_text(v), w as usize),
         ColKind::Runs => {

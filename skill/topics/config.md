@@ -99,7 +99,14 @@ that does not parse, a glyph that is not one cell wide) is skipped and the defau
 | `emphasis` | color | the foreground | The color of bold text in prose. |
 | `who.glyphs` | list of one-cell strings | the built-in list | Replaces the name-badge glyph list. |
 | `who.colors` | list of colors | the built-in list | Replaces the name-badge color list; ids hash into it too. |
-| `who.names` | object | `{}` | Per-name overrides: `{"ada": {"glyph": "★", "color": "purple"}}`. |
+| `who.names` | object | `{}` | Per-name overrides: `{"ada": {"glyph": "★", "color": "purple"}}`. Either half wins over the name's registered badge. |
+
+A name's badge comes from the project's registry, `who.json` in its store directory: the names
+its boards draw, in the order they were first seen, written when a board loads. The name at
+index `k` gets glyph `k % G` and color `(k + k / G) % C` of the `G` glyphs and `C` colors, so no
+two of the first `G * C` names (144 with the built-in lists) share both, and the first `G` differ
+in both. A name past those falls back to a hash of the name, which may repeat a badge. Changing
+`who.glyphs` or `who.colors` reshuffles every badge; deleting `who.json` starts the order again.
 | `runs.gap` | bool | `false` | A blank cell between a run strip's squares. |
 | `runs.ok`, `runs.fail`, `runs.skip`, `runs.running`, `runs.none` | object | the built-in marks | One outcome's mark, as `{"glyph": "x", "color": "orange"}`; `runs.none` is a slot where nothing ran. |
 

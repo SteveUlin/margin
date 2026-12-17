@@ -53,6 +53,9 @@ struct Live {
     /// tab on screen reads again: a dataset appended to costs a tab out of view nothing.
     data_dirty: bool,
     data_ready: bool,
+    /// The project's badge registry as this tab last registered its board's names in it
+    /// (who.rs `register`): the slots `theme::assign` hands out before each of its frames.
+    who: Vec<String>,
     /// The board reads at least one dataset. One that reads none sleeps through their changes.
     binds: bool,
     /// This tab is the one on screen, and the pane's width in cells (a plot asks for as many
@@ -393,6 +396,7 @@ impl Live {
             crate::scene::show_in_tabs(&doc, &mut view, &f);
         }
         scene.restore(&view);
+        let who = crate::who::register(st, &doc, &[]).unwrap_or_default();
         Live {
             last_seq: st.last_seq(),
             st: store_like(st),
@@ -410,6 +414,7 @@ impl Live {
             data_cache: Default::default(),
             data_dirty: true,
             data_ready: false,
+            who,
             binds: false,
             on_screen: false,
             cols: 80,
@@ -479,7 +484,16 @@ impl Live {
         snap.gen = crate::data::next_gen();
         self.data = std::rc::Rc::new(snap);
         self.doc = crate::data::expand(&self.raw, &self.data);
+        self.register_who();
         true
+    }
+
+    /// Put the names the board draws in its project's badge registry, when one is new to this
+    /// tab: on every load and reload, never during a frame.
+    fn register_who(&mut self) {
+        if let Some(who) = crate::who::register(&self.st, &self.doc, &self.who) {
+            self.who = who;
+        }
     }
 
     /// Before a frame of this tab, the one on screen: read its datasets again when one changed
@@ -509,6 +523,7 @@ impl Live {
     /// overdue one. Before every frame of this tab.
     fn show_data(&mut self, wall: f64) {
         crate::data::install(self.data.clone());
+        crate::theme::assign(&self.who);
         self.scene.data_gen = self.data.gen;
         let stale = self.data.stale(wall);
         self.scene.stale_data = if stale.is_empty() {
@@ -558,6 +573,7 @@ impl Live {
             self.data = std::rc::Rc::new(crate::data::Snapshot { sets: self.data.sets.clone(), gen: crate::data::next_gen() });
         }
         self.doc = crate::data::expand(&self.raw, &self.data);
+        self.register_who();
         self.scene.data_gen = self.data.gen;
         self.state = self.st.state(&self.art);
         // who is working on this board, through the seam (consumer.rs): nobody, unless a

@@ -178,11 +178,69 @@ pub fn current() -> Rc<Theme> {
     })
 }
 
-/// Replace this thread's theme (tests, and a future live reload).
-#[allow(dead_code)]
+/// Replace this thread's theme (tests, [`assign`], and a future live reload). The theme's
+/// assigned badges are whatever `t` holds: the next [`assign`] builds them again.
 pub fn set(t: Theme) {
     CURRENT.with(|c| *c.borrow_mut() = Some(Rc::new(t)));
     GENERATION.with(|g| g.set(g.get() + 1));
+    ASSIGNED.with(|a| a.borrow_mut().clear());
+}
+
+thread_local! {
+    /// The registry list the current theme's `who_assigned` was built from.
+    static ASSIGNED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Names drawn as badges that the registry did not hold (tests only).
+    #[cfg(test)]
+    static MISSES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Give each name of a project's registry (`Store::who_register`, in slot order) the badge of
+/// its slot in this thread's theme. Before each frame of a board: a pane with tabs of two
+/// projects switches lists as it switches tabs. The same list again changes nothing, so the
+/// caches keyed on [`generation`] stay warm. A name past the last slot keeps the hash's badge.
+pub fn assign(names: &[String]) {
+    if ASSIGNED.with(|a| *a.borrow() == names) {
+        return;
+    }
+    let mut t = (*current()).clone();
+    t.who_assigned = names.iter().enumerate().filter_map(|(k, n)| t.badge_for_slot(k).map(|m| (n.clone(), m))).collect();
+    set(t);
+    ASSIGNED.with(|a| *a.borrow_mut() = names.to_vec());
+}
+
+/// A name's badge, as components ask for it. Under test, a name with no assigned badge is
+/// noted, so a test can hold the registry to every name a board draws ([`take_misses`]).
+pub fn badge(th: &Theme, name: &str) -> Mark {
+    note(th, name);
+    th.badge(name)
+}
+
+/// `widgets::who_pieces`, noted like [`badge`].
+pub fn who_pieces(th: &Theme, name: &str) -> Vec<vellum::widgets::Piece> {
+    note(th, name);
+    vellum::widgets::who_pieces(th, name)
+}
+
+#[cfg(test)]
+fn note(th: &Theme, name: &str) {
+    let key = name.trim().to_lowercase();
+    if !key.is_empty() && !th.who_assigned.contains_key(&key) {
+        MISSES.with(|m| {
+            let mut m = m.borrow_mut();
+            if !m.contains(&key) {
+                m.push(key);
+            }
+        });
+    }
+}
+
+#[cfg(not(test))]
+fn note(_: &Theme, _: &str) {}
+
+/// The names drawn without an assigned badge since the last call.
+#[cfg(test)]
+pub fn take_misses() -> Vec<String> {
+    MISSES.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
 
 /// Counts theme swaps, so a cache of things laid out with the theme knows when it is stale.
@@ -193,6 +251,29 @@ pub fn generation() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A registered name draws the badge of its slot; assigning the same list again leaves the
+    /// theme (and every cache keyed on it) alone; a name drawn outside the list is counted.
+    #[test]
+    fn assigned_names_take_their_slots_and_a_name_outside_is_counted() {
+        set(Theme::new(&EVERFOREST));
+        let names: Vec<String> = ["grace", "ada", "linus"].iter().map(|s| s.to_string()).collect();
+        assign(&names);
+        let th = current();
+        for (k, n) in names.iter().enumerate() {
+            assert_eq!(th.badge(n), th.badge_for_slot(k).unwrap(), "{n} is slot {k}");
+        }
+        let g = generation();
+        assign(&names);
+        assert_eq!(generation(), g, "the same list: no new theme");
+        take_misses();
+        let _ = badge(&th, "Ada");
+        let _ = who_pieces(&th, "ken");
+        let _ = who_pieces(&th, "  ");
+        assert_eq!(take_misses(), ["ken"], "only the unregistered name, once");
+        assign(&[]);
+        assert_eq!(current().badge("ada"), Theme::new(&EVERFOREST).badge("ada"), "no list: the hash");
+    }
 
     #[test]
     fn config_keys_override_the_defaults_and_bad_values_are_skipped() {

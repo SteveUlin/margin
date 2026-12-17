@@ -478,7 +478,11 @@ fewer with no dash. **decided**: a settled decision: `text`, `by` (`claude` or `
 
 **Inline markup** in `text`, `bullet`, `todo`, `claim`, a `row`'s `text` and text cells: `**bold**`, `` `code` ``,
 and `@[name]`, which draws the name's badge (`"review from @[ada] is pending"`). A name gets the
-same glyph and color everywhere it appears: a `who` column, a row's `who`, `@[name]`.
+same glyph and color everywhere it appears: a `who` column, a row's `who`, `@[name]`. No two
+names of a project share a badge: when a board loads, the names it draws go into the project's
+registry (`who.json` in the store), in the order they are first seen, and the first 144 names
+each get a glyph and color pair of their own (the first twelve differ in both). A name past
+those, or a config override, is drawn as `margin help config` says.
 
 ## Numbers that change often
 

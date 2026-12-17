@@ -1531,6 +1531,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let snap = std::rc::Rc::new(snap);
             let d = data::expand(&d, &snap);
             data::install(snap.clone());
+            // the names it draws get their badges from the project's registry, as in the pane
+            theme::assign(&who::register(&st, &d, &[]).unwrap_or_default());
             let s = st.state(art);
             let mut v = st.view(art, a.get("--pane").unwrap_or("tty"));
             v.detail |= a.has("--detail");
@@ -2723,6 +2725,53 @@ mod tests {
         assert_eq!(line, format!("ExecStart={0}/bin/margin daemon --stay --project t --home {0}", st.home.display()));
         assert!(!line.contains(&*copy.file_name().unwrap().to_string_lossy()), "{line}");
         std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// Every name a board draws as a badge is in its project's registry once the board is
+    /// loaded: for each fixture board, pattern board and the demo, registering what
+    /// `who::names_in` finds and drawing the board at three widths asks the theme for no name
+    /// outside the list (a miss would fall back to the hash and could share a badge).
+    #[test]
+    fn every_badge_a_fixture_draws_is_a_registered_name() {
+        let (st, f) = tmp_store("who-complete");
+        let a = Args::parse(&f);
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut boards: Vec<(String, String)> = Vec::new();
+        for dir in ["tests/shot/boards", "tests/shot/patterns"] {
+            for p in std::fs::read_dir(repo.join(dir)).unwrap().map(|e| e.unwrap().path()) {
+                if p.extension().is_some_and(|x| x == "json") {
+                    let name = format!("{}-{}", dir.rsplit('/').next().unwrap(), p.file_stem().unwrap().to_string_lossy());
+                    new_cmd(&st, &name, &std::fs::read_to_string(&p).unwrap(), &a).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+                    boards.push((name, p.display().to_string()));
+                }
+            }
+        }
+        demo::setup(&st).unwrap();
+        boards.push(("plan".into(), "the demo".into()));
+        assert!(boards.len() >= 12, "{boards:?}");
+        let mut named = 0;
+        for (art, from) in &boards {
+            let d = st.load(art).unwrap();
+            let names = who::register(&st, &d, &[]).unwrap_or_default();
+            theme::assign(&names);
+            named += !names.is_empty() as usize;
+            theme::take_misses();
+            for w in [120, 104, 46] {
+                let cfg = config::Config::default();
+                let (state, view) = (st.state(art), store::View::default());
+                let mut sc = scene::Scene::new(&cfg);
+                let inp = scene::Input {
+                    doc: &d, state: &state, view: &view, delivered: 0, unread: 0, now: 1.0, wall: 1_794_000_000.0, cfg: &cfg, kitty: false,
+                    cell: (10, 20), focused_pane: false, mouse: false, project: "t", w, h: 400, activity: &[],
+                };
+                sc.frame(&inp);
+            }
+            let missed = theme::take_misses();
+            assert!(missed.is_empty(), "{from}: drawn but not registered: {missed:?} (registered {names:?})");
+        }
+        assert!(named >= 4, "the fixtures with badges were found: {named}");
+        theme::assign(&[]);
+        let _ = std::fs::remove_dir_all(&st.home);
     }
 
     /// `margin new <art>` with no document (unit tests have no stdin to give).

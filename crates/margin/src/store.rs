@@ -10,6 +10,8 @@
 //!                         (`margin events --cursor`, a job's `job.<name>`)
 //!   delivered/<session>   the same thing for a Claude session: the last seq its hooks handed it
 //!   handlers.json  owners.json  data.json   the registries      daemon.lock|.pid
+//!   who.json              the names the project's boards draw as badges, in order of first
+//!                         sight; a name's index is its badge (written when a board loads)
 //!   <artifact>/doc.json   the LAYOUT: structure and authored text (layout writers only)
 //!              owned/owner.<name>.json  owned/handler.<name>.json
 //!                                the blocks under one owner's or handler's prefix (only it writes)
@@ -841,6 +843,13 @@ pub fn write_durable(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// who.json: `{"names": ["grace", "ada", ...]}`.
+#[derive(Default, Serialize, Deserialize)]
+struct WhoRegistry {
+    #[serde(default)]
+    names: Vec<String>,
+}
+
 fn read_json<T: for<'a> Deserialize<'a> + Default>(p: &Path) -> T {
     fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
@@ -939,6 +948,39 @@ impl Store {
         // std's File::lock is flock(2) on Linux; unlike the raw call it reports failure
         f.lock()?;
         Ok(Lock(f))
+    }
+
+    /// The project's badge registry: every name its boards draw as a badge, in order of first
+    /// sight. A name's index is its badge's slot (`Theme::badge_for_slot`), so no two names of
+    /// the project share a badge and every pane draws a name the same way.
+    fn who_path(&self) -> PathBuf {
+        self.dir().join("who.json")
+    }
+
+    /// The registry as it is, without the lock: empty when there is none or it won't read.
+    pub fn who_names(&self) -> Vec<String> {
+        read_json::<WhoRegistry>(&self.who_path()).names
+    }
+
+    /// Add the names the registry lacks, lowercased and trimmed, at its end in the order given,
+    /// and return the whole list. Under the project's lock, so two panes registering at once
+    /// both land; the file is written (temp and rename) only when it grew. A registry that
+    /// won't parse is an error, never a reset: a reset would hand every name a new badge.
+    pub fn who_register(&self, names: &[String]) -> Result<Vec<String>, String> {
+        let _l = self.lock().map_err(|e| format!("{}: {e}", self.dir().display()))?;
+        let path = self.who_path();
+        let mut reg: WhoRegistry = read_json_strict(&path)?;
+        let before = reg.names.len();
+        for n in names.iter().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
+            if !reg.names.contains(&n) {
+                reg.names.push(n);
+            }
+        }
+        if reg.names.len() > before {
+            let body = serde_json::to_vec_pretty(&reg).map_err(|e| e.to_string())?;
+            write_durable(&path, &body).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(reg.names)
     }
 
     pub fn exists(&self, a: &str) -> bool {
@@ -2338,6 +2380,60 @@ pub mod tests {
         }
         assert!(owns("ag-", "ag-feed") && !owns("ag-", "ag"));
         assert!(owns("*", "anything") && !owns("", "x"));
+    }
+
+    /// who.json keeps the project's names in the order they were first seen, lowercased and
+    /// trimmed, each once; a second registration of the same names writes nothing.
+    #[test]
+    fn who_register_keeps_first_sight_order_and_writes_only_when_it_grew() {
+        let st = temp_store();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(st.who_names(), Vec::<String>::new(), "no file: no names");
+        assert_eq!(st.who_register(&s(&["Grace", " ada ", "grace", ""])).unwrap(), s(&["grace", "ada"]));
+        let path = st.dir().join("who.json");
+        let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v, json!({"names": ["grace", "ada"]}));
+        let ino = |p: &Path| std::os::unix::fs::MetadataExt::ino(&fs::metadata(p).unwrap());
+        let before = ino(&path);
+        assert_eq!(st.who_register(&s(&["ADA", "grace"])).unwrap(), s(&["grace", "ada"]), "idempotent");
+        assert_eq!(ino(&path), before, "nothing new: the file is not rewritten");
+        assert_eq!(st.who_register(&s(&["linus", "ada", "ken"])).unwrap(), s(&["grace", "ada", "linus", "ken"]), "new names go at the end, in the order given");
+        assert_eq!(st.who_names(), s(&["grace", "ada", "linus", "ken"]));
+        // a file that won't parse is an error, never a reset
+        fs::write(&path, "{nope").unwrap();
+        assert!(st.who_register(&s(&["x"])).unwrap_err().contains("who.json"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{nope");
+        let _ = fs::remove_dir_all(&st.home);
+    }
+
+    /// Two writers registering different names at once both end up in the file: the
+    /// read-modify-write runs under the project's lock.
+    #[test]
+    fn two_writers_registering_names_at_once_both_land() {
+        let st = temp_store();
+        let home = st.home.clone();
+        let writers: Vec<_> = (0..2)
+            .map(|w| {
+                let home = home.clone();
+                std::thread::spawn(move || {
+                    let st = Store::new(home, "proj".into());
+                    for i in 0..40 {
+                        st.who_register(&[format!("w{w}-{i}")]).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in writers {
+            h.join().unwrap();
+        }
+        let names = st.who_names();
+        assert_eq!(names.len(), 80, "{names:?}");
+        for w in 0..2 {
+            let mine: Vec<&String> = names.iter().filter(|n| n.starts_with(&format!("w{w}-"))).collect();
+            let want: Vec<String> = (0..40).map(|i| format!("w{w}-{i}")).collect();
+            assert_eq!(mine, want.iter().collect::<Vec<_>>(), "each writer's names in its own order");
+        }
+        let _ = fs::remove_dir_all(&st.home);
     }
 
     pub fn temp_store() -> Store {
