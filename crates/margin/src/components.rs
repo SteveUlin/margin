@@ -2052,14 +2052,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             Drawn { grid: Some(g), ..Default::default() }
         }
         "link" => {
-            let mut g = new_grid(w, 1, g0);
             let target = b.s("target");
-            let mut st = Style::fg(p.fg).on(g0);
-            if target.starts_with("http") {
-                st.link = g.link(target);
-                st.ul = vellum::style::Underline::Single;
-                st.ul_color = Some(p.bg4);
-            }
             // with the mouse on the row is the button (the label keeps the token's room); with it
             // off the `mg:open` token is the double-click route
             let t = short("open", &b.id, None);
@@ -2073,23 +2066,27 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let (par, prev) = family(cx, b);
             let top = prose_gap(par, prev, b).unwrap_or(0);
             let rows = (lines.len() + url.len()) as u16;
-            if rows + top > 1 {
-                let mut tall = new_grid(w, rows + top, g0);
-                tall.links = std::mem::take(&mut g.links);
-                g = tall;
+            let mut g = Grid::new(w, (rows + top).max(1));
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
+            let mut st = Style::fg(p.fg);
+            if target.starts_with("http") {
+                st.link = pen.g.link(target);
+                st.ul = vellum::style::Underline::Single;
+                st.ul_color = Some(p.bg4);
             }
-            put(&mut g, ind, top, icon::LINK, Style::fg(p.aqua).on(g0));
+            pen.put(ind, top, icon::LINK, Style::fg(p.aqua));
             for (i, l) in lines.iter().enumerate() {
-                put(&mut g, ind + TX, top + i as u16, l, st.with_fg(p.fg.mix(p.purple, fl(cx, &b.id))));
+                pen.put(ind + TX, top + i as u16, l, st.with_fg(p.fg.mix(p.purple, fl(cx, &b.id))));
             }
             for (i, l) in url.iter().enumerate() {
-                put(&mut g, ind + TX, top + (lines.len() + i) as u16, l, Style::fg(p.grey1).on(g0));
+                pen.put(ind + TX, top + (lines.len() + i) as u16, l, Style::fg(p.grey1));
             }
             let mut buttons = Vec::new();
             if cx.mouse {
                 buttons.extend((top..top + rows).map(|r| (ind, r, w.saturating_sub(ind + 1), t.clone())));
             } else {
-                tok(&mut g, cx, w.saturating_sub(width(&t) as u16 + 1), top, &t, g0, fl(cx, &b.id));
+                parts::token(&mut pen, w.saturating_sub(width(&t) as u16 + 1), top, &t, p, fl(cx, &b.id));
             }
             Drawn { grid: Some(g), buttons, lead: top, ..Default::default() }
         }
