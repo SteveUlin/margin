@@ -15,6 +15,7 @@ use vellum::color::{Palette, Rgb};
 use vellum::grid::Grid;
 use vellum::layout::Rect;
 use vellum::parts;
+use vellum::pen::Pen;
 use vellum::style::Style;
 use vellum::text::{truncate, width};
 
@@ -331,10 +332,11 @@ fn fit(mut cells: Vec<Cell>, maxw: usize, full: bool, ground: Rgb, cx: &Ctx) -> 
     vec![cells]
 }
 
-fn put_cells(g: &mut Grid, x: u16, y: u16, cells: &[Cell]) {
+/// Cells in a row from (x, y), each on its own ground (the line's tint, or a changed run's).
+fn put_cells(pen: &mut Pen, x: u16, y: u16, cells: &[Cell]) {
     let mut buf = [0u8; 4];
     for (i, (ch, st)) in cells.iter().enumerate() {
-        g.put(x + i as u16, y, ch.encode_utf8(&mut buf), *st);
+        pen.put_own(x + i as u16, y, ch.encode_utf8(&mut buf), *st);
     }
 }
 
@@ -450,51 +452,49 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + 1 + earlier.is_some() as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
-    g.fill(a, Style::default().on(g0));
+    let mut pen = Pen::new(&mut g, a, g0, a);
     // header: icon, path, +a -d, language
-    g.put(ind, 0, icon::DIFF, Style::fg(p.blue).on(g0));
+    pen.put(ind, 0, icon::DIFF, Style::fg(p.blue));
     let lang = b.s("language");
     let stat = format!("+{} -{}", b.num("adds").unwrap_or(0.0), b.num("dels").unwrap_or(0.0));
     let room = w.saturating_sub(ind + TX + 2 + width(&stat) as u16 + width(lang) as u16 + 4) as usize;
-    let mut x = g.put(ind + TX, 0, &truncate(b.s("path"), room), Style::fg(p.fg).on(g0).bold());
+    let mut x = pen.put(ind + TX, 0, &truncate(b.s("path"), room), Style::fg(p.fg).bold());
     let adds = format!("+{}", b.num("adds").unwrap_or(0.0));
-    x = g.put(x + 2, 0, &adds, Style::fg(p.green).on(g0));
-    x = g.put(x + 1, 0, &format!("-{}", b.num("dels").unwrap_or(0.0)), Style::fg(p.red).on(g0));
+    x = pen.put(x + 2, 0, &adds, Style::fg(p.green));
+    x = pen.put(x + 1, 0, &format!("-{}", b.num("dels").unwrap_or(0.0)), Style::fg(p.red));
     if !lang.is_empty() {
-        parts::tag(&mut g.pen(g0, a), x + 2, 0, lang, p.grey2);
+        parts::tag(&mut pen, x + 2, 0, lang, p.grey2);
     }
     for (i, ln) in lines.iter().enumerate() {
         let y = 1 + i as u16;
         match ln {
             Line::Gap => {
-                g.put(x0, y, &"╌".repeat(cw as usize), Style::fg(p.bg3).on(g0));
+                pen.put(x0, y, &"╌".repeat(cw as usize), Style::fg(p.bg3));
             }
             Line::Uni(k, no, ground, nc, c) => {
-                if *ground != g0 {
-                    g.tint(Rect::new(x0, y, cw, 1), *ground);
-                }
-                g.put(x0, y, &no.map(|n| format!("{n:>3}")).unwrap_or("   ".into()), Style::fg(*nc).on(*ground));
-                g.put(x0 + 4, y, &k.to_string(), Style::fg(*nc).on(*ground).bold());
-                put_cells(&mut g, x0 + 6, y, c);
+                let mut row = pen.on(*ground);
+                row.fill(Rect::new(x0, y, cw, 1));
+                row.put(x0, y, &no.map(|n| format!("{n:>3}")).unwrap_or("   ".into()), Style::fg(*nc));
+                row.put(x0 + 4, y, &k.to_string(), Style::fg(*nc).bold());
+                put_cells(&mut row, x0 + 6, y, c);
             }
             Line::Side(sides) => {
                 for ((no, ground, nc, c), sx) in sides.iter().zip([x0, x0 + half + 1]) {
-                    if *ground != g0 {
-                        g.tint(Rect::new(sx, y, half, 1), *ground);
-                    }
-                    g.put(sx, y, &no.map(|n| format!("{n:>3} ")).unwrap_or("    ".into()), Style::fg(*nc).on(*ground));
-                    put_cells(&mut g, sx + 4, y, c);
+                    let mut side = pen.on(*ground);
+                    side.fill(Rect::new(sx, y, half, 1));
+                    side.put(sx, y, &no.map(|n| format!("{n:>3} ")).unwrap_or("    ".into()), Style::fg(*nc));
+                    put_cells(&mut side, sx + 4, y, c);
                 }
-                g.put(x0 + half, y, "│", Style::fg(p.bg3).on(g0));
+                pen.put(x0 + half, y, "│", Style::fg(p.bg3));
             }
         }
     }
     let mut y = 1 + lines.len() as u16;
     if hidden > 0 {
-        g.put(x0 + 6, y, &format!("… {hidden} more lines (focus the diff to read them)"), Style::fg(p.grey1).on(g0).italic());
+        pen.put(x0 + 6, y, &format!("… {hidden} more lines (focus the diff to read them)"), Style::fg(p.grey1).italic());
         y += 1;
     } else if empty {
-        g.put(x0 + TX, y, "no changes", Style::fg(p.grey1).on(g0).italic());
+        pen.put(x0 + TX, y, "no changes", Style::fg(p.grey1).italic());
         y += 1;
     }
     let f = cx.flash.get(&b.id).copied().unwrap_or(0.0);
@@ -506,14 +506,13 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 "rejected" => p.red,
                 _ => p.yellow,
             };
-            let e =
-                parts::pill(&mut g.pen(g0, a), x0, y, &format!(" {} you {v} ", icon::USER), parts::Pill { fill: col.mix(g0, f * 0.3), ink: p.bg0 });
+            let e = parts::pill(&mut pen, x0, y, &format!(" {} you {v} ", icon::USER), parts::Pill { fill: col.mix(g0, f * 0.3), ink: p.bg0 });
             if cx.mouse {
                 // the verdict pill is the undo, like a todo's glyph: click it to take it back
                 buttons.push((x0, y, e - x0, crate::select::short("ask", &b.id, Some("clear"))));
-                g.put(e + 1, y, "click to take back", Style::fg(p.grey1).on(g0));
+                pen.put(e + 1, y, "click to take back", Style::fg(p.grey1));
             } else {
-                g.put(e + 1, y, if cx.linked { "Claude reads it next turn" } else { "sent" }, Style::fg(p.grey1).on(g0));
+                pen.put(e + 1, y, if cx.linked { "Claude reads it next turn" } else { "sent" }, Style::fg(p.grey1));
             }
         }
         None => {
@@ -521,17 +520,17 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if cx.mouse {
                 // buttons, always shown: the verdict is the whole point of the block
                 for (verb, c) in [("approve", p.green), ("reject", p.red), ("ask", p.yellow)] {
-                    let x1 = parts::tag(&mut g.pen(g0, a), x, y, &format!(" {verb} "), c);
+                    let x1 = parts::tag(&mut pen, x, y, &format!(" {verb} "), c);
                     buttons.push((x, y, x1 - x, crate::select::short(verb, &b.id, None)));
                     x = x1 + 1;
                 }
             } else {
                 for verb in ["approve", "reject", "ask"] {
-                    x = parts::token(&mut g.pen(g0, a), x, y, &crate::select::short(verb, &b.id, None), p, 0.0) + 2;
+                    x = parts::token(&mut pen, x, y, &crate::select::short(verb, &b.id, None), p, 0.0) + 2;
                 }
             }
             if let Some(v) = &earlier {
-                g.put(x0, y + 1, &format!("you {v} an earlier version"), Style::fg(p.grey1).on(g0));
+                pen.put(x0, y + 1, &format!("you {v} an earlier version"), Style::fg(p.grey1));
             }
         }
     }
