@@ -81,7 +81,10 @@ summary() {
 
 step fmt "Fix: cargo fmt -p vellum" cargo fmt -p vellum --check
 step clippy "Fix what it names; an allow needs its reason beside it" cargo clippy -p vellum --all-targets -- -D warnings
-step test "Rerun one: cargo test -p vellum <name>" cargo test --workspace
+# Tests never touch the real store: cargo marks every test process (.cargo/config.toml), and a
+# margin under the mark refuses the account's ~/.local/state/margin. Naming the store here
+# covers the one case that rule cannot see, a real store that $XDG_STATE_HOME moved.
+step test "Rerun one: cargo test -p vellum <name>" env MARGIN_TEST_GUARD="${XDG_STATE_HOME:-$HOME/.local/state}/margin" cargo test --workspace
 # the page is the only place sulin answers from: a question the file lost is one he never sees
 step questions "Fix tools/gallery_questions.toml; its header has the format" python3 "$here/gallery.py" --questions
 

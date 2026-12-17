@@ -1,0 +1,10 @@
+# Everything cargo starts runs under the test guard: `cargo test`'s test programs, the margin
+# binaries they spawn (the variable is inherited) and `cargo run`. With it set, margin refuses
+# to use the real store, ~/.local/state/margin, and says how to give the test its own
+# (crates/margin/src/store.rs, `test_guard`). Why here and not in each test: a test that forgot
+# to say where its store is also forgot any marker, and this file is the one thing every test
+# of the workspace passes through. The installed binary, and a dev build started by its path
+# (tools/shot, `direnv exec . margin ...`), never see it.
+# To run a dev build on the real store on purpose: MARGIN_TEST_GUARD=off cargo run -p margin -- ...
+[env]
+MARGIN_TEST_GUARD = "1"

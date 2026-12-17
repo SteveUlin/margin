@@ -677,22 +677,73 @@ impl Drop for Lock {
 /// Zellij pane records, the pin) is found through here.
 ///
 /// A unit test never gets the real home: with `$MARGIN_HOME` unset it is a directory of this
-/// test process under the temp dir (`cargo test` once appended to the real select.log).
+/// test process under the temp dir (`cargo test` once appended to the real select.log). And
+/// under a test, a home that is the person's real store is refused with a panic (`test_guard`).
 pub fn default_home() -> PathBuf {
-    if let Ok(h) = std::env::var("MARGIN_HOME") {
-        return PathBuf::from(h);
-    }
-    #[cfg(test)]
-    {
-        std::env::temp_dir().join(format!("margin-test-home-{}", std::process::id()))
-    }
-    #[cfg(not(test))]
-    {
-        let base = std::env::var("XDG_STATE_HOME")
+    let home = match std::env::var("MARGIN_HOME") {
+        Ok(h) => PathBuf::from(h),
+        #[cfg(test)]
+        Err(_) => std::env::temp_dir().join(format!("margin-test-home-{}", std::process::id())),
+        #[cfg(not(test))]
+        Err(_) => std::env::var("XDG_STATE_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
-        base.join("margin")
+            .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"))
+            .join("margin"),
+    };
+    let marker = std::env::var(TEST_GUARD).ok().or(cfg!(test).then(|| "1".to_string()));
+    if let Some(why) = marker.and_then(|m| test_guard(&home, &m, account_home().as_deref())) {
+        panic!("{why}");
     }
+    home
+}
+
+/// The variable that says "this process runs under a test": cargo sets it to `1` for everything
+/// it starts (`.cargo/config.toml`: `cargo test`'s test programs and the margin they spawn, and
+/// `cargo run`), and a unit test has it by being one. The installed binary and a dev build
+/// started by its path never see it, so for the person nothing changes. `off` (or `0`, or
+/// empty) lifts it; an absolute path as its value names one more store to refuse.
+pub const TEST_GUARD: &str = "MARGIN_TEST_GUARD";
+
+/// Why `home` may not be used under a test, or None when it may. Refused: the store of the
+/// account running the test, `<its home directory>/.local/state/margin`, and the path the
+/// marker names, each with everything under it. The account's home comes from the password
+/// database and not from `$HOME`, so a test that hands its margin a decoy `$HOME` still passes
+/// and one that inherits the real one does not. Why refuse and not move the store aside: a
+/// test that reaches the default store is one that forgot to say where its store is, and its
+/// author should hear so.
+fn test_guard(home: &Path, marker: &str, account_home: Option<&Path>) -> Option<String> {
+    if matches!(marker.trim(), "" | "0" | "off") {
+        return None;
+    }
+    // through links, as far as the path exists: a store reached by another name is the same store
+    let canon = |p: &Path| p.ancestors().find_map(|a| Some(fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?))).unwrap_or_else(|| p.to_path_buf());
+    let mut real: Vec<PathBuf> = account_home.map(|h| h.join(".local/state/margin")).into_iter().collect();
+    real.extend(Some(PathBuf::from(marker.trim())).filter(|p| p.is_absolute()));
+    let hit = real.iter().find(|r| home.starts_with(r) || canon(home).starts_with(canon(r)))?;
+    Some(format!(
+        "margin: refusing to use the real store {} under a test (${TEST_GUARD} is set: cargo sets it from .cargo/config.toml, and a unit test always has it). \
+         A test's store is its own: give the command `.env(\"MARGIN_HOME\", <a temp dir>)` or `--home DIR`, in a script `export MARGIN_HOME=$(mktemp -d)`, \
+         and in a unit test use `store::tests::temp_store()`. To run a dev build on the real store on purpose: {TEST_GUARD}=off cargo run ...",
+        hit.display()
+    ))
+}
+
+/// The home directory of the account this process runs as, from the password database. None
+/// when it has no entry.
+fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0 as libc::c_char; 16384];
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: getpwuid_r writes into `pw` and `buf`, both alive for the whole block, and leaves
+    // `out` null or pointing at `pw`; `pw_dir` then points into `buf`, copied before it drops.
+    let dir = unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        if libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) != 0 || out.is_null() || pw.pw_dir.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(pw.pw_dir).to_bytes().to_vec()
+    };
+    Some(PathBuf::from(std::ffi::OsString::from_vec(dir))).filter(|p| p.is_absolute())
 }
 
 /// The project: `$MARGIN_PROJECT`, else the nearest jj/git root above `cwd`, else `cwd`, as a slug.
@@ -2828,6 +2879,66 @@ pub mod tests {
             Ok(h) => assert_eq!(default_home(), PathBuf::from(h)),
             Err(_) => assert!(default_home().starts_with(std::env::temp_dir()) && default_home() != real, "{}", default_home().display()),
         }
+    }
+
+    /// Under a test the real store is refused, by whatever route the home was reached, and the
+    /// refusal says how to fix the test; any other home passes, and so does everything once the
+    /// marker is lifted.
+    #[test]
+    fn the_test_guard_refuses_the_real_store_and_nothing_else() {
+        let acct = Path::new("/home/ada");
+        for real in ["/home/ada/.local/state/margin", "/home/ada/.local/state/margin/proj/plan"] {
+            let why = test_guard(Path::new(real), "1", Some(acct)).unwrap_or_else(|| panic!("{real} passed"));
+            assert!(why.contains("refusing to use the real store /home/ada/.local/state/margin") && why.contains("MARGIN_HOME") && why.contains("temp_store"), "{why}");
+        }
+        for fine in ["/tmp/margin-test-1", "/home/ada/.local/state/margin-other", "/home/ada/.local/state", "/home/grace/.local/state/margin"] {
+            assert_eq!(test_guard(Path::new(fine), "1", Some(acct)), None, "{fine}");
+        }
+        // the marker names one more store (the gate's: a real store that $XDG_STATE_HOME moved)
+        assert!(test_guard(Path::new("/data/state/margin/p"), "/data/state/margin", Some(acct)).is_some());
+        assert!(test_guard(Path::new("/home/ada/.local/state/margin"), "/data/state/margin", Some(acct)).is_some(), "and the account's stays refused");
+        for off in ["off", "0", ""] {
+            assert_eq!(test_guard(Path::new("/home/ada/.local/state/margin"), off, Some(acct)), None, "{off:?} lifts it");
+        }
+        // the real store by another name is the same store
+        let d = std::env::temp_dir().join(format!("margin-guard-{}", std::process::id()));
+        fs::create_dir_all(d.join("acct/.local/state/margin")).unwrap();
+        std::os::unix::fs::symlink(d.join("acct/.local/state/margin"), d.join("alias")).unwrap();
+        assert!(test_guard(&d.join("alias/p"), "1", Some(&d.join("acct"))).is_some(), "through a link");
+        fs::remove_dir_all(&d).ok();
+        // this machine: the account has a home, and its store is refused to this very test
+        // (a build sandbox's account may have no entry: then only the marker's path is refused)
+        if let Some(acct) = account_home() {
+            assert!(test_guard(&acct.join(".local/state/margin"), "1", Some(&acct)).is_some());
+        }
+    }
+
+    /// `default_home` itself panics, with that message, when `$MARGIN_HOME` names a store the
+    /// guard refuses. In a child process, because the environment belongs to every test of this
+    /// program at once; and against a store the marker names, so the spec never names the
+    /// person's (the child only resolves the path and opens nothing).
+    #[test]
+    fn a_unit_test_that_names_a_refused_store_panics() {
+        if std::env::var("MARGIN_GUARD_SPEC_CHILD").is_ok() {
+            let _ = default_home();
+            return;
+        }
+        let real = std::env::temp_dir().join(format!("margin-guard-real-{}", std::process::id()));
+        let child = |home: &Path| {
+            let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "store::tests::a_unit_test_that_names_a_refused_store_panics", "--nocapture"])
+                .env("MARGIN_GUARD_SPEC_CHILD", "1")
+                .env(TEST_GUARD, &real)
+                .env("MARGIN_HOME", home)
+                .output()
+                .unwrap();
+            (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        };
+        let (ok, said) = child(&real.join("proj"));
+        assert!(!ok && said.contains("refusing to use the real store") && said.contains(&real.display().to_string()), "{said}");
+        let (ok, said) = child(&real.with_extension("other"));
+        assert!(ok, "a store of the test's own passes: {said}");
+        assert!(!real.exists(), "and nothing was made");
     }
 
     /// A verdict is on the diff's content, not its id: new content under the same id reads as
