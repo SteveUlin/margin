@@ -381,10 +381,6 @@ pub fn question_resolved(cx: &Ctx, b: &Block) -> bool {
     decision(cx, &b.id).map(|d| matches!(d.kind.as_str(), "pick" | "answer") && d.seq > 0 && d.seq <= cx.delivered).unwrap_or(false)
 }
 
-fn put(g: &mut Grid, x: u16, y: u16, s: &str, st: Style) -> u16 {
-    g.put(x, y, s, st)
-}
-
 /// `s` ending one cell before `w`, on the pen's ground; returns where it starts.
 fn right(pen: &mut Pen, y: u16, s: &str, st: Style, w: u16) -> u16 {
     let x = w.saturating_sub(width(s) as u16 + 1);
@@ -3583,10 +3579,11 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let cells = b.f.get("cells");
     let Some((lay, idx)) = with_tables(cx, w, |c| c.rows.get(&b.id).or_else(|| c.old_rows.get(&b.id)).cloned()) else {
         // a row with no table to ask (it never had one in this pane): its cells, plainly
-        let mut g = new_grid(w, 1, g0);
+        let mut g = Grid::new(w, 1);
+        let a = g.area();
         let line: Vec<String> =
             cells.and_then(|c| c.as_object()).map(|o| o.values().map(|v| cell_text(Some(v))).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-        put(&mut g, 3, 0, &truncate(&line.join("  "), w.saturating_sub(4) as usize), Style::fg(p.grey1).on(g0));
+        Pen::new(&mut g, a, g0, a).put(3, 0, &truncate(&line.join("  "), w.saturating_sub(4) as usize), Style::fg(p.grey1));
         return Drawn { grid: Some(g), ..Default::default() };
     };
     let th = theme::current();
@@ -3611,19 +3608,20 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             .collect();
         let lines = widgets::table_card(&th, &lay.cols, card, &cells, full);
         let rows = lines.len().clamp(1, 40) as u16;
-        let mut g = new_grid(w, rows, g0);
+        let mut g = Grid::new(w, rows);
         let a = g.area();
+        let mut pen = Pen::new(&mut g, a, g0, a);
         // one stripe for the whole card
-        let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
-        g.tint(Rect::new(lay.ind, 0, card.w + if lay.mark { MARK_W } else { 0 }, rows), ground);
+        let mut row = pen.on(if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 });
+        row.fill(Rect::new(lay.ind, 0, card.w + if lay.mark { MARK_W } else { 0 }, rows));
         for (y, l) in lines.iter().enumerate().take(rows as usize) {
-            widgets::put_pieces(&mut g.pen(ground, a), lay.ind, y as u16, l);
+            widgets::put_pieces(&mut row, lay.ind, y as u16, l);
         }
         let mut buttons = Vec::new();
         if cx.mouse && b.opt("target").is_some() {
             // the open mark, at the right end of the card's first line
             let mx = lay.ind + card.w + 1;
-            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(ground));
+            row.put(mx, 0, "›", Style::fg(p.grey1));
             buttons.push((mx - 1, 0, 3, format!("mg:openmark/{}", b.id)));
             buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
         }
@@ -3657,11 +3655,13 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     for (slot, cell) in lay.slots.iter().zip(lines.iter_mut()).filter(|(s, _)| lay.kinds[s.col] == ColKind::Graph) {
         cell.resize_with(rows as usize, || graph_pieces(cx, lay.graph.get(&b.id), slot.w, true));
     }
-    let mut g = new_grid(w, rows, g0);
+    let mut g = Grid::new(w, rows);
     let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
     let ground = if lay.zebra && idx % 2 == 1 { th.zebra_ground } else { g0 };
+    let mut row = pen.on(ground);
     if ground != g0 {
-        g.tint(Rect::new(lay.ind, 0, widgets::table_width(&lay.slots) + if lay.mark { MARK_W } else { 0 }, rows), ground);
+        row.fill(Rect::new(lay.ind, 0, widgets::table_width(&lay.slots) + if lay.mark { MARK_W } else { 0 }, rows));
     }
     for (slot, cell) in lay.slots.iter().zip(lines) {
         // a pill or a bar: drawn whole on the row's ground, on the row's first line
@@ -3672,7 +3672,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // a pill column too narrow for its widest pill is a column of bare words, every row
             let short = kind == ColKind::Pill && slot.w < lay.cols[slot.col].natural;
             widgets::table_pill(
-                &mut g.pen(ground, a),
+                &mut row,
                 lay.ind,
                 0,
                 *slot,
@@ -3691,12 +3691,12 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                 track: p.bg4,
                 ink: p.fg,
             };
-            widgets::table_bar(&mut g.pen(ground, a), lay.ind, 0, *slot, &bar);
+            widgets::table_bar(&mut row, lay.ind, 0, *slot, &bar);
             continue;
         }
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
             let (align, pw) = (lay.cols[slot.col].align, widgets::pieces_width(&ps).min(slot.w as usize) as u16);
-            widgets::table_cell(&mut g.pen(ground, a), lay.ind, i as u16, *slot, align, ps);
+            widgets::table_cell(&mut row, lay.ind, i as u16, *slot, align, ps);
             // the cell after a strip's last mark: not blank, so the newest run is drawn the
             // size of the others (widgets::SYMBOL_SPACE). After the cell, which owns its slot
             // and would blank a guard that falls inside it
@@ -3708,7 +3708,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                         Align::Right => slot.w,
                         Align::Center => (slot.w - pw) / 2 + pw,
                     };
-                widgets::symbol_guard(&mut g.pen(ground, a), end, i as u16);
+                widgets::symbol_guard(&mut row, end, i as u16);
             }
         }
     }
@@ -3720,7 +3720,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         // wins over the row's own button under it
         let mx = lay.ind + widgets::table_width(&lay.slots) + 1;
         if mx < w {
-            put(&mut g, mx, 0, "›", Style::fg(p.grey1).on(ground));
+            row.put(mx, 0, "›", Style::fg(p.grey1));
             buttons.push((mx - 1, 0, 3, format!("mg:openmark/{}", b.id)));
         }
         buttons.extend((0..rows).map(|r| (lay.ind, r, w.saturating_sub(lay.ind + 1), short("open", &b.id, None))));
