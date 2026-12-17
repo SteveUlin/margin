@@ -608,6 +608,43 @@ impl<'a> Timeline<'a> {
                 }
             }
         }
+        // and a failed span its neighbours left no cell (it shares one with the end of a bar or
+        // the start of the next, or lies under a later span) is its mark all the same, since a
+        // failure is what a reader looks for: in the cell it starts in when that is empty or
+        // nothing free is beside it, else in the free cell on its side of the cell's owner.
+        // Only a failure displaces a neighbour so: any other span that short may merge into
+        // the bar beside it, or a lane of short spans would read as a row of equal bars
+        let mut lost: Vec<usize> = (0..lane.spans.len())
+            .filter(|i| {
+                let s = &lane.spans[*i];
+                s.status == Status::Failed && s.start.is_finite() && !(self.end_of(s) < p.t0 || s.start > p.t1)
+            })
+            .collect();
+        lost.sort_by(|a, b| lane.spans[*a].start.total_cmp(&lane.spans[*b].start));
+        for i in lost {
+            if cells == 0 || out.iter().any(|c| c.owner() == Some(i)) {
+                continue;
+            }
+            let at = (self.eighth(lane.spans[i].start, p).clamp(0, total - 1) / 8) as usize;
+            let free = |c: Option<usize>| c.filter(|c| out.get(*c) == Some(&Tc::Empty));
+            let (before, after) = (free(at.checked_sub(1)), free(Some(at + 1)));
+            let place = match out[at].owner() {
+                None => at,
+                // two failures in one cell are one mark
+                Some(o) if lane.spans[o].status == Status::Failed => continue,
+                Some(o) if lane.spans[o].start >= lane.spans[i].start => before.or(after).unwrap_or(at),
+                Some(_) => after.or(before).unwrap_or(at),
+            };
+            // the sliver it had in the cell it shared goes with it: one failure, one mark
+            if place != at {
+                out[at] = match out[at] {
+                    Tc::Split(a, n, b) if a == i => Tc::Right(b, n),
+                    Tc::Split(a, n, b) if b == i => Tc::Left(a, n),
+                    other => other,
+                };
+            }
+            out[place] = Tc::Mark(i);
+        }
         out
     }
 
@@ -1180,6 +1217,93 @@ mod tests {
         let (g, lay) = draw(&Timeline { window: Window::Range(0.0, 3600.0), motion: Motion::off(), ..Timeline::new(&blip, 3600.0) }, 40);
         assert_eq!(lay.hits.len(), 1, "it is drawn, and can be pointed at");
         assert!(g.to_text().lines().nth(1).unwrap().chars().any(|c| EIGHTHS[1..].contains(&c)), "{}", g.to_text());
+    }
+
+    /// A failure is what a reader scans a timeline for, so a failed span is never lost to its
+    /// neighbours: one that shares its cell with the start of the next bar (and so owned no
+    /// cell: the 2026-12-16 gallery picture at 44 cells showed no trace of it) is its mark in
+    /// the free cell beside it, and with no free cell it takes the cell it falls in.
+    #[test]
+    fn a_failed_span_squeezed_out_of_its_cell_is_still_its_mark() {
+        use Status::{Failed, Ok};
+        // a finished run of 800 s on a 20-cell track: a cell is 40 s, an eighth 5 s
+        let shot = |spans: Vec<Span<'static>>| {
+            let lanes = vec![Lane { label: "t", spans }];
+            let tl = Timeline { window: Window::Range(0.0, 800.0), motion: Motion::off(), ..Timeline::new(&lanes, 1e4) };
+            let (g, lay) = draw(&tl, 22);
+            (g.to_styled_text(&names()), lay)
+        };
+        // the 10 s failure and the first eighth of the next bar fall in the cell from 400 s
+        let (got, lay) = shot(vec![sp("", 410.0, Some(420.0), Failed), sp("", 435.0, Some(700.0), Ok)]);
+        assert_lines(
+            &got,
+            &[
+                "  0m             10m",
+                "t          ✗▉      ▌",
+                "",
+                "aabbaaaaaaaaaaaaabbbaa",
+                "caaaaaaaaaadeffffffgaa",
+                "",
+                "a = - on ground",
+                "b = grey0 on ground",
+                "c = grey2 on ground",
+                "d = red on ground bold",
+                "e = ground on ok band",
+                "f = ok text on ok band",
+                "g = ok band on ground",
+            ],
+        );
+        assert!(lay.hits.contains(&Hit { lane: 0, span: 0, x: 11, y: 1, w: 1 }), "the mark can be pointed at: {:?}", lay.hits);
+        // between two bars, with no free cell beside it: it takes the cell, and each bar gives an eighth
+        let (got, _) = shot(vec![sp("", 300.0, Some(410.0), Ok), sp("", 412.0, Some(418.0), Failed), sp("", 435.0, Some(700.0), Ok)]);
+        assert_eq!(got.lines().nth(1).unwrap().trim_end(), "t        ▌  ✗      ▌", "{got}");
+        // one that has a cell of its own is drawn as before: an eighth-block, no wider than it was
+        let (got, _) = shot(vec![sp("", 410.0, Some(420.0), Failed), sp("", 520.0, Some(700.0), Ok)]);
+        assert_eq!(got.lines().nth(1).unwrap().trim_end(), "t           ✗      ▌", "{got}");
+    }
+
+    /// For any lanes and window: every failed span that touches the window owns a cell of its
+    /// lane's track, or stands within a cell of another failure's cell (two failures in one
+    /// cell are one mark).
+    #[test]
+    fn fuzz_no_failed_span_in_the_window_is_lost() {
+        fn below(seed: &mut u64, n: u32) -> u32 {
+            *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*seed >> 33) % n as u64) as u32
+        }
+        const STATES: [Status; 5] = [Status::Running, Status::Ok, Status::Failed, Status::Waiting, Status::Cancelled];
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        for case in 0..4000 {
+            let spans: Vec<Span> = (0..1 + below(&mut s, 8))
+                .map(|_| {
+                    let start = below(&mut s, 2000) as f64 / 2.0;
+                    let len = if below(&mut s, 2) == 0 { below(&mut s, 12) as f64 / 2.0 } else { below(&mut s, 600) as f64 };
+                    Span { label: "", start, end: (below(&mut s, 5) > 0).then_some(start + len), status: STATES[below(&mut s, 5) as usize] }
+                })
+                .collect();
+            let lanes = vec![Lane { label: "lane", spans }];
+            let window =
+                if below(&mut s, 2) == 0 { Window::Fit } else { Window::Range(below(&mut s, 500) as f64, 600.0 + below(&mut s, 900) as f64) };
+            let tl = Timeline { window, motion: Motion::off(), ..Timeline::new(&lanes, 1000.0 + below(&mut s, 600) as f64) };
+            let p = tl.plan(20 + below(&mut s, 100) as u16, 8);
+            if p.summary {
+                continue;
+            }
+            let cells = tl.track(&lanes[0], &p, &st());
+            let failed = |c: usize| cells[c].owner().is_some_and(|o| lanes[0].spans[o].status == Status::Failed);
+            for (i, sp) in lanes[0].spans.iter().enumerate().filter(|(_, sp)| sp.status == Status::Failed) {
+                if tl.end_of(sp) < p.t0 || sp.start > p.t1 {
+                    continue;
+                }
+                let at = (tl.eighth(sp.start, &p).clamp(0, cells.len() as i64 * 8 - 1) / 8) as usize;
+                let near = (at.saturating_sub(1)..(at + 2).min(cells.len())).any(failed);
+                assert!(
+                    cells.iter().any(|c| c.owner() == Some(i)) || near,
+                    "case {case}: span {i} of {:?} is in no cell of {cells:?}",
+                    lanes[0].spans
+                );
+            }
+        }
     }
 
     /// More lanes than `max_lanes`, or than the rectangle has rows: the first ones are drawn
