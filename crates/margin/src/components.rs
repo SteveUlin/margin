@@ -2054,9 +2054,15 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             let chosen = picked.as_deref() == Some(o);
             let col = if chosen { p.purple } else { p.grey1 };
             put(&mut g, x, y, if chosen { icon::RADIO_ON } else { icon::RADIO_OFF }, bg.with_fg(col).bold_if(chosen));
-            let room = lim.saturating_sub(x + 2) as usize;
+            // the suggested answer's robot is the information and its label gives way to it: the
+            // label is cut two cells short (a blank, the robot). The icon draws wider than its
+            // cell, and the pad column before the ring is the room for that, so the robot may
+            // stand in the last text cell (until 2026-12-17 it needed a cell more than the rows
+            // were laid out with, and an answer that just fitted its row lost its mark)
+            let marked = *o == suggest;
+            let room = (lim.saturating_sub(x + 2) as usize).saturating_sub(if marked { 2 } else { 0 });
             let mut e = put(&mut g, x + 2, y, &truncate(o, room), bg.with_fg(if chosen { p.fg } else { p.grey2 }).bold_if(chosen));
-            if *o == suggest && e + 3 <= lim {
+            if marked && e + 2 <= lim {
                 e = put(&mut g, e + 1, y, icon::ROBOT, bg.with_fg(p.blue));
             }
             if cx.mouse {
@@ -4418,6 +4424,31 @@ mod note_tests {
         assert_eq!(fg(&grids["c"], 3, last), Some(p.aqua), "{full}");
         // a label that names no language draws as before: one color
         assert_eq!((fg(&grids["plain"], 3, 1), fg(&grids["plain"], 10, 1)), (Some(p.aqua), Some(p.aqua)));
+    }
+
+    /// The answer the author suggests keeps its robot at every width: the mark is the
+    /// information, so the label is cut to leave it room, and the card's pad column (the cell
+    /// before the ring) is where the icon may run wide. Seen missing at 46 cells in the first
+    /// board pictures (2026-12-17): the rows were laid out with the robot and drawn without it.
+    #[test]
+    fn a_suggested_answer_keeps_its_robot_at_every_width() {
+        for suggest in ["Wait for the soak", "Ship without the cache"] {
+            let d = dash_tests::doc(1, json!([{"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?",
+                "options": ["Ship today", "Wait for the soak", "Ship without the cache"], "suggest": suggest}]));
+            for w in 20..=104u16 {
+                let (text, _) = frame(&d, w, None);
+                let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+                let robot = icon::ROBOT.chars().next().unwrap();
+                let (y, x) = rows.iter().enumerate().find_map(|(y, r)| r.iter().position(|&c| c == robot).map(|x| (y, x))).unwrap_or_else(|| panic!("no robot at w={w}, suggest {suggest}:\n{text}"));
+                // the robot follows its own answer (cut with … when the row is too short for it)
+                let before: String = rows[y][..x].iter().collect();
+                let label = before.trim_end().rsplit(icon::RADIO_OFF).next().unwrap().trim();
+                assert!(suggest.starts_with(label.trim_end_matches('…')) && !label.is_empty(), "the robot is on another answer at w={w}: {label:?}\n{text}");
+                // and stands inside the card: at most the cell before the pad column, the ring whole
+                assert!(x as u16 <= w - 4, "the robot is in the pad or the ring at w={w}:\n{text}");
+                assert_eq!(rows[y].get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
+            }
+        }
     }
 
     #[test]
