@@ -117,7 +117,7 @@ title as terminal text, which stays crisp, selectable and themed with everything
 let marks = Render::Auto.on(reported).marks;           // pixels | cells, and `why`, from what the terminal said
 let st = PlotStyle::new(&palette).marks(marks);
 // in `App::frame`:
-let picture = LinePlot::new(&series).draw(&mut grid, rect, &st, ground, clip);   // Some(..) in pixels
+let picture = LinePlot::new(&series).draw(&mut grid.pen(ground, clip), rect, &st);   // Some(..) in pixels
 Frame { grid, after: String::new(), pictures: picture.into_iter().map(|p| p.shown("latency")).collect() }
 ```
 

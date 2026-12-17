@@ -36,7 +36,7 @@
 //! // in `App::frame`:
 //! let mut grid = Grid::new(40, 8);
 //! let area = grid.area();
-//! let plot = LinePlot::new(&[Series::new("p99", &[12.0, 40.0, 15.0])]).draw(&mut grid, area, &style, vellum::color::EVERFOREST.bg0, area);
+//! let plot = LinePlot::new(&[Series::new("p99", &[12.0, 40.0, 15.0])]).draw(&mut grid.pen(vellum::color::EVERFOREST.bg0, area), area, &style);
 //! let frame = Frame { grid, after: String::new(), pictures: plot.into_iter().map(|p| p.shown("p99")).collect() };
 //! assert_eq!(frame.pictures.len(), 1, "the body is a picture; on a terminal without images there is none and the grid holds braille");
 //! ```
@@ -74,7 +74,7 @@
 //! // a braille plot with y labels and a threshold line
 //! let mut g = Grid::new(40, 8);
 //! let area = g.area();
-//! LinePlot::new(&[Series::new("p99", &ms)]).threshold(30.0).draw(&mut g, area, &st, ground, area);
+//! LinePlot::new(&[Series::new("p99", &ms)]).threshold(30.0).draw(&mut g.pen(ground, area), area, &st);
 //! assert!(g.to_text().contains('╌'));
 //! ```
 //!
@@ -1593,11 +1593,11 @@ impl<'a> LinePlot<'a> {
         }
     }
 
-    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the body is the returned [`Picture`]
+    /// Draw into `r` on the pen's ground. With [`Marks::Pixels`] the body is the returned [`Picture`]
     /// and its cells are left blank; `None` when everything drawn is in the grid.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> Option<Picture> {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return None;
         }
@@ -1672,7 +1672,7 @@ impl<'a> LinePlot<'a> {
                     canvas.set(c as i32, e, color);
                 }
             }
-            canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
+            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
             if let Some(t) = thr {
                 edge_threshold(&mut pen, &canvas, bx, by, (rows.frac(t) * canvas.levels() as f64).round() as i32, st);
             }
@@ -1711,7 +1711,7 @@ impl<'a> LinePlot<'a> {
                     prev = Some(p);
                 }
             }
-            canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
+            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
         }
         gut.draw(&mut pen, r.x as i64, by, gw, st, Some(anchor));
 
@@ -2458,7 +2458,7 @@ impl<'a> Scatter<'a> {
             for p in self.points.iter().filter(ok).filter(inside) {
                 canvas.set(xdot(p.0) as i32, ydot(p.1) as i32, color);
             }
-            canvas.draw(pen.g, bx16, r.y, ground, pen.clip);
+            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
         }
         gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st, Some(Anchor::Centre));
         if x_h > 0 {
@@ -2875,7 +2875,7 @@ mod tests {
         let s = st();
         let mut g = Grid::new(40, 8);
         let a = g.area();
-        LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(&mut g, a, &s, BG, a);
+        LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(&mut g.pen(BG, a), a, &s);
         // the threshold's label and line share its color; the line shows through blank cells only
         assert_lines(
             &g.to_styled_text(&roles(&s)),
@@ -2906,7 +2906,8 @@ mod tests {
             ],
         );
         // a threshold outside a fixed range cannot show
-        let rows = render(20, 4, |g, a| LinePlot::new(&[Series::new("", &LAT)]).y(Bounds::new(0.0, 50.0)).threshold(80.0).draw(g, a, &s, BG, a));
+        let rows =
+            render(20, 4, |g, a| LinePlot::new(&[Series::new("", &LAT)]).y(Bounds::new(0.0, 50.0)).threshold(80.0).draw(&mut g.pen(BG, a), a, &s));
         assert!(!rows.concat().contains('╌'));
     }
 
@@ -2916,7 +2917,7 @@ mod tests {
         let mut g = Grid::new(40, 10);
         let a = g.area();
         let series = [Series::new("p99", &LAT), Series::new("p50", &P50).color(Rgb(1, 2, 3))];
-        LinePlot::new(&series).x(XAxis::Ends("-15m", "now")).draw(&mut g, a, &s, BG, a);
+        LinePlot::new(&series).x(XAxis::Ends("-15m", "now")).draw(&mut g.pen(BG, a), a, &s);
         let rows: Vec<&str> = [
             "  │                               ⣠",
             "40┤           ⢀⠤⢄⣀               ⡰⠁⢣",
@@ -2933,12 +2934,13 @@ mod tests {
         assert_eq!(g.to_text().lines().collect::<Vec<_>>(), rows);
         assert_eq!((g.get(3, 9).unwrap().style.fg, g.get(10, 9).unwrap().style.fg), (Some(s.series[0]), Some(Rgb(1, 2, 3))));
         // index labels, and a label for each point: a few round ones, as many as fit
-        let rows = render(40, 7, |g, a| LinePlot::new(&[Series::new("depth", &LAT)]).fill(true).x(XAxis::Index).draw(g, a, &s, BG, a));
+        let rows = render(40, 7, |g, a| LinePlot::new(&[Series::new("depth", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &s));
         assert_eq!(rows[5..], ["  └┬───────────┬───────────┬───────────┬", "   0           5          10          15"]);
         let hours: Vec<String> = (0..16).map(|h| format!("{h:02}:00")).collect();
         let hours: Vec<&str> = hours.iter().map(String::as_str).collect();
-        let rows =
-            render(40, 6, |g, a| LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Labels(&hours)).y(Bounds::new(0.0, 50.0)).draw(g, a, &s, BG, a));
+        let rows = render(40, 6, |g, a| {
+            LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Labels(&hours)).y(Bounds::new(0.0, 50.0)).draw(&mut g.pen(BG, a), a, &s)
+        });
         assert_eq!(
             rows,
             [
@@ -2955,7 +2957,7 @@ mod tests {
     #[test]
     fn area_plot_fills_down_to_zero() {
         let s = st();
-        let rows = render(40, 5, |g, a| LinePlot::new(&[Series::new("depth", &LAT)]).fill(true).draw(g, a, &s, BG, a));
+        let rows = render(40, 5, |g, a| LinePlot::new(&[Series::new("depth", &LAT)]).fill(true).draw(&mut g.pen(BG, a), a, &s));
         assert_eq!(
             rows,
             [
@@ -2973,7 +2975,7 @@ mod tests {
         let s = blocks();
         let mut g = Grid::new(40, 6);
         let a = g.area();
-        LinePlot::new(&[Series::new("p99", &LAT), Series::new("p50", &P50)]).threshold(30.0).draw(&mut g, a, &s, BG, a);
+        LinePlot::new(&[Series::new("p99", &LAT), Series::new("p50", &P50)]).threshold(30.0).draw(&mut g.pen(BG, a), a, &s);
         // a label names its row's top edge, where its tick is; the threshold is a line one
         // eighth thick at its height (30: the top eighth of its row), and where a column
         // fills the cell the line crosses it on the column's color
@@ -2994,15 +2996,16 @@ mod tests {
         assert_eq!(style(0, 3), (Some(s.threshold), Some(BG)), "its label, level with it");
         // a threshold between two rows' edges sits at its own height: 35 of 60 on six rows is
         // 28 of 48 eighths, the fourth eighth from the bottom of the row whose top is 40
-        let rows =
-            render(40, 6, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).y(Bounds::new(0.0, 60.0)).threshold(35.0).draw(g, a, &s, BG, a));
+        let rows = render(40, 6, |g, a| {
+            _ = LinePlot::new(&[Series::new("p99", &LAT)]).y(Bounds::new(0.0, 60.0)).threshold(35.0).draw(&mut g.pen(BG, a), a, &s)
+        });
         assert!(rows.iter().any(|l| l.contains('\u{1FB79}')) && !rows.concat().contains('╌'), "{rows:?}");
         // a fit that puts the threshold on an edge may cost a quarter of the height, no more:
         // 0..44 on eight rows stays at 6.25 a row (to 50), where 10 a row ran to 80
         assert_eq!(fit_rows(0.0, 44.0, 8, Some(30.0), Anchor::Edge).map(|f| f.per), Some(6.25));
         // its value stays out of the gutter where it would read as a step of the scale: beside
         // a tick's label and not on a row's edge (50, 30, 25 on consecutive rows)
-        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(g, a, &s, BG, a));
+        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).draw(&mut g.pen(BG, a), a, &s));
         let gutter: Vec<String> = rows.iter().map(|l| l.chars().take(3).collect()).collect();
         assert_eq!(gutter, ["50🭾", "  ▕", "25🭾", "  ▕"], "{rows:?}");
         assert!(rows[1].contains('\u{1FB7A}'), "the line is still drawn, at 30: {rows:?}");
@@ -3014,23 +3017,26 @@ mod tests {
         let gappy = [1.0, 2.0, f64::NAN, 4.0, f64::INFINITY, f64::NAN, 3.0, 5.0, 4.0];
         // a gap breaks the line; the lone 4 between two gaps is a dot
         assert_eq!(
-            render(20, 4, |g, a| LinePlot::new(&[Series::new("", &gappy)]).draw(g, a, &s, BG, a)),
+            render(20, 4, |g, a| LinePlot::new(&[Series::new("", &gappy)]).draw(&mut g.pen(BG, a), a, &s)),
             ["5.0┤             ⡠⡀", "   │      ⠂     ⡔⠁⠈⠑", "2.5┤  ⡀        ⠈", "   │⠔⠉"]
         );
-        assert_eq!(render(12, 3, |g, a| LinePlot::new(&[Series::new("", &[7.0])]).draw(g, a, &s, BG, a)), ["8┤", "7┤⠄", "6┤"]);
+        assert_eq!(render(12, 3, |g, a| LinePlot::new(&[Series::new("", &[7.0])]).draw(&mut g.pen(BG, a), a, &s)), ["8┤", "7┤⠄", "6┤"]);
         assert_eq!(
-            render(16, 4, |g, a| LinePlot::new(&[Series::new("", &[250.0; 5])]).draw(g, a, &s, BG, a)),
+            render(16, 4, |g, a| LinePlot::new(&[Series::new("", &[250.0; 5])]).draw(&mut g.pen(BG, a), a, &s)),
             ["280┤", "260┤", "240┤⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉", "220┤"]
         );
-        assert_eq!(render(16, 3, |g, a| LinePlot::new(&[Series::new("", &[0.0; 5])]).draw(g, a, &s, BG, a)), ["1.0┤", "0.5┤", "0.0┤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤"]);
+        assert_eq!(
+            render(16, 3, |g, a| LinePlot::new(&[Series::new("", &[0.0; 5])]).draw(&mut g.pen(BG, a), a, &s)),
+            ["1.0┤", "0.5┤", "0.0┤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤"]
+        );
         // thousands and fractions label themselves compactly
         assert_eq!(
-            render(30, 4, |g, a| LinePlot::new(&[Series::new("", &[1200.0, 18000.0, 26000.0, 9000.0])]).draw(g, a, &s, BG, a)),
+            render(30, 4, |g, a| LinePlot::new(&[Series::new("", &[1200.0, 18000.0, 26000.0, 9000.0])]).draw(&mut g.pen(BG, a), a, &s)),
             ["25k┤            ⣀⣀⠤⠤⠒⠒⠤⣀", "   │      ⣀⠤⠒⠒⠉⠉        ⠉⠒⠤⣀", "   │  ⣀⠤⠒⠉                  ⠉⠒", "  0┤⠒⠉"]
         );
         // a value outside a fixed range rides the edge
         let rows = render(10, 2, |g, a| {
-            LinePlot::new(&[Series::new("", &[5.0, 500.0, 500.0])]).y(Bounds::new(0.0, 10.0)).y_labels(false).draw(g, a, &s, BG, a)
+            LinePlot::new(&[Series::new("", &[5.0, 500.0, 500.0])]).y(Bounds::new(0.0, 10.0)).y_labels(false).draw(&mut g.pen(BG, a), a, &s)
         });
         assert!(rows[0].ends_with("⠉⠉⠉⠉⠉"), "{rows:?}");
     }
@@ -3040,21 +3046,21 @@ mod tests {
         let s = st();
         let one = [Series::new("p99", &LAT)];
         // nothing to plot
-        assert_eq!(render(16, 3, |g, a| LinePlot::new(&[]).draw(g, a, &s, BG, a)), ["", "    no data", ""]);
-        assert_eq!(render(5, 2, |g, a| LinePlot::new(&[Series::new("", &[f64::NAN])]).draw(g, a, &s, BG, a)), ["no d…", ""]);
+        assert_eq!(render(16, 3, |g, a| LinePlot::new(&[]).draw(&mut g.pen(BG, a), a, &s)), ["", "    no data", ""]);
+        assert_eq!(render(5, 2, |g, a| LinePlot::new(&[Series::new("", &[f64::NAN])]).draw(&mut g.pen(BG, a), a, &s)), ["no d…", ""]);
         // one row: a sparkline of the first series that has data
         let both = [Series::new("a", &[f64::NAN]), Series::new("b", &LAT)];
-        assert_eq!(render(16, 1, |g, a| LinePlot::new(&both).threshold(30.0).x(XAxis::Index).draw(g, a, &s, BG, a)), ["▁▁▁▂▄▇▇▃▂▁▁▂▅█▄▁"]);
+        assert_eq!(render(16, 1, |g, a| LinePlot::new(&both).threshold(30.0).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &s)), ["▁▁▁▂▄▇▇▃▂▁▁▂▅█▄▁"]);
         // too narrow for labels, too short for an x axis: the bare curve
-        assert_eq!(render(5, 3, |g, a| LinePlot::new(&one).x(XAxis::Index).draw(g, a, &s, BG, a)), [" ⢰⡄⢀⡇", " ⡎⡇⢸⡇", "⣀⠇⢱⡸⢱"]);
+        assert_eq!(render(5, 3, |g, a| LinePlot::new(&one).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &s)), [" ⢰⡄⢀⡇", " ⡎⡇⢸⡇", "⣀⠇⢱⡸⢱"]);
         // the x axis needs four rows, the legend five
         let two = [Series::new("p99", &LAT), Series::new("p50", &P50)];
-        let rows = |h: u16| render(30, h, |g, a| LinePlot::new(&two).x(XAxis::Index).draw(g, a, &s, BG, a)).concat();
+        let rows = |h: u16| render(30, h, |g, a| LinePlot::new(&two).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &s)).concat();
         assert!(!rows(3).contains('└') && !rows(3).contains('●'));
         assert!(rows(4).contains('└') && !rows(4).contains('●'));
         assert!(rows(5).contains('└') && rows(5).contains('●'));
         // no room at all
-        assert_eq!(render(4, 2, |g, _| LinePlot::new(&one).draw(g, Rect::new(1, 1, 0, 0), &s, BG, Rect::new(0, 0, 4, 2))), ["", ""]);
+        assert_eq!(render(4, 2, |g, _| LinePlot::new(&one).draw(&mut g.pen(BG, Rect::new(0, 0, 4, 2)), Rect::new(1, 1, 0, 0), &s)), ["", ""]);
     }
 
     #[test]
@@ -3096,7 +3102,7 @@ mod tests {
         // line plot's is (it sat on the first row of a taller one)
         assert_eq!(render(12, 2, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 2)), ["  no data", ""]);
         assert_eq!(render(12, 4, |g, a| assert_eq!(BarChart::new(&[]).draw(g, a, &s, BG, a), 4)), ["", "  no data", "", ""]);
-        assert_eq!(render(12, 4, |g, a| _ = LinePlot::new(&[]).draw(g, a, &s, BG, a)), ["", "  no data", "", ""]);
+        assert_eq!(render(12, 4, |g, a| _ = LinePlot::new(&[]).draw(&mut g.pen(BG, a), a, &s)), ["", "  no data", "", ""]);
         assert_eq!(text(&BarChart::new(&[Bar::new("a", 5.0), Bar::new("b", f64::NAN)]).max(10.0).rows(10, &s)[1]), "b        –");
     }
 
@@ -3301,7 +3307,7 @@ mod tests {
                         y_labels: !n.is_multiple_of(5),
                         legend: true,
                     }
-                    .draw(g, r, s, BG, clip)
+                    .draw(&mut g.pen(BG, clip), r, s)
                     .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
@@ -3474,8 +3480,8 @@ mod tests {
             let points: Vec<(f64, f64)> = values.iter().enumerate().map(|(i, v)| (i as f64, *v)).collect();
             let series = [Series::new("s", &values)];
             let rows = render(w, h, |g, a| match kind {
-                0 => LinePlot::new(&series).draw(g, a, &st(), BG, a),
-                1 => LinePlot::new(&series).draw(g, a, &blocks(), BG, a),
+                0 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &st()),
+                1 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &blocks()),
                 2 => ColumnChart::new(&bars).draw(g, a, &st(), BG, a),
                 3 => Histogram::new(&values).draw(g, a, &st(), BG, a),
                 _ => Scatter::new(&points).draw(g, a, &st(), BG, a),
@@ -3542,7 +3548,7 @@ mod tests {
     /// eleven cells had `00` alone: a step of 50 over 23 leaves only the first).
     #[test]
     fn fuzz_a_line_plots_x_axis_has_two_labels_or_is_not_drawn() {
-        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Index).draw(g, a, &st(), BG, a));
+        let rows = render(14, 4, |g, a| _ = LinePlot::new(&[Series::new("", &LAT)]).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &st()));
         assert_eq!(rows[2..], ["  └┬─────────┬", "   0        15"], "the first and the last when a round step leaves one");
         let names = ["checkout", "search", "auth", "thumbnails", "x", "日本語", ""];
         let mut rng = Rng(0x0a16);
@@ -3560,7 +3566,7 @@ mod tests {
             let marks = [Marks::Braille, Marks::Blocks][rng.below(2) as usize];
             let series = [Series::new("s", &values)];
             let plot = LinePlot::new(&series).x(x).y_labels(rng.below(4) > 0);
-            let rows = render(w, h, |g, a| _ = plot.draw(g, a, &st().marks(marks), BG, a));
+            let rows = render(w, h, |g, a| _ = plot.draw(&mut g.pen(BG, a), a, &st().marks(marks)));
             let what = format!("case {case}: {x:?} over {n} points at {w}x{h} drew\n{}", rows.join("\n"));
             match rows.iter().position(|l| l.contains('─')) {
                 Some(rule) => {
@@ -3661,7 +3667,7 @@ mod tests {
         for r in [huge, far] {
             let mut g = Grid::new(30, 6);
             let a = g.area();
-            LinePlot::new(&[Series::new("p99", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g, r, &s, BG, a);
+            LinePlot::new(&[Series::new("p99", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g.pen(BG, a), r, &s);
             ColumnChart::new(&bars).draw(&mut g, r, &s, BG, a);
             Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g, r, &s, BG, a);
             Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g, r, &s, BG, a);

@@ -550,7 +550,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             if let Some(t) = b.num("threshold") {
                 lp = lp.threshold(t);
             }
-            picture = lp.draw(&mut g, r, &st, g0, clip);
+            picture = lp.draw(&mut g.pen(g0, clip), r, &st);
         }
     }
     if let Some(from) = drawn_from {

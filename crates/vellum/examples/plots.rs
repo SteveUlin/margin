@@ -90,15 +90,15 @@ fn page(w: u16, style: &PlotStyle, data: &Data) -> Page {
 
     let r = slot(&mut g, left, 0, 8, "line: a gap, a threshold, the ends of x");
     let p99 = [Series::new("p99", &data.p99)];
-    pictures.extend(LinePlot::new(&p99).threshold(30.0).x(XAxis::Ends("-24h", "now")).draw(&mut g, r, style, GROUND, all).map(|p| ("line", p)));
+    pictures.extend(LinePlot::new(&p99).threshold(30.0).x(XAxis::Ends("-24h", "now")).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("line", p)));
 
     let r = slot(&mut g, left, 10, 11, "two series: a legend, x by index");
     let both = [Series::new("p99 ms", &data.p99), Series::new("p50 ms", &data.p50)];
-    pictures.extend(LinePlot::new(&both).x(XAxis::Index).draw(&mut g, r, style, GROUND, all).map(|p| ("two", p)));
+    pictures.extend(LinePlot::new(&both).x(XAxis::Index).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("two", p)));
 
     let r = slot(&mut g, left, 23, 9, "area: filled to zero, a fixed range");
     let queue = [Series::new("queue", &data.queue)];
-    pictures.extend(LinePlot::new(&queue).fill(true).y(Bounds::new(0.0, 100.0)).draw(&mut g, r, style, GROUND, all).map(|p| ("area", p)));
+    pictures.extend(LinePlot::new(&queue).fill(true).y(Bounds::new(0.0, 100.0)).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("area", p)));
 
     let r = slot(&mut g, right, 0, 11, "scatter");
     pictures.extend(Scatter::new(&data.points).draw(&mut g, r, style, GROUND, all).map(|p| ("scatter", p)));
@@ -216,7 +216,7 @@ fn measure(size: &str) -> std::io::Result<()> {
         let (a, b) = series(step);
         let mut g = Grid::new(cols, rows);
         let area = g.area();
-        let picture = LinePlot::new(&[Series::new("p99", &a), Series::new("p50", &b)]).x(XAxis::Index).draw(&mut g, area, style, GROUND, area);
+        let picture = LinePlot::new(&[Series::new("p99", &a), Series::new("p50", &b)]).x(XAxis::Index).draw(&mut g.pen(GROUND, area), area, style);
         (g, picture)
     };
     let median = |f: &mut dyn FnMut()| {

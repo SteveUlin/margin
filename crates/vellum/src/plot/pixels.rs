@@ -463,7 +463,7 @@ mod tests {
         let s = pixels();
         let mut g = Grid::new(40, 8);
         let a = g.area();
-        let p = LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).x(XAxis::Ends("-24h", "now")).draw(&mut g, a, &s, BG, a).unwrap();
+        let p = LinePlot::new(&[Series::new("p99", &LAT)]).threshold(30.0).x(XAxis::Ends("-24h", "now")).draw(&mut g.pen(BG, a), a, &s).unwrap();
         // labels on their rows, the spine's column and the body blank, the x labels on one row
         assert_lines(
             &g.to_styled_text(&roles(&s)),
@@ -520,7 +520,7 @@ mod tests {
         let draw = |w: u16, h: u16| {
             let mut g = Grid::new(w, h);
             let a = g.area();
-            let p = LinePlot::new(&two).x(XAxis::Index).draw(&mut g, a, &s, BG, a);
+            let p = LinePlot::new(&two).x(XAxis::Index).draw(&mut g.pen(BG, a), a, &s);
             (g.to_text().lines().map(str::to_string).collect::<Vec<_>>(), p.map(|p| p.rect))
         };
         // wide: every part, the body ten rows of the twelve, a label every five rows
@@ -594,7 +594,7 @@ mod tests {
         let cells = |style: &PlotStyle, w: u16, h: u16| {
             let mut g = Grid::new(40, 8);
             let a = g.area();
-            let p = LinePlot::new(&[Series::new("p99", &LAT)]).draw(&mut g, Rect::new(0, 0, w, h), style, BG, a);
+            let p = LinePlot::new(&[Series::new("p99", &LAT)]).draw(&mut g.pen(BG, a), Rect::new(0, 0, w, h), style);
             (g.cells, p.is_some())
         };
         let braille = cells(&PlotStyle::default(), 40, 8);
