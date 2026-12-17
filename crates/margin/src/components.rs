@@ -1276,29 +1276,30 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
 fn proposal_strip(cx: &Ctx, id: &str, pr: &serde_json::Value, g: &Grid, w: u16, ind: u16) -> (Grid, Vec<(u16, u16, u16, String)>) {
     let (p, g0) = (cx.p, cx.p.bg0);
     let h = g.area().h;
-    let mut out = new_grid(w, h + 2, g0);
+    let mut out = Grid::new(w, h + 2);
     let a = out.area();
-    out.blit(g, 0, h, 0, 0, a);
+    let mut pen = Pen::new(&mut out, a, g0, a);
+    pen.g.blit(g, 0, h, 0, 0, a);
     let what = format!("{}{}", pr["verb"].as_str().unwrap_or("?"), pr["value"].as_str().map(|v| format!(" {v}")).unwrap_or_default());
-    let x = put(&mut out, ind + 2, h, icon::ROBOT, Style::fg(p.purple).on(g0).bold());
+    let x = pen.put(ind + 2, h, icon::ROBOT, Style::fg(p.purple).bold());
     // (two cells after the robot: the icon draws wider than its cell, as TX allows for on rows)
-    let x = put(&mut out, x + 2, h, "proposes", Style::fg(p.grey1).on(g0));
-    let x = parts::tag(&mut out.pen(g0, a), x + 1, h, &format!(" {what} "), p.purple);
+    let x = pen.put(x + 2, h, "proposes", Style::fg(p.grey1));
+    let x = parts::tag(&mut pen, x + 1, h, &format!(" {what} "), p.purple);
     let why = pr["why"].as_str().unwrap_or("");
     if !why.is_empty() {
         let room = w.saturating_sub(x + 2) as usize;
-        put(&mut out, x + 1, h, &truncate(why, room), Style::fg(p.grey2).on(g0));
+        pen.put(x + 1, h, &truncate(why, room), Style::fg(p.grey2));
     }
     let mut buttons = Vec::new();
     let mut x = ind + 4;
     for (verb, label, c) in [("accept", " accept ", p.green), ("decline", " decline ", p.grey1)] {
         let t = short(verb, id, None);
         if cx.mouse {
-            let e = parts::tag(&mut out.pen(g0, a), x, h + 1, label, c);
+            let e = parts::tag(&mut pen, x, h + 1, label, c);
             buttons.push((x, h + 1, e - x, t));
             x = e + 1;
         } else {
-            x = tok(&mut out, cx, x, h + 1, &t, g0, fl(cx, id)) + 2;
+            x = parts::token(&mut pen, x, h + 1, &t, p, fl(cx, id)) + 2;
         }
     }
     (out, buttons)
@@ -2139,7 +2140,9 @@ pub fn progress_counts(doc: &Doc, cx: &Ctx, b: &Block) -> (usize, usize) {
 
 /// A settled decision: its text wrapped with markup, the answer after it (on its own line when
 /// the last one has no room), and who decided, with the time, at the first line's right.
-// waits on the pen migration
+// eight arguments: it sizes and returns its own grid, so it takes the width where a part would
+// take a pen, and its two callers (the decided arm, an answered question) give their own answer,
+// author and time
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Option<(&str, bool)>, by_you: bool, at: Option<&str>, w: u16) -> Grid {
     let p = cx.p;
@@ -2154,26 +2157,27 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     let ans_w = answer.map(|(a, _)| width(a) + 3).unwrap_or(0);
     let ans_below = ans_w > 0 && last_w + ans_w > room;
     let rows = lines.len().max(1) as u16;
-    let mut grid = new_grid(w, rows + ans_below as u16, g0);
-    let g = &mut grid;
+    let mut grid = Grid::new(w, rows + ans_below as u16);
+    let ga = grid.area();
+    let mut pen = Pen::new(&mut grid, ga, g0, ga);
     let y = 0;
-    put(g, ind, y, icon::CHECK, Style::fg(p.green).on(g0).bold());
-    put(g, ind + TX, y, id, Style::fg(p.green).on(g0).bold());
+    pen.put(ind, y, icon::CHECK, Style::fg(p.green).bold());
+    pen.put(ind + TX, y, id, Style::fg(p.green).bold());
     let mut x = tx;
     for (i, l) in lines.iter().enumerate() {
-        x = rich(&mut g.pen(p.bg0, g.area()), cx, tx, i as u16, l, p.fg, false, true);
+        x = rich(&mut pen, cx, tx, i as u16, l, p.fg, false, true);
     }
     if let Some((a, mine)) = answer {
         let (ax, ay) = if ans_below { (tx, rows) } else { (x + 1, rows - 1) };
-        let x = put(g, ax, ay, "→", Style::fg(p.grey1).on(g0));
-        put(g, x + 1, ay, &truncate(a, w.saturating_sub(x + 2) as usize), Style::fg(if mine { p.purple } else { p.blue }).on(g0).bold());
+        let x = pen.put(ax, ay, "→", Style::fg(p.grey1));
+        pen.put(x + 1, ay, &truncate(a, w.saturating_sub(x + 2) as usize), Style::fg(if mine { p.purple } else { p.blue }).bold());
     }
     let (gl, gc) = if by_you { (icon::USER, p.purple) } else { (icon::ROBOT, p.blue) };
     if !when.is_empty() {
-        let tx = right(&mut g.pen(g0, g.area()), y, &when, Style::fg(p.grey0), w);
-        put(g, tx.saturating_sub(2), y, gl, Style::fg(gc).on(g0));
+        let tx = right(&mut pen, y, &when, Style::fg(p.grey0), w);
+        pen.put(tx.saturating_sub(2), y, gl, Style::fg(gc));
     } else {
-        put(g, w.saturating_sub(2), y, gl, Style::fg(gc).on(g0));
+        pen.put(w.saturating_sub(2), y, gl, Style::fg(gc));
     }
     grid
 }
