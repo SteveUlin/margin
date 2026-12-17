@@ -240,17 +240,20 @@ pub fn wrap(s: &str, max: usize) -> Vec<String> {
 }
 
 /// Greedy word wrap over styled runs: the same rule as [`wrap`], but each word keeps the style of
-/// the run it came from, and a word that spans two runs (`**bold**,`) keeps both pieces. Returns
+/// the run it came from, a word that spans two runs (`**bold**,`) keeps both pieces, and the space
+/// between two words keeps the style of the run it was written in. Returns
 /// lines of (text, style) pieces; adjacent pieces of one style are merged.
 pub fn wrap_runs<T: Copy + PartialEq>(runs: &[(String, T)], max: usize) -> Vec<Vec<(String, T)>> {
     let max = max.max(1);
-    // split into words, each a list of pieces; a space ends a word, a newline ends a line
+    // split into words, each a list of pieces and the style of the space written before it (None
+    // at the start of a line); a space ends a word, a newline ends a line
     enum Tok<T> {
-        Word(Vec<(String, T)>),
+        Word(Vec<(String, T)>, Option<T>),
         Break,
     }
     let mut toks: Vec<Tok<T>> = Vec::new();
     let mut cur: Vec<(String, T)> = Vec::new();
+    let mut before: Option<T> = None;
     for (s, st) in runs {
         let mut piece = String::new();
         for ch in s.chars() {
@@ -259,8 +262,9 @@ pub fn wrap_runs<T: Copy + PartialEq>(runs: &[(String, T)], max: usize) -> Vec<V
                     cur.push((std::mem::take(&mut piece), *st));
                 }
                 if !cur.is_empty() {
-                    toks.push(Tok::Word(std::mem::take(&mut cur)));
+                    toks.push(Tok::Word(std::mem::take(&mut cur), before.take()));
                 }
+                before = (ch == ' ').then_some(*st);
                 if ch == '\n' {
                     toks.push(Tok::Break);
                 }
@@ -273,7 +277,7 @@ pub fn wrap_runs<T: Copy + PartialEq>(runs: &[(String, T)], max: usize) -> Vec<V
         }
     }
     if !cur.is_empty() {
-        toks.push(Tok::Word(cur));
+        toks.push(Tok::Word(cur, before));
     }
     fn push<T: Copy + PartialEq>(line: &mut Vec<(String, T)>, s: &str, st: T) {
         match line.last_mut() {
@@ -285,13 +289,13 @@ pub fn wrap_runs<T: Copy + PartialEq>(runs: &[(String, T)], max: usize) -> Vec<V
     let mut line: Vec<(String, T)> = Vec::new();
     let mut lw = 0;
     for t in toks {
-        let word = match t {
+        let (word, before) = match t {
             Tok::Break => {
                 lines.push(std::mem::take(&mut line));
                 lw = 0;
                 continue;
             }
-            Tok::Word(w) => w,
+            Tok::Word(w, before) => (w, before),
         };
         let ww: usize = word.iter().map(|(s, _)| width(s)).sum();
         let sep = if lw == 0 { 0 } else { 1 };
@@ -300,9 +304,9 @@ pub fn wrap_runs<T: Copy + PartialEq>(runs: &[(String, T)], max: usize) -> Vec<V
             lw = 0;
         }
         if lw > 0 {
-            // the space takes the style of the piece before it, so a bold phrase stays one run (styles
-            // here are colours and weight, where a space's style doesn't show)
-            let st = line.last().map(|(_, st)| *st).unwrap_or(word[0].1);
+            // the space keeps the style of the run it was written in: a bold phrase stays one run,
+            // and a style that shows on a blank (an underline, a strike) ends with its text
+            let st = before.or(line.last().map(|(_, st)| *st)).unwrap_or(word[0].1);
             push(&mut line, " ", st);
             lw += 1;
         }
@@ -328,9 +332,22 @@ mod tests {
     fn wrap_runs_keeps_styles() {
         let runs = vec![("the ".to_string(), 0u8), ("quick brown".to_string(), 1), (" fox".to_string(), 0)];
         let l = wrap_runs(&runs, 9);
-        assert_eq!(l, vec![vec![("the ".into(), 0), ("quick".into(), 1)], vec![("brown ".into(), 1), ("fox".into(), 0)]]);
+        assert_eq!(l, vec![vec![("the ".into(), 0), ("quick".into(), 1)], vec![("brown".into(), 1), (" fox".into(), 0)]]);
         let words: Vec<String> = wrap_runs(&[("the quick brown fox".to_string(), 0u8)], 9).into_iter().map(|l| l[0].0.clone()).collect();
         assert_eq!(words, wrap("the quick brown fox", 9));
+    }
+    /// A space keeps the style of the run it was written in, so a style that shows on a blank (an
+    /// underline, a strike, a ground) ends where its text does: the blank after a link's label
+    /// was underlined while it took the style of the piece before it (seen in a shot,
+    /// 2026-12-17). A space inside a styled phrase is the phrase's.
+    #[test]
+    fn wrap_runs_gives_a_space_the_style_of_its_own_run() {
+        let runs = vec![("See ".to_string(), 0u8), ("the run".to_string(), 1), (" for its log.".to_string(), 0)];
+        assert_eq!(wrap_runs(&runs, 80), vec![vec![("See ".into(), 0), ("the run".into(), 1), (" for its log.".into(), 0)]]);
+        // the same when the space is the styled run's own last character, and across a wrap
+        let runs = vec![("a".to_string(), 0u8), (" b ".to_string(), 1), ("c d".to_string(), 0)];
+        assert_eq!(wrap_runs(&runs, 80), vec![vec![("a".into(), 0), (" b ".into(), 1), ("c d".into(), 0)]]);
+        assert_eq!(wrap_runs(&runs, 3), vec![vec![("a".into(), 0), (" b".into(), 1)], vec![("c d".into(), 0)]]);
     }
     #[test]
     fn widths() {

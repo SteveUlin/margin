@@ -4463,6 +4463,22 @@ mod note_tests {
         }
     }
 
+    /// A link's underline (and its hyperlink) covers its label and nothing else: the blank after
+    /// the label is plain text. Seen in the first board pictures (2026-12-17): "the run " was
+    /// underlined through the blank before "for".
+    #[test]
+    fn a_links_underline_ends_with_its_label() {
+        let d = dash_tests::doc(1, json!([{"type": "text", "id": "n1", "target": "https://ci.example/run/8812", "text": "See [the run](https://ci.example/run/8812) for its log, and **bold words** after."}]));
+        for w in [80u16, 10] {
+            let (text, grids) = frame(&d, w, None);
+            let g = &grids["n1"];
+            let rows: Vec<Vec<char>> = g.to_text().lines().map(|l| l.chars().collect()).collect();
+            let marked = |x: u16, y: u16| g.get(x, y).is_some_and(|c| c.style.ul != vellum::style::Underline::None || c.style.link != 0);
+            let lined: String = (0..g.h).flat_map(|y| (0..g.w).map(move |x| (x, y))).filter(|&(x, y)| marked(x, y)).map(|(x, y)| rows[y as usize][x as usize]).collect();
+            assert_eq!(lined, if w == 80 { "the run" } else { "therun" }, "at w={w} (10: the label wraps between its words, and the row's end is not underlined):\n{text}");
+        }
+    }
+
     /// "talk about this" never vanishes without a word: beside the status line where both fit,
     /// else on a row of its own under it, the card's last, and as "talk" where the card is too
     /// narrow for the whole label. It is a button at every width. Seen missing at 46 cells in
