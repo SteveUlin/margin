@@ -138,7 +138,7 @@ selected-on-a-stripe: The second row, a striped one, is selected. Its ground mus
 selected-on-the-ground: The third row, a plain one, is selected. It should look the same as the selected stripe does, and differ from the stripes beside it.
 untitled: Columns with no titles. Only the rule should show, with no empty title row.
 alone: A header with no rows under it. It should still look finished.
-sorted-descending: The rows are sorted by the id column, largest first: its title ends in a down arrow, brighter than the titles, one blank after the title. Check the arrow reads as part of that title and not of the next column, that the id column is two cells wider than in with-rows and the other titles still sit over their columns, and that the arrow survives when the table is too narrow.
+sorted-descending: The rows are sorted by the id column, largest first: its title ends in a down arrow, brighter than the titles, one blank after the title. Check the arrow reads as part of that title and not of the next column, that the id column is as wide as in with-rows (the arrow stands in the blank cells after "id": a column widens only when its title and arrow are wider than its cells) so every title still sits over its column, and that the arrow survives when the table is too narrow.
 sorted-ascending-alone: A header alone, sorted by its last, right-aligned column, smallest first: an up arrow after "runs", ending on the column's right edge. Too narrow, the columns that drop take their titles with them; a title that stays keeps its arrow.
 
 [widgets::table_pill] A table cell that is a status pill: a word on a coloured body with round caps, standing where the column aligns it.
