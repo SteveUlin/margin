@@ -179,8 +179,8 @@ at-max: At 100. The knob sits at the far right.
 decimals: 0.35 on a 0 to 1 scale in steps of 0.05. Check the number shows the right decimals.
 
 [controls::choice] Pick one from a list, a row each, with an optional "other…" row for a typed answer.
-none-chosen: Focused, nothing picked yet. Check the highlighted row is clear.
-chosen: "medium" is picked. Picked and highlighted should be told apart.
+none-chosen: Focused, nothing picked yet. The first row, the one the down key picks, is lit (bright bold text, its circle in the accent colour) and every circle is still hollow: check the focus shows and that nothing reads as picked.
+chosen: "medium" is picked: its circle is filled. Picked and highlighted should be told apart.
 unfocused: "medium" picked, keys elsewhere. The pick stays visible and the highlight goes quiet.
 other-typing: The "other…" row open with an answer being typed. Check the field fits in the row.
 

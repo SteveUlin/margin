@@ -810,7 +810,7 @@ impl Choice {
 }
 
 /// Draw a choice from the top of `r`, a row an option: a radio and the option's text, the
-/// chosen one lit. The chosen "other…" row is a radio and its text field, on the theme's well.
+/// chosen one lit. Focused with nothing chosen, the first row is lit with its radio hollow. The chosen "other…" row is a radio and its text field, on the theme's well.
 /// Returns the cursor's cell while the other field shows one.
 pub fn choice(g: &mut Grid, r: Rect, c: &Choice, o: &Opts, clip: Rect) -> Option<(u16, u16)> {
     let own = Rect::new(r.x, r.y, r.w, r.h.min(c.rows())).intersect(clip);
@@ -821,9 +821,12 @@ pub fn choice(g: &mut Grid, r: Rect, c: &Choice, o: &Opts, clip: Rect) -> Option
     for row in 0..c.rows().min(r.h) {
         let y = r.y.saturating_add(row);
         let chosen = c.chosen() == Some(row as usize);
-        let radio = if chosen { Style::fg(o.theme.accent).on(o.ground) } else { dim };
+        // with the keys here and nothing chosen, the first row (the one Down chooses) is lit
+        // as a chosen row is, and its radio stays hollow: the focus shows, and nothing is chosen
+        let lit = chosen || (row == 0 && c.chosen().is_none() && o.focus == Focus::On);
+        let radio = if lit { Style::fg(o.theme.accent).on(o.ground) } else { dim };
         g.put_clipped(r.x, y, if chosen { "●" } else { "○" }, radio, own);
-        let label = if chosen { Style::fg(o.theme.text).on(o.ground).bold_if(o.focus == Focus::On) } else { dim };
+        let label = if lit { Style::fg(o.theme.text).on(o.ground).bold_if(o.focus == Focus::On) } else { dim };
         match (c.options.get(row as usize), &c.other) {
             (Some(text), _) => {
                 g.put_clipped(r.x.saturating_add(2), y, &truncate(text, room), label, own);
@@ -834,7 +837,7 @@ pub fn choice(g: &mut Grid, r: Rect, c: &Choice, o: &Opts, clip: Rect) -> Option
             }
             (None, Some(f)) => {
                 let text = if f.text().is_empty() { f.placeholder.as_str() } else { f.text() };
-                g.put_clipped(r.x.saturating_add(2), y, &truncate(text, room), dim, own);
+                g.put_clipped(r.x.saturating_add(2), y, &truncate(text, room), label, own);
             }
             (None, None) => {}
         }
@@ -1521,7 +1524,9 @@ mod tests {
     fn a_choice_lights_the_chosen_row_and_other_opens_a_field() {
         let c = || Choice::new(&["squash", "rebase 日本"]).with_other("other…");
         let (shot, at) = choice_shot(c(), 16, &[]);
-        // nothing chosen until a key chooses
+        // nothing chosen until a key chooses. With the keys here the first row, the one Down
+        // chooses, is lit as a chosen row is (its text bold), and its radio stays hollow, in
+        // the accent: focus shows, and nothing reads as chosen
         assert_lines(
             &shot,
             &[
@@ -1529,15 +1534,26 @@ mod tests {
                 " ○ rebase 日本",
                 " ○ other…",
                 "",
-                ".abaaaaaabbbbbbbb.",
-                ".abaaaaaaaa<a<bbb.",
-                ".abaaaaaabbbbbbbb.",
+                ".abccccccbbbbbbbb.",
+                ".dbdddddddd<d<bbb.",
+                ".dbddddddbbbbbbbb.",
                 "",
-                "a = dim on ground",
+                "a = accent on ground",
                 "b = - on ground",
+                "c = text on ground bold",
+                "d = dim on ground",
             ],
         );
         assert_eq!(at, None);
+        // with the keys elsewhere nothing is lit
+        for focus in [Focus::Off, Focus::Resting] {
+            let mut g = Grid::new(18, 3);
+            let (a, th) = (g.area(), theme());
+            choice(&mut g, Rect::new(1, 0, 16, 3), &c(), &Opts { theme: &th, ground: P.bg1, focus }, a);
+            let styles: Vec<String> = g.to_styled_text(&names()).lines().skip(4).map(str::to_string).collect();
+            assert_eq!(styles[..3], [".abaaaaaabbbbbbbb.", ".abaaaaaaaa<a<bbb.", ".abaaaaaabbbbbbbb."], "{focus:?}");
+            assert_eq!(styles[4], "a = dim on ground", "{focus:?}");
+        }
         let (shot, _) = choice_shot(c(), 16, &[key(Key::Down), ch('j')]);
         assert_lines(
             &shot,
