@@ -191,3 +191,23 @@ key = "b"
 label = "Give the web terminal Ghostty's font"
 note = "A test copy of the web terminal, same board: marks, the clock and the fold arrows all grow."
 pictures = ["tests/shot/questions/Q6.b.web-terminal-marks-ghostty-font.png"]
+
+[[question]]
+id = "Q7"
+ask = "When a table's status column is too narrow for its pills, should each status shrink to a cut word (fail…) or straight to one letter (f)?"
+why = "Narrow panes show status tables this way; either reads without colour, which the old lone dot did not."
+applied = "a"
+status = "open"
+where = "crates/vellum/src/widgets.rs: table_pill, PILL_WORD_MIN (a value no slot reaches gives option b)"
+
+[[question.option]]
+key = "a"
+label = "A cut word while four cells fit, then one letter"
+note = "More to read in each row; the words end raggedly down the column."
+pictures = ["widgets.table_pill--soft--too-narrow", "widgets.table_pill--solid--too-narrow", "widgets.table_pill--in-rows--too-narrow"]
+
+[[question.option]]
+key = "b"
+label = "One letter as soon as the pill does not fit"
+note = "A tidy column of single letters; two statuses with the same first letter differ only by colour."
+pictures = ["tests/shot/questions/Q7.b.widgets.table_pill--soft--too-narrow.png", "tests/shot/questions/Q7.b.widgets.table_pill--solid--too-narrow.png"]
