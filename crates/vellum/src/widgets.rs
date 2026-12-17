@@ -870,7 +870,8 @@ pub enum CardPart {
 
 /// A text column this wide or narrower is a card's short cell, not a line of its own.
 pub const CARD_META_MAX: u16 = 16;
-/// The indent of a card's lines under its first.
+/// The indent of a card's lines under its first when no mark leads the card, and the widest
+/// leading column that counts as a mark ([`CardLayout::indent`]).
 pub const CARD_INDENT: u16 = 2;
 
 /// A table laid out as cards for `w` cells: one row is a few lines, every column on them, so
@@ -887,8 +888,12 @@ pub struct CardLayout {
     pub inline: bool,
     /// The cells the title has on the first line.
     pub title_room: u16,
-    /// The cells a line under the first has, after [`CARD_INDENT`].
+    /// The cells a line under the first has, after the indent.
     pub body_room: u16,
+    /// The indent of the lines under the first: where the first line's text starts after the
+    /// mark that leads it (a column no wider than [`CARD_INDENT`], and its blank), so the
+    /// card has one left edge under its mark; [`CARD_INDENT`] when no mark leads.
+    pub indent: u16,
     lead_w: u16,
     meta_w: u16,
 }
@@ -925,7 +930,10 @@ pub fn card_layout(cols: &[Column], w: u16) -> CardLayout {
     let title_min = title.map_or(0, |t| cols[t].min.clamp(1, cols[t].natural.max(1)));
     let inline = meta_w > 0 && lead_w as u32 + title_min as u32 + 2 + meta_w as u32 <= w as u32;
     let title_room = w.saturating_sub(lead_w).saturating_sub(if inline { meta_w + 2 } else { 0 });
-    CardLayout { w, parts, inline, title_room, body_room: w.saturating_sub(CARD_INDENT), lead_w, meta_w }
+    // under a mark, the card's other lines start where the first line's text does
+    let mark = cols.iter().zip(&parts).find(|(_, p)| **p == CardPart::Lead).map(|(c, _)| c.natural).filter(|n| *n <= CARD_INDENT);
+    let indent = mark.map_or(CARD_INDENT, |n| n + 1);
+    CardLayout { w, parts, inline, title_room, body_room: w.saturating_sub(indent), indent, lead_w, meta_w }
 }
 
 /// One row as a card: `cells` are the row's cells by column, whole (a path cut to
@@ -1020,13 +1028,13 @@ pub fn table_card(th: &Theme, cols: &[Column], lay: &CardLayout, cells: &[Vec<Pi
         let boxes = meta_line(true);
         // two blanks between the cells, or one when that keeps them all on one line
         let cells: usize = boxes.iter().map(|b| pieces_width(b)).sum();
-        let room = (lay.w as usize).saturating_sub(CARD_INDENT as usize);
+        let room = (lay.w as usize).saturating_sub(lay.indent as usize);
         let gap = if cells + 2 * boxes.len().saturating_sub(1) > room && cells + boxes.len().saturating_sub(1) <= room { 1 } else { 2 };
         let mut line: Vec<Piece> = Vec::new();
         for b in boxes {
             let (used, bw) = (pieces_width(&line), pieces_width(&b));
-            if used > 0 && CARD_INDENT as usize + used + gap + bw > lay.w as usize {
-                lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(std::mem::take(&mut line)).collect());
+            if used > 0 && lay.indent as usize + used + gap + bw > lay.w as usize {
+                lines.push(std::iter::once(blank(lay.indent as usize)).chain(std::mem::take(&mut line)).collect());
             }
             if !line.is_empty() {
                 line.push(blank(gap));
@@ -1034,7 +1042,7 @@ pub fn table_card(th: &Theme, cols: &[Column], lay: &CardLayout, cells: &[Vec<Pi
             line.extend(b);
         }
         if !line.is_empty() {
-            lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(line).collect());
+            lines.push(std::iter::once(blank(lay.indent as usize)).chain(line).collect());
         }
     }
     for i in of(CardPart::Body) {
@@ -1042,7 +1050,7 @@ pub fn table_card(th: &Theme, cols: &[Column], lay: &CardLayout, cells: &[Vec<Pi
             continue;
         }
         for l in fit(i, lay.body_room as usize) {
-            lines.push(std::iter::once(blank(CARD_INDENT as usize)).chain(l).collect());
+            lines.push(std::iter::once(blank(lay.indent as usize)).chain(l).collect());
         }
     }
     lines.truncate(MAX_LINES);
@@ -1772,10 +1780,10 @@ mod tests {
         assert_eq!(lay.parts, [Lead, Lead, Title, Meta, Meta, Meta]);
         assert!(!lay.inline && lay.title_room == 34 - 9);
         let card = table_card(&t, &cols, &lay, &review_cells("Cut the retry storm in checkout"), false);
-        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "  ana     Age  2h  ▪▪✗▪▪"]);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "   ana     Age  2h  ▪▪✗▪▪"]);
         // focused: the title wraps under itself
         let card = table_card(&t, &cols, &lay, &review_cells("Cut the retry storm in checkout"), true);
-        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in", "         checkout", "  ana     Age  2h  ▪▪✗▪▪"]);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in", "         checkout", "   ana     Age  2h  ▪▪✗▪▪"]);
         // room for the short cells beside the title's minimum: one line a row, no labels
         let lay = card_layout(&cols, 50);
         assert!(lay.inline);
@@ -1796,14 +1804,66 @@ mod tests {
             .collect();
         assert_eq!(card_text(&table_card(&t, &hits, &lay, &cells, false)), ["src/util.rs:41            0.97", "  SystemTime::now().duration_…"]);
         // short cells one cell too wide for a line at two blanks apart close up to one
-        let lay = card_layout(&cols, 23);
+        let lay = card_layout(&cols, 24);
         let card = table_card(&t, &cols, &lay, &review_cells("Bump png"), false);
-        assert_eq!(card_text(&card), ["ok #1482 Bump png", "  ana    Age  2h ▪▪✗▪▪"]);
+        assert_eq!(card_text(&card), ["ok #1482 Bump png", "   ana    Age  2h ▪▪✗▪▪"]);
         // an empty cell is not named: its label's cells are blank, and the strip keeps its place
         let mut cells = review_cells("Cut the retry storm in checkout");
         cells[4].clear();
         let card = table_card(&t, &cols, &card_layout(&cols, 34), &cells, false);
-        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "  ana              ▪▪✗▪▪"]);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "   ana              ▪▪✗▪▪"]);
+    }
+
+    /// Every line of a card under its first starts on one column: where the first line's text
+    /// starts, after the mark that leads it. The lines stood at two cells whatever led the
+    /// card: one cell left of the text over them after a two-cell mark, so a card whose title
+    /// wrapped (under itself, at three) had ragged left edges (a reviewer's note on the
+    /// gallery's cards, 2026-12-17). A card with no mark keeps the indent of two.
+    #[test]
+    fn a_card_s_lines_under_its_first_start_where_its_text_starts() {
+        let (t, cols) = (th(), review_cols());
+        // 16 cells: the id would take half the line as a lead, so it joins the short cells
+        let lay = card_layout(&cols, 16);
+        assert_eq!((lay.indent, lay.body_room, lay.title_room), (3, 13, 13));
+        let card = table_card(&t, &cols, &lay, &review_cells("Move the layout cache behind a trait"), true);
+        let ground = Rgb(1, 2, 3);
+        let mut g = Grid::new(16, card.len() as u16);
+        let a = g.area();
+        for (y, line) in card.iter().enumerate() {
+            put_pieces(&mut g, 0, y as u16, line, ground, a);
+        }
+        crate::grid::assert_lines(
+            &g.to_styled_text(&[("ground", ground), ("header", t.header)]).replace(SYMBOL_SPACE, " "),
+            &[
+                "ok Move the",
+                "   layout cache",
+                "   behind a",
+                "   trait",
+                "   #1482  ana",
+                "   Age  2h",
+                "   ▪▪✗▪▪",
+                "",
+                "aaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "aaabbbbaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "",
+                "a = - on ground",
+                "b = header on ground",
+            ],
+        );
+        // a mark of one cell: the lines hang at two, under the text after it
+        let mut one = review_cols();
+        one[0].natural = 1;
+        assert_eq!(card_layout(&one, 34).indent, 2);
+        // no mark leads (the title is first, or an id wider than a mark): the plain indent
+        let hits = vec![Column { title: "Where".into(), natural: 28, min: 12, flex: true, ..Default::default() }, col("Score", 4)];
+        assert_eq!(card_layout(&hits, 30).indent, CARD_INDENT);
+        let ids = vec![col("PR", 5), Column { title: "Title".into(), natural: 31, min: 20, flex: true, ..Default::default() }, col("Author", 6)];
+        assert_eq!(card_layout(&ids, 30).indent, CARD_INDENT);
     }
 
     /// Any columns, cells and width: every line of a card is exactly the card's width, and

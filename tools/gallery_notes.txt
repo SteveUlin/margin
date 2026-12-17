@@ -159,10 +159,10 @@ under-rows: The footer under a header and four striped rows. Check the rule and 
 alone: The footer by itself. The rule is as wide as the table and the totals keep their columns.
 
 [widgets::table_card] One table row drawn as a card, for a pane too narrow for the columns: nothing is dropped, and long text gets the whole width.
-review: A pull request. Wide, everything is one line with the short cells at the right. Narrower, the mark, the id and the title are the first line and the author, the age (with its title, since a bare number says nothing) and the run strip share the second, indented. Too narrow, the short cells wrap by whole cells. Check no cell is cut in half and the title ends in "…".
-focused: The same card when its row has the focus: the title wraps under itself instead of being cut.
+review: A pull request. Wide, everything is one line with the short cells at the right. Narrower, the mark, the id and the title are the first line and the author, the age (with its title, since a bare number says nothing) and the run strip share the second, starting under the id (where the first line's text starts after the mark). Too narrow, the id joins the short cells, which wrap by whole cells. Check no cell is cut in half, the title ends in "…", and every line under the first starts on one column, under the title's first letter.
+focused: The same card when its row has the focus: the title wraps under itself instead of being cut. Too narrow, the wrapped title and the short cells share one left edge, three cells in, under the mark's column; at natural the title hangs under itself and the short cells under the id.
 search-hit: A search hit. The path is the title with the score at its right; the snippet and the note each get a line of their own, cut with "…". Too narrow, the score moves to a line of its own with its title.
-empty-cells: A row with only an id and a title. There must be no blank second line; too narrow, the id moves under the title.
+empty-cells: A row with only an id and a title. There must be no blank second line; too narrow, the id moves under the title, starting on the title's column.
 
 [widgets::table_cell] One cell of a table: its text cut to the column's width with "…", then aligned.
 left: Left aligned, as for a name. Check the "…" when the text does not fit.
