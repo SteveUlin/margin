@@ -20,7 +20,8 @@
 //! - **Columns are shared.** [`layout`] measures a group and every meter of it draws with the
 //!   same [`Cols`], so labels, bars and numbers line up. As the width shrinks the projection
 //!   moves under the bar, then the amounts go, and with no room for a bar a meter is its name
-//!   and its percentage: `tokens 41%`.
+//!   and its percentage: `tokens 41%`. A meter with no limit has no percentage: it keeps its
+//!   amount there (`tokens 412k`), and the name is cut before the number is.
 //!
 //! Nothing here reads a clock: the caller says how long until the reset. It follows the
 //! conventions in the crate docs: it fills its rectangle with the ground first, draws nothing
@@ -277,6 +278,25 @@ impl<'a> Meter<'a> {
         }
     }
 
+    /// The one number a meter keeps when its group drops the amounts: its percentage, or with
+    /// no limit to take a share of, the amount itself, without its unit.
+    fn number_text(&self) -> String {
+        match self.pct_text() {
+            pct if pct.is_empty() => money(self.used, self.unit),
+            pct => pct,
+        }
+    }
+
+    /// That number's colour: the state's, or the amounts' grey where there is no limit and no
+    /// threshold is reached (an amount in the first step's green would claim a share is fine).
+    fn number_color(&self, st: &MeterStyle) -> Rgb {
+        if self.has_limit() || self.level() > 0 {
+            self.state_color(st)
+        } else {
+            st.value
+        }
+    }
+
     fn pct_text(&self) -> String {
         match self.frac() {
             Some(f) => format!("{}%", (f * 100.0).round().clamp(0.0, 999.0) as u32),
@@ -341,12 +361,15 @@ impl<'a> Meter<'a> {
             return 0;
         }
         let on = |c: Rgb| Style::fg(c).on(ground);
-        let state = self.state_color(st);
-        let pct = self.pct_text();
+        let state = self.number_color(st);
+        // where the group has dropped the amounts, a meter with no limit shows its amount in
+        // the percentages' column: it is the only number it has
+        let pct = if cols.value == 0 { self.number_text() } else { self.pct_text() };
         if cols.narrow {
-            // the name and the percentage (the amount, without a limit)
-            let num = if pct.is_empty() { money(self.used, self.unit) } else { pct };
-            let nw = width(&num).min(r.w as usize);
+            // the name and the number. The name gives way first; a row narrower than the
+            // number cuts it with its mark, never to the digits of another number
+            let num = truncate(&pct, r.w as usize);
+            let nw = width(&num);
             let name = truncate(self.label, (r.w as usize).saturating_sub(nw + 1));
             g.put_clipped(r.x, r.y, &name, on(st.label), clip);
             g.put_clipped(r.right().saturating_sub(nw as u16), r.y, &num, on(state).bold_if(self.over()), clip);
@@ -522,13 +545,17 @@ pub struct Cols {
 
 /// Lay a group of meters out in `width` cells: the label column, the bar, the amounts, the
 /// percentage, the projection. What does not fit goes in this order: the projection moves
-/// under the bar, the amounts go, and last the bar.
+/// under the bar, the amounts go (a meter with no limit keeps its amount, without the unit, in
+/// the percentages' column), and last the bar.
 pub fn layout(meters: &[Meter], width: u16) -> Cols {
     let w = width.min(MAX_WIDTH);
     let max = |f: &dyn Fn(&Meter) -> usize| meters.iter().map(f).max().unwrap_or(0).min(u16::MAX as usize) as u16;
     let label = max(&|m| crate::text::width(m.label)).min(LABEL_MAX).min((w / 3).max(4));
     let value = max(&|m| crate::text::width(&m.value_text()));
     let pct = max(&|m| crate::text::width(&m.pct_text()));
+    // the number column once the amounts are dropped: a percentage, or the amount of a meter
+    // with no limit
+    let number = max(&|m| crate::text::width(&m.number_text()));
     let tail = max(&|m| m.projection_width() as usize);
     let lead = label + (label > 0) as u16;
     // what is left for the bar beside these columns, each two cells from its neighbour
@@ -542,10 +569,10 @@ pub fn layout(meters: &[Meter], width: u16) -> Cols {
     if fits(room(&[value, pct])) {
         return Cols { label, bar: room(&[value, pct]).min(BAR_MAX), value, pct, tail: under, tail_below: under > 0, narrow: false };
     }
-    if fits(room(&[pct])) {
-        return Cols { label, bar: room(&[pct]).min(BAR_MAX), value: 0, pct, tail: under, tail_below: under > 0, narrow: false };
+    if fits(room(&[number])) {
+        return Cols { label, bar: room(&[number]).min(BAR_MAX), value: 0, pct: number, tail: under, tail_below: under > 0, narrow: false };
     }
-    Cols { label, pct, narrow: true, ..Cols::default() }
+    Cols { label, pct: number, narrow: true, ..Cols::default() }
 }
 
 /// The rows a group takes at `width`.
@@ -768,6 +795,38 @@ mod tests {
                 "e = red on ground bold",
             ],
         );
+    }
+
+    /// A meter with no limit has one number, its amount, and it outlives the name's letters,
+    /// the unit and the bar's room: where a group drops its amounts the amount stands in the
+    /// percentages' column, and too narrow for a bar it is the name and the amount (2026-12-16:
+    /// at 14 cells the gallery's picture was `tok…` and nothing else).
+    #[test]
+    fn a_meter_with_no_limit_keeps_its_amount_at_every_width() {
+        let plain = Meter::new("tokens", 412e3, 0.0, "tok");
+        assert_lines(
+            &draw(&[plain], 14).to_styled_text(&names()),
+            &["tokens    412k", "", "aaaaaabbbbcccc", "", "a = fg on ground", "b = - on ground", "c = grey2 on ground"],
+        );
+        let text = |m: &[Meter], w: u16| draw(m, w).to_text().lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
+        // what gives way, in order: the unit, the name's letters, the name
+        assert_eq!(text(&[plain], 25), ["tokens           412k tok"]);
+        assert_eq!(text(&[plain], 24), ["tokens              412k"]);
+        assert_eq!(text(&[plain], 15), ["tokens     412k"]);
+        assert_eq!(text(&[plain], 11), ["tokens 412k"]);
+        assert_eq!(text(&[plain], 10), ["toke… 412k"]);
+        assert_eq!(text(&[plain], 6), ["… 412k"]);
+        assert_eq!(text(&[plain], 4), ["412k"]);
+        // narrower than the number: it is cut with its mark, never to another number
+        assert_eq!(text(&[plain], 3), ["41…"]);
+        // in a group that has dropped its amounts, it stands where the others' percentages do
+        let context = Meter::new("context", 91e3, 200e3, "tok");
+        let cols = layout(&[plain, context], 24);
+        assert!(cols.value == 0 && !cols.narrow, "{cols:?}");
+        assert_eq!(text(&[plain, context], 24), ["tokens              412k", "context 🬋🬋🬋🬋🬃🬋🬋🬋🬋🬋   46%"]);
+        // and a threshold it has passed still colours it
+        let warned = Meter { thresholds: &[400e3], ..plain };
+        assert_eq!(draw(&[warned], 14).get(13, 0).unwrap().style.fg, Some(P.yellow));
     }
 
     /// The narrowest width at which `m` alone has a bar of `bar` cells.

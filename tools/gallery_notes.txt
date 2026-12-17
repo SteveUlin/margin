@@ -207,7 +207,7 @@ both-thresholds-crossed: 960k, past both. A stronger warning than one crossed.
 over-the-limit: 1.08M of 1M. Check it clearly says "over" and the bar does not just look full.
 projection: Burning 245 tokens a second with 80 minutes to the reset. It says when the budget will be full and when it resets; check that line reads clearly and where it goes when narrow.
 segmented: The fill split by who used it. Check segments are told apart and add up to the fill.
-no-limit: Usage with no limit set. There is no bar to fill, so check it shows the amount without implying a share.
+no-limit: Usage with no limit set. There is no bar to fill, so check it shows the amount without implying a share. Too narrow, the number must still be there: the unit goes first, then the name's letters, never the amount.
 group: Several budgets stacked. Labels, bars and amounts should line up in shared columns.
 
 [meter::Meter::draw] One meter drawn into columns that a group worked out, for a caller that lays out rows itself.
