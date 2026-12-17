@@ -1026,7 +1026,7 @@ fn entries() -> Vec<Entry> {
         entry!(pieces, "widgets::run_pieces", "mixed", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &RUNS, s.w)).zellij(),
         entry!(pieces, "widgets::run_pieces", "gapped", Fixed([(27, 1), (23, 1), (9, 1)]), |s| widgets::run_pieces(&gapped(), &RUNS, s.w)),
         entry!(pieces, "widgets::run_pieces", "empty", Fixed([(16, 1), (12, 1), (5, 1)]), |s| widgets::run_pieces(&th(), &[], s.w)),
-        entry!(after_strip, "widgets::symbol_guard", "after-a-strip", Fixed([(14, 1), (9, 1), (5, 1)]), |s| widgets::symbol_guard(&mut s.g, s.x + 8, s.y, GROUND, s.clip)).zellij(),
+        entry!(after_strip, "widgets::symbol_guard", "after-a-strip", Fixed([(14, 1), (9, 1), (5, 1)]), |s| widgets::symbol_guard(&mut s.g.pen(GROUND, s.clip), s.x + 8, s.y)).zellij(),
         entry!(table(cols(), th(), None), "widgets::table_header", "with-rows", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())).zellij(),
         entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th())),
         entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th())),

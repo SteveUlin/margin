@@ -234,11 +234,11 @@ pub fn who_pieces(th: &Theme, name: &str) -> Vec<Piece> {
     vec![(format!("{}{SYMBOL_SPACE}{name}", m.glyph), Style::fg(m.color))]
 }
 
-/// Put a [`SYMBOL_SPACE`] in the cell at `x`, on `ground`: the cell after a strip's last mark,
-/// so the newest run is drawn the size of the rest.
-pub fn symbol_guard(g: &mut Grid, x: u16, y: u16, ground: Rgb, clip: Rect) {
+/// Put a [`SYMBOL_SPACE`] in the cell at `x`, on the pen's ground: the cell after a strip's last
+/// mark, so the newest run is drawn the size of the rest.
+pub fn symbol_guard(pen: &mut Pen, x: u16, y: u16) {
     let mut b = [0u8; 4];
-    g.put_clipped(x, y, SYMBOL_SPACE.encode_utf8(&mut b), Style::default().on(ground), clip);
+    pen.put(x, y, SYMBOL_SPACE.encode_utf8(&mut b), Style::default());
 }
 
 /// An id in its hashed color.
@@ -1455,12 +1455,15 @@ mod tests {
         // cut to four cells: the symbol, its no-break space, one letter, the ellipsis
         let cut = text(&truncate_pieces(ps.clone(), 4));
         assert_eq!(cut, format!("{}\u{a0}g…", t.badge("grace").glyph));
-        // the guard after a strip is the same character
+        // the guard after a strip is the same character, on the pen's ground and inside its clip
         let mut g = Grid::new(4, 1);
-        let a = g.area();
-        symbol_guard(&mut g, 2, 0, EVERFOREST.bg0, a);
+        let mut pen = g.pen(EVERFOREST.bg0, Rect::new(0, 0, 3, 1));
+        symbol_guard(&mut pen, 2, 0);
+        symbol_guard(&mut pen, 3, 0);
         let mut b = [0u8; 4];
         assert_eq!(g.get(2, 0).unwrap().sym.as_str(&mut b), "\u{a0}");
+        assert_eq!(g.get(2, 0).unwrap().style.bg, Some(EVERFOREST.bg0));
+        assert_eq!(g.get(3, 0).unwrap().sym.as_str(&mut b), " ", "outside the clip: untouched");
     }
 
     #[test]

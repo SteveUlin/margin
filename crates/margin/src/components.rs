@@ -3686,7 +3686,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                         Align::Right => slot.w,
                         Align::Center => (slot.w - pw) / 2 + pw,
                     };
-                widgets::symbol_guard(&mut g, end, i as u16, ground, a);
+                widgets::symbol_guard(&mut g.pen(ground, a), end, i as u16);
             }
         }
     }
@@ -3743,7 +3743,7 @@ fn draw_runs(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     widgets::put_pieces(&mut g.pen(g0, a), end.saturating_sub(widgets::pieces_width(&ps) as u16), 0, &ps);
     if !ps.is_empty() {
         // the cell after the newest run: not blank (widgets::SYMBOL_SPACE)
-        widgets::symbol_guard(&mut g, end, 0, g0, a);
+        widgets::symbol_guard(&mut g.pen(g0, a), end, 0);
     }
     if let Some((text, newest_failed)) = widgets::run_summary(&vals).filter(|_| b.flag("summary")) {
         right(&mut g, 0, &text, Style::fg(if newest_failed { p.red } else { p.grey1 }).on(g0), w);
