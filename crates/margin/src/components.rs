@@ -1054,6 +1054,8 @@ pub fn unmarked(s: &str) -> String {
 /// has a color that means something (a tone, a warning, a finished step's dim): there bold stays
 /// in the line's own color, so the one emphasis color never overrides a meaning. Written through
 /// the pen, on its ground.
+// eight arguments: the line's place and its three looks (base color, italic, emphasis) vary
+// independently across its callers, and a struct for them would be built once per call
 #[allow(clippy::too_many_arguments)]
 fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
     rich_linked(pen, cx, x, y, line, base, italic, emph, 0)
@@ -1061,6 +1063,7 @@ fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: 
 
 /// `rich`, with the line's link spans carrying the hyperlink `href` (a `Grid::link` number; 0:
 /// none), so a terminal that knows OSC 8 opens the block's one URL from its label.
+// nine arguments: `rich`'s eight and the link it carries
 #[allow(clippy::too_many_arguments)]
 fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool, href: u16) -> u16 {
     let p = cx.p;
@@ -2963,20 +2966,11 @@ fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16
     w.min(u16::MAX as usize) as u16
 }
 
-/// A cell's pieces for a slot `w` cells wide. A live cell (an age, a spinner) asks for its
-/// redraw through `tick`.
-#[allow(clippy::too_many_arguments)]
-fn cell_pieces(
-    cx: &Ctx,
-    th: &Theme,
-    kind: ColKind,
-    v: Option<&serde_json::Value>,
-    w: u16,
-    sum_w: u16,
-    pad: (u16, u16),
-    tick: &mut Option<f64>,
-) -> Vec<Piece> {
+/// Column `col`'s cell `v` as pieces for a slot `w` cells wide, by the column's kind, run-count
+/// width and padding in `lay`. A live cell (an age, a spinner) asks for its redraw through `tick`.
+fn cell_pieces(cx: &Ctx, th: &Theme, lay: &TableLayout, col: usize, v: Option<&serde_json::Value>, w: u16, tick: &mut Option<f64>) -> Vec<Piece> {
     let p = cx.p;
+    let (kind, sum_w, pad) = (lay.kinds[col], lay.sum_w[col], lay.pad[col]);
     match kind {
         // a column of quantities written as text: padded like numbers, so the points line up
         ColKind::Text if pad.1 > 0 => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
@@ -3589,8 +3583,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                     _ => lay.cols[i].natural,
                 };
                 let cell = cells.and_then(|c| c.get(&lay.keys[i]));
-                dressed_pieces(p, lay.kinds[i], &lay.dress[i], cell)
-                    .unwrap_or_else(|| cell_pieces(cx, &th, lay.kinds[i], cell, room, lay.sum_w[i], lay.pad[i], &mut tick))
+                dressed_pieces(p, lay.kinds[i], &lay.dress[i], cell).unwrap_or_else(|| cell_pieces(cx, &th, &lay, i, cell, room, &mut tick))
             })
             .collect();
         let lines = widgets::table_card(&th, &lay.cols, card, &cells, full);
@@ -3625,7 +3618,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             let cell = cells.and_then(|c| c.get(&lay.keys[slot.col]));
             // a focused path is whole: every directory, wrapped in its column
             let room = if full && kind == ColKind::Path { u16::MAX } else { slot.w };
-            let ps = cell_pieces(cx, &th, kind, cell, room, lay.sum_w[slot.col], lay.pad[slot.col], &mut tick);
+            let ps = cell_pieces(cx, &th, &lay, slot.col, cell, room, &mut tick);
             // only a cell whose slot is on the grid: text past the edge would grow the row unseen
             let seen = lay.ind as u32 + slot.x as u32 + slot.w as u32 <= w as u32;
             // the focused row shows all of its text; a column that wraps, the lines it allows
