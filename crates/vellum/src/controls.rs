@@ -295,7 +295,9 @@ pub fn text_field(g: &mut Grid, r: Rect, f: &TextField, o: &Opts, clip: Rect) ->
 // text area
 
 /// What a plain `Enter` does in a text area; `Alt-Enter` does the other. `Shift-Enter` and `C-j`
-/// always break the line, so neither can send by accident.
+/// always break the line, so neither can send by accident. That is the key as it arrives: a
+/// terminal sends for Shift-Enter what its config says, which may be Enter's byte or
+/// Alt-Enter's (below).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum EnterKey {
     /// Enter breaks the line and Alt-Enter submits: an editor. The default (sulin, 2026-12-16:
@@ -305,8 +307,12 @@ pub enum EnterKey {
     /// `input::Parser` decodes CR as a plain Enter and `CSI 13;5u` as Ctrl-Enter), while
     /// Alt-Enter is `ESC CR` or `CSI 13;3u`, told from Enter either way. Ctrl-Enter is treated
     /// as Enter. A terminal whose config binds Shift-Enter to `ESC CR` makes it an Alt-Enter
-    /// before any app sees it (ran 2026-12-16, a Ghostty config with that keybind): there
-    /// Shift-Enter submits.
+    /// before any app sees it (ran 2026-12-16, a Ghostty config with
+    /// `keybind = shift+enter=text:\x1b\r`): there Shift-Enter submits. The decoding is pinned
+    /// by `enter_and_its_combinations_as_terminals_send_them` in `input.rs` (`ESC CR` is
+    /// Alt-Enter). In a terminal without such a mapping Shift-Enter is whatever it sends: CR, a
+    /// plain Enter, or `CSI 13;2u` with the kitty keyboard flag on, and either breaks the line
+    /// here.
     #[default]
     Newline,
     /// Enter submits and Alt-Enter breaks the line: a chat box.

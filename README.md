@@ -35,6 +35,10 @@ handler, a script following the log, or a session's hooks can act on.
   has the cron and systemd recipes.
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints
   three complete ones (board, fetch script, sample data); `margin help dashboards` covers the pieces.
+  A table stripes its rows, keeps its header in view while a long one scrolls, sorts by a column
+  (a click on its title, or `s` on a row), takes a totals row, draws a status as a pill and a
+  share as a small bar in a cell, and in a pane too narrow for its columns draws each row as a
+  card.
 - **Shipped scripts** (`providers/`): a jj change ledger, a monitor of Claude Code sessions, a board
   of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
   tokens they used. Each one's header gives the handler (or owner) registration
@@ -51,6 +55,12 @@ cargo build --release                           # or: nix build
 That is all the core needs: the binary is `target/release/margin`. `margin help setup` has the
 rest: pinning a build, PATH, projects, the daemon, Claude Code.
 
+Working on margin: `cargo test` never touches your real store. `.cargo/config.toml` sets
+`MARGIN_TEST_GUARD` for everything cargo starts, and margin then refuses the real store
+(`~/.local/state/margin`) with a message that names the fix; a test gives its own `MARGIN_HOME`
+or `--home`. So `cargo run -p margin` on the real store needs `MARGIN_TEST_GUARD=off`. The
+installed binary, and a dev build started by its path, never see the variable.
+
 ## Quick start
 
 By hand, in any directory:
@@ -65,6 +75,13 @@ margin open plan        # in Zellij: a split beside the tab you ran it from; els
 margin set plan t1 status done
 margin events           # what you did in the pane
 ```
+
+Typing an answer: in a one-line answer `Enter` sends. In a box of several rows (`--lines N`)
+`Enter` starts a line and `Alt-Enter` sends. In a form (`--fields`) `Tab` and `Shift-Tab` move
+between the fields, and `Enter` moves to the next and sends on the button. `Shift-Enter` is
+whatever your terminal sends for it: where the config maps it to Alt-Enter's bytes (ESC CR; in
+Ghostty `keybind = shift+enter=text:\x1b\r`, as on the author's machine) it sends too,
+elsewhere it starts a line. `Esc` leaves and keeps the draft.
 
 A timeline of who ran when, and a budget meter under it:
 

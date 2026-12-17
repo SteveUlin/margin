@@ -26,7 +26,7 @@ Bottom up; each file's `//!` header says more.
 | `retained` | Per-id state that survives a rewrite of the document: reconcile, insert and remove animations. |
 | `pen` | `Pen`: a grid, a clip and a ground as the one thing a component writes through (`g.pen(ground, clip)`). |
 | `parts` | Drawing primitives: pill, tag, token, help line, progress bar, sparkline, rule, frame, section (a titled box that folds to its two borders), status bar. Each takes a `Pen`; a pill names its colours in `Pill { fill, ink }`, a gradient in `Ramp { from, to }`. |
-| `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table. |
+| `widgets` | Dashboard pieces from one `Theme`: labelled rule, name badges, run strips, table (layout that squeezes the widest column first, header, cells for text, paths, diffs, pills and bars, and a row as a card for a narrow pane). |
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter: on braille or blocks, or with the marks as a picture. |
 | `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |
 | `timeline` | Who ran when: lanes of spans on one time axis, to the eighth of a cell, with a now line and a shape for each status. |
@@ -37,7 +37,7 @@ Bottom up; each file's `//!` header says more.
 | `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |
 | `edit` | The text editing model: a buffer that stays NFC and on grapheme boundaries, a cursor, a selection, a kill buffer, the readline key table, and a soft wrap that maps offsets to rows and columns. |
-| `controls` | Form controls, each a pure state machine (`handle(event, now)`) and a drawing: text field, text area, toggle, slider, choice with "other…", and a form with a focus order and validation. |
+| `controls` | Form controls, each a pure state machine (`handle(event, now)`) and a drawing: text field, text area, toggle, slider, choice with "other…", and a form with a focus order and validation. In a text area `Enter` starts a line and `Alt-Enter` submits (`EnterKey` swaps the two); in a form `Tab` and `Shift-Tab` move the focus both ways and `Enter` moves on, submitting on the button. `Shift-Enter` is whatever the terminal sends: one whose config maps it to `ESC CR` has made it an Alt-Enter, which `input`'s spec `enter_and_its_combinations_as_terminals_send_them` pins. |
 
 ## What every component guarantees
 
