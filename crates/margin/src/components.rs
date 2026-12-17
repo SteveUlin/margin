@@ -3643,6 +3643,55 @@ mod dash_tests {
         assert!(line("ingest").contains('✗') && line("step").contains('✓') && line("waits").contains('!'), "{text}");
     }
 
+    /// A line item's state mark is followed by a plain blank, never a `widgets::SYMBOL_SPACE` or
+    /// text: the blank is what lets a terminal draw the mark two cells wide, its large form
+    /// (ran 2026-12-16 in Ghostty 1.4.1-dev, bare and under Zellij 0.46.1: the circle check is 17 px
+    /// across 10 px cells before a blank and 10 px before a no-break space). Every mark of a
+    /// list sits in one column and the text in another, wrapped lines included.
+    #[test]
+    fn a_state_mark_is_followed_by_a_blank_and_the_text_keeps_one_column() {
+        let d = doc(1, json!([
+            {"type": "section", "id": "s", "title": "Steps", "children": [
+                {"type": "todo", "id": "t1", "text": "alpha step that is long enough to wrap onto a second line here", "status": "done"},
+                {"type": "todo", "id": "t2", "text": "alpha blocked", "status": "blocked"},
+                {"type": "todo", "id": "t3", "text": "alpha skipped", "status": "skipped"},
+                {"type": "todo", "id": "t4", "text": "alpha next", "status": "next"},
+                {"type": "todo", "id": "t5", "text": "alpha doing", "status": "doing"},
+                {"type": "todo", "id": "t6", "text": "alpha open"},
+                {"type": "status", "id": "s1", "text": "alpha pass", "state": "pass"},
+                {"type": "status", "id": "s2", "text": "alpha fail", "state": "fail"},
+                {"type": "claim", "id": "c1", "text": "alpha assumed"},
+                {"type": "row", "id": "r1", "glyph": "done", "text": "alpha ok"},
+                {"type": "row", "id": "r2", "glyph": "fail", "text": "alpha failed"},
+                {"type": "table", "id": "t", "columns": [{"key": "st", "kind": "state"}, {"key": "n"}], "children": [
+                    {"type": "tr", "id": "x", "cells": {"st": "done", "n": "alpha backup"}},
+                    {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "alpha mailer"}}]}]}]));
+        let marks = [icon::DONE, icon::BLOCKED, icon::SKIP, icon::UP, icon::TODO, icon::BULB];
+        for w in [60u16, 30] {
+            let (raw, _) = render_at(&d, w, false, 0.0);
+            let mut seen = 0;
+            let mut todo_cols = Vec::new();
+            for l in raw.lines() {
+                let cs: Vec<char> = l.chars().collect();
+                let Some(i) = cs.iter().position(|c| marks.iter().any(|m| m.starts_with(*c))) else { continue };
+                seen += 1;
+                assert_eq!(cs.get(i + 1), Some(&' '), "width {w}: the cell after the mark is a plain blank: {l:?}");
+                assert!(!l.contains(widgets::SYMBOL_SPACE), "width {w}: no no-break space on a line item: {l:?}");
+                if let Some(id) = ["t1 ", "t2 ", "t3 ", "t4 ", "t6 "].iter().find_map(|id| l.find(id)) {
+                    todo_cols.push((i, l[..id].chars().count()));
+                }
+            }
+            assert_eq!(seen, 12, "width {w}: every line item drew its mark:\n{raw}");
+            assert!(todo_cols.len() == 5 && todo_cols.iter().all(|c| *c == todo_cols[0]) && todo_cols[0].1 == todo_cols[0].0 + TX as usize, "width {w}: {todo_cols:?}\n{raw}");
+            // a wrapped step's second line starts under its first line's text
+            let ls: Vec<&str> = raw.lines().collect();
+            let first = ls.iter().position(|l| l.contains("t1 alpha")).unwrap();
+            let col = ls[first][..ls[first].find("alpha").unwrap()].chars().count();
+            let under: Vec<char> = ls[first + 1].chars().collect();
+            assert!(under[..col].iter().all(|c| *c == ' ') && under[col] != ' ', "width {w}:\n{raw}");
+        }
+    }
+
     #[test]
     fn bold_takes_the_emphasis_color_unless_the_line_has_its_own() {
         let d = doc(1, json!([

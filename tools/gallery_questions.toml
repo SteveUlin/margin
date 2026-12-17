@@ -159,21 +159,20 @@ pictures = ["tests/shot/questions/Q5.b.pr-44-table.png@1"]
 
 [[question]]
 id = "Q6"
-ask = "The circle check and circle x you called way too small: this page was showing the pull-request pictures at half size. At the terminal's real size (right; left is what you saw), are the marks big enough?"
-why = "They already fill the two cells a terminal gives a symbol in one row; anything bigger needs a mark that is two rows tall."
+ask = "The circle check and circle x on a plan's steps are already as big as a terminal draws a symbol in one line of text: should they become small pictures that fill the line's height, about 1.4 times the size (option b, a mock-up)?"
+why = "Bigger than today is real work: the marks stop being text, and show only where the terminal can draw pictures."
 applied = "a"
 status = "open"
-where = "tools/gallery.py: stored_picture (the page's fix). The marks: crates/margin/src/components.rs: icon::DONE, icon::BLOCKED, row_glyph; ColKind::State is two cells, the mark and a blank it grows into"
-pictures = ["tests/shot/questions/Q6.before.pr-44-table.png@1", "tests/shot/questions/Q5.b.pr-44-table.png@1"]
+where = "crates/margin/src/components.rs: the marks of todo, status, claim, row and a table's state cells (icon::DONE, icon::BLOCKED, row_glyph); the spec a_state_mark_is_followed_by_a_blank_and_the_text_keeps_one_column. Measured in Ghostty 1.4.1-dev, 10x27 px cells: 17 px across before a blank (today, bare and under Zellij), 10 px before a no-break space; no icon set's circle draws above 19 px"
 
 [[question.option]]
 key = "a"
-label = "Big enough at this size"
-note = "Nothing changes in margin; the page was the problem."
-pictures = []
+label = "Keep the marks as text"
+note = "Today's size: 17 px across in a 27 px line, the most the terminal gives a symbol."
+pictures = ["tests/shot/questions/Q6.a.line-items.png"]
 
 [[question.option]]
 key = "b"
-label = "Still too small: make them bigger"
-note = "Rows with a mark get two lines tall, or the mark becomes a small picture where the terminal can draw one."
-pictures = []
+label = "Draw the marks as pictures, filling the line"
+note = "A mock-up made from option a's shot, not drawn by margin: about 25 px across. Text stays in the same column."
+pictures = ["tests/shot/questions/Q6.b.line-items-picture-marks-mockup.png"]

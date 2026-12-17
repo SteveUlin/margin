@@ -281,7 +281,7 @@ def stored_picture(ref: str) -> tuple[str, int | None]:
     pixels divided by the scale of its shot. `--keep` stores gallery pictures (scale 2), but a
     look shot by a script under tests/shot/ is at scale 1, and divided by 2 it was on the page
     at half size (2026-12-16: the pull-request tables of Q4 and Q5, 5 px a cell where every
-    other picture has 10; sulin on their marks: "Way too small tho").
+    other picture has 10).
     """
     path, at, scale = ref.rpartition("@")
     if at and scale.isdigit() and int(scale) > 0:
