@@ -40,6 +40,13 @@ impl<'g> Pen<'g> {
         pen
     }
 
+    /// The same grid and clip on another ground, lent for as long as the returned pen lives: a
+    /// row with two grounds (a zebra stripe, a focus tint) writes its second ground through it.
+    /// Nothing is copied or painted.
+    pub fn on(&mut self, ground: Rgb) -> Pen<'_> {
+        Pen { g: &mut *self.g, clip: self.clip, ground }
+    }
+
     /// Paint `r`, as much of it as is inside the clip, with the ground.
     pub fn fill(&mut self, r: Rect) {
         self.g.fill(r.intersect(self.clip), Style::default().on(self.ground));
@@ -107,6 +114,25 @@ mod tests {
         assert_lines(
             &g.to_styled_text(&[("ground", ground), ("other", other), ("ink", ink)]),
             &[" bcdwx", "", "", ".aaabb..", "........", "", "a = ink on ground", "b = ink on other"],
+        );
+    }
+
+    /// `on` lends the same grid and clip with another ground, for a row with two grounds (a
+    /// zebra stripe, a focus tint): its writes land on that ground and inside the same clip, and
+    /// the pen it was lent from writes on its own ground again afterwards.
+    #[test]
+    fn on_lends_the_grid_and_clip_with_another_ground() {
+        let (ground, stripe, ink) = (Rgb(5, 5, 5), Rgb(7, 7, 7), Rgb(1, 1, 1));
+        let mut g = Grid::new(8, 2);
+        let mut pen = g.pen(ground, Rect::new(1, 0, 6, 2));
+        let mut row = pen.on(stripe);
+        assert_eq!(row.clip, Rect::new(1, 0, 6, 2), "the clip is lent unchanged");
+        row.fill(Rect::new(0, 1, 8, 1));
+        row.put(0, 0, "abc", Style::fg(ink).on(ground));
+        pen.put(3, 0, "xyz", Style::fg(ink));
+        assert_lines(
+            &g.to_styled_text(&[("ground", ground), ("stripe", stripe), ("ink", ink)]),
+            &[" bcxyz", "", "", ".aabbb..", ".cccccc.", "", "a = ink on stripe", "b = ink on ground", "c = - on stripe"],
         );
     }
 
