@@ -212,7 +212,7 @@ unfocused: A filled form with keys elsewhere. Everything calm, nothing lit.
 running-failed-waiting: The last 45 minutes with a running span, a failed one (ends in ✗) and a waiting one (shaded). Each status should read by shape as well as colour. The tester's first span is an 18-second failure just before its long bar: it must show as a red ✗ at every width that has a track, however little of a cell it covers. Too narrow, each lane becomes one summary line.
 selected: The same with one span selected. Check the selection stands out without hiding its neighbours.
 at-rest: The same with motion off. Running spans must still read as running.
-finished-run: A run that already ended. Ticks count from its start (0, 10m), with no "now" line.
+finished-run: A run that already ended. Ticks count from its start (0m, 10m), with no "now" line. Too narrow for a tick inside the run, the axis names its two ends: "0" over where it began and its length ("40m") ending where it ended.
 many-lanes: More lanes than rows. Lanes with work still going keep their rows and the last row counts the rest.
 max-lanes: Capped at three lanes on purpose. Check the "and N more" row.
 no-spans: Nothing to show. Check it is a tidy empty state.

@@ -15,7 +15,8 @@
 //! - **The window** is the last so many seconds up to `now`, a fixed range, or whatever holds
 //!   every span ([`Window`]). While `now` is inside it the ticks are ages (`-10m`, `now`) and a
 //!   thin line marks `now`; a window that ended before `now` is a finished run, and its ticks
-//!   count from its start (`0`, `10m`).
+//!   count from its start (`0m`, `10m`); on a track too short for a tick inside the run they
+//!   are its two ends, `0` and how long it ran (`40m`).
 //! - **A status is a colour and a shape** ([`Status`], [`Look`]): a finished span is a solid
 //!   bar, a failed one ends in `✗`, a waiting one is a shade, a cancelled one a thin line, and a
 //!   running one reaches the `now` line with its elapsed time after it.
@@ -876,6 +877,12 @@ impl<'a> Timeline<'a> {
                 place(g, cell_of(self.now - k * step), &format!("-{}", tick_text(k * step, step)), style);
                 k += 1.0;
             }
+        } else if step >= p.t1 - p.t0 {
+            // no tick falls inside the run: its two ends, where it began and how long it ran.
+            // The origin alone, in the unit of a step longer than the run, gave no scale
+            let total = dur_short(p.t1 - p.t0);
+            place(g, 0, "0", style);
+            place(g, cells.saturating_sub(width(&total)), &total, style);
         } else {
             let mut k = 0.0;
             while p.t0 + k * step <= p.t1 && k < 4096.0 {
@@ -1260,6 +1267,56 @@ mod tests {
         // one that has a cell of its own is drawn as before: an eighth-block, no wider than it was
         let (got, _) = shot(vec![sp("", 410.0, Some(420.0), Failed), sp("", 520.0, Some(700.0), Ok)]);
         assert_eq!(got.lines().nth(1).unwrap().trim_end(), "t           ✗      ▌", "{got}");
+    }
+
+    /// A finished run on a track too short for a tick inside it names its two ends: `0` where
+    /// it began and how long it ran where it ended. The one tick that fitted was the origin in
+    /// the unit of a step longer than the run, a lone `0h` over a 40-minute run that said
+    /// nothing about the track's scale (the gallery's `finished-run` picture at 20 cells,
+    /// 2026-12-17).
+    #[test]
+    fn a_finished_run_too_narrow_for_ticks_names_its_start_and_its_length() {
+        use Status::{Failed, Ok};
+        let lanes = vec![
+            Lane { label: "lead", spans: vec![sp("plan", 0.0, Some(360.0), Ok), sp("review", 1800.0, Some(2400.0), Ok)] },
+            Lane { label: "builder", spans: vec![sp("build", 390.0, Some(1260.0), Failed), sp("build", 1320.0, Some(1770.0), Ok)] },
+        ];
+        let tl = Timeline { motion: Motion::off(), ..Timeline::new(&lanes, 2760.0) };
+        let (g, lay) = draw(&tl, 20);
+        assert!(!lay.summary, "13 cells of track: still a track");
+        assert_lines(
+            &g.to_styled_text(&names()),
+            &[
+                "       0         40m",
+                "lead      plan  ▊",
+                "build…   ▏  ✗▉▏ ▋",
+                "",
+                "aaaaaaabaaaaaaaaabbb",
+                "ccccaaaddaeeeeaafddd",
+                "ccccccaaaghhijklmaaa",
+                "",
+                "a = - on ground",
+                "b = grey0 on ground",
+                "c = grey2 on ground",
+                "d = ok text on ok band",
+                "e = ok label on ground",
+                "f = ground on ok band",
+                "g = ground on failed band (even lane)",
+                "h = failed text on failed band (even lane)",
+                "i = failed text on failed band (even lane) bold",
+                "j = failed band (even lane) on ground",
+                "k = ground on ok band (even lane)",
+                "l = ok text on ok band (even lane)",
+                "m = ok band (even lane) on ground",
+            ],
+        );
+        // with room for a tick inside the run the ticks count from its start, as before
+        let (g, _) = draw(&tl, 44);
+        assert_eq!(g.to_text().lines().next().unwrap().trim(), "0m           15m           30m");
+        // a run of exactly one step: the same two ends, not an origin alone
+        let hour = vec![Lane { label: "lead", spans: vec![sp("", 0.0, Some(3600.0), Ok)] }];
+        let (g, _) = draw(&Timeline { motion: Motion::off(), ..Timeline::new(&hour, 7200.0) }, 20);
+        assert_eq!(g.to_text().lines().next().unwrap(), "     0          1h00");
     }
 
     /// For any lanes and window: every failed span that touches the window owns a cell of its
