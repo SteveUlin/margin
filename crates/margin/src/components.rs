@@ -623,13 +623,6 @@ pub fn indent(depth: usize) -> u16 {
     1 + 2 * depth.min(6) as u16
 }
 
-fn new_grid(w: u16, h: u16, ground: Rgb) -> Grid {
-    let mut g = Grid::new(w, h);
-    let a = g.area();
-    g.fill(a, Style::default().on(ground));
-    g
-}
-
 /// The first `rows` rows of `g`, `top` blank rows of `ground` above them: a grid cut to what
 /// was drawn, or lowered under a gap.
 fn reframe(g: &Grid, rows: u16, top: u16, ground: Rgb) -> Grid {
@@ -1917,10 +1910,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
             }
             if used < a.h {
-                let mut cut = new_grid(w, used, g0);
-                let ca = cut.area();
-                cut.blit(&g, 0, used, 0, 0, ca);
-                g = cut;
+                g = reframe(&g, used, 0, g0);
             }
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
         }
@@ -2589,10 +2579,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         y += 1;
     }
     if y < a.h {
-        let mut cut = new_grid(w, y, g0);
-        let ca = cut.area();
-        cut.blit(&g, 0, y, 0, 0, ca);
-        g = cut;
+        g = reframe(&g, y, 0, g0);
     }
     let mut buttons = Vec::new();
     if cx.mouse && b.opt("target").is_some() {
