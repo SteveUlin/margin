@@ -1127,7 +1127,8 @@ fn quote_depth(b: &Block) -> u16 {
 /// `,`, `.` or `:`, before a `.` or the `-` of `->`). Never inside a run of letters, digits and
 /// `_`, never inside a two-character operator (`->`, `::`, `=>`, `==` and their kin), never
 /// before a blank (blanks at a break end the row before) or a zero-width mark. A token wider
-/// than the row is cut where the row ends. The rows are an exact partition of the line's
+/// than a whole row is cut where the current row ends, so it never leaves a short keyword alone
+/// on the row above its first piece. The rows are an exact partition of the line's
 /// characters, because the highlighter's roles are looked up by character offset; no hanging
 /// indent, for the same reason. A character wider than `max` takes a row of its own.
 pub(crate) fn code_wrap(s: &str, max: usize) -> Vec<String> {
@@ -1173,6 +1174,12 @@ pub(crate) fn code_rows(chars: &[char], max: usize) -> Vec<usize> {
         let w = cw(chars[i]);
         if used + w > max && i > s {
             let b = (s + 1..=i).rev().find(|&b| breaks_before(b)).unwrap_or(i);
+            // the token the next row would start with, up to its own next break (blanks after
+            // it hang): when it is wider than a whole row it is cut anyway, so cut it where this
+            // row ends rather than leave a short keyword alone above it
+            let next = (b + 1..chars.len()).find(|&j| breaks_before(j)).unwrap_or(chars.len());
+            let token_w: usize = chars[b..next].iter().rev().skip_while(|c| c.is_whitespace()).map(|&c| cw(c)).sum();
+            let b = if token_w > max { i } else { b };
             out.push(b - s);
             s = b;
             used = chars[s..i].iter().map(|&c| cw(c)).sum();
@@ -4545,6 +4552,13 @@ mod code_wrap_tests {
         // an identifier longer than the row is cut where the row ends
         let long = "a".repeat(60);
         assert_eq!(code_wrap(&long, 20), [&long[..20], &long[20..40], &long[40..]]);
+        // a token that would not fit a row of its own either is cut where the current row ends,
+        // so no row holds only a short keyword above a mid-word cut. Seen in the code board
+        // picture (2026-12-17): "fn" alone, then "the_fifth_retry_waits_thirty_two_second"
+        let id40 = "the_fifth_retry_waits_thirty_two_seconds";
+        assert_eq!(code_wrap(&format!("fn {id40}"), 39), [format!("fn {}", &id40[..36]), id40[36..].to_string()]);
+        // one that fits a row of its own still moves to the next row whole
+        assert_eq!(code_wrap(&format!("let x = {}", &id40[..15]), 20), ["let x = ", &id40[..15]]);
         // a line that fits, and an empty one, are one row
         assert_eq!(code_wrap("ok", 20), ["ok"]);
         assert_eq!(code_wrap("", 20), [""]);
@@ -4582,12 +4596,23 @@ mod code_wrap_tests {
             for r in &rows {
                 assert!(width(r) <= max, "case {case}: a row is wider than {max}: {r:?} in {rows:?}");
             }
-            for pair in rows.windows(2) {
-                let (a, b) = (pair[0].chars().last().unwrap(), pair[1].chars().next().unwrap());
-                let word = |c: char| c.is_alphanumeric() || c == '_';
-                if word(a) && word(b) {
+            // each cut, as a character offset into the line; the word around a cut is measured in
+            // the whole line, since a word wider than the row can run across three rows
+            let chars: Vec<char> = s.chars().collect();
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            let mut k = 0;
+            for r in &rows[..rows.len() - 1] {
+                k += r.chars().count();
+                if word(chars[k - 1]) && word(chars[k]) {
                     // only a word that alone is wider than the row is cut
-                    let run_w: usize = pair[0].chars().rev().take_while(|&c| word(c)).chain(pair[1].chars().take_while(|&c| word(c))).map(|c| width(c.encode_utf8(&mut [0u8; 4]))).sum();
+                    let (mut a, mut b) = (k, k);
+                    while a > 0 && word(chars[a - 1]) {
+                        a -= 1;
+                    }
+                    while b < chars.len() && word(chars[b]) {
+                        b += 1;
+                    }
+                    let run_w: usize = chars[a..b].iter().map(|c| width(c.encode_utf8(&mut [0u8; 4]))).sum();
                     assert!(run_w > max, "case {case}: a word that fits is cut at {max}: {rows:?}");
                 }
             }
