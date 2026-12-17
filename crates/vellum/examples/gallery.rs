@@ -45,7 +45,7 @@ use vellum::select::{self, Look, Selection};
 use vellum::style::Style;
 use vellum::term::{Modes, Terminal};
 use vellum::timeline::{Lane, Span, Status, Timeline, TimelineStyle, Window};
-use vellum::widgets::{self, Align, Column, Outcome, Piece, Slot, Theme, WhoOverride};
+use vellum::widgets::{self, Align, BarCell, Column, Outcome, Piece, PillCell, Slot, Theme, WhoOverride};
 
 const P: &Palette = &EVERFOREST;
 /// The ground every component is handed.
@@ -250,6 +250,31 @@ impl Stage {
         }
     }
 
+    /// Four rows of a status table: a name, a soft status pill and a bar with its share,
+    /// striped, the second row selected. What a pill and a bar are seen beside.
+    fn status_rows(&mut self) {
+        let th = th();
+        let slots = widgets::table_layout(&status_cols(), self.w);
+        let rows = [
+            ("checkout", "merged", P.purple, 1.0f32),
+            ("search", "open", P.green, 0.45),
+            ("auth", "failing", P.red, 0.1),
+            ("thumbnails", "draft", P.grey1, 0.0),
+        ];
+        for (i, (name, status, color, frac)) in rows.iter().enumerate() {
+            let y = self.y + i as u16;
+            let ground = widgets::table_row_ground(&th, i, i == 1, GROUND);
+            self.g.fill(Rect::new(self.x, y, widgets::table_width(&slots), 1).intersect(self.clip), Style::default().on(ground));
+            for s in &slots {
+                match s.col {
+                    0 => widgets::table_cell(&mut self.g, self.x, y, *s, Align::Left, vec![(name.to_string(), Style::fg(P.fg))], ground, self.clip),
+                    1 => widgets::table_pill(&mut self.g, self.x, y, *s, Align::Left, &soft_pill(status, *color, ground), ground, self.clip),
+                    _ => widgets::table_bar(&mut self.g, self.x, y, *s, &bar_cell(*frac, &format!("{:.0}%", frac * 100.0)), ground, self.clip),
+                }
+            }
+        }
+    }
+
     /// Take the snapshot, count what the component left bare or spilled, and paint the mat.
     fn finish(&mut self) {
         self.text = self.snapshot();
@@ -367,7 +392,8 @@ impl Entry {
 /// · `over` nothing, it draws over a ground the caller painted · `owns(r)` nothing, it claims `r`
 /// · `text` a string · `kitty` an escape sequence for the slot · `after_strip` and
 /// `table(cols, theme, selected)` are `over` with the neighbours the component is seen beside;
-/// `under_table(cols, theme)` is `over` with a table's header and rows above it.
+/// `under_table(cols, theme)` is `over` with a table's header and rows above it, and
+/// `status_rows` `over` with the rows of a status table around the first row's cell.
 macro_rules! entry {
     ($kind:ident $(($($arg:expr),*))?, $name:literal, $state:literal, $sizes:expr, |$s:ident| $call:expr) => {
         Entry { name: $name, state: $state, call: stringify!($call), sizes: $sizes, zellij: false, draw: |$s: &mut Stage| entry!(@$kind $(($($arg),*))? $s, $call) }
@@ -435,6 +461,11 @@ macro_rules! entry {
         let slots = widgets::table_layout(&$cols, $s.w);
         let used = widgets::table_header(&mut $s.g, $s.x, $s.y, &$cols, &slots, &$th, GROUND, $s.clip);
         $s.table_rows(&$cols, &$th, None, used);
+        let _ = $call;
+    }};
+    (@status_rows $s:ident, $call:expr) => {{
+        $s.ground();
+        $s.status_rows();
         let _ = $call;
     }};
     (@table($cols:expr, $th:expr, $selected:expr) $s:ident, $call:expr) => {{
@@ -649,6 +680,26 @@ fn sorted(by: usize, dir: widgets::Sort) -> Vec<Column> {
 /// The review table's totals: how many rows, what stands out, and the runs that failed.
 fn totals() -> Vec<Vec<Piece>> {
     vec![vec![("4".into(), Style::fg(P.fg))], vec![("open, 1 failing".into(), Style::fg(P.fg))], Vec::new(), vec![("4/18".into(), Style::fg(P.red))]]
+}
+
+/// A status pill as a table draws it: the status's colour as text on a faint wash of it.
+fn soft_pill(text: &str, color: Rgb, ground: Rgb) -> PillCell<'_> {
+    PillCell { text, mark: "", look: Pill { fill: color.mix(ground, 0.78), ink: color }, accent: color, short: false }
+}
+
+/// A bar cell `frac` full with its label, in a column whose widest label is `100%`.
+fn bar_cell(frac: f32, label: &str) -> BarCell<'_> {
+    BarCell { frac, label, label_w: 4, fill: Ramp { from: P.blue, to: P.blue }, track: P.bg4, ink: P.fg }
+}
+
+/// The columns of the status table: a name, a status pill (down to its mark), a bar with its
+/// share (down to the share alone).
+fn status_cols() -> Vec<Column> {
+    vec![
+        Column { natural: 16, min: 6, flex: true, ..Default::default() },
+        Column { natural: 9, min: 1, ..Default::default() },
+        Column { natural: widgets::bar_cell_width(4), min: 4, ..Default::default() },
+    ]
 }
 
 /// The same columns with no titles: the header is its rule alone.
@@ -891,6 +942,10 @@ const STATUS: [(u16, u16); 3] = [(64, 1), (40, 1), (18, 1)];
 const STRIP: [(u16, u16); 3] = [(32, 1), (24, 1), (8, 1)];
 const CHART: [(u16, u16); 3] = [(48, 8), (30, 7), (10, 4)];
 const TABLE_AT: [(u16, u16); 3] = [(64, 6), (44, 6), (18, 6)];
+/// A pill cell: wider than the pill, exactly the pill, and too narrow for it.
+const PILL_AT: [(u16, u16); 3] = [(16, 1), (9, 1), (5, 1)];
+/// A bar cell: wider than it wants, what it wants, and too narrow for a bar.
+const CELL_BAR_AT: [(u16, u16); 3] = [(24, 1), (15, 1), (7, 1)];
 const PICTURE: [(u16, u16); 3] = [(24, 6), (12, 3), (4, 1)];
 const FIELD: [(u16, u16); 3] = [(32, 1), (20, 1), (8, 1)];
 const AREA: [(u16, u16); 3] = [(32, 4), (20, 4), (9, 3)];
@@ -962,6 +1017,14 @@ fn entries() -> Vec<Entry> {
         entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "soft", Fixed(PILL_AT), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &soft_pill("failing", P.red, GROUND), GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "solid", Fixed(PILL_AT), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &PillCell { text: "merged", mark: "", look: Pill { fill: P.purple, ink: P.bg0 }, accent: P.purple, short: false }, GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "right-with-a-mark", Fixed(PILL_AT), |s| widgets::table_pill(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, &PillCell { mark: "✓", ..soft_pill("approved", P.green, GROUND) }, GROUND, s.clip)),
+        entry!(status_rows, "widgets::table_pill", "in-rows", Fixed([(46, 4), (30, 4), (14, 4)]), |s| widgets::table_pill(&mut s.g, s.x, s.y, widgets::table_layout(&status_cols(), s.w)[1], Align::Left, &soft_pill("merged", P.purple, GROUND), GROUND, s.clip)).zellij(),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "partial", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.45, "45%"), GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "full", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(1.0, "100%"), GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "empty", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.0, "0%"), GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "a-count", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &BarCell { label_w: 5, ..bar_cell(0.3, "3/10") }, GROUND, s.clip)),
         entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th(), GROUND, s.clip)).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th(), GROUND, s.clip)),
         entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g, s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)).zellij(),

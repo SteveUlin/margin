@@ -147,9 +147,9 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "rule", about: "a horizontal line: a break between parts of a dashboard", children: false, action: "",
         fields: &[("text", Ty::Text, "a label inset at the left")] },
     Kind { name: "table", about: "a table: a header and aligned columns; its children are tr rows", children: true, action: "",
-        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red), align?: left right center, width?: cells, optional?: true marks a column a narrow table can do without: with cards: false it is dropped first, rightmost first; otherwise the rows become cards before any column is dropped, wrap?: true to wrap its text in the column over up to 3 lines instead of cutting it to one (a number: that many lines; the focused row always shows all of it), summary?: true on a runs column to end each strip with its failure count such as 1/6, total?: sum count avg min max, this column's cell in the table's totals row, computed from its rows: count counts the cells that hold something (any column); the others read the numbers of a text or num column and print the result as the column prints them (the same fraction, unit and currency mark; cells in different units have no total), and sum adds a diff column's two counts}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("sort", Ty::Text, "the order the rows are drawn in until the reader sorts them himself: a column's key, smallest first, or the key and desc for largest first (\"age\", \"score desc\"). Numbers and quantities sort as numbers (35m before 2h), text without case, an empty cell last either way. The rows stay as written; in the pane a click on a column's title or s on a row sorts by another column, and that choice is the pane's, kept across updates. Not in a table with a graph column"), ("totals", Ty::Any, "the cells of a totals row under the last row, an object keyed by column key: {\"title\": \"Total\", \"lines\": 1204}. Drawn in bold under a thin rule, each cell in its column, never striped or sorted, and kept at the bottom of the pane while a long table scrolls. A column can compute its own cell instead (the column's total: sum count avg min max); a cell given here wins over a computed one"), ("cards", Ty::Bool, "true: draw each row as a card of a few lines (the title, the short cells, long text under them) at any width; false: never, a narrow pane drops the optional columns from the right and then cuts text. Default: cards as soon as the pane is too narrow to show every column, so nothing is hidden"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+        fields: &[("columns", Ty::Any, "list of {key, title?, kind?: text num who id runs age state graph path diff pill bar (default text; graph: lanes joining each row to the rows its after names, no cells; path: a file path with an optional :line, its directories dim and cut from the left so the file name and line always show; diff: lines added and removed as +128 -41 in green and red; pill: a status word on a soft pill in the status's color; bar: a share as a small bar with its number beside it), align?: left right center, width?: cells, optional?: true marks a column a narrow table can do without: with cards: false it is dropped first, rightmost first; otherwise the rows become cards before any column is dropped, wrap?: true to wrap its text in the column over up to 3 lines instead of cutting it to one (a number: that many lines; the focused row always shows all of it), summary?: true on a runs column to end each strip with its failure count such as 1/6, total?: sum count avg min max, this column's cell in the table's totals row, computed from its rows: count counts the cells that hold something (any column); the others read the numbers of a text or num column and print the result as the column prints them (the same fraction, unit and currency mark; cells in different units have no total), and sum adds a diff column's two counts, colors?: on a pill column, the color of each word as an object {\"merged\": \"purple\", \"draft\": \"grey\"}: palette names or #rrggbb (the usual status words have colors already: ok done merged approved passing green, fail failed failing error blocked red, running pending review waiting yellow, draft closed skipped grey), color?: on a bar column, the color of its bars (default blue)}"), ("zebra", Ty::Bool, "false: no stripes on alternate rows (default: config dashboard.zebra, on)"), ("empty", Ty::Text, "shown while it has no rows"), ("sort", Ty::Text, "the order the rows are drawn in until the reader sorts them himself: a column's key, smallest first, or the key and desc for largest first (\"age\", \"score desc\"). Numbers and quantities sort as numbers (35m before 2h), text without case, an empty cell last either way. The rows stay as written; in the pane a click on a column's title or s on a row sorts by another column, and that choice is the pane's, kept across updates. Not in a table with a graph column"), ("totals", Ty::Any, "the cells of a totals row under the last row, an object keyed by column key: {\"title\": \"Total\", \"lines\": 1204}. Drawn in bold under a thin rule, each cell in its column, never striped or sorted, and kept at the bottom of the pane while a long table scrolls. A column can compute its own cell instead (the column's total: sum count avg min max); a cell given here wins over a computed one"), ("cards", Ty::Bool, "true: draw each row as a card of a few lines (the title, the short cells, long text under them) at any width; false: never, a narrow pane drops the optional columns from the right and then cuts text. Default: cards as soon as the pane is too narrow to show every column, so nothing is hidden"), ("rows", Ty::Text, "a dataset's name (margin data add): each of its records is a row, read by the pane when it draws; the table then holds no tr children of its own. A record's fields are the cells, by column key; its target and detail fields are the row's"), ("key", Ty::Text, "with rows: the record field that names a row (default id). The row's id is <table id>-<value>, so the focus and actions follow the record; records sharing a value are one row, the newest"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "tr", about: "one table row, only inside a table; give it a stable id so a rewrite reconciles", children: false, action: "open (enter, or a click on the › a table row with a target ends in)",
-        fields: &[("cells", Ty::Any, "object keyed by column key: text (**bold** `code` @[name]), a number, a name (who), an id, a list of ok fail skip running or null (runs), an RFC 3339 time (age), a row glyph name (state), a file path such as src/util.rs:41 (path), a list of two counts [added, removed] or text such as +128 -41 (diff)"), ("target", Ty::Text, "URL or mg: token, opened on click"), ("detail", Ty::Text, "longer text about the row, shown in the detail panel (d)"), ("after", Ty::Any, LINKS_NOTE), ("actions", Ty::Any, ACTIONS_NOTE)] },
+        fields: &[("cells", Ty::Any, "object keyed by column key: text (**bold** `code` @[name]), a number, a name (who), an id, a list of ok fail skip running or null (runs), an RFC 3339 time (age), a row glyph name (state), a file path such as src/util.rs:41 (path), a list of two counts [added, removed] or text such as +128 -41 (diff), a status word (pill), a share from 0 to 1 or [n, max] (bar: 0.45 draws a bar and 45%, [3, 10] a bar and 3/10). In a text column one cell can be a pill or a bar by itself: {\"pill\": \"blocked\", \"color\": \"red\"} or {\"bar\": [3, 10]}, color optional; in a pill or bar column the same object gives one cell its own color"), ("target", Ty::Text, "URL or mg: token, opened on click"), ("detail", Ty::Text, "longer text about the row, shown in the detail panel (d)"), ("after", Ty::Any, LINKS_NOTE), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "runs", about: "a run strip: the last n outcomes as small squares, oldest left, a cross for a failure", children: false, action: "",
         fields: &[("label", Ty::Text, "text at the left: what ran"), ("values", Ty::Any, "list of ok fail skip running, or null for no run"), ("summary", Ty::Bool, "end with a count such as 2/20 failed"), ("data", Ty::Text, "a dataset's name (margin data add): the outcomes are read from its newest records instead of values"), ("y", Ty::Text, "with data: the record field holding ok fail skip running (default outcome)"), ("last", Ty::Num, "with data: how many of the newest records to read (default: as many as fit)")] },
     Kind { name: "plot", about: "a plot drawn in the pane: lines, an area, bars, columns, a histogram, sparklines or heat strips", children: false, action: "",
@@ -258,7 +258,7 @@ pub fn coerce(kind_name: &str, field: &str, raw: &str) -> Value {
 }
 
 /// A table column's kinds: how its cells are read and drawn.
-pub const COL_KINDS: &[&str] = &["text", "num", "who", "id", "runs", "age", "state", "graph", "path", "diff"];
+pub const COL_KINDS: &[&str] = &["text", "num", "who", "id", "runs", "age", "state", "graph", "path", "diff", "pill", "bar"];
 /// What a column's `total` can compute over its rows for the table's totals row.
 pub const TOTAL_FNS: &[&str] = &["sum", "count", "avg", "min", "max"];
 const ALIGNS: &[&str] = &["left", "right", "center"];
@@ -277,6 +277,19 @@ fn check_runs(v: &Value, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The palette names a board can color a pill or a bar with (theme.rs `color`).
+const COLOR_NAMES: &str = "red orange yellow green aqua blue purple grey";
+
+/// Is `v` a color a board can name: a palette name or `#rrggbb`?
+fn is_color(v: &Value) -> bool {
+    v.as_str().is_some_and(|c| crate::theme::color(&vellum::color::EVERFOREST, c).is_some())
+}
+
+/// A bar's value: a share as one number, or `[n, max]` with a max above zero.
+fn is_bar_value(v: &Value) -> bool {
+    v.is_number() || v.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|n| n.is_number()) && a[1].as_f64().is_some_and(|m| m > 0.0))
+}
+
 /// A table's columns as (key, kind), checked: a list of objects, each with a unique `key`, a
 /// known `kind` and `align`, a positive `width`.
 pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
@@ -291,7 +304,7 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
             return Err(format!("{id}: two columns share the key {key:?}"));
         }
         for f in o.keys() {
-            let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap", "total"];
+            let known = ["key", "title", "kind", "align", "width", "optional", "summary", "wrap", "total", "colors", "color"];
             if !known.contains(&f.as_str()) {
                 return Err(format!("{id}: column {key:?} has an unknown field {f:?}{}; its fields: {}", did_you_mean(f, known.iter().copied()), known.join(" ")));
             }
@@ -331,6 +344,24 @@ pub fn check_columns(table: &Block) -> Result<Vec<(String, String)>, String> {
             }
             Some(Value::String(_)) => {}
             Some(x) => return Err(format!("{id}: column {key:?} total must be one of {}, got {x}", TOTAL_FNS.join(" "))),
+        }
+        match o.get("colors") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(m)) if kind == "pill" => {
+                for (word, c) in m {
+                    if !is_color(c) {
+                        return Err(format!("{id}: column {key:?} colors: {word:?} is {c}, which is no color; use {COLOR_NAMES} or #rrggbb"));
+                    }
+                }
+            }
+            Some(Value::Object(_)) => return Err(format!("{id}: column {key:?} colors: only a pill column colors its words (this one is {kind}); one cell of a text column can be {{\"pill\": word, \"color\": name}}")),
+            Some(x) => return Err(format!("{id}: column {key:?} colors must be an object of word: color, such as {{\"merged\": \"purple\"}}, got {x}")),
+        }
+        match o.get("color") {
+            None | Some(Value::Null) => {}
+            Some(c) if !is_color(c) => return Err(format!("{id}: column {key:?} color {c} is no color; use {COLOR_NAMES} or #rrggbb")),
+            Some(_) if kind != "bar" => return Err(format!("{id}: column {key:?} color: only a bar column has one color (this one is {kind}); a pill column takes colors, an object of word: color")),
+            Some(_) => {}
         }
         match o.get("summary") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => {}
@@ -419,7 +450,29 @@ fn check_cells(row: &Block, cols: &[(String, String)]) -> Result<(), String> {
         } else if kind == "diff" && cell.is_array() {
             let counts = cell.as_array().filter(|a| a.len() == 2 && a.iter().all(|n| n.is_u64()));
             counts.ok_or_else(|| format!("{}: cell {k:?} must be [added, removed], two whole numbers, or text such as \"+128 -41\", got {cell}", row.id))?;
-        } else if cell.is_object() || (cell.is_array() && kind != "runs") {
+        } else if let Some(o) = cell.as_object() {
+            let id = &row.id;
+            if !matches!(kind.as_str(), "text" | "pill" | "bar") {
+                return Err(format!("{id}: cell {k:?} is an object, and only a text, pill or bar column draws one as a pill or a bar (this column is {kind})"));
+            }
+            if let Some(f) = o.keys().find(|f| !["pill", "bar", "color"].contains(&f.as_str())) {
+                return Err(format!("{id}: cell {k:?} has an unknown field {f:?}{}; a cell object is {{\"pill\": word, \"color\"?: name}} or {{\"bar\": share, \"color\"?: name}}", did_you_mean(f, ["pill", "bar", "color"])));
+            }
+            match (o.get("pill"), o.get("bar")) {
+                (Some(p), None) if p.is_string() || p.is_number() => {}
+                (Some(p), None) => return Err(format!("{id}: cell {k:?} pill must be a word, got {p}")),
+                (None, Some(b)) if is_bar_value(b) => {}
+                (None, Some(b)) => return Err(format!("{id}: cell {k:?} bar must be a share from 0 to 1 or [n, max], got {b}")),
+                _ => return Err(format!("{id}: cell {k:?} must name one of pill or bar, got {cell}")),
+            }
+            if let Some(c) = o.get("color").filter(|c| !c.is_null() && !is_color(c)) {
+                return Err(format!("{id}: cell {k:?} color {c} is no color; use {COLOR_NAMES} or #rrggbb"));
+            }
+        } else if kind == "bar" && !cell.is_null() {
+            if !is_bar_value(cell) {
+                return Err(format!("{}: cell {k:?} must be a share from 0 to 1 or [n, max] with a max above zero, got {cell}", row.id));
+            }
+        } else if cell.is_array() && kind != "runs" {
             return Err(format!("{}: cell {k:?} must be text or a number, got {cell}", row.id));
         }
     }
@@ -1392,6 +1445,22 @@ mod tests {
         let e = d.clone().apply(&set("prs", "columns", json!([{"key": "pr"}]))).unwrap_err();
         assert!(e.contains("names no column"), "dropping a column its rows still fill is refused: {e}");
         assert!(schema_text(Some("tr")).unwrap().contains("cells") && schema_text(Some("row")).unwrap().contains("who"));
+        // pills and bars: column kinds, their colors, and a cell that is one by itself
+        let dressed = |cols: serde_json::Value, cells: serde_json::Value| {
+            let d: Doc = serde_json::from_value(json!({"id": "d", "rev": 1, "blocks": [{"type": "table", "id": "t", "columns": cols, "children": [{"type": "tr", "id": "r", "cells": cells}]}]})).unwrap();
+            check_block(&d.blocks[0])
+        };
+        let cols = json!([{"key": "n"}, {"key": "st", "kind": "pill", "colors": {"merged": "purple", "odd": "#aabbcc"}}, {"key": "b", "kind": "bar", "color": "green"}, {"key": "ci", "kind": "runs"}]);
+        assert_eq!(dressed(cols.clone(), json!({"n": {"pill": "hot", "color": "red"}, "st": "merged", "b": 0.4})), Ok(()));
+        assert_eq!(dressed(cols.clone(), json!({"n": {"bar": [3, 10]}, "st": {"pill": "x"}, "b": [3, 10]})), Ok(()));
+        for bad in [json!({"b": "half"}), json!({"b": [1, 0]}), json!({"b": [1, 2, 3]}), json!({"n": {"pill": "a", "bar": 1}}), json!({"n": {"pil": "a"}}), json!({"n": {"pill": "a", "color": "plaid"}}), json!({"n": {}}), json!({"ci": {"pill": "a"}}), json!({"n": {"bar": "x"}})] {
+            assert!(dressed(cols.clone(), bad.clone()).is_err(), "{bad}");
+        }
+        let e = dressed(json!([{"key": "st", "kind": "pill", "colors": {"merged": "plaid"}}]), json!({})).unwrap_err();
+        assert!(e.contains("\"merged\" is \"plaid\", which is no color"), "{e}");
+        assert!(dressed(json!([{"key": "st", "colors": {"a": "red"}}]), json!({})).is_err(), "only a pill column has colors");
+        assert!(dressed(json!([{"key": "st", "kind": "pill", "color": "red"}]), json!({})).is_err(), "only a bar column has a color");
+        assert!(dressed(json!([{"key": "b", "kind": "bar", "color": "nope"}]), json!({})).is_err());
     }
 
     #[test]

@@ -9,6 +9,7 @@
 use crate::color::{Palette, Rgb};
 use crate::grid::Grid;
 use crate::layout::Rect;
+use crate::parts::{self, Pill, Ramp};
 use crate::style::Style;
 use crate::text::{graphemes, width};
 use std::collections::HashMap;
@@ -948,8 +949,12 @@ pub fn table_card(th: &Theme, cols: &[Column], lay: &CardLayout, cells: &[Vec<Pi
             Align::Center => (pad / 2, pad - pad / 2),
         };
         let mut out = Vec::new();
+        // an empty cell has nothing to name: its label's cells stay blank, so the cells after
+        // it keep their place from card to card (a totals card read `Reviews` over no number,
+        // in a shot at 44 columns, 2026-12-16)
         if label && c.label && !c.title.is_empty() {
-            out.push((format!("{} ", c.title), Style::fg(th.header)));
+            let named = format!("{} ", c.title);
+            out.push(if ps.is_empty() { blank(width(&named)) } else { (named, Style::fg(th.header)) });
         }
         out.push(blank(before));
         let marks = !ps.is_empty();
@@ -1123,6 +1128,133 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
     // `rule` owns its cells and cuts a wide glyph at the table's edge
     rule(g, x0, y, w, "", th, ground, clip);
     1 + titled as u16
+}
+
+/// A table cell that is a status pill: a word on a coloured body ([`parts::pill`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PillCell<'a> {
+    /// The pill's word. Empty: the cell is blank.
+    pub text: &'a str,
+    /// What stands for the pill in a slot too narrow for it, one cell wide. Empty: `●`.
+    pub mark: &'a str,
+    /// The body and the text on it.
+    pub look: Pill,
+    /// The status's own colour: the lone mark is drawn in it (a soft pill's body is too faint
+    /// to carry a mark, and a solid pill's ink is the ground's colour).
+    pub accent: Rgb,
+    /// Draw the mark even where the whole pill would fit. A caller sets it on every pill of a
+    /// column whose widest pill does not fit: a column of marks with one short word spelled
+    /// out among them reads as one row being different.
+    pub short: bool,
+}
+
+/// The cells a pill cell takes whole: its word and the two caps.
+pub fn pill_cell_width(text: &str) -> u16 {
+    if text.is_empty() {
+        return 0;
+    }
+    (width(text).min(u16::MAX as usize - 2) + 2) as u16
+}
+
+/// Draw a status pill in its slot, aligned as the column is. The cell owns its slot: every
+/// cell of it is on `ground` but the pill's body, which is on its fill, so a stripe or a
+/// selection shows beside the pill and under its round caps. In a slot too narrow for the
+/// whole pill it shortens to its mark, one cell in the status's colour: a cut pill (`mer…`)
+/// says less than a dot of the right colour.
+// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
+#[allow(clippy::too_many_arguments)]
+pub fn table_pill(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, cell: &PillCell, ground: Rgb, clip: Rect) {
+    let left = x0.saturating_add(slot.x);
+    let own = Rect::new(left, y, slot.w, 1).intersect(clip);
+    g.fill(own, Style::default().on(ground));
+    let full = pill_cell_width(cell.text);
+    if full == 0 || slot.w == 0 {
+        return;
+    }
+    let mark = if width(cell.mark) == 1 { cell.mark } else { "●" };
+    let w = if full <= slot.w && !cell.short { full } else { 1 };
+    let pad = slot.w - w;
+    let x = left.saturating_add(match align {
+        Align::Left => 0,
+        Align::Right => pad,
+        Align::Center => pad / 2,
+    });
+    let mut pen = g.pen(ground, own);
+    if w > 1 {
+        parts::pill(&mut pen, x, y, cell.text, cell.look);
+    } else {
+        pen.put(x, y, mark, Style::fg(cell.accent).bold());
+    }
+}
+
+/// A table cell that is a small bar with its number: a share of a whole, `3/10` or `45%`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarCell<'a> {
+    /// How full, 0 to 1. Anything else (NaN, a negative) draws as the nearest of the two.
+    pub frac: f32,
+    /// The number beside the bar, as text: `45%`, `3/10`. Empty: the bar alone.
+    pub label: &'a str,
+    /// The cells the column's widest label takes: every row's label is right-aligned in that
+    /// many, so the bars of a column are one length and its numbers end on one edge.
+    pub label_w: u16,
+    /// The filled part, from the bar's left end to its right.
+    pub fill: Ramp,
+    /// The unfilled part of the line.
+    pub track: Rgb,
+    /// The label's colour.
+    pub ink: Rgb,
+}
+
+/// The fewest cells a bar is drawn in. A slot with fewer left beside the label shows the label
+/// alone: the number is the fact, the bar its picture.
+pub const CELL_BAR_MIN: u16 = 4;
+/// The cells a bar takes in a column at its natural width ([`bar_cell_width`]).
+pub const CELL_BAR: u16 = 10;
+
+/// The cells a bar cell wants: [`CELL_BAR`] of bar, and a blank and the label when there is one.
+pub fn bar_cell_width(label_w: u16) -> u16 {
+    CELL_BAR.saturating_add(if label_w > 0 { label_w.saturating_add(1) } else { 0 })
+}
+
+/// Draw a bar and its number in a slot: the bar from the slot's left, the label right-aligned
+/// at its right in `label_w` cells, a blank between. The bar is a heavy line, filled from the
+/// left in half cells and in the track's colour after that. A line and not blocks: the bars of
+/// a column stand one under another, and full-height blocks fused into one shape down the
+/// column (read in a Ghostty shot of a fourteen-row table, 2026-12-16), while a line leaves
+/// each row its own and lets a stripe run under it. A share above nothing shows at least half
+/// a cell, a share short of the whole is never drawn full. The cell owns its slot: every cell
+/// is on `ground`. Too narrow, the bar goes first, whole (under [`CELL_BAR_MIN`] cells it is
+/// no picture of anything), and the label has the slot; a slot narrower than the label cuts
+/// it with `…`.
+// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
+pub fn table_bar(g: &mut Grid, x0: u16, y: u16, slot: Slot, cell: &BarCell, ground: Rgb, clip: Rect) {
+    let left = x0.saturating_add(slot.x);
+    let own = Rect::new(left, y, slot.w, 1).intersect(clip);
+    g.fill(own, Style::default().on(ground));
+    let label_w = cell.label_w.max(width(cell.label).min(u16::MAX as usize) as u16);
+    let beside = if label_w > 0 { label_w.saturating_add(1) } else { 0 };
+    let bar = slot.w.saturating_sub(beside);
+    let bar = if bar >= CELL_BAR_MIN { bar } else { 0 };
+    if bar > 0 {
+        let frac = if cell.frac.is_finite() { cell.frac.clamp(0.0, 1.0) } else { 0.0 };
+        let all = bar as u32 * 2;
+        let halves = (frac * all as f32).round() as u32;
+        let halves = if frac > 0.0 { halves.max(1) } else { 0 };
+        let halves = if frac < 1.0 { halves.min(all - 1) } else { all };
+        for k in 0..bar {
+            let t = if bar > 1 { k as f32 / (bar - 1) as f32 } else { 0.0 };
+            let (sym, color) = match halves.saturating_sub(k as u32 * 2) {
+                0 => ("━", cell.track),
+                1 => ("╸", cell.fill.at(t)),
+                _ => ("━", cell.fill.at(t)),
+            };
+            g.put_clipped(left.saturating_add(k), y, sym, Style::fg(color).on(ground), own);
+        }
+    }
+    let room = if bar > 0 { label_w } else { slot.w };
+    let label = crate::text::truncate(cell.label, room as usize);
+    let x = left.saturating_add(slot.w).saturating_sub(width(&label).min(u16::MAX as usize) as u16);
+    g.put_clipped(x, y, &label, Style::fg(cell.ink).on(ground), own);
 }
 
 /// A table's footer, the row of totals under its last row: a thin rule on row `y`, the header's
@@ -1337,15 +1469,17 @@ mod tests {
                 below(seed, max)
             }
         }
-        // every cell of `own` on the ground, every other cell as it was
+        // every cell of `own` on the ground (or on the body of the pill or the bar the cell
+        // holds), every other cell as it was
+        let (body, track) = (EVERFOREST.purple, EVERFOREST.bg3);
         let check = |what: &str, case: usize, g: &Grid, before: &Grid, own: &[Rect]| {
             for cy in 0..g.h {
                 for cx in 0..g.w {
                     let (now, was) = (g.get(cx, cy).unwrap(), before.get(cx, cy).unwrap());
                     if own.iter().any(|r| r.contains(cx, cy)) {
-                        assert_eq!(
-                            now.style.bg,
-                            Some(ground),
+                        let bodies = [Some(ground), (what == "pill").then_some(body)];
+                        assert!(
+                            now.style.bg.is_some() && bodies.contains(&now.style.bg),
                             "case {case}: ({cx},{cy}) is the {what}'s and not on its ground\n{}",
                             g.to_styled_text(&[])
                         );
@@ -1361,11 +1495,41 @@ mod tests {
             let (x0, y) = (at(&mut s, 12), at(&mut s, 4));
             let clip = if below(&mut s, 3) == 0 { Rect::new(at(&mut s, 20), at(&mut s, 3), at(&mut s, 30), at(&mut s, 4)) } else { g.area() };
             let before = g.clone();
-            if below(&mut s, 2) == 0 {
+            let kind = below(&mut s, 4);
+            if kind < 3 {
                 let slot = Slot { col: 0, x: at(&mut s, 20), w: at(&mut s, 16) };
-                let ps = vec![(TEXTS[below(&mut s, 6) as usize].to_string(), Style::default())];
-                table_cell(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], ps, ground, clip);
-                check("cell", case, &g, &before, &[Rect::new(x0.saturating_add(slot.x), y, slot.w, 1).intersect(clip)]);
+                let text = TEXTS[below(&mut s, 6) as usize];
+                let what = match kind {
+                    0 => {
+                        table_cell(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], vec![(text.to_string(), Style::default())], ground, clip);
+                        "cell"
+                    }
+                    1 => {
+                        let cell = PillCell {
+                            text,
+                            mark: ["", "✓", "日本", "\u{301}"][below(&mut s, 4) as usize],
+                            look: Pill { fill: body, ink: EVERFOREST.bg0 },
+                            accent: body,
+                            short: below(&mut s, 4) == 0,
+                        };
+                        table_pill(&mut g, x0, y, slot, ALIGNS[below(&mut s, 3) as usize], &cell, ground, clip);
+                        "pill"
+                    }
+                    _ => {
+                        let frac = [0.0, 0.42, 1.0, -3.0, 7.5, f32::NAN, f32::INFINITY][below(&mut s, 7) as usize];
+                        let cell = BarCell {
+                            frac,
+                            label: text,
+                            label_w: at(&mut s, 12),
+                            fill: Ramp { from: EVERFOREST.green, to: EVERFOREST.aqua },
+                            track,
+                            ink: EVERFOREST.fg,
+                        };
+                        table_bar(&mut g, x0, y, slot, &cell, ground, clip);
+                        "bar"
+                    }
+                };
+                check(what, case, &g, &before, &[Rect::new(x0.saturating_add(slot.x), y, slot.w, 1).intersect(clip)]);
             } else {
                 let cols: Vec<Column> = (0..1 + below(&mut s, 4))
                     .map(|_| Column {
@@ -1618,6 +1782,11 @@ mod tests {
         let lay = card_layout(&cols, 23);
         let card = table_card(&t, &cols, &lay, &review_cells("Bump png"), false);
         assert_eq!(card_text(&card), ["ok #1482 Bump png", "  ana    Age  2h ▪▪✗▪▪"]);
+        // an empty cell is not named: its label's cells are blank, and the strip keeps its place
+        let mut cells = review_cells("Cut the retry storm in checkout");
+        cells[4].clear();
+        let card = table_card(&t, &cols, &card_layout(&cols, 34), &cells, false);
+        assert_eq!(card_text(&card), ["ok #1482 Cut the retry storm in c…", "  ana              ▪▪✗▪▪"]);
     }
 
     /// Any columns, cells and width: every line of a card is exactly the card's width, and
@@ -1879,6 +2048,103 @@ mod tests {
         assert_eq!(table_header(&mut Grid::new(8, 2), 0, 0, &bare, &table_layout(&bare, 8), &t, bg, a), 1);
         let cut = truncate_pieces(vec![("ab".into(), Style::default()), ("cdef".into(), Style::default().bold())], 4);
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
+    }
+
+    /// A status pill in a cell: the word on its body between two round caps, aligned as its
+    /// column is, the rest of the slot on the row's ground (the caps too: they are the body's
+    /// colour drawn on the ground). Exactly fitting, it fills the slot. One cell too narrow, it
+    /// is its mark alone in the status's colour, never a cut word. An empty pill is a blank cell.
+    #[test]
+    fn a_pill_cell_is_whole_or_its_mark() {
+        let p = &EVERFOREST;
+        let (ground, fill) = (p.bg1, p.purple);
+        let cell = PillCell { text: "merged", mark: "", look: Pill { fill, ink: p.bg0 }, accent: fill, short: false };
+        let draw = |w: u16, align: Align, cell: &PillCell| {
+            let mut g = Grid::new(12, 1);
+            let a = g.area();
+            table_pill(&mut g, 1, 0, Slot { col: 0, x: 0, w }, align, cell, ground, a);
+            g.to_styled_text(&[("ground", ground), ("fill", fill), ("ink", p.bg0)])
+        };
+        let (l, r) = (parts::CAP_L, parts::CAP_R);
+        // wide: left in a slot of ten, two cells of ground after it
+        assert_lines(
+            &draw(10, Align::Left, &cell),
+            &[&format!(" {l}merged{r}"), "", ".abbbbbbacc.", "", "a = fill on ground", "b = ink on fill bold", "c = - on ground"],
+        );
+        assert_lines(
+            &draw(10, Align::Right, &cell),
+            &[&format!("   {l}merged{r}"), "", ".aabccccccb.", "", "a = - on ground", "b = fill on ground", "c = ink on fill bold"],
+        );
+        assert_eq!(draw(10, Align::Center, &cell).lines().next().unwrap(), format!("  {l}merged{r}"));
+        // natural: the slot is the pill
+        assert_lines(
+            &draw(8, Align::Left, &cell),
+            &[&format!(" {l}merged{r}"), "", ".abbbbbba...", "", "a = fill on ground", "b = ink on fill bold"],
+        );
+        assert_eq!(pill_cell_width("merged"), 8);
+        // too narrow by one cell: the mark, in the status's colour, where the column aligns it
+        assert_lines(&draw(7, Align::Left, &cell), &[" ●", "", ".abbbbbb....", "", "a = fill on ground bold", "b = - on ground"]);
+        assert_eq!(draw(7, Align::Right, &cell).lines().next().unwrap(), "       ●");
+        assert_eq!(draw(3, Align::Left, &PillCell { mark: "✓", ..cell }).lines().next().unwrap(), " ✓");
+        assert_eq!(
+            draw(10, Align::Right, &PillCell { short: true, ..cell }).lines().next().unwrap(),
+            "          ●",
+            "short: the mark, with room to spare"
+        );
+        assert_eq!(
+            draw(3, Align::Left, &PillCell { mark: "too wide", ..cell }).lines().next().unwrap(),
+            " ●",
+            "a mark that is not one cell is the dot"
+        );
+        // nothing to say: a blank cell on the ground, and no width asked for
+        assert_lines(&draw(6, Align::Left, &PillCell { text: "", ..cell }), &["", "", ".aaaaaa.....", "", "a = - on ground"]);
+        assert_eq!(pill_cell_width(""), 0);
+    }
+
+    /// A bar cell: the bar, a line on the row's ground, from the slot's left, a blank, the number right-aligned
+    /// in the column's label width, so every row's bar is one length. Wider, the bar takes the
+    /// room. Too narrow for a bar of four cells, the bar goes whole and the number has the
+    /// slot; narrower than the number, the number is cut.
+    #[test]
+    fn a_bar_cell_gives_up_its_bar_before_its_number() {
+        let p = &EVERFOREST;
+        let (ground, track) = (p.bg1, p.bg3);
+        let bar = |frac: f32, label: &'static str| BarCell { frac, label, label_w: 4, fill: Ramp { from: p.green, to: p.green }, track, ink: p.fg };
+        let draw = |w: u16, cell: &BarCell| {
+            let mut g = Grid::new(18, 1);
+            let a = g.area();
+            table_bar(&mut g, 1, 0, Slot { col: 0, x: 0, w }, cell, ground, a);
+            g.to_styled_text(&[("ground", ground), ("track", track), ("green", p.green), ("fg", p.fg)])
+        };
+        // natural: ten cells of bar, half full; "50%" ends on the slot's edge, in four cells
+        assert_eq!(bar_cell_width(4), 15);
+        assert_lines(
+            &draw(15, &bar(0.5, "50%")),
+            &[" ━━━━━━━━━━  50%", "", ".aaaaabbbbbccddd..", "", "a = green on ground", "b = track on ground", "c = - on ground", "d = fg on ground"],
+        );
+        assert_eq!(draw(15, &bar(1.0, "100%")).lines().next().unwrap(), " ━━━━━━━━━━ 100%");
+        assert_lines(
+            &draw(15, &bar(0.0, "0%")),
+            &[" ━━━━━━━━━━   0%", "", ".aaaaaaaaaabbbcc..", "", "a = track on ground", "b = - on ground", "c = fg on ground"],
+        );
+        // a half cell: 45% of ten cells is four and a half
+        assert_eq!(draw(15, &bar(0.45, "45%")).lines().next().unwrap(), " ━━━━╸━━━━━  45%");
+        // a sliver is half a cell, never nothing; nearly all is never the whole
+        assert_eq!(draw(15, &bar(0.01, "1%")).lines().next().unwrap(), " ╸━━━━━━━━━   1%");
+        assert_lines(
+            &draw(15, &bar(0.99, "99%")),
+            &[" ━━━━━━━━━╸  99%", "", ".aaaaaaaaaabbccc..", "", "a = green on ground", "b = - on ground", "c = fg on ground"],
+        );
+        // wide: the bar takes what the label leaves
+        assert_eq!(draw(17, &bar(0.5, "50%")).lines().next().unwrap(), " ━━━━━━━━━━━━  50%");
+        // too narrow: four cells of bar is the least (9 = 4 + 1 + 4); at 8 the number alone
+        assert_eq!(draw(9, &bar(0.5, "50%")).lines().next().unwrap(), " ━━━━  50%");
+        assert_lines(&draw(8, &bar(0.5, "50%")), &["      50%", "", ".aaaaabbb.........", "", "a = - on ground", "b = fg on ground"]);
+        assert_eq!(draw(2, &bar(0.5, "50%")).lines().next().unwrap(), " 5…");
+        // no label: the bar alone, the whole slot
+        let alone = BarCell { label: "", label_w: 0, ..bar(1.0, "") };
+        assert_eq!(draw(6, &alone).lines().next().unwrap(), " ━━━━━━");
+        assert_eq!(bar_cell_width(0), CELL_BAR);
     }
 
     /// A footer is a thin rule and under it the totals in bold, each in its column's slot and

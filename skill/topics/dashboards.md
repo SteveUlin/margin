@@ -259,7 +259,7 @@ its own id.
   `"cards": false` never does: the table stays one line a row, its `optional` columns drop
   from the right as the pane narrows, and then text is cut. A table with a `graph` column
   stays a table.
-- A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?, total?}`. `align`: `left` `right`
+- A column is `{key, title?, kind?, align?, width?, optional?, summary?, wrap?, total?, colors?, color?}`. `align`: `left` `right`
   `center` (`num`, `age` and `runs` default to right). `width`: fix it at this many cells.
   `optional: true`: a column the table can do without; it drops first in a narrow pane, in a
   table that says `"cards": false` (otherwise the rows become cards first). `wrap: true`: wrap this
@@ -267,6 +267,9 @@ its own id.
   it for the one column worth reading in place, a note or a snippet. Without it text is one line
   cut with `…`, and the focused row shows all of it either way (a path breaks after a `/`). `summary: true` (a `runs`
   column only): each strip ends with its failure count.
+- One cell of a `text` column can be a pill or a bar by itself: `{"pill": "blocked", "color":
+  "red"}` or `{"bar": 0.4}` in place of its text. Why a column kind is still the default: the
+  column then knows its width and sorts by the word or the share.
 - Row fields: `cells` (an object keyed by column key; a missing key is a blank cell), `target` (a
   URL or `mg:` token: enter or a click on the row's `›` appends `<board>.open` for the `open` handler), `detail`
   (shown in the detail panel), `after` (the rows it sits on, for a `graph` column), `actions`
@@ -277,6 +280,8 @@ its own id.
 | `text` (default) | text | the text; `**bold**`, `` `code` `` and `@[name]` work |
 | `num` | a number or text | right-aligned, and lined up on the decimal point with the column's other numbers (`12` sits under the `0` of `0.97`). A JSON number with a fraction is printed to the column's longest fraction (`0.5` beside `0.97` is `0.50`), since JSON cannot carry a trailing zero; write the cell as text to print it as it is. A plain column whose every cell is a quantity (`12%`, `40ms`, `1.2 GB`) does the same |
 | `diff` | `[added, removed]`, or text such as `"+128 -41"` | the two counts, added in green and removed in red, each right-aligned so the column lines up on both; a zero is dim, and counts from 10 000 shorten (`+12k`) |
+| `pill` | a status word, or `{"pill": word, "color": name}` | the word on a soft pill in the status's color. The usual words have one already (`ok` `done` `merged` `approved` `passing` green; `fail` `failed` `failing` `error` `blocked` red; `running` `pending` `review` `waiting` yellow; any other word grey); the column's `"colors": {"merged": "purple"}` sets or changes one, a cell's own `color` wins. In a column squeezed under its widest pill (a table with `"cards": false`) every pill is a dot in its color; a card shows the dot and the word |
+| `bar` | a share from 0 to 1, or `[n, max]` | a small bar and the number after it: `0.45` draws `45%`, `[3, 10]` draws `3/10`. The bars of a column are one length and their numbers end on one edge. The column's `color` (default blue) or a cell's `{"bar": [3, 10], "color": "red"}` colors it. Squeezed, the bar goes and the number stays; a card shows the number |
 | `who` | a name | the name's badge: a glyph and the name in that name's color |
 | `id` | a PR number, a ticket key | the id in its own stable color |
 | `runs` | a list of `"ok"` `"fail"` `"skip"` `"running"` or `null` | a run strip, newest at the right (at most the newest 20); with `"summary": true` on the column, then failed/ran such as `1/6` (dim; red when the newest run failed), inside the column's width |

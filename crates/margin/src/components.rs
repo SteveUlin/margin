@@ -2310,6 +2310,92 @@ enum ColKind {
     Path,
     /// A change's size, lines added and removed: `widgets::diff_pieces`.
     Diff,
+    /// A status word on a pill: `widgets::table_pill`.
+    Pill,
+    /// A share as a small bar and its number: `widgets::table_bar`.
+    Bar,
+}
+
+/// What a column says about the pills and bars in it.
+#[derive(Clone, Default)]
+struct Dress {
+    /// A pill column's `colors`: the color name of a word.
+    colors: BTreeMap<String, String>,
+    /// A bar column's `color`.
+    color: Option<String>,
+    /// The widest label of the column's bars: every bar's number is right-aligned in it.
+    label_w: u16,
+}
+
+/// A cell that is a pill: its word and the color the cell names for it. A pill column's cell
+/// is one as text; in a text or bar column, the object `{"pill": word, "color"?: name}`.
+fn cell_pill(kind: ColKind, v: Option<&serde_json::Value>) -> Option<(String, Option<&str>)> {
+    match v? {
+        serde_json::Value::Object(o) => o.get("pill").map(|w| (cell_text(Some(w)), o.get("color").and_then(|c| c.as_str()))),
+        v if kind == ColKind::Pill => Some((cell_text(Some(v)), None)),
+        _ => None,
+    }
+    .filter(|(w, _)| !w.is_empty())
+}
+
+/// A share as a bar draws it: how full, and the number beside it. One number is the share
+/// itself (`0.45`: `45%`); `[n, max]` is n of max (`3/10`).
+fn bar_value(v: &serde_json::Value) -> Option<(f32, String)> {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64().map(|f| (f as f32, format!("{:.0}%", f * 100.0))),
+        serde_json::Value::Array(a) if a.len() == 2 => {
+            let (n, max) = (a[0].as_f64()?, a[1].as_f64().filter(|m| *m > 0.0)?);
+            Some(((n / max) as f32, format!("{}/{}", a[0], a[1])))
+        }
+        _ => None,
+    }
+}
+
+/// A cell that is a bar: how full, its label and the color the cell names. A bar column's
+/// cell is one as a number or `[n, max]`; in a text or pill column, the object
+/// `{"bar": share, "color"?: name}`.
+fn cell_bar(kind: ColKind, v: Option<&serde_json::Value>) -> Option<(f32, String, Option<&str>)> {
+    match v? {
+        serde_json::Value::Object(o) => o.get("bar").and_then(bar_value).map(|(f, l)| (f, l, o.get("color").and_then(|c| c.as_str()))),
+        v if kind == ColKind::Bar => bar_value(v).map(|(f, l)| (f, l, None)),
+        _ => None,
+    }
+}
+
+/// The color of a status word nobody colored: the usual words of a build, a review and a
+/// task. Any other word is grey: a pill that says nothing about good or bad.
+fn word_color(p: &Palette, word: &str) -> Rgb {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "ok" | "done" | "merged" | "approved" | "passing" | "passed" | "pass" | "success" | "ready" | "open" | "active" | "up" => p.green,
+        "fail" | "failed" | "failing" | "error" | "blocked" | "rejected" | "down" | "changes" => p.red,
+        "running" | "pending" | "review" | "waiting" | "queued" | "in progress" | "wip" => p.yellow,
+        _ => p.grey1,
+    }
+}
+
+/// A pill's color: the cell's own, else its column's for the word, else the word's usual one.
+fn pill_color(p: &Palette, dress: &Dress, word: &str, own: Option<&str>) -> Rgb {
+    own.or_else(|| dress.colors.get(word).map(String::as_str)).and_then(|c| theme::color(p, c)).unwrap_or_else(|| word_color(p, word))
+}
+
+/// A bar's color: the cell's own, else its column's, else blue (a share is neither good nor
+/// bad until the board says so).
+fn bar_color(p: &Palette, dress: &Dress, own: Option<&str>) -> Rgb {
+    own.or(dress.color.as_deref()).and_then(|c| theme::color(p, c)).unwrap_or(p.blue)
+}
+
+/// How far a soft pill's body is from the status's color toward the row's ground: far enough
+/// that a column of pills is not a column of blocks, near enough that the body still reads as
+/// the color (read in the gallery's `widgets::table_pill` pictures, 2026-12-16).
+const PILL_SOFT: f32 = 0.78;
+
+/// A pill or a bar as plain pieces, for a card: a dot in the status's color and the word; the
+/// bar's number. None for any other cell.
+fn dressed_pieces(p: &Palette, kind: ColKind, dress: &Dress, v: Option<&serde_json::Value>) -> Option<Vec<Piece>> {
+    if let Some((word, own)) = cell_pill(kind, v) {
+        return Some(vec![("● ".to_string(), Style::fg(pill_color(p, dress, &word, own))), (word, Style::fg(p.fg))]);
+    }
+    cell_bar(kind, v).map(|(_, label, _)| vec![(label, Style::fg(p.fg))])
 }
 
 /// The most runs a strip column shows unless its `width` says otherwise, and the fewest it keeps
@@ -2366,6 +2452,8 @@ pub(crate) struct TableLayout {
     cards: Option<widgets::CardLayout>,
     /// With a graph column: each row's lanes, by row id. Empty when no row names another.
     graph: HashMap<String, crate::graph::Row>,
+    /// Per column: its pills' and bars' colors and the width of its bars' labels.
+    dress: Vec<Dress>,
     /// The column the rows are sorted by and the direction (`table_sort`).
     sort: Option<(usize, Sort)>,
     /// Per column: its cell in the totals row (`table_totals`). All `Total::None` in a table
@@ -2558,6 +2646,9 @@ fn cell_time(v: Option<&serde_json::Value>) -> Option<f64> {
 
 /// The cells a value wants in a column of `kind`, before any squeezing.
 fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16 {
+    if let Some((word, _)) = cell_pill(kind, v) {
+        return widgets::pill_cell_width(&word);
+    }
     let w = match kind {
         ColKind::Text => markup(&cell_text(v)).iter().map(|(s, _)| width(s)).sum(),
         ColKind::Num | ColKind::Id | ColKind::Path => width(&cell_text(v)),
@@ -2568,7 +2659,8 @@ fn cell_natural(kind: ColKind, v: Option<&serde_json::Value>, th: &Theme) -> u16
         ColKind::State => 2,
         // the lanes belong to the whole table: `table_layout_of` measures them, and a diff
         // column's two widths
-        ColKind::Graph | ColKind::Diff => 0,
+        // a bar's width is its column's: `table_layout_of` adds the widest label to the bar
+        ColKind::Graph | ColKind::Diff | ColKind::Pill | ColKind::Bar => 0,
     };
     w.min(u16::MAX as usize) as u16
 }
@@ -2617,8 +2709,9 @@ fn cell_pieces(cx: &Ctx, th: &Theme, kind: ColKind, v: Option<&serde_json::Value
                 vec![(gl, Style::fg(c).bold())]
             }
         },
-        // drawn per row from the table's lanes: `graph_pieces`
-        ColKind::Graph => Vec::new(),
+        // drawn per row from the table's lanes: `graph_pieces`; a pill and a bar are drawn by
+        // `draw_tr` on the row's ground (`widgets::table_pill`, `table_bar`)
+        ColKind::Graph | ColKind::Pill | ColKind::Bar => Vec::new(),
     }
 }
 
@@ -2693,6 +2786,8 @@ fn col_kind(c: &serde_json::Value) -> ColKind {
         "graph" => ColKind::Graph,
         "path" => ColKind::Path,
         "diff" => ColKind::Diff,
+        "pill" => ColKind::Pill,
+        "bar" => ColKind::Bar,
         _ => ColKind::Text,
     }
 }
@@ -2738,6 +2833,12 @@ pub fn table_sort(t: &Block, sorts: &BTreeMap<String, String>) -> Option<(String
 /// youngest first; a run strip by how many of its runs failed; a change by its lines; anything
 /// else by its text as a reader sees it (`widgets::sort_key`: numbers and quantities as numbers).
 fn cell_sort_key(kind: ColKind, v: Option<&serde_json::Value>) -> SortKey {
+    if let Some((word, _)) = cell_pill(kind, v) {
+        return widgets::sort_key(&word);
+    }
+    if let Some((frac, _, _)) = cell_bar(kind, v) {
+        return SortKey::Num(frac as f64);
+    }
     match (kind, v) {
         (_, Some(serde_json::Value::Number(n))) if kind != ColKind::Age => n.as_f64().map_or(SortKey::Empty, SortKey::Num),
         (ColKind::Age, v) => match cell_time(v) {
@@ -2812,6 +2913,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
     let (mut keys, mut kinds, mut cols, mut sum_w, mut pad) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut graph, mut graph_w) = (HashMap::new(), None::<u16>);
     let mut totals: Vec<Total> = Vec::new();
+    let mut dress: Vec<Dress> = Vec::new();
     for c in &specs {
         let key = c["key"].as_str().unwrap_or("").to_string();
         let kind = col_kind(c);
@@ -2828,11 +2930,23 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             Some("right") => Align::Right,
             Some("center") => Align::Center,
             _ if matches!(kind, ColKind::Num | ColKind::Age | ColKind::Runs | ColKind::Diff) => Align::Right,
+            _ if matches!(kind, ColKind::Pill | ColKind::Bar) => Align::Left,
             // a plain column whose every cell is a number or a quantity (12, 3.5%, 40ms, 1.2 GB)
             _ if kind == ColKind::Text && quantities(t.children.iter().map(|r| r.f.get("cells").and_then(|cs| cs.get(&key)))) => Align::Right,
             _ => Align::Left,
         };
         let mut natural = t.children.iter().map(|r| cell_natural(kind, cell_of(r, &key), th)).max().unwrap_or(0);
+        // the column's bars are one length: each keeps room for the widest of their numbers
+        let bars = t.children.iter().filter_map(|r| cell_bar(kind, cell_of(r, &key))).map(|(_, label, _)| width(&label).min(u16::MAX as usize) as u16);
+        let label_w = bars.max();
+        if let Some(lw) = label_w {
+            natural = natural.max(widgets::bar_cell_width(lw));
+        }
+        dress.push(Dress {
+            colors: c["colors"].as_object().map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default(),
+            color: c["color"].as_str().map(String::from),
+            label_w: label_w.unwrap_or(0),
+        });
         // what the column's cells are padded to: a right-aligned column of numbers lines up on
         // the point, a diff column on both of its counts
         let quantity = kind == ColKind::Num || (kind == ColKind::Text && quantities(t.children.iter().map(|r| cell_of(r, &key))));
@@ -2893,10 +3007,13 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             }
             (None, ColKind::Runs) => (natural + count, widgets::runs_width(RUNS_MIN, th.runs.gap) + count, false),
             (None, ColKind::Graph) => (graph_w.unwrap_or(1), graph_w.unwrap_or(1), false),
+            // squeezed, a pill is its mark and a bar its number
+            (None, ColKind::Pill) => (natural, natural.min(1), false),
+            (None, ColKind::Bar) => (natural, label_w.unwrap_or(0).min(natural), false),
             (None, _) => (natural, natural, false),
         };
         sum_w.push(count);
-        cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs, label: kind == ColKind::Num, lines: match &c["wrap"] {
+        cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs, label: matches!(kind, ColKind::Num | ColKind::Bar), lines: match &c["wrap"] {
             serde_json::Value::Bool(true) => WRAP_LINES,
             n => n.as_u64().map_or(1, |n| n.clamp(1, 40) as u16),
         }, sort: None });
@@ -2922,7 +3039,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
         None => graph_w.is_none() && !t.children.is_empty() && (hides || !widgets::table_fits(&cols, avail)),
     };
     let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph, sort, totals }
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph, sort, totals, dress }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -3120,7 +3237,8 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                     (ColKind::Path, Some(widgets::CardPart::Body)) => card.body_room,
                     _ => lay.cols[i].natural,
                 };
-                cell_pieces(cx, &th, lay.kinds[i], cells.and_then(|c| c.get(&lay.keys[i])), room, lay.sum_w[i], lay.pad[i], &mut tick)
+                let cell = cells.and_then(|c| c.get(&lay.keys[i]));
+                dressed_pieces(p, lay.kinds[i], &lay.dress[i], cell).unwrap_or_else(|| cell_pieces(cx, &th, lay.kinds[i], cell, room, lay.sum_w[i], lay.pad[i], &mut tick))
             })
             .collect();
         let lines = widgets::table_card(&th, &lay.cols, card, &cells, full);
@@ -3178,6 +3296,22 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         g.tint(Rect::new(lay.ind, 0, widgets::table_width(&lay.slots) + if lay.mark { MARK_W } else { 0 }, rows), ground);
     }
     for (slot, cell) in lay.slots.iter().zip(lines) {
+        // a pill or a bar: drawn whole on the row's ground, on the row's first line
+        let (kind, dress, value) = (lay.kinds[slot.col], &lay.dress[slot.col], cells.and_then(|c| c.get(&lay.keys[slot.col])));
+        if let Some((word, own)) = cell_pill(kind, value) {
+            let color = pill_color(p, dress, &word, own);
+            let look = vellum::parts::Pill { fill: color.mix(ground, PILL_SOFT), ink: color };
+            // a pill column too narrow for its widest pill is a column of marks, every row
+            let short = kind == ColKind::Pill && slot.w < lay.cols[slot.col].natural;
+            widgets::table_pill(&mut g, lay.ind, 0, *slot, lay.cols[slot.col].align, &widgets::PillCell { text: &word, mark: "", look, accent: color, short }, ground, a);
+            continue;
+        }
+        if let Some((frac, label, own)) = cell_bar(kind, value) {
+            let color = bar_color(p, dress, own);
+            let bar = widgets::BarCell { frac, label: &label, label_w: dress.label_w, fill: vellum::parts::Ramp { from: color, to: color }, track: p.bg4, ink: p.fg };
+            widgets::table_bar(&mut g, lay.ind, 0, *slot, &bar, ground, a);
+            continue;
+        }
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
             let (align, pw) = (lay.cols[slot.col].align, widgets::pieces_width(&ps).min(slot.w as usize) as u16);
             widgets::table_cell(&mut g, lay.ind, i as u16, *slot, align, ps, ground, a);
@@ -4111,6 +4245,89 @@ mod dash_tests {
         let g = dr["r"].grid.as_ref().unwrap();
         assert_eq!(g.get(1 + TX, 0).unwrap().style.fg, Some(grace.color), "glyph and name in the name's color");
         assert_eq!(g.get(1 + TX + 2, 0).unwrap().style.fg, Some(grace.color));
+    }
+
+    fn statuses(extra: serde_json::Value) -> Doc {
+        let mut table = json!({"type": "table", "id": "t", "columns": [
+            {"key": "pr", "title": "PR", "kind": "id"},
+            {"key": "title", "title": "Title"},
+            {"key": "st", "title": "Status", "kind": "pill", "colors": {"merged": "purple"}},
+            {"key": "rev", "title": "Reviewed", "kind": "bar"}],
+            "children": [
+            {"type": "tr", "id": "a", "cells": {"pr": "#412", "title": "Cache the layout per table", "st": "approved", "rev": [2, 2]}},
+            {"type": "tr", "id": "b", "cells": {"pr": "#7", "title": "Fix it", "st": "merged", "rev": [1, 3]}},
+            {"type": "tr", "id": "c", "cells": {"pr": "#1024", "title": {"pill": "urgent", "color": "red"}, "st": {"pill": "odd", "color": "aqua"}, "rev": {"bar": [0, 12], "color": "orange"}}},
+            {"type": "tr", "id": "d", "cells": {"pr": "#9", "title": "No status yet"}}]});
+        for (k, v) in extra.as_object().unwrap() {
+            table[k] = v.clone();
+        }
+        doc(1, json!([table]))
+    }
+
+    /// A pill column draws each status word on a soft pill, a bar column a bar and its number;
+    /// the bars of a column are one length and their numbers end on one edge; a cell object
+    /// puts a pill in a text column.
+    #[test]
+    fn pills_and_bars_draw_in_their_columns() {
+        let (text, dr) = render_at(&statuses(json!({})), 80, false, 0.0);
+        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
+            " PR    Title                      Status     Reviewed",
+            " ───────────────────────────────────────────────────────────",
+            " #412  Cache the layout per table \u{e0b6}approved\u{e0b4} ━━━━━━━━━━  2/2",
+            " #7    Fix it                     \u{e0b6}merged\u{e0b4}   ━━━╸━━━━━━  1/3",
+            " #1024 \u{e0b6}urgent\u{e0b4}                   \u{e0b6}odd\u{e0b4}      ━━━━━━━━━━ 0/12",
+            " #9    No status yet",
+        ], "{text}");
+        let p = &EVERFOREST;
+        let th = theme::current();
+        let at = |id: &str, x: u16| dr[id].grid.as_ref().unwrap().get(x, 0).unwrap().style;
+        // row b is the striped one: the pill's body is the status's color mixed into the
+        // stripe, its text the color; the cells beside the pill and under the bar's number are
+        // the stripe
+        let st_x = 1 + 6 + 27;
+        assert_eq!(at("b", st_x + 1).fg, Some(p.purple), "the column's color for merged");
+        assert_eq!(at("b", st_x + 1).bg, Some(p.purple.mix(th.zebra_ground, PILL_SOFT)));
+        assert_eq!(at("b", st_x + 9).bg, Some(th.zebra_ground), "the stripe beside the pill");
+        assert_eq!(at("a", st_x + 1).fg, Some(p.green), "approved has a color of its own");
+        assert_eq!(at("a", st_x + 1).bg, Some(p.green.mix(p.bg0, PILL_SOFT)));
+        assert_eq!(at("c", st_x + 1).fg, Some(p.aqua), "the cell's own color wins");
+        assert_eq!(at("c", 8).fg, Some(p.red), "a pill in a text column");
+        let bar_x = st_x + 11;
+        assert_eq!(at("b", bar_x).fg, Some(p.blue));
+        assert_eq!((at("b", bar_x + 8).fg, at("b", bar_x + 8).bg), (Some(p.bg4), Some(th.zebra_ground)), "the rest of the line, on the stripe");
+        assert_eq!(at("b", bar_x + 11).bg, Some(th.zebra_ground), "the stripe under the number");
+    }
+
+    /// Too narrow, with cards off: the bar goes before its number, then the pill is its mark,
+    /// a dot in the status's color. As cards: the dot and the word, the bar's number.
+    #[test]
+    fn narrow_pills_shorten_to_a_mark_and_bars_to_their_number() {
+        let d = statuses(json!({"cards": false}));
+        let (text, _) = render_at(&d, 44, false, 0.0);
+        assert_eq!(text.lines().map(|l| l.trim_end()).collect::<Vec<_>>(), [
+            " PR    Title                Status Reviewed",
+            " ──────────────────────────────────────────",
+            " #412  Cache the layout pe… ●           2/2",
+            " #7    Fix it               ●           1/3",
+            " #1024 \u{e0b6}urgent\u{e0b4}             ●          0/12",
+            " #9    No status yet",
+        ], "{text}");
+        let (text, dr) = render_at(&statuses(json!({"cards": true})), 44, false, 0.0);
+        assert!(text.contains("● approved") && text.contains("2/2") && text.contains("● urgent"), "{text}");
+        let g = dr["b"].grid.as_ref().unwrap();
+let dot = (0..g.w).map(|x| (x, 1)).filter(|&(x, y)| g.get(x, y).is_some_and(|c| c.style.fg == Some(EVERFOREST.purple))).count();
+        assert_eq!(dot, 2, "the card's dot (and the blank after it) is in the status's color, its word is not:\n{text}");
+    }
+
+    /// A pill sorts by its word and a bar by how full it is; both count in a totals row.
+    #[test]
+    fn pills_and_bars_sort_and_count() {
+        let d = statuses(json!({}));
+        let t = &d.blocks[0];
+        let order = |s: &str| table_order(t, &BTreeMap::from([("t".to_string(), s.to_string())])).unwrap().into_iter().map(|i| t.children[i].id.as_str()).collect::<String>();
+        assert_eq!(order("st"), "abcd", "approved, merged, odd, then the empty cell");
+        assert_eq!(order("rev desc"), "abcd");
+        assert_eq!(order("rev"), "cbad", "the emptiest first, no bar last");
     }
 }
 
