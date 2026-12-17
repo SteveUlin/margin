@@ -1372,7 +1372,9 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     // a blank row above an open box that follows something drawn (the scene says so, `_gap`):
     // an open box reads apart from what is above it, and folded ones stack with nothing between
     let top = b.flag("_gap") as u16;
-    let mut g = new_grid(w, 1 + top, g0);
+    let mut g = Grid::new(w, 1 + top);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
     let n = b.children.len();
     let mut right = if open {
         b.s("note").to_string()
@@ -1400,8 +1402,7 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
         right = if !right.is_empty() && width(&both) + width(b.s("title")) + 12 <= bw as usize { both } else { t };
     }
     let ring = section_ring(p, b, cx.focused == Some(b.id.as_str()));
-    let a = g.area();
-    parts::section_row(&mut g.pen(g0, a), x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
+    parts::section_row(&mut pen, x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
     // the border draws its words in one ink: the count takes the quieter one, where it was drawn
     if !gone.is_empty() {
         let row: Vec<String> = (0..w).map(|cx| g.get(cx, top).map(|c| c.sym.as_str(&mut [0; 4]).to_string()).unwrap_or_default()).collect();
