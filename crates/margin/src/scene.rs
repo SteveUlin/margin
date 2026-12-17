@@ -2177,14 +2177,14 @@ impl Scene {
         let plain =
             |keys: &[(&str, &str)]| keys.iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d.to_string(), act: None }).collect::<Vec<_>>();
         if let Some(keys) = &typing_keys {
-            self.draw_help(&mut g, &plain(keys), help_y, 1, p);
+            self.draw_help(&mut g.pen(p.bg0, a), &plain(keys), help_y, 1, p);
         }
         // help line: only the keys that do something on the focused component (k9s, gitui)
         if h >= 12 && self.prompt.is_none() && typing_keys.is_none() && self.review && !glance {
             // review mode: the reactions, then how to leave
             let keys =
                 [("drag", "quote"), ("click", "row"), ("+", "more"), ("-", "less"), ("=", "keep"), ("!", "disagree"), ("?", "why"), ("esc", "done")];
-            self.draw_help(&mut g, &plain(&keys), help_y, 1, p);
+            self.draw_help(&mut g.pen(p.bg0, a), &plain(&keys), help_y, 1, p);
         }
         if h >= 12
             && self.prompt.is_none()
@@ -2199,7 +2199,7 @@ impl Scene {
             // still, and one more frame to give them their rows
             let pairs = self.help_pairs(inp, &described);
             let want = pair_rows(&pairs.iter().map(HelpPair::width).collect::<Vec<_>>(), help_w, help_cap).len().max(1) as u16;
-            self.draw_help(&mut g, &pairs, help_top, help_h, p);
+            self.draw_help(&mut g.pen(p.bg0, a), &pairs, help_top, help_h, p);
             let refit = want != help_h || !main_help;
             if refit && !self.help_refit {
                 wake.at(now);
@@ -2383,30 +2383,32 @@ impl Scene {
     /// Whole pairs only (`pair_rows`): one that does not fit a row starts the next, and with no
     /// row left a pair goes rather than end in half a word. An action's pair is a button: its
     /// key in aqua, and its cells take the click.
-    fn draw_help(&mut self, g: &mut Grid, pairs: &[HelpPair], top: u16, rows: u16, p: &vellum::color::Palette) {
-        let w = g.w;
+    /// `pen` is the pane's, on its ground; each row writes through a pen lent from it, clipped
+    /// to the row's text.
+    fn draw_help(&mut self, pen: &mut Pen, pairs: &[HelpPair], top: u16, rows: u16, p: &vellum::color::Palette) {
+        let w = pen.g.w;
         let room = w.saturating_sub(4);
         let widths: Vec<usize> = pairs.iter().map(HelpPair::width).collect();
         for (i, row) in pair_rows(&widths, room as usize, rows as usize).iter().enumerate() {
             let y = top.saturating_add(i as u16);
-            let clip = Rect::new(2, y, room, 1);
-            g.fill(Rect::new(1, y, w.saturating_sub(2), 1), Style::default().on(p.bg0));
+            pen.fill(Rect::new(1, y, w.saturating_sub(2), 1));
+            let mut line = pen.g.pen(pen.ground, Rect::new(2, y, room, 1));
             let mut x = 2u16;
             for (n, &k) in row.iter().enumerate() {
                 let pair = &pairs[k];
                 if n > 0 {
-                    x = g.put_clipped(x, y, " • ", Style::fg(p.bg4).on(p.bg0), clip);
+                    x = line.put(x, y, " • ", Style::fg(p.bg4));
                 }
                 // a pair wider than the pane: its text is cut, with the mark that says so
                 let text = truncate(&pair.text, (room as usize).saturating_sub(width(&pair.key) + 1));
                 match &pair.act {
                     Some(token) => {
                         let x0 = x;
-                        x = g.put_clipped(x, y, &pair.key, Style::fg(p.aqua).on(p.bg0).bold(), clip);
-                        x = g.put_clipped(x.saturating_add(1), y, &text, Style::fg(p.grey2).on(p.bg0), clip);
+                        x = line.put(x, y, &pair.key, Style::fg(p.aqua).bold());
+                        x = line.put(x.saturating_add(1), y, &text, Style::fg(p.grey2));
                         self.hits.push((x0, y, x.saturating_sub(x0), token.clone()));
                     }
-                    None => x = parts::help_line(&mut g.pen(p.bg0, clip), x, y, &[(&pair.key, &text)], p),
+                    None => x = parts::help_line(&mut line, x, y, &[(&pair.key, &text)], p),
                 }
             }
         }
