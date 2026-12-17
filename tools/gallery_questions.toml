@@ -35,6 +35,11 @@
 #                                          target/gallery/shots/ without .png). The applied
 #                                          option's usually is one, so it follows the code.
 #   "tests/shot/questions/Q3.b.NAME.png"   a stored picture, for an option the code does not do.
+#   "tests/shot/questions/Q5.a.NAME.png@1" a stored picture shot at scale 1 (a look from a script
+#                                          under tests/shot/, not a gallery picture). Why say so:
+#                                          the page divides a picture's pixels by its scale to
+#                                          show it at the terminal's size, and assumes the
+#                                          gallery's 2, which put a scale-1 look there at half size.
 #
 # Adding a question (CLAUDE.md, "The gallery", has the rule this serves):
 #   1. Apply your default in the code and run `tools/gallery --no-motion`.
@@ -118,7 +123,7 @@ why = "You asked for double click to select and copy by default; rows used to op
 applied = "a"
 status = "open"
 where = "crates/margin/src/app.rs: DOUBLE_CLICK_OPENS_ROWS (true gives option b)"
-pictures = ["tests/shot/questions/Q4.select-100-dclick.png"]
+pictures = ["tests/shot/questions/Q4.select-100-dclick.png@1"]
 
 [[question.option]]
 key = "a"
@@ -144,10 +149,31 @@ where = "crates/margin/src/components.rs: CARDS_BEFORE_DROPPING (false gives opt
 key = "a"
 label = "Cards: every column stays, each row takes two or three lines"
 note = "Nothing is hidden: CI runs and +/- counts stay visible. A long table gets taller."
-pictures = ["tests/shot/questions/Q5.a.pr-44-cards.png"]
+pictures = ["tests/shot/questions/Q5.a.pr-44-cards.png@1"]
 
 [[question.option]]
 key = "b"
 label = "Stay a table: one line a row, optional columns hidden"
 note = "Denser, but at 44 columns the PR table keeps only id, title and age."
-pictures = ["tests/shot/questions/Q5.b.pr-44-table.png"]
+pictures = ["tests/shot/questions/Q5.b.pr-44-table.png@1"]
+
+[[question]]
+id = "Q6"
+ask = "The circle check and circle x you called way too small: this page was showing the pull-request pictures at half size. At the terminal's real size (right; left is what you saw), are the marks big enough?"
+why = "They already fill the two cells a terminal gives a symbol in one row; anything bigger needs a mark that is two rows tall."
+applied = "a"
+status = "open"
+where = "tools/gallery.py: stored_picture (the page's fix). The marks: crates/margin/src/components.rs: icon::DONE, icon::BLOCKED, row_glyph; ColKind::State is two cells, the mark and a blank it grows into"
+pictures = ["tests/shot/questions/Q6.before.pr-44-table.png@1", "tests/shot/questions/Q5.b.pr-44-table.png@1"]
+
+[[question.option]]
+key = "a"
+label = "Big enough at this size"
+note = "Nothing changes in margin; the page was the problem."
+pictures = []
+
+[[question.option]]
+key = "b"
+label = "Still too small: make them bigger"
+note = "Rows with a mark get two lines tall, or the mark becomes a small picture where the terminal can draw one."
+pictures = []

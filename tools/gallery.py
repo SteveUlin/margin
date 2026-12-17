@@ -273,6 +273,22 @@ def select(pics: list[dict], names: list[str], status: dict) -> list[dict]:
 
 # -- the questions -----------------------------------------------------------------------------
 
+def stored_picture(ref: str) -> tuple[str, int | None]:
+    """A stored picture's path in the repo and the scale it was shot at: `PATH.png@1` names the
+    scale, and a bare path means the gallery's.
+
+    Why a picture says its scale: the page shows a picture at the size the terminal draws it, its
+    pixels divided by the scale of its shot. `--keep` stores gallery pictures (scale 2), but a
+    look shot by a script under tests/shot/ is at scale 1, and divided by 2 it was on the page
+    at half size (2026-12-16: the pull-request tables of Q4 and Q5, 5 px a cell where every
+    other picture has 10; sulin on their marks: "Way too small tho").
+    """
+    path, at, scale = ref.rpartition("@")
+    if at and scale.isdigit() and int(scale) > 0:
+        return path, int(scale)
+    return ref, None
+
+
 def load_questions() -> list[dict]:
     """tools/gallery_questions.toml, checked: the questions in the file's order.
 
@@ -325,7 +341,7 @@ def load_questions() -> list[dict]:
             if not isinstance(refs, list) or any(not isinstance(r, str) or not r for r in refs):
                 raise bad(f"`pictures` of {name} must be a list of names")
             for r in refs:
-                if "/" in r and not os.path.isfile(os.path.join(REPO, r)):
+                if "/" in r and not os.path.isfile(os.path.join(REPO, stored_picture(r)[0])):
                     raise bad(f"{name} names the stored picture {r}, which is not in the repo")
     return qs
 
@@ -641,8 +657,11 @@ def question_pictures(refs: list[str], status: dict, scale: int, alt: str) -> st
 
     e, out = html.escape, []
     for r in refs:
+        by = scale
         if "/" in r:
             # a stored picture: the page is one folder, so it gets a copy beside the others
+            r, shot_at = stored_picture(r)
+            by = shot_at or scale
             name = os.path.basename(r)
             os.makedirs(os.path.join(OUT, "questions"), exist_ok=True)
             shutil.copyfile(os.path.join(REPO, r), os.path.join(OUT, "questions", name))
@@ -653,7 +672,7 @@ def question_pictures(refs: list[str], status: dict, scale: int, alt: str) -> st
             out.append(f"<span class=gone>the picture {e(r)} is no longer drawn</span>")
             continue
         w, h = Image.open(path).size
-        out.append(f'<img src="{e(src)}" width="{w // scale}" height="{h // scale}" alt="{e(alt)}" loading="lazy">')
+        out.append(f'<img src="{e(src)}" width="{w // by}" height="{h // by}" alt="{e(alt)}" loading="lazy">')
     return f"<div class=pics>{''.join(out)}</div>" if out else ""
 
 
