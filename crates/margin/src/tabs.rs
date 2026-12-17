@@ -20,8 +20,7 @@
 use crate::doc::{walk, Doc};
 use crate::store::{State, Store, View};
 use vellum::color::Palette;
-use vellum::grid::Grid;
-use vellum::layout::Rect;
+use vellum::pen::Pen;
 use vellum::style::Style;
 use vellum::text::{truncate, width};
 
@@ -276,12 +275,12 @@ fn fit(infos: &[TabInfo], room: usize) -> Option<usize> {
     })
 }
 
-fn put_badges(g: &mut Grid, mut x: u16, y: u16, t: &TabInfo, p: &Palette, ground: vellum::color::Rgb, clip: Rect) -> u16 {
+fn put_badges(pen: &mut Pen, mut x: u16, y: u16, t: &TabInfo, p: &Palette) -> u16 {
     for (s, k) in badge(t) {
         let c = [p.orange, p.purple, p.red][k as usize];
         // (the blank is drawn, not skipped: on the title line a skipped cell shows the rule)
-        x = g.put_clipped(x, y, " ", Style::default().on(ground), clip);
-        x = g.put_clipped(x, y, &s, Style::fg(c).on(ground).bold_if(k > 0), clip);
+        x = pen.put(x, y, " ", Style::default());
+        x = pen.put(x, y, &s, Style::fg(c).bold_if(k > 0));
     }
     x
 }
@@ -291,13 +290,13 @@ pub fn fits(infos: &[TabInfo], w: u16) -> bool {
     fit(infos, w.saturating_sub(1) as usize).is_some()
 }
 
-/// Draw the bar on row `y` in the `w` columns from `x0` and return what can be clicked and the
-/// column after its last cell. `focused`: the pane has the keyboard (the tab on screen then
-/// carries the title pill's purple). `collapse`: the collapsed form whatever fits (glance mode).
-#[allow(clippy::too_many_arguments)]
-pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: u16, focused: bool, collapse: bool, p: &Palette) -> (Vec<Hit>, u16) {
+/// Draw the bar through the pen, on its ground, in the columns of its clip's first row, and
+/// return what can be clicked and the column after its last cell. `focused`: the pane has the
+/// keyboard (the tab on screen then carries the title pill's purple). `collapse`: the collapsed
+/// form whatever fits (glance mode).
+pub fn draw(pen: &mut Pen, infos: &[TabInfo], active: usize, focused: bool, collapse: bool, p: &Palette) -> (Vec<Hit>, u16) {
     let mut hits = Vec::new();
-    let clip = Rect::new(x0, y, w, 1);
+    let (x0, y, w) = (pen.clip.x, pen.clip.y, pen.clip.w);
     let room = w.saturating_sub(1) as usize;
     let n = infos.len();
     // one cell of the title line's rule stays visible between neighbors, so tabs read as separate
@@ -315,18 +314,18 @@ pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: 
                 // the tab on screen: the title's pill, purple while the pane has the keyboard.
                 // It has no badge: its changes are in front of him
                 let (bg, fg) = if focused { (p.purple, p.bg0) } else { (p.bg3, p.fg) };
-                x = vellum::parts::pill(&mut g.pen(p.bg0, clip), x, y, &format!("{head}{proj} "), vellum::parts::Pill { fill: bg, ink: fg });
+                x = vellum::parts::pill(pen, x, y, &format!("{head}{proj} "), vellum::parts::Pill { fill: bg, ink: fg });
                 // the project, dimmer than the title, in the pill's own cells (after its cap)
-                g.put_clipped(xs + 1 + width(&head) as u16, y, &proj, Style::fg(fg.mix(bg, 0.45)).on(bg), clip);
+                pen.put_own(xs + 1 + width(&head) as u16, y, &proj, Style::fg(fg.mix(bg, 0.45)).on(bg));
             } else {
                 // another tab: dim text in the same cells a pill would take (a blank where each
                 // cap would be), so nothing shifts when the tab on screen changes
-                x = g.put_clipped(x, y, " ", Style::default().on(p.bg0), clip);
-                x = g.put_clipped(x, y, &format!(" {}", i + 1), Style::fg(p.grey0).on(p.bg0), clip);
-                x = g.put_clipped(x, y, &format!(" {}", truncate(&t.title, cap)), Style::fg(p.grey1).on(p.bg0), clip);
-                x = g.put_clipped(x, y, &proj, Style::fg(p.grey0).on(p.bg0), clip);
-                x = put_badges(g, x, y, t, p, p.bg0, clip);
-                x = g.put_clipped(x, y, "  ", Style::default().on(p.bg0), clip);
+                x = pen.put(x, y, " ", Style::default());
+                x = pen.put(x, y, &format!(" {}", i + 1), Style::fg(p.grey0));
+                x = pen.put(x, y, &format!(" {}", truncate(&t.title, cap)), Style::fg(p.grey1));
+                x = pen.put(x, y, &proj, Style::fg(p.grey0));
+                x = put_badges(pen, x, y, t, p);
+                x = pen.put(x, y, "  ", Style::default());
             }
             hits.push((xs, x - xs, format!("mg:tab/{i}")));
         }
@@ -351,19 +350,19 @@ pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: 
     let reserve = if others.is_empty() { 0 } else { reserve + 3 };
     let tcap = room.saturating_sub(fixed + reserve).clamp(6, 24).min(room.saturating_sub(fixed).max(1));
     // (a blank first: on the title line the chooser must not touch the rule)
-    let blank = Style::default().on(p.bg0);
-    let mut x = g.put_clipped(x0, y, " ", blank, clip);
-    x = g.put_clipped(x, y, "‹", Style::fg(p.grey1).on(p.bg0).bold(), clip);
+    let blank = Style::default();
+    let mut x = pen.put(x0, y, " ", blank);
+    x = pen.put(x, y, "‹", Style::fg(p.grey1).bold());
     hits.push((x0, 3, "mg:tab/prev".into()));
-    x = g.put_clipped(x, y, " ", blank, clip);
-    x = g.put_clipped(x, y, &pos, Style::fg(if focused { p.purple } else { p.grey2 }).on(p.bg0).bold(), clip);
-    x = g.put_clipped(x, y, " ", blank, clip);
-    x = g.put_clipped(x, y, &truncate(&cur.title, tcap), Style::fg(p.fg).on(p.bg0).bold(), clip);
+    x = pen.put(x, y, " ", blank);
+    x = pen.put(x, y, &pos, Style::fg(if focused { p.purple } else { p.grey2 }).bold());
+    x = pen.put(x, y, " ", blank);
+    x = pen.put(x, y, &truncate(&cur.title, tcap), Style::fg(p.fg).bold());
     if !cur.project.is_empty() {
-        x = g.put_clipped(x, y, &format!(" {}", cur.project), Style::fg(p.grey0).on(p.bg0), clip);
+        x = pen.put(x, y, &format!(" {}", cur.project), Style::fg(p.grey0));
     }
-    let nx = g.put_clipped(x, y, " ", blank, clip);
-    x = g.put_clipped(nx, y, "›", Style::fg(p.grey1).on(p.bg0).bold(), clip);
+    let nx = pen.put(x, y, " ", blank);
+    x = pen.put(nx, y, "›", Style::fg(p.grey1).bold());
     hits.push((nx.saturating_sub(1), 2, "mg:tab/next".into()));
     let mut end = x;
     for (k, (i, t)) in others.iter().enumerate() {
@@ -374,19 +373,19 @@ pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: 
         // room for this one, and for the mark that stands in for the ones after it
         let tail = if more > 0 { 2 } else { 0 };
         if (x - x0) as usize + 1 + need + tail > room + 1 {
-            g.put_clipped(end, y, "  ", blank, clip);
-            end = g.put_clipped(x, y, "…", Style::fg(p.grey1).on(p.bg0), clip);
+            pen.put(end, y, "  ", blank);
+            end = pen.put(x, y, "…", Style::fg(p.grey1));
             break;
         }
-        g.put_clipped(end, y, "  ", blank, clip);
+        pen.put(end, y, "  ", blank);
         let xs = x;
-        x = g.put_clipped(x, y, &title, Style::fg(p.grey1).on(p.bg0), clip);
-        x = put_badges(g, x, y, t, p, p.bg0, clip);
+        x = pen.put(x, y, &title, Style::fg(p.grey1));
+        x = put_badges(pen, x, y, t, p);
         hits.push((xs, x - xs, format!("mg:tab/{i}")));
         end = x;
     }
     // a blank closes the bar, so its last mark doesn't touch the title line's rule
-    let end = g.put_clipped(end, y, " ", blank, clip);
+    let end = pen.put(end, y, " ", blank);
     (hits, end.min(x0 + w))
 }
 
@@ -394,6 +393,8 @@ pub fn draw(g: &mut Grid, x0: u16, y: u16, infos: &[TabInfo], active: usize, w: 
 mod tests {
     use super::*;
     use vellum::color::EVERFOREST;
+    use vellum::grid::Grid;
+    use vellum::layout::Rect;
 
     fn info(title: &str, unseen: usize, needs: bool, failed: bool) -> TabInfo {
         TabInfo { art: title.to_lowercase(), title: title.into(), unseen, needs, failed, project: String::new() }
@@ -401,7 +402,7 @@ mod tests {
 
     fn bar(infos: &[TabInfo], active: usize, w: u16) -> (String, Vec<Hit>) {
         let mut g = Grid::new(w, 1);
-        let (hits, end) = draw(&mut g, 1, 0, infos, active, w.saturating_sub(2), true, false, &EVERFOREST);
+        let (hits, end) = draw(&mut g.pen(EVERFOREST.bg0, Rect::new(1, 0, w.saturating_sub(2), 1)), infos, active, true, false, &EVERFOREST);
         assert!(end <= w, "the bar ends inside its columns");
         (g.to_text().trim_end().to_string(), hits)
     }

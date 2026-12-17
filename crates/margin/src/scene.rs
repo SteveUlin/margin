@@ -2027,7 +2027,7 @@ impl Scene {
             // the tabs stand where the title would: the tab on screen's label is the title, and
             // the others say where else to look. A strip (glance mode) gets the chooser
             let tw = w.saturating_sub(4 + if mw > 0 { mw + 2 } else { 0 });
-            let (hits, end) = crate::tabs::draw(&mut g, 2, 0, &self.tabs, self.tab, tw, focus_on, glance, p);
+            let (hits, end) = crate::tabs::draw(&mut g.pen(p.bg0, Rect::new(2, 0, tw, 1)), &self.tabs, self.tab, focus_on, glance, p);
             self.hits.extend(hits.into_iter().map(|(x, bw, tok)| (x, 0, bw, tok)));
             end
         } else {
