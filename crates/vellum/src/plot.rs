@@ -2414,11 +2414,11 @@ impl<'a> Scatter<'a> {
         self
     }
 
-    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the points are the returned
+    /// Draw into `r` on the pen's ground. With [`Marks::Pixels`] the points are the returned
     /// [`Picture`]; `None` when everything drawn is in the grid.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> Option<Picture> {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return None;
         }
@@ -3209,7 +3209,7 @@ mod tests {
     fn scatter_plots_points_on_round_axes() {
         let pts: Vec<(f64, f64)> = (0..40).map(|i| (i as f64, ((i * i) % 17) as f64 + i as f64 / 2.0)).collect();
         assert_eq!(
-            render(36, 8, |g, a| Scatter::new(&pts).draw(g, a, &st(), BG, a)),
+            render(36, 8, |g, a| Scatter::new(&pts).draw(&mut g.pen(BG, a), a, &st())),
             [
                 "  │                        ⢀      ⠂",
                 "  │                 ⠄ ⠐⠠⠄⠁  ⡀    ⠂⠐",
@@ -3223,16 +3223,16 @@ mod tests {
         );
         let sq: Vec<(f64, f64)> = (0..12).map(|i| (i as f64, (i * i) as f64)).collect();
         assert_eq!(
-            render(20, 5, |g, a| Scatter::new(&sq).draw(g, a, &blocks(), BG, a)),
+            render(20, 5, |g, a| Scatter::new(&sq).draw(&mut g.pen(BG, a), a, &blocks())),
             ["100┤         •••", " 50┤      •••", "  0┤••••••", "   └┬─────────┬─────", "    0        10"]
         );
         // a point outside a fixed range, or not finite, is not drawn
         let odd = [(0.0, 0.0), (1.0, 1.0), (50.0, 0.5), (f64::NAN, 0.5), (0.5, f64::INFINITY)];
         let rows = render(4, 1, |g, a| {
-            Scatter::new(&odd).bounds(Bounds::new(0.0, 1.0), Bounds::new(0.0, 1.0)).labels(false, false).draw(g, a, &st(), BG, a)
+            Scatter::new(&odd).bounds(Bounds::new(0.0, 1.0), Bounds::new(0.0, 1.0)).labels(false, false).draw(&mut g.pen(BG, a), a, &st())
         });
         assert_eq!(rows, ["⡀  ⠈"]);
-        assert_eq!(render(9, 1, |g, a| Scatter::new(&[(f64::NAN, 1.0)]).draw(g, a, &st(), BG, a)), [" no data"]);
+        assert_eq!(render(9, 1, |g, a| Scatter::new(&[(f64::NAN, 1.0)]).draw(&mut g.pen(BG, a), a, &st())), [" no data"]);
     }
 
     #[test]
@@ -3364,7 +3364,7 @@ mod tests {
                         y_labels: n.is_multiple_of(2),
                         x_labels: !n.is_multiple_of(3),
                     }
-                    .draw(g, r, s, BG, clip)
+                    .draw(&mut g.pen(BG, clip), r, s)
                     .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
@@ -3487,7 +3487,7 @@ mod tests {
                 1 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &blocks()),
                 2 => ColumnChart::new(&bars).draw(&mut g.pen(BG, a), a, &st()),
                 3 => Histogram::new(&values).draw(&mut g.pen(BG, a), a, &st()),
-                _ => Scatter::new(&points).draw(g, a, &st(), BG, a),
+                _ => Scatter::new(&points).draw(&mut g.pen(BG, a), a, &st()),
             });
             let what = format!("case {case}: plot {kind} at {w}x{h} of {values:?} drew\n{}", rows.join("\n"));
             let number = |l: &str| match l.strip_suffix('k') {
@@ -3673,7 +3673,7 @@ mod tests {
             LinePlot::new(&[Series::new("p99", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g.pen(BG, a), r, &s);
             ColumnChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
             Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g.pen(BG, a), r, &s);
-            Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g, r, &s, BG, a);
+            Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g.pen(BG, a), r, &s);
             BarChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
             Heatmap::new(&[("web", &LAT)]).draw(&mut g, r, &s, BG, a);
             assert_eq!(g.to_text().lines().count(), 6);

@@ -101,7 +101,7 @@ fn page(w: u16, style: &PlotStyle, data: &Data) -> Page {
     pictures.extend(LinePlot::new(&queue).fill(true).y(Bounds::new(0.0, 100.0)).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("area", p)));
 
     let r = slot(&mut g, right, 0, 11, "scatter");
-    pictures.extend(Scatter::new(&data.points).draw(&mut g, r, style, GROUND, all).map(|p| ("scatter", p)));
+    pictures.extend(Scatter::new(&data.points).draw(&mut g.pen(GROUND, all), r, style).map(|p| ("scatter", p)));
 
     let r = slot(&mut g, right, 13, 8, "columns: names under, a threshold");
     let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

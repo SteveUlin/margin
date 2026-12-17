@@ -582,7 +582,7 @@ mod tests {
 
         let pts = [(0.0, 0.0), (5.0, 10.0), (10.0, 20.0)];
         let mut g = Grid::new(30, 6);
-        let p = Scatter::new(&pts).draw(&mut g, a, &s, BG, a).unwrap();
+        let p = Scatter::new(&pts).draw(&mut g.pen(BG, a), a, &s).unwrap();
         // the end labels centre under the ends of the range, which move in a cell to let them
         assert_eq!(g.to_text().lines().collect::<Vec<_>>(), ["20", "", "10", "", " 0", "    0                       10"]);
         // each point where the grid lines of its two values cross: over the 0, mid-way, over the 10
