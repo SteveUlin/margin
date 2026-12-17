@@ -536,6 +536,13 @@ impl<'a> Timeline<'a> {
             let lead = s.iter().take_while(|o| **o == l).count();
             let trail = s.iter().rev().take_while(|o| **o == r).count();
             let inner = s.iter().copied().find(|o| *o != 0);
+            // a span that lies wholly inside the cell beside the one at an edge: where it
+            // starts, and which. A cell is one glyph in two colours, so it holds two spans and
+            // no ground: the short one is drawn out to the edge it is nearer
+            let squeezed = s.iter().copied().enumerate().find(|(_, o)| *o != 0 && *o != l && *o != r);
+            // a bar that can share its cell so (not a failure: that is its mark, placed below)
+            let band = |i: u32| i != 0 && solid(i) && lane.spans[i as usize - 1].status != Status::Failed;
+            let shared = squeezed.filter(|(_, j)| band(*j) && (l == 0 || band(l)) && (r == 0 || band(r)));
             let tc = if lead == 8 {
                 match l {
                     0 => Tc::Empty,
@@ -543,8 +550,11 @@ impl<'a> Timeline<'a> {
                     i => Tc::Glyph(i as usize - 1),
                 }
             } else if l != 0 && l == r {
-                // one span on both sides of a sliver of another: the sliver is lost
-                if solid(l) {
+                // one span on both sides of a sliver of another: the span up to the sliver, then
+                // the sliver, and the span carries on in the next cell
+                if let Some((at, j)) = shared {
+                    Tc::Split(l as usize - 1, at as u8, j as usize - 1)
+                } else if solid(l) {
                     Tc::Full(l as usize - 1)
                 } else {
                     Tc::Glyph(l as usize - 1)
@@ -565,7 +575,10 @@ impl<'a> Timeline<'a> {
                     (false, false) => Tc::Glyph(if lead >= trail { a } else { b }),
                 }
             } else if l != 0 {
-                if solid(l) {
+                if let Some((at, j)) = shared {
+                    // a bar ends in this cell and a short span follows inside it
+                    Tc::Split(l as usize - 1, at as u8, j as usize - 1)
+                } else if solid(l) {
                     Tc::Left(l as usize - 1, lead as u8)
                 } else if lead >= 4 || count(l) == lead {
                     Tc::Glyph(l as usize - 1)
@@ -573,7 +586,10 @@ impl<'a> Timeline<'a> {
                     Tc::Empty
                 }
             } else if r != 0 {
-                if solid(r) {
+                if let Some((_, j)) = shared {
+                    // a short span inside this cell, then a bar starts
+                    Tc::Split(j as usize - 1, 8 - trail as u8, r as usize - 1)
+                } else if solid(r) {
                     Tc::Right(r as usize - 1, 8 - trail as u8)
                 } else if trail >= 4 || count(r) == trail {
                     Tc::Glyph(r as usize - 1)
@@ -1317,6 +1333,55 @@ mod tests {
         let hour = vec![Lane { label: "lead", spans: vec![sp("", 0.0, Some(3600.0), Ok)] }];
         let (g, _) = draw(&Timeline { motion: Motion::off(), ..Timeline::new(&hour, 7200.0) }, 20);
         assert_eq!(g.to_text().lines().next().unwrap(), "     0          1h00");
+    }
+
+    /// A span shorter than a cell is never lost to the bar it shares its cell with. One that
+    /// starts and ends inside the cell a bar ends in, or the cell the next bar starts in, or a
+    /// cell of a longer span it overlaps, owned no eighth at either edge of the cell and was not
+    /// drawn (the gallery's `max-lanes` picture at 44 cells, 2026-12-17: the researcher's
+    /// 24-second `notes` right after `read plot.rs` left no trace). The cell is now the two of
+    /// them: the bar's eighths up to where the short span starts, then the short span in its
+    /// own colour at full strength, which a span with no whole cell always has.
+    #[test]
+    fn a_short_span_in_the_cell_a_bar_ends_or_starts_in_is_still_drawn() {
+        use Status::Ok;
+        // a finished run of 800 s on a 20-cell track: a cell is 40 s, an eighth 5 s
+        let cells = |spans: Vec<Span<'static>>| {
+            let lanes = vec![Lane { label: "t", spans }];
+            let tl = Timeline { window: Window::Range(0.0, 800.0), motion: Motion::off(), ..Timeline::new(&lanes, 1e4) };
+            let (g, _) = draw(&tl, 22);
+            (g.to_styled_text(&names()), tl.track(&lanes[0], &tl.plan(22, 8), &st()))
+        };
+        // right after a bar that ends half way through the cell from 400 s
+        let (got, track) = cells(vec![sp("", 300.0, Some(420.0), Ok), sp("", 425.0, Some(435.0), Ok)]);
+        assert_eq!(track[10], Tc::Split(0, 5, 1));
+        assert_lines(
+            &got,
+            &[
+                "  0m             10m",
+                "t        ▌  ▋",
+                "",
+                "aabbaaaaaaaaaaaaabbbaa",
+                "caaaaaaaadeefaaaaaaaaa",
+                "",
+                "a = - on ground",
+                "b = grey0 on ground",
+                "c = grey2 on ground",
+                "d = ground on ok band",
+                "e = ok text on ok band",
+                "f = ok band on green",
+            ],
+        );
+        // right before a bar that starts half way through the cell
+        let (got, track) = cells(vec![sp("", 405.0, Some(415.0), Ok), sp("", 420.0, Some(700.0), Ok)]);
+        assert_eq!(track[10], Tc::Split(0, 4, 1), "{got}");
+        assert_eq!(got.lines().nth(1).unwrap().trim_end(), "t           ▌      ▌", "{got}");
+        // inside a longer span it overlaps: the long bar carries on in the next cell
+        let (got, track) = cells(vec![sp("", 300.0, Some(700.0), Ok), sp("", 425.0, Some(435.0), Ok)]);
+        assert_eq!((track[9], track[10], track[11]), (Tc::Full(0), Tc::Split(0, 5, 1), Tc::Full(0)), "{got}");
+        // a failed one is its mark, as before: the mark is what a reader looks for
+        let (got, track) = cells(vec![sp("", 300.0, Some(420.0), Ok), sp("", 425.0, Some(435.0), Status::Failed)]);
+        assert_eq!((track[10], track[11]), (Tc::Left(0, 4), Tc::Mark(1)), "{got}");
     }
 
     /// For any lanes and window: every failed span that touches the window owns a cell of its

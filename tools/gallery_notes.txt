@@ -215,7 +215,7 @@ selected: The same with one span selected. Check the selection stands out withou
 at-rest: The same with motion off. Running spans must still read as running.
 finished-run: A run that already ended. Ticks count from its start (0m, 10m), with no "now" line. Too narrow for a tick inside the run, the axis names its two ends: "0" over where it began and its length ("40m") ending where it ended.
 many-lanes: More lanes than rows. Lanes with work still going keep their rows and the last row counts the rest.
-max-lanes: Capped at three lanes on purpose. Check the "and N more" row.
+max-lanes: Capped at three lanes on purpose. Check the "and N more" row. The researcher's 24-second "notes" starts right after "read plot.rs" ends: at natural it shares the bar's last cell and must show there as a brighter sliver, not vanish.
 no-spans: Nothing to show. Check it is a tidy empty state.
 
 [meter::draw_group] A budget meter: a label, a bar of what is used against a limit, and the amounts. Several stack in shared columns.
