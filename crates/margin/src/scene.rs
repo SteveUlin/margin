@@ -20,6 +20,7 @@ use vellum::grid::Grid;
 use vellum::image::{Image, Shown};
 use vellum::layout::Rect;
 use vellum::parts::{self, Ring, StatusBar};
+use vellum::pen::Pen;
 use vellum::retained::{Retained, Timings};
 use vellum::style::Style;
 use vellum::text::{truncate, width};
@@ -2153,7 +2154,8 @@ impl Scene {
                 let style = if t.countdown.is_empty() { inp.cfg.toast_countdown.as_str() } else { t.countdown.as_str() };
                 let border = if t.border.is_empty() { inp.cfg.toast_border.as_str() } else { t.border.as_str() };
                 // inset a cell from each side of the pane
-                draw_toast(&mut g, p, t, *left, 2, y, lw.saturating_sub(4), style, border);
+                let area = Rect::new(2, y, lw.saturating_sub(4), 3);
+                draw_toast(&mut g.pen(p.bg0, area), p, t, *left, area, style, border);
                 self.hits.push((2, y, lw.saturating_sub(4), format!("mg:toast/{}", t.id)));
                 // the whole box, border and padding too: `hit_at` asks here first
                 self.overlays.push((Rect::new(2, y, lw.saturating_sub(4), 3), format!("mg:toast/{}", t.id)));
@@ -2825,9 +2827,8 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
 /// glyph and text inside, the row it's about (if any) dim on the right. No countdown on show:
 /// it stays fully lit, then fades into the background over its last moments (sulin didn't like
 /// a draining edge, 2026-11-08).
-// waits on the pen migration
-#[allow(clippy::too_many_arguments)]
-fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast, left: f32, x: u16, y: u16, w: u16, style: &str, border: &str) {
+fn draw_toast(pen: &mut Pen, p: &vellum::color::Palette, t: &crate::toast::Toast, left: f32, area: Rect, style: &str, border: &str) {
+    let (x, y, w) = (area.x, area.y, area.w);
     if w < 8 {
         return;
     }
@@ -2845,7 +2846,6 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
     let (col, fg_main, fg_dim) = (dim(col), dim(p.fg), dim(p.grey1));
     // a ground tinted with the level's colour
     let ground = col.mix(p.bg0, 0.78).mix(p.bg0, fade);
-    let area = Rect::new(x, y, w, 3);
     let inner = w.saturating_sub(2);
     let corners = match border {
         "light" => Some(parts::Corners::Light),
@@ -2856,12 +2856,15 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
     };
     match corners {
         Some(c) => {
-            g.fill(Rect::new(x + 1, y + 1, inner, 1), Style::default().on(ground));
-            parts::frame(&mut g.pen(p.bg0, area), area, &parts::Ring::Plain(col), c, 0.0, Motion::off());
+            pen.on(ground).fill(Rect::new(x + 1, y + 1, inner, 1));
+            parts::frame(pen, area, &parts::Ring::Plain(col), c, 0.0, Motion::off());
         }
         // no frame: the tinted ground fills the whole box
-        None => g.fill(area, Style::default().on(ground)),
+        None => pen.on(ground).fill(area),
     }
+    // the text and the countdown sit on the tinted ground; the edge countdown redraws the
+    // bottom border, on the pane's
+    let mut tp = pen.on(ground);
     // the countdown, by style; an error has none: it waits for a click
     let secs = (left.clamp(0.0, 1.0) as f64 * t.ttl).ceil() as u32;
     let mut right_w = 0u16;
@@ -2873,19 +2876,19 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
                 let on = ((left.clamp(0.0, 1.0) * n as f32).ceil() as usize).min(n);
                 let s: String = (0..n).map(|i| if i < on { '▰' } else { '▱' }).collect();
                 right_w = n as u16 + 1;
-                g.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col).on(ground));
+                tp.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col));
             }
             "number" => {
                 let s = format!("{secs}s");
                 right_w = width(&s) as u16 + 1;
-                g.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col).on(ground).bold());
+                tp.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col).bold());
             }
             "dots" => {
                 let n = 8usize;
                 let on = ((left.clamp(0.0, 1.0) * n as f32).ceil() as usize).min(n);
                 let s: String = (0..n).map(|i| if i < on { '●' } else { '○' }).collect();
                 right_w = n as u16 + 1;
-                g.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col).on(ground));
+                tp.put(x + w.saturating_sub(right_w + 1), y + 1, &s, Style::fg(col));
             }
             "pie" => {
                 // Nerd Font's circle slices, 8 steps from full to one slice
@@ -2893,25 +2896,25 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
                 let gl = char::from_u32(0xF0A9E + k - 1).unwrap_or('●');
                 let mut b = [0u8; 4];
                 right_w = 2;
-                g.put(x + w.saturating_sub(right_w + 1), y + 1, gl.encode_utf8(&mut b), Style::fg(col).on(ground).bold());
+                tp.put(x + w.saturating_sub(right_w + 1), y + 1, gl.encode_utf8(&mut b), Style::fg(col).bold());
             }
             "edge" => {
                 let lit = ((inner as f32) * left.clamp(0.0, 1.0)).round() as u16;
                 for i in 0..inner {
-                    g.put(x + 1 + i, y + 2, "─", Style::fg(if i < lit { col } else { p.bg3 }).on(p.bg0));
+                    tp.on(p.bg0).put(x + 1 + i, y + 2, "─", Style::fg(if i < lit { col } else { p.bg3 }));
                 }
             }
             _ => {}
         }
     }
-    let gx = g.put(x + 2, y + 1, gl, Style::fg(col).on(ground).bold());
+    let gx = tp.put(x + 2, y + 1, gl, Style::fg(col).bold());
     let about = if t.at.is_empty() { String::new() } else { format!("on {}", t.at) };
     let aw = width(&about) as u16 + if right_w > 0 { right_w + 1 } else { 0 };
     let room = inner.saturating_sub(aw + 6) as usize;
     // two cells after the glyph, as rows have (a nerd-font icon draws over its neighbour)
-    g.put(gx + 2, y + 1, &vellum::text::truncate(&t.text, room), Style::fg(fg_main).on(ground).bold());
+    tp.put(gx + 2, y + 1, &vellum::text::truncate(&t.text, room), Style::fg(fg_main).bold());
     if !about.is_empty() {
-        g.put(x + w.saturating_sub(aw + 2), y + 1, &about, Style::fg(fg_dim).on(ground));
+        tp.put(x + w.saturating_sub(aw + 2), y + 1, &about, Style::fg(fg_dim));
     }
 }
 
