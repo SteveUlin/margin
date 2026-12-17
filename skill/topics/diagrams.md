@@ -5,7 +5,9 @@ of a `margin doc`, in chat, in a commit message), so that every one reads the sa
 
 - **Prefer a tree, a numbered flow or a table** when the shape allows; draw boxes only when the
   thing has edges a list cannot show.
-- **At most 64 cells wide.** It then fits a split pane without wrapping.
+- **Fit the pane you write for.** A diagram wider than its pane wraps, and a wrapped diagram is
+  unreadable; nothing else limits the width. A split pane is about 64 cells, so keep to that
+  when you do not know the pane's width.
 - **Boxes have rounded light corners** (`╭ ╮ ╰ ╯`, sides `│`, top and bottom `─`), with one space
   inside each side: `│ handler │`.
 - **An edge leaves a box through a joint** in its border (`├` on a side, `┬` on the bottom), **and

@@ -1,7 +1,7 @@
 # Candidates from another margin user, surveyed 2026-12-16
 
 Seven requests from a second margin user, read against the code on 2026-12-16 (a survey: nothing
-here is built). Why this file: a direction that lives only in a chat is one the next session
+still listed here is built). Why this file: a direction that lives only in a chat is one the next session
 cannot find. Each item says what exists (read, with the symbol), the direction to build, and the
 alternative. Delete an item when its change lands; the change's description then holds the
 record.
@@ -17,7 +17,8 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 3, 5, 6, 4, 7, 1, 2.
+Build order by value for cost: 5, 6, 4, 7, 1, 2. (Item 3, the diagram width cap, landed
+2026-12-17 and left this file; the numbers are the survey's and stay.)
 
 ## 1. Name colours and badges consistent across panes, with no collisions
 
@@ -40,15 +41,6 @@ Build order by value for cost: 3, 5, 6, 4, 7, 1, 2.
   narrow fallback all change). Each with gallery pictures.
 - The survey named no order between the two; variants first is a session's choice, because they
   are small and a columns block builds on them.
-
-## 3. Remove the diagram width cap
-
-- Today: no code caps a diagram. The cap is the house-style line "At most 64 cells wide" in
-  `skill/topics/diagrams.md`, held by `help.rs`
-  `the_diagram_examples_obey_the_house_style`. It is there so a diagram fits a split pane.
-- Direction: reword to "fit the pane you write for" and relax the test's `w <= 64`. Size S.
-- Alternative, the larger fix: a code block that scrolls sideways. Size M. Build it if wide
-  diagrams wrapping in narrow panes turns out to hurt.
 
 ## 4. Interact with Zellij, such as a tab name from the session's status
 
