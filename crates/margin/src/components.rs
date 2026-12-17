@@ -1795,10 +1795,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let t = open.filter(|_| !cx.mouse);
             let tw = t.as_ref().map(|t| width(t) as u16 + 2).unwrap_or(0);
             if !spark.is_empty() {
-                let sw = spark.len().min(w.saturating_sub(ex + 3 + tw) as usize);
+                // two cells after the result, or at the result column when there is none
+                let sx = if b.s("result").is_empty() { rx } else { ex + 2 };
+                let sw = spark.len().min(w.saturating_sub(sx + 1 + tw) as usize);
                 if sw >= 4 {
                     let a = g.area();
-                    ex = parts::sparkline(&mut g.pen(g0, a), ex + 2, 0, &spark[spark.len() - sw..], parts::Ramp { from: p.aqua, to: p.yellow });
+                    ex = parts::sparkline(&mut g.pen(g0, a), sx, 0, &spark[spark.len() - sw..], parts::Ramp { from: p.aqua, to: p.yellow });
                 }
             }
             if let Some(t) = t {
@@ -4460,6 +4462,25 @@ mod note_tests {
         assert_eq!(grids["t1"].get(tx as u16, 0).unwrap().style.fg, Some(p.grey2), "the label is grey2:\n{text}");
         // a timer with no label keeps the value beside its icon
         assert!(at("t3", "00:00") < tx + 2, "{text}");
+    }
+
+    /// A status's sparkline follows its result two cells on, and with no result it starts at
+    /// the result column itself. Seen on the first `mixed` board picture (2026-12-17): "soak
+    /// test" has no result, and its sparkline stood two cells right of the others' results.
+    #[test]
+    fn a_sparkline_with_no_result_starts_at_the_result_column() {
+        let spark = json!([3, 5, 4, 8, 6, 9, 7]);
+        let d = dash_tests::doc(1, json!([
+            {"type": "status", "id": "s", "text": "unit tests", "state": "pass", "result": "412 passed"},
+            {"type": "status", "id": "bare", "text": "soak test", "state": "running", "spark": spark},
+            {"type": "status", "id": "res", "text": "load test", "state": "running", "result": "p99 80ms", "spark": spark}]));
+        let (text, grids) = frame(&d, 80, None);
+        let line = |id: &str| grids[id].to_text().lines().next().unwrap().chars().collect::<Vec<char>>();
+        let first_bar = |id: &str| line(id).iter().position(|c| ('▁'..='█').contains(c)).unwrap_or_else(|| panic!("no sparkline on {id}:\n{text}"));
+        let s: String = line("s").iter().collect();
+        let rx = s[..s.find("412 passed").unwrap()].chars().count();
+        assert_eq!(first_bar("bare"), rx, "no result: the sparkline starts at the result column:\n{text}");
+        assert_eq!(first_bar("res"), rx + "p99 80ms".len() + 2, "with a result: two cells after it:\n{text}");
     }
 
     /// Item 6: italic, strike and link spans, alone and inside bold, drawn with the terminal's
