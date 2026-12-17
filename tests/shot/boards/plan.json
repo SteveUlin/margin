@@ -1,0 +1,18 @@
+{
+  "title": "Ship the retry fix",
+  "purpose": "A plan ticked as the work goes: done, active, blocked and pending steps",
+  "kind": "plan",
+  "blocks": [
+    {"type": "section", "id": "steps", "title": "Steps", "children": [
+      {"type": "todo", "id": "s1", "text": "Reproduce the flaky upload on a slow link", "status": "done", "note": "fails 3 in 20"},
+      {"type": "todo", "id": "s2", "text": "Write the spec: a retry waits `2^n` seconds, at most five times", "status": "done"},
+      {"type": "todo", "id": "s3", "text": "Make `retry::backoff` pass it", "status": "doing"},
+      {"type": "todo", "id": "s4", "text": "Ask **ops** for the staging token", "status": "blocked", "note": "waiting on a reply", "owner": "you"},
+      {"type": "todo", "id": "s5", "text": "Run the soak test overnight and read the failures before anyone asks about them in the morning", "status": "next"},
+      {"type": "todo", "id": "s6", "text": "Port the fix to the 2.x branch", "status": "skipped", "note": "2.x is frozen"},
+      {"type": "todo", "id": "s7", "text": "Write the release note"},
+      {"type": "todo", "id": "s8", "text": "Tag and publish"}
+    ]},
+    {"type": "progress", "id": "p", "of": "steps", "label": "steps"}
+  ]
+}

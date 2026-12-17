@@ -1,0 +1,22 @@
+{
+  "title": "Cap the backoff",
+  "purpose": "One change to a file, to approve or reject",
+  "blocks": [
+    {"type": "section", "id": "changed", "title": "Changed", "note": "1 file", "children": [
+    {"type": "diff", "id": "d1", "path": "src/retry.rs", "language": "Rust", "adds": 5, "dels": 4, "rows": [
+      {"l":1,"r":1,"lt":"use std::time::Duration;","rt":"use std::time::Duration;","lc":null,"rc":null},
+      {"l":2,"r":2,"lt":"","rt":"","lc":null,"rc":null},
+      {"l":3,"r":3,"lt":"/// Seconds to wait before retry `n`.","rt":"/// Seconds to wait before retry `n`, capped at `max`.","lc":[[0,1,"comment"],[1,2,"comment"],[2,3,"comment"],[3,4,"comment"],[4,11,"comment"],[11,12,"comment"],[12,14,"comment"],[14,15,"comment"],[15,19,"comment"],[19,20,"comment"],[20,26,"comment"],[26,27,"comment"],[27,32,"comment"],[32,33,"comment"],[33,34,"comment"],[34,35,"comment"],[35,36,"comment"],[36,37,"comment"]],"rc":[[0,1,"comment"],[1,2,"comment"],[2,3,"comment"],[3,4,"comment"],[4,11,"comment"],[11,12,"comment"],[12,14,"comment"],[14,15,"comment"],[15,19,"comment"],[19,20,"comment"],[20,26,"comment"],[26,27,"comment"],[27,32,"comment"],[32,33,"comment"],[33,34,"comment"],[34,35,"comment"],[35,36,"comment"],[36,37,"comment"],[38,44,"comment"],[45,47,"comment"],[48,49,"comment"],[49,52,"comment"],[52,53,"comment"],[53,54,"comment"]]},
+      {"l":4,"r":4,"lt":"pub fn backoff(n: u32) -> Duration {","rt":"pub fn backoff(n: u32, max: Duration) -> Duration {","lc":[],"rc":[[21,22,"normal"],[23,26,"normal"],[26,27,"normal"],[28,36,"type"]]},
+      {"l":null,"r":5,"lt":null,"rt":"    let secs = 1u64.checked_shl(n).unwrap_or(u64::MAX);","lc":null,"rc":[[4,7,"keyword"],[8,12,"normal"],[13,14,"normal"],[15,19,"keyword"],[19,20,"normal"],[20,31,"normal"],[31,32,"delimiter"],[32,33,"normal"],[33,34,"delimiter"],[34,35,"normal"],[35,44,"normal"],[44,45,"delimiter"],[45,48,"normal"],[48,50,"normal"],[50,53,"type"],[53,54,"delimiter"],[54,55,"normal"]]},
+      {"l":5,"r":6,"lt":"    Duration::from_secs(2u64.pow(n))","rt":"    Duration::from_secs(secs).min(max)","lc":[[23,24,"delimiter"],[24,28,"keyword"],[29,32,"normal"],[33,34,"normal"],[35,36,"delimiter"]],"rc":[[23,24,"delimiter"],[24,28,"normal"],[28,29,"delimiter"],[30,33,"normal"],[34,37,"normal"]]},
+      {"l":6,"r":7,"lt":"}","rt":"}","lc":null,"rc":null},
+      {"l":7,"r":8,"lt":"","rt":"","lc":null,"rc":null},
+      {"l":8,"r":9,"lt":"pub fn should_retry(attempt: u32, err: &Error) -> bool {","rt":"pub fn should_retry(attempt: u32, err: &Error) -> bool {","lc":null,"rc":null},
+      {"l":9,"r":10,"lt":"    attempt < 3 && err.is_transient()","rt":"    attempt < MAX_ATTEMPTS && err.is_transient()","lc":[[14,15,"keyword"]],"rc":[[14,26,"type"]]},
+      {"l":10,"r":11,"lt":"}","rt":"}","lc":null,"rc":null},
+      {"l":11,"r":12,"lt":null,"rt":null,"lc":null,"rc":null}
+    ]}
+    ]}
+  ]
+}

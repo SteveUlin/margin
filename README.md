@@ -103,7 +103,10 @@ tests/shot/agents.json`).
 A board shows ages and timers, so it draws differently every second. To get the same frame on
 every run (a test, a picture), hand it the time: `margin render agents --now 2026-12-15T18:47:00Z`
 (also on `margin view`), or `MARGIN_NOW=…` for every command, which stamps writes with that time
-too. `margin help config`, "The clock", has the details.
+too. `margin help config`, "The clock", has the details. The boards in `tests/shot/boards/`
+(a plan, a table, a diff, code, a mixed board) are drawn that way as pictures: `tools/gallery`
+shoots each in `margin view` at a wide and a narrow pane, and `tools/check --gallery` holds
+every later change to the pictures a reviewer approved.
 
 Creating and changing are different commands: `margin new` creates a board and refuses one
 that exists; every other write refuses a name with no board (and suggests the nearest), so a

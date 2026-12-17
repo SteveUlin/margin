@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# gallery: shoot every component of vellum in the real terminal and build the page: the
-# questions for sulin first, then every picture as reference (target/gallery/index.html).
+# gallery: shoot every component of vellum and margin's fixture boards (tests/shot/boards/) in
+# the real terminal and build the page: the questions for sulin first, then every picture as
+# reference (target/gallery/index.html).
 # `tools/gallery --help` has the flags; CLAUDE.md ("The gallery") has the loop. A run holds
 # the machine's lock /tmp/margin-gallery.lock and a second run waits (gallery.py, take_lock). This launcher only finds the tools and caps memory; the work is
-# tools/gallery.py, the list of what is shown is crates/vellum/examples/gallery.rs.
+# tools/gallery.py, the list of what is shown is crates/vellum/examples/gallery.rs and the
+# boards of tests/shot/boards/.
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 repo=$(dirname "$here")

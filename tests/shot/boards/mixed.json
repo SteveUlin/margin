@@ -1,0 +1,29 @@
+{
+  "title": "Release 2.4",
+  "purpose": "Where the release stands and what waits on you",
+  "hints": ["a  approve", "x  strike an assumption"],
+  "blocks": [
+    {"type": "section", "id": "now", "title": "Now", "note": "2 of 3 checks pass", "children": [
+      {"type": "status", "id": "c1", "text": "unit tests", "state": "pass", "result": "412 passed"},
+      {"type": "status", "id": "c2", "text": "soak test", "state": "running", "spark": [3, 5, 4, 8, 6, 9, 7]},
+      {"type": "status", "id": "c3", "text": "lint", "state": "fail", "result": "exit 2"},
+      {"type": "timer", "id": "t1", "label": "freeze lifts in", "until": "2026-12-01T12:30:00Z"},
+      {"type": "timer", "id": "t2", "label": "soak running for", "since": "2026-12-01T09:20:00Z"}
+    ]},
+    {"type": "section", "id": "ask", "title": "For you", "children": [
+      {"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?", "options": ["Ship today", "Wait for the soak", "Ship without the cache"], "suggest": "Wait for the soak", "why": "The soak finishes around 14:00; shipping first means a possible point release."},
+      {"type": "claim", "id": "a1", "text": "The 2.x branch gets no backport"},
+      {"type": "decided", "id": "d1", "text": "The changelog stays **hand-written**", "by": "you", "at": "2026-12-01T09:00:00Z"}
+    ]},
+    {"type": "section", "id": "notes", "title": "Notes", "border": true, "children": [
+      {"type": "text", "id": "n1", "text": "The cache change in `#403` is the only one still failing. See [the run](https://ci.example/run/8812) for its log."},
+      {"type": "bullet", "id": "b1", "text": "Lint fails on one unused import"},
+      {"type": "bullet", "id": "b2", "text": "The soak test has **three hours** left", "tone": "yellow"},
+      {"type": "runs", "id": "r1", "label": "nightly", "values": ["ok", "ok", "fail", "ok", "ok", "skip", "ok", "running"], "summary": true}
+    ]},
+    {"type": "section", "id": "later", "title": "After the release", "folded": true, "summary": "2 steps", "children": [
+      {"type": "todo", "id": "l1", "text": "Close the milestone"},
+      {"type": "todo", "id": "l2", "text": "Thank the reviewers"}
+    ]}
+  ]
+}

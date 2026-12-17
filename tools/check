@@ -9,8 +9,9 @@
 #   shots   with --shots: build the sheet, the plots fixture and the monitor example and compare
 #           them with tests/shot's goldens (the sheet, plots in pixels and in cells, and the
 #           monitor, each in bare Ghostty and under Zellij)
-#   gallery with --gallery: shoot every component (tools/gallery --check) and compare each
-#           picture with the one a reviewer approved in tests/shot/gallery; about 40 s more
+#   gallery with --gallery: shoot every component and margin's fixture boards (tools/gallery
+#           --check) and compare each picture with the one a reviewer approved in
+#           tests/shot/gallery; about 50 s more
 #
 # Every step runs even after one fails, so one run shows everything that is wrong. A step that
 # passes prints one line; a step that fails prints its output. Exit 0 when all passed, 1
@@ -19,7 +20,7 @@
 # fmt and clippy cover vellum only: crates/margin is neither formatted nor clippy-clean yet
 # (672 fmt hunks, 61 warnings on 2026-12-15), and a gate that is red before you start
 # teaches everyone to skip it. Its tests do run: a vellum change can break margin's drawing.
-# The gallery is opt-in for the same reason and one more: it adds about 40 s, and only a change
+# The gallery is opt-in for the same reason and one more: it adds about 50 s, and only a change
 # to what a component draws can move a picture. A picture nobody approved yet does not fail it.
 set -uo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -31,7 +32,7 @@ for arg in "$@"; do
   case "$arg" in
     --shots) shots=1 ;;
     --gallery) gallery=1 ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "check: unknown argument $arg (try --help)" >&2; exit 2 ;;
   esac
 done

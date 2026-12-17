@@ -1,4 +1,4 @@
-"""gallery: every vellum component as a picture, and the page a reviewer scrolls.
+"""gallery: every vellum component and margin's fixture boards as pictures, and the page a reviewer scrolls.
 
 Run through the launcher: `tools/gallery [flags]`.
 
@@ -17,6 +17,13 @@ What it does: builds the `gallery` example (crates/vellum/examples/gallery.rs, t
 what is shown), asks it for its manifest, shoots each of its pages with tools/shot in the real
 Ghostty (and the Zellij subset under the real Zellij), lets tools/shot cut one PNG a picture,
 compares each with its golden in tests/shot/gallery/, and writes one static HTML page.
+
+margin's board components (line items, tables, diffs, code, questions) are pictures too, one
+whole pane each: every board in tests/shot/boards/ is written into a store of its own at one
+pinned time and shot in `margin view` at a later one, at a wide and a narrow pane width
+(`margin.board--plan--wide`). They are new, matched, changed, listed and blessed like any other
+picture. A board is a JSON document (`margin schema`); a new file there is two new pictures,
+and needs its line under `[margin::board]` in tools/gallery_notes.txt.
 
 A picture that moves (a spinner, a token's flash, a flowing or pulsing ring) also gets an
 animation: the run shoots every page once more a moment later, and the pages where a picture
@@ -79,6 +86,15 @@ EXIT_FAIL, EXIT_USAGE, EXIT_DIFFERS = 1, 2, 3
 # 16 frames of 0.15 s are 2.4 s: longer than a token's flash and rest (1.6 s) and a pulse's
 # breath (2 s), and a spinner's and a flowing ring's travel show in a fraction of that.
 MOTION_STEP, MOTION_FRAMES = 0.15, 16
+# Boards: margin's components, which only draw as part of a board in a pane. Each fixture is
+# written at BOARD_T0 and drawn at BOARD_T1 (MARGIN_NOW), so the title's age and every timer
+# are chosen: "7m ago". The widths are panes, not clips: 104 cells is past the 100 where a diff
+# goes side by side, and 46 is about a third of a screen, where a table turns into cards.
+BOARDS = os.path.join(REPO, "tests", "shot", "boards")
+BOARD = "margin::board"  # the component name every fixture is a state of
+BOARD_T0, BOARD_T1 = "2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z"
+BOARD_WIDTHS = (("wide", 104), ("narrow", 46))
+BOARD_ROWS = (10, 70)  # the least and the most rows of a board's pane
 
 
 class Fail(Exception):
@@ -105,6 +121,82 @@ def pictures(m: dict) -> list[dict]:
                 key = p["file"] + ("" if host == "ghostty" else ".zellij")
                 out.append({"key": key, "host": host, "at": at, "cells": p["cells"], "entry": e, "picture": p})
     return out
+
+
+# -- boards ------------------------------------------------------------------------------------
+
+def board_env(home: str, now: str) -> dict:
+    """The environment a fixture board is written and drawn in: a store of its own, margin's
+    defaults in place of the account's config, the pinned clock, and nothing of the session
+    that happens to run the gallery (inside Zellij or a Claude Code session margin draws and
+    stamps differently)."""
+    env = {k: v for k, v in os.environ.items() if not (k.startswith(("CLAUDE", "ZELLIJ")) or k in ("MARGIN_IMAGES", "MARGIN_PLOTS", "MARGIN_SELECT_COMMAND", "MARGIN_TEST_GUARD"))}
+    config = os.path.join(home, "config.json")
+    if not os.path.exists(config):
+        open(config, "w").write("{}\n")
+    env.update(MARGIN_HOME=os.path.join(home, "store"), MARGIN_CONFIG=config, MARGIN_PROJECT="demo", MARGIN_HOST="plain", MARGIN_MOTION="off", MARGIN_NOW=now, TZ="UTC")
+    return env
+
+
+def board_extent(screen: list[str]) -> tuple[int, int]:
+    """The rows a board needs of a pane, from a frame of it: the board from the top down to its
+    last row plus one blank row (so a picture shows where the board ends), and the hint rows
+    and the status bar at the bottom. What lies between is blank and is what a pane sized to
+    the sum leaves out."""
+    foot = next((i for i in range(len(screen) - 1, -1, -1) if not screen[i].strip()), -1) + 1  # the first row of the hints and the bar
+    body = next((i for i in range(foot - 1, -1, -1) if screen[i].strip()), -1) + 1
+    return body + 1, len(screen) - foot
+
+
+def board_entries() -> list[dict]:
+    """A manifest entry for each board of tests/shot/boards/, shaped as the gallery example's
+    are, with its pictures' stores written and their panes sized.
+
+    A picture gets a store of its own because the pane remembers where its focus was. Its pane
+    is as tall as the board needs (`board_extent`), measured on `margin render` at 200 rows
+    drawn as the pane draws: with the keyboard, so the focused block is in full, and with the
+    mouse on, so there are buttons and no `mg:` tokens. shoot_board holds the pane to it.
+    """
+    margin = os.path.join(REPO, "target", "debug", "margin")
+    work = os.path.join(OUT, "boards")
+    shutil.rmtree(work, ignore_errors=True)
+    out = []
+    for f in sorted(os.listdir(BOARDS) if os.path.isdir(BOARDS) else []):
+        if not f.endswith(".json"):
+            continue
+        name = f[:-5]
+        doc = open(os.path.join(BOARDS, f), encoding="utf-8").read()
+        pics = []
+        for word, cols in BOARD_WIDTHS:
+            key = f"{BOARD.replace('::', '.')}--{name}--{word}"
+            home = os.path.join(work, key)
+            os.makedirs(os.path.join(home, "cwd"))
+            run([margin, "new", name], f"margin new {name} (tests/shot/boards/{f})", env=board_env(home, BOARD_T0), input=doc)
+            render = lambda rows: run([margin, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"margin render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
+            extent = board_extent(render(200))
+            rows = min(max(sum(extent), BOARD_ROWS[0]), BOARD_ROWS[1])
+            pics.append({"width": word, "file": key, "clip": [cols, rows], "cells": [cols, rows], "at": {"page": None, "board": name, "home": home, "extent": list(extent)}, "zellij_at": None,
+                "bare": 0, "spill": 0, "notes": [], "text": "\n".join(render(rows))})
+        out.append({"name": BOARD, "state": name, "call": f"margin view {name}   # tests/shot/boards/{f}, written at {BOARD_T0} and drawn at {BOARD_T1}", "zellij": False, "pictures": pics})
+    return out
+
+
+def shoot_board(p: dict, scale: int) -> float:
+    """One board picture: `margin view` of its fixture in its own store, the whole pane."""
+    at, (cols, rows) = p["at"], p["cells"]
+    text = os.path.join(at["home"], "screen.txt")
+    argv = [os.path.join(REPO, "tools", "shot"), "-o", os.path.join(OUT, "shots", p["key"] + ".png"), "--text", text, "--size", f"{cols}x{rows}", "--scale", str(scale), "--timeout", "90",
+        "--cwd", os.path.join(at["home"], "cwd"), "--", "margin", "view", at["board"]]
+    t0 = time.monotonic()
+    run(argv, f"the shot of {p['key']}", env=board_env(at["home"], BOARD_T1))
+    # the picture is only the board's when the pane came up on it at the pinned time
+    screen = open(text, errors="replace").read().splitlines() or [""]
+    if "7m ago" not in screen[0]:
+        raise Fail(f"{p['key']}: the pane's title row is {screen[0].strip()!r}, without the age the pinned clock gives (7m ago)")
+    # and whole only when the pane drew the rows `margin render` said it would: more, and the board's end is cut off
+    if rows == sum(at["extent"]) and list(board_extent(screen)) != at["extent"]:
+        raise Fail(f"{p['key']}: margin render --focused --mouse measured the board at {at['extent'][0]} rows over {at['extent'][1]} of hints and bar, and margin view drew {board_extent(screen)} in a pane of their sum: the two frames differ, so the picture may be cut")
+    return time.monotonic() - t0
 
 
 def shoot_page(m: dict, pics: list[dict], host: str, page: int, scale: int, frame: int = 0) -> float:
@@ -164,6 +256,8 @@ def shoot_motion(m: dict, pics: list[dict], jobs: int, scale: int) -> tuple[list
     shoot_all([(h, p, 1) for h, p in pages])
     moving = []
     for p in pics:
+        if p["at"]["page"] is None:
+            continue  # a board: drawn with motion off at a clock that stands still
         a, b = (Image.open(frame_path(k, p["key"])).convert("RGB") for k in (0, 1))
         if a.size != b.size or differing(a, b)[0]:
             moving.append(p)
@@ -190,10 +284,10 @@ def shoot(m: dict, pics: list[dict], jobs: int, scale: int) -> list[tuple[str, f
     times = []
     # shots are independent (private sockets and directories per run): safe side by side
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        futures = {pool.submit(shoot_page, m, pics, host, page, scale): (host, page) for host, page in work}
+        futures = {pool.submit(shoot_page, m, pics, host, page, scale): f"{host} {page + 1}" for host, page in work}
+        futures.update({pool.submit(shoot_board, p, scale): p["key"] for p in pics if p["at"]["page"] is None})
         for f in concurrent.futures.as_completed(futures):
-            host, page = futures[f]
-            times.append((f"{host} {page + 1}", f.result()))
+            times.append((futures[f], f.result()))
     return sorted(times)
 
 
@@ -576,7 +670,7 @@ def note_gaps(m: dict, notes: tuple[dict, dict]) -> list[str]:
     return out
 
 
-WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow"}
+WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow", "narrow": "narrow"}
 MARKS = {"matches": "matches its golden", "new": "● new, no reviewer yet", "changed": "▲ changed"}
 
 
@@ -805,7 +899,8 @@ def page(m: dict, pics: list[dict], status: dict, info: dict, qs: list[dict]) ->
         f"<p class=note>{len(components)} components, {len(m['entries'])} states, {len(pics) - n_zj} pictures in bare Ghostty and {n_zj} under Zellij, at now = {m['now']}. "
         "Each picture is a component drawn through a clip, on its ground, with one cell of darker mat around it. "
         + (f"{len(info['motion'])} pictures move, and show their motion under the still. " if info.get("motion") else "")
-        + "A magenta cell is one the component owns and did not paint; paint in the mat is a write outside the clip.</p>"
+        + "A magenta cell is one the component owns and did not paint; paint in the mat is a write outside the clip. "
+        "The pictures under margin are whole panes instead: a fixture board in <code>margin view</code> at a pinned time, with no mat and no clip.</p>"
     )
     modules: dict[str, list[dict]] = {}
     for en in m["entries"]:
@@ -829,7 +924,7 @@ def page(m: dict, pics: list[dict], status: dict, info: dict, qs: list[dict]) ->
                 out.append(article(en))
         out.append("</div></details>")
     out.append(
-        "<footer>Made by <code>tools/gallery</code> from <code>crates/vellum/examples/gallery.rs</code> and <code>tools/gallery_questions.toml</code>. "
+        "<footer>Made by <code>tools/gallery</code> from <code>crates/vellum/examples/gallery.rs</code>, the boards of <code>tests/shot/boards/</code> and <code>tools/gallery_questions.toml</code>. "
         "A reviewer session that did not write a change reads its pictures and approves them with <code>tools/gallery --bless NAME</code>; "
         "the golden is then what <code>tools/check --gallery</code> holds every later change to. "
         "Pictures are luna's headless Ghostty with the pinned fonts, not the terminal you type at.</footer>"
@@ -1031,8 +1126,10 @@ def main(argv: list[str]) -> int:
     t0 = time.monotonic()
     if not a.no_build:
         run(["cargo", "build", "-p", "vellum", "--example", "gallery"], "the build of the gallery example")
+        run(["cargo", "build", "-p", "margin"], "the build of margin, which draws the boards")
     t_build = time.monotonic()
     m = json.loads(run([os.path.join(REPO, "target", "debug", "examples", "gallery"), "--manifest"], "gallery --manifest").stdout)
+    m["entries"] += board_entries()  # the example knows nothing of margin: its boards join here
     open(mpath, "w").write(json.dumps(m, ensure_ascii=False))
     pics = pictures(m)
     times = shoot(m, pics, max(1, a.jobs), a.scale)

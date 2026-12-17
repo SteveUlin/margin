@@ -1,0 +1,24 @@
+{
+  "title": "Review queue",
+  "purpose": "Open pull requests, the largest change first",
+  "kind": "dashboard",
+  "blocks": [
+    {"type": "table", "id": "prs", "sort": "lines desc", "totals": {"title": "Total"},
+     "columns": [
+      {"key": "pr", "title": "PR", "kind": "id"},
+      {"key": "title", "title": "Title"},
+      {"key": "state", "title": "State", "kind": "pill", "colors": {"merged": "purple"}},
+      {"key": "who", "title": "Author", "kind": "who", "optional": true},
+      {"key": "ci", "title": "CI", "kind": "runs", "optional": true},
+      {"key": "share", "title": "Reviewed", "kind": "bar", "optional": true},
+      {"key": "lines", "title": "Lines", "kind": "num", "align": "right", "total": "sum"}
+     ],
+     "children": [
+      {"type": "tr", "id": "pr-412", "cells": {"pr": "#412", "title": "Retry uploads with backoff, and say so in the status line each time one happens", "state": "review", "who": "mara", "ci": ["ok", "ok", "fail", "ok"], "share": 0.6, "lines": 318}},
+      {"type": "tr", "id": "pr-409", "cells": {"pr": "#409", "title": "Drop the legacy config loader and its three call sites", "state": "approved", "who": "jun", "ci": ["ok", "ok", "ok", "ok"], "share": 1, "lines": 1204}},
+      {"type": "tr", "id": "pr-415", "cells": {"pr": "#415", "title": "Fix a typo in the help text", "state": "merged", "who": "mara", "ci": ["ok"], "share": 1, "lines": 2}},
+      {"type": "tr", "id": "pr-417", "cells": {"pr": "#417", "title": "Sketch: streaming parser", "state": "draft", "who": "sol", "ci": ["skip", "running"], "share": 0, "lines": 86}},
+      {"type": "tr", "id": "pr-403", "cells": {"pr": "#403", "title": "Cache the index between runs", "state": "failing", "who": "jun", "ci": ["ok", "fail", "fail", "fail"], "share": 0.25, "lines": 540}}
+     ]}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "title": "Backoff, as written",
+  "purpose": "Code blocks, colored by language",
+  "blocks": [
+    {"type": "code", "id": "rs", "language": "rust", "text": "/// Seconds to wait before retry `n`, capped at `max`.\npub fn backoff(n: u32, max: Duration) -> Duration {\n    let secs = 1u64.checked_shl(n).unwrap_or(u64::MAX);\n    Duration::from_secs(secs).min(max)\n}\n\n#[test]\nfn the_fifth_retry_waits_thirty_two_seconds() {\n    assert_eq!(backoff(5, Duration::from_secs(60)), Duration::from_secs(32));\n}"},
+    {"type": "code", "id": "py", "language": "python", "text": "def backoff(n: int, cap: float = 60.0) -> float:\n    \"\"\"Seconds to wait before retry n.\"\"\"\n    return min(2.0 ** n, cap)  # never longer than the cap"},
+    {"type": "code", "id": "toml", "language": "toml", "text": "[retry]\nattempts = 5\ncap = \"60s\"   # the longest wait\njitter = true"},
+    {"type": "code", "id": "plain", "language": "out", "text": "12:04:07 upload failed: connection reset (attempt 3 of 5), waiting 8 s"}
+  ]
+}
