@@ -101,6 +101,7 @@ panes and screen (host: zellij or plain; config key host):
   margin render <board> [--width W] [--height H] [--section ID] [--focus ID] [--ansi]   one frame, no pane
   margin select [TEXT]          Zellij copy_command target (stdin if no TEXT)
   margin session [NAME]         start a Zellij session wired for margin (copy_command)
+  margin tab-name <text> | --clear   name the Zellij tab this is run in (a waiting mark on it stays)
   margin pin [--show]           pin this build: panes follow <home>/bin/margin, not the newest build
   margin demo                   write a sample plan board named plan
 
@@ -207,6 +208,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "render", help: RENDER_HELP, flags: &["--width", "--height", "--ansi", "--focused", "--mouse", "--at", "--pane", "--motion", "--tab", "--detail", "--focus", "--section", "--now"], max_pos: None },
     Cmd { name: "select", help: "margin select [TEXT]\n  Zellij copy_command target: applies an mg: token, opens a link, or copies (stdin if no TEXT)\n  With the config key select_command set (or $MARGIN_SELECT_COMMAND), text that is not an mg:\n  token goes to that shell command on stdin (sh -c) instead: margin then opens no link and\n  copies nothing. The command's output is discarded; a failure is written to select.log in\n  the store. A selection dragged in the pane goes the same way\n", flags: &[], max_pos: None },
     Cmd { name: "pin", help: PIN_HELP, flags: &["--show"], max_pos: Some(0) },
+    Cmd { name: "tab-name", help: "margin tab-name <text>\n  name the Zellij tab this is run in (the tab of $ZELLIJ_PANE_ID), for a script or a hook that\n  says what the session is doing. No focus moves. The text becomes one line: control characters\n  are dropped, runs of blanks become one space, and past 40 cells it is cut with an ellipsis\n  a tab carrying the waiting mark (\"● \", put up by a margin pane while its session waits on sulin\n  out of view) keeps the mark over the new name, and the mark later comes down to that name; a\n  name typed by hand in Zellij is replaced, because the caller asked\nmargin tab-name --clear\n  give the tab back the name it had before any rename (Zellij's Tab #N, or its layout's\n  name); a waiting mark stays\n  outside Zellij both do nothing and exit 0 without a word, so a hook can call them anywhere;\n  inside Zellij a failure is an error\n", flags: &["--clear"], max_pos: None },
     Cmd { name: "session", help: "margin session [NAME]\n  start (or attach) a Zellij session wired for margin (copy_command); default name margin\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "daemon", help: DAEMON_HELP, flags: &["--stay", "--unit-dir", "--json"], max_pos: Some(1) },
     Cmd { name: "doctor", help: "margin doctor [--fix] [--days N]\n  what was left behind by a session, a pane or a daemon that went without saying so, and what on\n  a board cannot work yet. Lists, and removes nothing without --fix:\n    stale  rewake and review marks whose process is gone; the cursor, activity entry and pane view\n           of a session or pane untouched for N days (default: config archive_days, else 30); the\n           pid file of a daemon that is not running; a handler recorded as running when none is\n    note   a board whose rows have targets or actions that no handler takes (with the line that\n           registers one); history.jsonl files, which margin no longer writes (delete them by hand)\n           each feed a store still lists in feeds.json (margin no longer runs commands on a timer, a\n           file watch or as a stream): the handler and schedule line, or the owner line, that\n           replaces it, and who owns its rows now\n    stale  the removed feed runner's files (feeds.json, feeds/*.log, feeds/*.status.json): --fix\n           moves them into the project's .archive/ directory instead of deleting them\n  --fix removes the stale items. It never touches a board, an event, a named cursor (a tool's or a\n  handler's) or a registration, and it is safe to run at any time. margin help lifecycle\n", flags: &["--fix", "--days"], max_pos: Some(0) },
@@ -478,7 +480,7 @@ struct Args {
 }
 
 const BOOL_FLAGS: &[&str] = &[
-    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--mouse", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create", "--undo",
+    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--mouse", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create", "--undo", "--clear",
 ];
 
 impl Args {
@@ -1601,6 +1603,19 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     return Err(e);
                 }
             }
+        }
+        "tab-name" => {
+            let clear = a.has("--clear");
+            let name = zj::clean_tab_name(&a.pos.join(" "));
+            match (clear, name.is_empty()) {
+                (true, false) => return Err("tab-name takes a text or --clear, not both".into()),
+                (false, true) => return Err("tab-name needs a text with something to show (margin tab-name --clear gives the tab its own name back)".into()),
+                _ => {}
+            }
+            // outside Zellij there is no tab: nothing to do, and nothing to say to a hook
+            let Some(sess) = zj::session(None) else { return Ok(()) };
+            let pane: u64 = std::env::var("ZELLIJ_PANE_ID").ok().and_then(|p| p.trim_start_matches("terminal_").parse().ok()).ok_or("in a Zellij session but $ZELLIJ_PANE_ID is not set: tab-name names the tab of the pane it is run in")?;
+            zj::set_tab_name(&sess, pane, (!clear).then_some(name.as_str()))?;
         }
         "session" => {
             let name = a.pos.first().cloned().unwrap_or_else(|| "margin".into());

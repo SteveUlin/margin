@@ -145,6 +145,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("render", s(&["a"]), "", true),
         ("select", s(&["mg:todo/a.t3=next"]), "", true),
         ("session", s(&[]), "", false),
+        ("tab-name", s(&["walking", "the", "table"]), "", true),
         ("daemon", s(&[]), "", true),
         ("demo", s(&[]), "", true),
         ("handler", s(&["add", "h", "--on", "walk.*", "--", "true"]), "", true),
@@ -209,6 +210,25 @@ fn every_command_honors_home_and_project_on_either_side() {
     let (ok, out) = margin(&decoy, &s(&["--home"]), "");
     assert!(!ok && out.contains("--home needs a value"), "{out}");
     let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&decoy);
+}
+
+/// `margin tab-name` outside Zellij (the helper removes `$ZELLIJ_SESSION_NAME`): there is no tab,
+/// so it does nothing, says nothing and succeeds, and a hook can call it from any terminal. A
+/// call that could never name a tab is still refused.
+#[test]
+fn tab_name_outside_zellij_is_silent_and_a_bad_call_is_refused() {
+    let decoy = std::env::temp_dir().join(format!("margin-tabname-{}", std::process::id()));
+    std::fs::create_dir_all(&decoy).unwrap();
+    let (ok, out) = margin(&decoy, &s(&["tab-name", "reading the logs"]), "");
+    assert!(ok && out.is_empty(), "{out:?}");
+    let (ok, out) = margin(&decoy, &s(&["tab-name", "--clear"]), "");
+    assert!(ok && out.is_empty(), "{out:?}");
+    for (argv, says) in [(s(&["tab-name"]), "needs a text"), (s(&["tab-name", " \n\u{7}"]), "needs a text"), (s(&["tab-name", "--clear", "x"]), "not both")] {
+        let (ok, out) = margin(&decoy, &argv, "");
+        assert!(!ok && out.contains(says), "{argv:?}: {out:?}");
+    }
+    assert!(!decoy.join("state").exists(), "tab-name wrote to a store");
     let _ = std::fs::remove_dir_all(&decoy);
 }
 

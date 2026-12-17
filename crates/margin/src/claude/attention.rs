@@ -5,12 +5,11 @@
 //!
 //! The pane owns this because it already watches the activity files and knows whether it's on
 //! screen; the mark goes when Claude is busy again, when the tab comes into view, or when the
-//! pane exits (Drop).
+//! pane exits (Drop). Taking it down leaves the name the tab has by then (`margin tab-name` or a
+//! hand rename may have changed it under the mark); the code is `zj::mark_tab` / `unmark_tab`.
 
 use crate::config::Config;
 use crate::store::Activity;
-
-pub const MARK: &str = "● ";
 
 /// What the newest main-session activity asks of sulin: `waiting` (blocked on a permission or a
 /// question Claude Code raised) or `idle` (the turn ended: his move).
@@ -36,8 +35,9 @@ pub fn decide(needs: bool, visible: bool, marked: bool) -> Act {
 
 #[derive(Default)]
 pub struct Attention {
-    /// (Zellij session, tab id, the name before the mark)
-    marked: Option<(String, u64, String)>,
+    /// (Zellij session, tab id) of the tab this pane's mark is on. No name is kept: the mark
+    /// comes off whatever name the tab has by then (`zj::tab_unmarked`).
+    marked: Option<(String, u64)>,
     last_poll: f64,
     /// The need (session and state) the last look at the host covered: a new one is looked at
     /// once, and the same one never again on the pane's own clock.
@@ -101,18 +101,15 @@ impl Attention {
         let (Ok(sess), Some(pane)) = (std::env::var("ZELLIJ_SESSION_NAME"), std::env::var("ZELLIJ_PANE_ID").ok().and_then(|p| p.parse::<u64>().ok())) else {
             return;
         };
-        let Some((tab, name)) = crate::zj::tab_of(&sess, pane) else { return };
-        // another margin pane in this tab may have marked it already: keep the real name
-        let orig = name.strip_prefix(MARK).unwrap_or(&name).to_string();
-        if !name.starts_with(MARK) && crate::zj::rename_tab(&sess, tab, &format!("{MARK}{orig}")).is_err() {
-            return;
+        // another margin pane in this tab may have marked it already: that counts as marked
+        if let Some(tab) = crate::zj::mark_tab(&sess, pane) {
+            self.marked = Some((sess, tab));
         }
-        self.marked = Some((sess, tab, orig));
     }
 
     fn unmark(&mut self) {
-        if let Some((sess, tab, orig)) = self.marked.take() {
-            let _ = crate::zj::rename_tab(&sess, tab, &orig);
+        if let Some((sess, tab)) = self.marked.take() {
+            crate::zj::unmark_tab(&sess, tab);
         }
     }
 }
@@ -201,7 +198,7 @@ mod tests {
         let idle = [act("idle", "")];
         let mut a = Attention::default();
         assert_eq!(a.plan(&idle, 10.0, || Some(false)).act, Act::Mark);
-        a.marked = Some(("s".into(), 1, "tab".into()));
+        a.marked = Some(("s".into(), 1));
         assert!(quiet(&a.plan(&idle, 10.3, || panic!("inside the rate limit"))));
         assert!(quiet(&a.plan(&idle, 20.0, || Some(false))), "still out of view");
         assert_eq!(a.plan(&idle, 30.0, || Some(true)), Step { act: Act::Unmark, wake: None });

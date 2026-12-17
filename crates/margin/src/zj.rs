@@ -1,5 +1,6 @@
 //! Pane management through `zellij action`, no plugin (design §6). This is `ZellijHost`'s
-//! implementation (host.rs); nothing else calls it directly.
+//! implementation (host.rs). Tab names are here too, at the end: the waiting mark a pane puts on
+//! its tab and `margin tab-name`, which both call it directly.
 //!
 //! `margin open` finds the home tab from `$ZELLIJ_PANE_ID` (the pane the command was run from), reuses a
 //! pane titled `margin:<artifact>` in that tab if one exists, and otherwise creates one with
@@ -201,8 +202,8 @@ pub fn pane_tab_active(sess: &str, pane_id: u64) -> Option<bool> {
     Some(list_tabs(sess).ok()?.into_iter().any(|t| t.tab_id == tab && t.active))
 }
 
-/// Rename a tab by id without focusing it (the waiting mark).
-pub fn rename_tab(sess: &str, tab: u64, name: &str) -> Result<(), String> {
+/// Rename a tab by id without focusing it.
+fn rename_tab(sess: &str, tab: u64, name: &str) -> Result<(), String> {
     action(sess, &["rename-tab", "--tab-id", &tab.to_string(), name]).map(|_| ())
 }
 
@@ -211,4 +212,233 @@ pub fn tab_of(sess: &str, pane: u64) -> Option<(u64, String)> {
     let tab = list_panes(sess).ok()?.into_iter().find(|p| !p.is_plugin && p.id == pane)?.tab_id;
     let name = list_tabs(sess).ok()?.into_iter().find(|t| t.tab_id == tab)?.name;
     Some((tab, name))
+}
+
+/// The waiting mark on a tab's name (a margin pane puts it up while its session waits on sulin out of view, and takes it down).
+pub const TAB_MARK: &str = "● ";
+
+/// The longest tab name `margin tab-name` sets, in cells. Why a cap: the text comes from scripts,
+/// and Zellij's tab bar drops whole tabs once the names outgrow the terminal's width.
+pub const TAB_NAME_CELLS: usize = 40;
+
+/// What taking the mark down does to the tab.
+#[derive(Debug, PartialEq)]
+pub enum Restore {
+    /// The name carries no mark (sulin renamed the tab by hand meanwhile): his name stays.
+    Leave,
+    Rename(String),
+    /// Under the mark is Zellij's own name for the tab: give the tab its default back.
+    Default,
+}
+
+/// A caller's text as a tab name: one line, no control characters, at most `TAB_NAME_CELLS`,
+/// and no mark of its own (the mark is the pane's to put up).
+pub fn clean_tab_name(text: &str) -> String {
+    let spaced: String = text.chars().filter(|c| c.is_whitespace() || !c.is_control()).collect();
+    let mut one = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    while let Some(rest) = one.strip_prefix(TAB_MARK.trim_end()) {
+        one = rest.trim_start().to_string();
+    }
+    vellum::text::truncate(&one, TAB_NAME_CELLS).into_owned()
+}
+
+/// The name `margin tab-name` sets on a tab now named `current`: a mark that is up stays up.
+pub fn tab_named(current: &str, name: &str) -> String {
+    if current.starts_with(TAB_MARK) {
+        format!("{TAB_MARK}{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// `current` with the waiting mark; None when the mark is already there.
+pub fn tab_marked(current: &str) -> Option<String> {
+    (!current.starts_with(TAB_MARK)).then(|| format!("{TAB_MARK}{current}"))
+}
+
+/// What taking the mark down does to a tab now named `current`. It reads the name the tab has
+/// now and keeps no copy from when the mark went up: a saved name would undo a `margin tab-name`
+/// or a hand rename made while the mark was up.
+pub fn tab_unmarked(current: &str) -> Restore {
+    let Some(under) = current.strip_prefix(TAB_MARK) else { return Restore::Leave };
+    // Zellij names an unnamed tab "Tab #N", and undo-rename-tab gives that name back (ran on
+    // 0.46.1, 2026-12-17: new-tab, list-tabs -j)
+    let default = under.strip_prefix("Tab #").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if under.is_empty() || default {
+        Restore::Default
+    } else {
+        Restore::Rename(under.to_string())
+    }
+}
+
+/// One writer of tab names at a time, across the panes and `margin tab-name`: each reads the
+/// name and then renames, and between the two another's rename would be lost (a mark left up
+/// with no pane to take it down). Held for the few `zellij action` calls of one change.
+fn tab_lock(sess: &str) -> Option<std::fs::File> {
+    let p = default_home().join("zellij").join(format!("{sess}.tabs.lock"));
+    std::fs::create_dir_all(p.parent()?).ok()?;
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p).ok()?;
+    f.lock().ok()?;
+    Some(f)
+}
+
+fn undo_rename_tab(sess: &str, tab: u64) -> Result<(), String> {
+    action(sess, &["undo-rename-tab", "--tab-id", &tab.to_string()]).map(|_| ())
+}
+
+/// Put the waiting mark on the tab holding terminal pane `pane`. Returns the tab when the mark
+/// is up (this call's or another pane's), for `unmark_tab`.
+pub fn mark_tab(sess: &str, pane: u64) -> Option<u64> {
+    let _lock = tab_lock(sess);
+    let (tab, name) = tab_of(sess, pane)?;
+    if let Some(marked) = tab_marked(&name) {
+        rename_tab(sess, tab, &marked).ok()?;
+    }
+    Some(tab)
+}
+
+/// Take the waiting mark off a tab, leaving the name it has now under the mark.
+pub fn unmark_tab(sess: &str, tab: u64) {
+    let _lock = tab_lock(sess);
+    let Some(name) = list_tabs(sess).ok().and_then(|ts| ts.into_iter().find(|t| t.tab_id == tab)).map(|t| t.name) else { return };
+    let _ = match tab_unmarked(&name) {
+        Restore::Leave => Ok(()),
+        Restore::Rename(n) => rename_tab(sess, tab, &n),
+        Restore::Default => undo_rename_tab(sess, tab),
+    };
+}
+
+/// `margin tab-name`: name the tab holding terminal pane `pane` (None: give it back Zellij's own
+/// name). A waiting mark on the tab stays. Returns the name the tab then has.
+pub fn set_tab_name(sess: &str, pane: u64, name: Option<&str>) -> Result<String, String> {
+    let _lock = tab_lock(sess);
+    let (tab, current) = tab_of(sess, pane).ok_or_else(|| format!("pane {pane} not found in session {sess}"))?;
+    let new = match name {
+        Some(n) => tab_named(&current, n),
+        None => {
+            undo_rename_tab(sess, tab)?;
+            let own = list_tabs(sess)?.into_iter().find(|t| t.tab_id == tab).map(|t| t.name).unwrap_or_default();
+            if !current.starts_with(TAB_MARK) {
+                return Ok(own);
+            }
+            format!("{TAB_MARK}{own}")
+        }
+    };
+    rename_tab(sess, tab, &new)?;
+    Ok(new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tab as Zellij holds it, for the sequences below: a name, or None for Zellij's own
+    /// `Tab #N`. `tab_marked`, `tab_unmarked` and `tab_named` are the only writers, as in the
+    /// pane and in `margin tab-name`.
+    struct Tab(Option<String>);
+    impl Tab {
+        fn name(&self) -> String {
+            self.0.clone().unwrap_or_else(|| "Tab #2".into())
+        }
+        fn hand(&mut self, s: &str) {
+            self.0 = Some(s.into());
+        }
+        fn tab_name(&mut self, text: &str) {
+            self.0 = Some(tab_named(&self.name(), &clean_tab_name(text)));
+        }
+        fn clear(&mut self) {
+            let was_marked = self.name().starts_with(TAB_MARK);
+            self.0 = None;
+            if was_marked {
+                self.mark();
+            }
+        }
+        fn mark(&mut self) {
+            if let Some(n) = tab_marked(&self.name()) {
+                self.0 = Some(n);
+            }
+        }
+        fn unmark(&mut self) {
+            match tab_unmarked(&self.name()) {
+                Restore::Leave => {}
+                Restore::Rename(n) => self.0 = Some(n),
+                Restore::Default => self.0 = None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_typed_name_survives_the_mark() {
+        let mut t = Tab(None);
+        t.hand("deploy");
+        t.mark();
+        assert_eq!(t.name(), "● deploy");
+        t.unmark();
+        assert_eq!(t.0.as_deref(), Some("deploy"));
+    }
+
+    /// The mark's way down restores what is under the mark now, never a name saved when it went up.
+    #[test]
+    fn tab_name_under_the_mark_keeps_the_mark_and_is_what_unmark_restores() {
+        let mut t = Tab(None);
+        t.tab_name("reading the logs");
+        assert_eq!(t.name(), "reading the logs");
+        t.mark();
+        assert_eq!(t.name(), "● reading the logs");
+        t.tab_name("fixing the build");
+        assert_eq!(t.name(), "● fixing the build", "the mark stays up over the new name");
+        t.unmark();
+        assert_eq!(t.0.as_deref(), Some("fixing the build"), "not the name from before the mark");
+    }
+
+    #[test]
+    fn a_name_typed_by_hand_over_the_mark_is_left_alone() {
+        let mut t = Tab(Some("old".into()));
+        t.mark();
+        t.hand("mine");
+        t.unmark();
+        assert_eq!(t.0.as_deref(), Some("mine"), "unmark resurrects nothing");
+        // and an explicit tab-name does overwrite a hand-typed name: the caller asked
+        t.tab_name("asked");
+        assert_eq!(t.0.as_deref(), Some("asked"));
+    }
+
+    #[test]
+    fn a_tab_with_zellijs_own_name_gets_its_default_back() {
+        let mut t = Tab(None);
+        t.mark();
+        assert_eq!(t.name(), "● Tab #2");
+        t.unmark();
+        assert_eq!(t.0, None, "not a tab renamed to the text \"Tab #2\"");
+        // --clear under the mark: the mark stays, and comes down to the default
+        t.tab_name("x");
+        t.mark();
+        t.clear();
+        assert_eq!(t.name(), "● Tab #2");
+        t.unmark();
+        assert_eq!(t.0, None);
+        assert_eq!(tab_unmarked("● Tab #x"), Restore::Rename("Tab #x".into()));
+        assert_eq!(tab_unmarked("● "), Restore::Default, "nothing under the mark");
+    }
+
+    #[test]
+    fn the_mark_goes_up_once() {
+        assert_eq!(tab_marked("a"), Some("● a".into()));
+        assert_eq!(tab_marked("● a"), None, "another pane of the tab marked it already");
+        assert_eq!(tab_unmarked("a"), Restore::Leave);
+    }
+
+    #[test]
+    fn a_callers_text_becomes_one_short_line() {
+        assert_eq!(clean_tab_name("  build\tfailed\r\n3 tests  "), "build failed 3 tests");
+        assert_eq!(clean_tab_name("a\x1b[31mred\x07\u{9b}b\0"), "a[31mredb", "control characters are dropped");
+        assert_eq!(clean_tab_name("● ● sneaky"), "sneaky", "a caller cannot put the mark up");
+        assert_eq!(clean_tab_name(" \n\t"), "");
+        let long = clean_tab_name(&"界".repeat(30));
+        assert_eq!(vellum::text::width(&long), TAB_NAME_CELLS - 1, "39 cells of wide glyphs and the ellipsis: 19 × 2 + 1");
+        assert!(long.ends_with('…'));
+        let exact = "x".repeat(TAB_NAME_CELLS);
+        assert_eq!(clean_tab_name(&exact), exact);
+        assert_eq!(vellum::text::width(&clean_tab_name(&"x".repeat(500))), TAB_NAME_CELLS);
+    }
 }

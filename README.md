@@ -150,7 +150,8 @@ margin for this" in a session.
 - **Rust** (stable) to build, or nix (`flake.nix` pins the toolchain and the tools below).
 - **Claude Code** is optional: only `margin claude …` (the hooks and the skill) needs it.
 - **Zellij 0.45 or newer is optional.** Inside Zellij, `margin open` places the pane beside the
-  tab it is run from without moving focus, and `margin session` makes a double-click on a token act. Without
+  tab it is run from without moving focus, `margin session` makes a double-click on a token act, and
+  `margin tab-name <text>` names the tab from a script (the waiting mark a pane puts on its tab stays). Without
   Zellij, run `margin view <board>` in any terminal; keys and mouse clicks work there.
 - **A Nerd Font is recommended** for the state glyphs.
 - Optional tools: `difft` (difftastic) for the demo; `bash`, `jq` and `jj` for

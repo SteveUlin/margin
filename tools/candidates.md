@@ -17,9 +17,9 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 4, 7, 1, 2. (Items 3, the diagram width cap, 5, `apply --as
---replace`, and 6, the action lists read together, landed 2026-12-17 and left this file; the
-numbers are the survey's and stay.)
+Build order by value for cost: 7, 1, 2. (Items 3, the diagram width cap, 4, `margin tab-name`,
+5, `apply --as --replace`, and 6, the action lists read together, landed 2026-12-17 and left
+this file; the numbers are the survey's and stay.)
 
 ## 1. Name colours and badges consistent across panes, with no collisions
 
@@ -42,17 +42,6 @@ numbers are the survey's and stay.)
   narrow fallback all change). Each with gallery pictures.
 - The survey named no order between the two; variants first is a session's choice, because they
   are small and a columns block builds on them.
-
-## 4. Interact with Zellij, such as a tab name from the session's status
-
-- Today: `zj.rs` shells out to `zellij action` (list panes and tabs, open and close panes,
-  `rename_tab`). `rename_tab` is used only by `claude/attention.rs`, which prefixes a waiting
-  mark to the tab's name and restores it.
-- Direction (approved by sulin 2026-12-16): a `margin tab-name <text>` command that composes
-  with the attention mark; the text is the caller's. Size S to M.
-- Alternative: a hook that sets the name from the session's status. It can call the command
-  later, which is why the command comes first.
-- Risk: it fights a name typed by hand and the mark's saved original name.
 
 ## 7. Images through Zellij, and the kitty id
 

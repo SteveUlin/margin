@@ -105,6 +105,19 @@ margin daemon status     # running? which binary? how it comes back after a rebo
 - To send non-token text to your own command instead, set the config key `select_command`
   (or `$MARGIN_SELECT_COMMAND`): it runs with `sh -c`, the text on stdin.
 
+The tab's name:
+
+- `margin tab-name <text>` names the Zellij tab it is run in, without moving focus: for a script
+  or a hook that says what the session is doing. The text becomes one line of at most 40 cells.
+  `margin tab-name --clear` gives the tab back the name it had before any rename (`Tab #N`, or
+  its layout's). Outside Zellij both do nothing
+  and exit 0 silently.
+- A margin pane puts `● ` before its tab's name while Claude waits on you and the tab is out of
+  view, and takes it off when you come to the tab or Claude is busy again. The two compose: a
+  name set under the mark keeps the mark, and the mark comes off whatever name the tab has by
+  then, whether `tab-name` set it or you typed it in Zellij. `tab-name` replaces a name you
+  typed; the mark never does.
+
 ## 8. Claude Code (optional)
 
 ```sh
