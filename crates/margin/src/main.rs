@@ -204,7 +204,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "close", help: "margin close <board> [--session S]\n  close the panes showing it\n", flags: &["--session"], max_pos: Some(1) },
     Cmd { name: "panes", help: "margin panes <board> [--session S]\n  where it's showing (pane ids, or pids under the plain host)\n", flags: &["--session"], max_pos: Some(1) },
     Cmd { name: "view", help: "margin view <board> [<board>...] [--while-pid PID] [--now TIME]\n  the live renderer (what a margin pane runs). More boards show as tabs on the title line\n  (PROJECT:board: a board of another project)\n  (click, gt / gT, 3gt); with one board the pane shows the tabs its view file remembers\n  copying: drag over text, or double click it (a word, a table cell, a code span; a third click\n  takes the line). What is lit is on the clipboard (config: clipboard); esc or a click lets go.\n  A single click acts: folds a header, ticks, picks, selects a row; a row's › opens its target;\n  a table's column title sorts by that column (again: the other way; a third time: the\n  board's order; s and gs on a row do the same from the keys)\n  --while-pid PID: the pane exits as q does (its view saved) when that process ends; with a PID\n  that is not running it prints one line and exits\n  --now TIME: draw at this time instead of the wall clock, and stamp what the pane writes with\n  it (epoch seconds or RFC 3339; $MARGIN_NOW does the same). The clock stands still: ages and\n  timers do not move, so a shot of the pane is the same picture every run\n", flags: &["--while-pid", "--now"], max_pos: None },
-    Cmd { name: "render", help: RENDER_HELP, flags: &["--width", "--height", "--ansi", "--focused", "--at", "--pane", "--motion", "--tab", "--detail", "--focus", "--section", "--now"], max_pos: None },
+    Cmd { name: "render", help: RENDER_HELP, flags: &["--width", "--height", "--ansi", "--focused", "--mouse", "--at", "--pane", "--motion", "--tab", "--detail", "--focus", "--section", "--now"], max_pos: None },
     Cmd { name: "select", help: "margin select [TEXT]\n  Zellij copy_command target: applies an mg: token, opens a link, or copies (stdin if no TEXT)\n  With the config key select_command set (or $MARGIN_SELECT_COMMAND), text that is not an mg:\n  token goes to that shell command on stdin (sh -c) instead: margin then opens no link and\n  copies nothing. The command's output is discarded; a failure is written to select.log in\n  the store. A selection dragged in the pane goes the same way\n", flags: &[], max_pos: None },
     Cmd { name: "pin", help: PIN_HELP, flags: &["--show"], max_pos: Some(0) },
     Cmd { name: "session", help: "margin session [NAME]\n  start (or attach) a Zellij session wired for margin (copy_command); default name margin\n", flags: &[], max_pos: Some(1) },
@@ -406,7 +406,7 @@ const DATA_HELP: &str = "datasets: values a board displays, kept outside the doc
   revision, no change bar, no unseen count
 ";
 
-const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--height H] [--section ID]... [--focus ID] [--focused]
+const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--height H] [--section ID]... [--focus ID] [--focused] [--mouse]
               [--detail] [--tab ART] [--ansi] [--at SECS] [--now TIME] [--motion on|off] [--pane P]
   one frame to stdout, with no pane and no terminal: what the pane would draw
   --width W      the frame's width in cells (default 62)
@@ -416,6 +416,8 @@ const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--hei
   --focus ID     put the focus on a block; a block inside a hidden section of a `tabs` block
                  brings that section on show. An id the board doesn't have is an error
   --focused      draw as the pane that has the keyboard: the focus ring, the focused row in full
+  --mouse        draw as a pane with mouse reporting on, which is how margin view starts: buttons
+                 to click where the frame otherwise prints mg: tokens to select
   --detail       open the detail panel (the focused row's `detail` and fields)
   --tab BOARD    with several boards (a tab bar on the title line): the one on screen
   --ansi         ANSI escapes with colors and attributes, for a terminal; without it plain
@@ -475,7 +477,7 @@ struct Args {
 }
 
 const BOOL_FLAGS: &[&str] = &[
-    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create", "--undo",
+    "--json", "--ansi", "--float", "--split", "--stacked", "--focused", "--mouse", "--detail", "--unread", "--all", "--brief", "--stream", "--follow", "--replace", "--dry-run", "--yes", "--no-commit", "--stay", "--fix", "--tool", "--show", "--create", "--undo",
 ];
 
 impl Args {
@@ -1560,7 +1562,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 kitty: false,
                 cell: (10, 20),
                 focused_pane: a.has("--focused"),
-                mouse: false,
+                mouse: a.has("--mouse"),
                 project: &st.project,
                 w,
                 h,
