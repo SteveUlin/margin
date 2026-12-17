@@ -59,15 +59,25 @@ fn key(session: &str) -> String {
     session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
+/// A link lasts EXPIRE_SECS from its `since`, judged at `now` (epoch seconds).
+fn fresh_at(l: &Link, now: f64) -> bool {
+    crate::util::parse_rfc3339(&l.since).map(|t| now - t < EXPIRE_SECS).unwrap_or(false)
+}
+
 fn fresh(l: &Link) -> bool {
-    crate::util::parse_rfc3339(&l.since).map(|t| crate::util::epoch_now() - t < EXPIRE_SECS).unwrap_or(false)
+    fresh_at(l, crate::util::epoch_now())
 }
 
 pub fn all(st: &Store) -> Vec<Link> {
+    all_at(st, crate::util::epoch_now())
+}
+
+/// The links still fresh at `now`: what a frame drawn at that time shows, with no clock read.
+pub fn all_at(st: &Store, now: f64) -> Vec<Link> {
     let mut v: Vec<Link> = fs::read_dir(dir(st))
         .map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok()).collect())
         .unwrap_or_default();
-    v.retain(fresh);
+    v.retain(|l| fresh_at(l, now));
     v.sort_by(|a: &Link, b: &Link| b.since.cmp(&a.since));
     v
 }
@@ -91,8 +101,8 @@ pub fn remove(st: &Store, session: &str) -> bool {
 /// Is `art` some live Claude session's pane, and if only ended sessions are linked to it, when
 /// did the last one end (local HH:MM)? A session is over once its SessionEnd hook said so
 /// (`margin claude hook end`). (linked to a live session, when the last linked session ended)
-pub fn liveness(st: &Store, art: &str) -> (bool, Option<String>) {
-    let links: Vec<Link> = all(st).into_iter().filter(|l| l.art == art).collect();
+pub fn liveness(st: &Store, art: &str, now: f64) -> (bool, Option<String>) {
+    let links: Vec<Link> = all_at(st, now).into_iter().filter(|l| l.art == art).collect();
     if links.is_empty() {
         return (false, None);
     }
@@ -105,9 +115,9 @@ pub fn liveness(st: &Store, art: &str) -> (bool, Option<String>) {
 
 /// What the Claude sessions behind `art` are doing, newest first: a pane linked to sessions shows
 /// only theirs; an unlinked pane shows the project's.
-pub fn activity_for(st: &Store, art: &str) -> Vec<crate::store::Activity> {
+pub fn activity_for(st: &Store, art: &str, now: f64) -> Vec<crate::store::Activity> {
     let mut acts = st.activities();
-    let mine: Vec<String> = all(st).into_iter().filter(|l| l.art == art).map(|l| l.session).collect();
+    let mine: Vec<String> = all_at(st, now).into_iter().filter(|l| l.art == art).map(|l| l.session).collect();
     if !mine.is_empty() {
         acts.retain(|a| mine.contains(&a.session));
     }

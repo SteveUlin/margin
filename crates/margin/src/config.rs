@@ -3,7 +3,7 @@
 //!
 //! File: `$MARGIN_CONFIG`, else `~/.config/margin/config.json`. Env overrides win over the file:
 //! `MARGIN_MOTION=off`, `MARGIN_IMAGES=blocks`, `MARGIN_PLOTS=cells`, `MARGIN_HOST=plain`, `MARGIN_SELECT_COMMAND=<shell
-//! command>`, `MARGIN_HOME=<store dir>`.
+//! command>`, `MARGIN_HOME=<store dir>`. `MARGIN_NOW=<time>` hands in the clock (`Config::now`).
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -87,6 +87,11 @@ pub struct Config {
     pub toast_border: String,
     /// How dashboard pieces look (rules, tables, name badges, run strips): margin help dashboards.
     pub dashboard: crate::theme::DashConfig,
+    /// A clock handed in for this run (`--now`, `MARGIN_NOW`), in epoch seconds: everything
+    /// drawn reads `wall()`, so a frame at a fixed clock is the same frame on every run. Never
+    /// read from the config file: a clock left there would stop every pane.
+    #[serde(skip)]
+    pub now: Option<f64>,
 }
 
 impl Default for Config {
@@ -120,6 +125,7 @@ impl Default for Config {
             toast_countdown: "bar".into(),
             toast_border: "double".into(),
             dashboard: Default::default(),
+            now: None,
         }
     }
 }
@@ -144,6 +150,12 @@ pub fn config_path() -> PathBuf {
 }
 
 impl Config {
+    /// The time to draw at: the handed clock when there is one, else the wall clock. The one
+    /// place the drawing path gets its time: a frame reads it once and hands it down.
+    pub fn wall(&self) -> f64 {
+        self.now.unwrap_or_else(crate::util::epoch_now)
+    }
+
     pub fn load() -> Config {
         // a config that won't parse falls back to defaults, but says so: silently ignoring it
         // made every setting look broken at once
@@ -154,6 +166,8 @@ impl Config {
                 Config::default()
             }),
         };
+        // (main refuses a value that does not parse before any command runs)
+        c.now = std::env::var("MARGIN_NOW").ok().and_then(|s| crate::util::parse_now(&s).ok());
         if let Ok(m) = std::env::var("MARGIN_MOTION") {
             c.motion = m;
         }

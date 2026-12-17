@@ -70,6 +70,7 @@ EOF
 margin render reviews --width 100 --height 40     # one frame as text: check it without a pane
 margin render services --section svc-all          # a `tabs` block's other section (default: its first)
 margin render services --focus svc-db --focused   # the focus on a block; its section comes on show
+margin render reviews --now 2026-12-01T10:02:05Z  # at a fixed time: the same output every run (margin help config, "The clock")
 margin show reviews                               # the tree: type, id, text
 ```
 

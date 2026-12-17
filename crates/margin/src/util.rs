@@ -29,6 +29,16 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
+/// A clock handed in by the person (`--now`, `MARGIN_NOW`): epoch seconds, or an RFC 3339 time.
+pub fn parse_now(s: &str) -> Result<f64, String> {
+    let t = s.trim();
+    t.parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite() && *x >= 0.0)
+        .or_else(|| parse_rfc3339(t))
+        .ok_or_else(|| format!("{s:?} is neither epoch seconds (1796119325) nor an RFC 3339 time (2026-12-01T10:02:05Z)"))
+}
+
 pub fn rfc3339(epoch: f64) -> String {
     let s = epoch.floor() as i64;
     let (y, m, d) = civil(s.div_euclid(86400));

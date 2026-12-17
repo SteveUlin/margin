@@ -29,6 +29,34 @@
 | `toast_border` | string | `double` | A toast's frame: `double`, `round`, `light`, `heavy`, `none`. | |
 | `archive_days` | integer | `30` | `margin gc` archives a board untouched this many days (`0`: never). Also `margin doctor`'s default age for stale session and pane files. | |
 
+## The clock: `MARGIN_NOW`
+
+Not a key of the file (a clock left in a file would stop every pane): an environment variable,
+and the flag `--now TIME` on `margin render` and `margin view`, which wins over it.
+
+- `MARGIN_NOW=<time>`: epoch seconds (`1796119325`) or RFC 3339 (`2026-12-01T10:02:05Z`). A
+  value that is neither is an error before any command runs.
+- With it, a frame is drawn at that time: the title's age, a step's and a timer's time, a
+  table's age column, a plot's and a timeline's "now", what counts as overdue. Nothing drawn
+  reads the wall clock, so the same board at the same time is the same output on every run.
+- A write under it is stamped with it: the board's `updated`, a step's `started` and `done`, an
+  event's `at`, a toast's `sent`. A board written at one time and drawn at another shows the
+  ages you chose:
+
+```sh
+export MARGIN_HOME=$(mktemp -d) MARGIN_PROJECT=demo MARGIN_MOTION=off TZ=UTC
+MARGIN_NOW=2026-12-01T10:00:00Z margin new clock < board.json
+MARGIN_NOW=2026-12-01T10:00:00Z margin set clock s1 status doing
+MARGIN_NOW=2026-12-01T10:02:05Z margin render clock     # "2m ago" in the title, 2m on the step
+```
+
+- The clock stands still for the whole run: in a pane (`margin view --now …`) ages and timers do
+  not move, a toast does not run out, and a row's "sent" note stays. It is for tests and
+  pictures; leave it unset for a board you work on.
+- Left to the wall clock under it: what waits on a process or a file (a handler's timeout, a
+  dataset file's modification time, `margin gc`'s and `margin doctor`'s ages), `margin demo`'s
+  sample times, and which times are shown as local (`TZ`).
+
 ## Motion
 
 | key | type | default | what it changes | env |

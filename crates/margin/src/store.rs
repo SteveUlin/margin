@@ -24,7 +24,7 @@
 //! Writes go to a temp file and `rename` into place, so the renderer never reads half a file.
 
 use crate::doc::{Block, Doc, Op, OwnedRev};
-use crate::util::{now_rfc3339, slug};
+use crate::util::slug;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -202,6 +202,10 @@ pub struct Store {
     /// Who a CLI content write is logged as (`by` on the doc, history and status decisions):
     /// `claude`, `sulin`, or another name (`margin --by`). Feeds log as `feed:<name>` regardless.
     pub author: String,
+    /// A clock handed in for this run (`--now`, `MARGIN_NOW`), in epoch seconds. With one, what
+    /// a write stamps (a board's `updated`, a step's `started`, an event's `at`) is that time, so a
+    /// board written at a chosen time draws chosen ages. None: the wall clock.
+    pub now: Option<f64>,
 }
 
 /// Who is writing content. sulin's decisions go through `decide`, never through here.
@@ -848,12 +852,23 @@ fn session_key(session: &str) -> String {
 
 impl Store {
     pub fn new(home: PathBuf, project: String) -> Store {
-        Store { home, project, author: "claude".into() }
+        Store { home, project, author: "claude".into(), now: None }
+    }
+
+    /// The time a write is stamped with: the handed clock, else the wall clock.
+    pub fn wall(&self) -> f64 {
+        self.now.unwrap_or_else(crate::util::epoch_now)
+    }
+    /// `wall()` as the RFC 3339 text the files hold.
+    pub fn stamp(&self) -> String {
+        crate::util::rfc3339(self.wall())
     }
 
     pub fn open_cwd() -> Store {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        Store::new(default_home(), project_for(&cwd))
+        // the handed clock, like the home, comes with the environment (main refuses a bad one)
+        let now = std::env::var("MARGIN_NOW").ok().and_then(|s| crate::util::parse_now(&s).ok());
+        Store { now, ..Store::new(default_home(), project_for(&cwd)) }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -1148,7 +1163,7 @@ impl Store {
         d.normalize()?;
         if moved > 0 || o.title.is_some() {
             d.rev = st.layout.rev + 1;
-            d.updated = now_rfc3339();
+            d.updated = self.stamp();
             d.by = self.author.clone();
             self.write_layout(&d)?;
         }
@@ -1157,7 +1172,7 @@ impl Store {
         } else {
             let dir = self.dir().join(".archive");
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let base = format!("{a}-owned-{kind}.{name}-{}", &now_rfc3339()[..10]);
+            let base = format!("{a}-owned-{kind}.{name}-{}", &self.stamp()[..10]);
             let dest = (1..).map(|n| dir.join(if n == 1 { format!("{base}.json") } else { format!("{base}-{n}.json") })).find(|p| !p.exists()).unwrap();
             o.blocks = left;
             write_durable(&dest, serde_json::to_string_pretty(&o).unwrap().as_bytes()).map_err(|e| e.to_string())?;
@@ -1223,7 +1238,7 @@ impl Store {
         // no copy of the old revision is kept: nothing ever read history.jsonl, and it grew
         // without bound (a board made before 2026-11 may still have one; `margin doctor` lists it)
         d.rev = old.map(|o| o.rev).unwrap_or(0) + 1;
-        d.updated = now_rfc3339();
+        d.updated = self.stamp();
         d.by = by.to_string();
         d.owned.clear();
         if let (true, Ok(s)) = (by == "claude", std::env::var("CLAUDE_CODE_SESSION_ID")) {
@@ -1609,7 +1624,7 @@ impl Store {
         if entries == own.blocks && title == own.title {
             return Ok((None, errs, st.layout.rev));
         }
-        let o = Owned { rev: own.rev + 1, updated: now_rfc3339(), title, blocks: entries, ..Owned::new(c) };
+        let o = Owned { rev: own.rev + 1, updated: self.stamp(), title, blocks: entries, ..Owned::new(c) };
         self.write_owned(a, c, &o, false)?;
         self.prune_orphans(a);
         Ok((Some(o.rev), errs, st.layout.rev))
@@ -1646,7 +1661,7 @@ impl Store {
             // taking a question's default records when, so the card can say "took cli at 21:40"
             if let Op::Set { id, field, value } = op {
                 if field == "applied" && value == &json!(true) && d.find(id).map(|b| b.kind == "question" && b.s("applied_at").is_empty()).unwrap_or(false) {
-                    d.apply(&Op::Set { id: id.clone(), field: "applied_at".into(), value: json!(now_rfc3339()) })?;
+                    d.apply(&Op::Set { id: id.clone(), field: "applied_at".into(), value: json!(self.stamp()) })?;
                 }
             }
         }
@@ -1675,18 +1690,18 @@ impl Store {
                     Some("doing") => {
                         t.as_object_mut().unwrap().remove("done");
                         if t["started"].is_null() {
-                            t["started"] = json!(now_rfc3339());
+                            t["started"] = json!(self.stamp());
                         }
                     }
-                    Some("done") if t["done"].is_null() => t["done"] = json!(now_rfc3339()),
+                    Some("done") if t["done"].is_null() => t["done"] = json!(self.stamp()),
                     _ => {}
                 }
                 if t != was {
-                    st.decisions.insert(key, Decision { kind: "time".into(), value: t, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None });
+                    st.decisions.insert(key, Decision { kind: "time".into(), value: t, by: self.author.clone(), at: self.stamp(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None });
                 }
                 st.decisions.insert(
                     id.clone(),
-                    Decision { kind: "status".into(), value: v, by: self.author.clone(), at: now_rfc3339(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None },
+                    Decision { kind: "status".into(), value: v, by: self.author.clone(), at: self.stamp(), reason: None, via: Some("cli".into()), seq: 0, under: None, hash: None },
                 );
             }
             write_durable(&self.state_path(a), serde_json::to_string_pretty(&st).unwrap().as_bytes()).map_err(|e| e.to_string())?;
@@ -1809,7 +1824,7 @@ impl Store {
         // the sessions linked to this pane (and so their subagents, which share their ids); a
         // pane nobody is linked to stops the project
         let sessions = crate::consumer::sessions_on(self, a);
-        write_atomic(&self.dir().join("stop"), serde_json::to_string(&json!({"at": now_rfc3339(), "sessions": sessions})).unwrap().as_bytes()).map_err(|e| e.to_string())
+        write_atomic(&self.dir().join("stop"), serde_json::to_string(&json!({"at": self.stamp(), "sessions": sessions})).unwrap().as_bytes()).map_err(|e| e.to_string())
     }
 
     /// Is the stop flag up for this session? (Any session, when the stop named none.)
@@ -1929,7 +1944,7 @@ impl Store {
             Some((s, _)) if trusted => s,
             _ => self.scan_seq().max(side.map(|(s, _)| s).unwrap_or(0)),
         };
-        let ev = Event { v: 1, seq: last + 1, at: now_rfc3339(), artifact: a.into(), id: id.into(), kind: kind.into(), value, by: by.into(), via: via.into(), rev };
+        let ev = Event { v: 1, seq: last + 1, at: self.stamp(), artifact: a.into(), id: id.into(), kind: kind.into(), value, by: by.into(), via: via.into(), rev };
         let mut line = serde_json::to_string(&ev).unwrap() + "\n";
         if len >= events_cap() {
             self.rotate_events_locked()?;
@@ -2195,7 +2210,7 @@ impl Store {
         }
         let dir = self.dir().join(".archive");
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let base = format!("{a}-{}", &now_rfc3339()[..10]);
+        let base = format!("{a}-{}", &self.stamp()[..10]);
         let dest = (1..).map(|n| dir.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| !p.exists()).unwrap();
         fs::rename(self.art(a), &dest).map_err(|e| format!("archive {a}: {e}"))?;
         Ok(dest)

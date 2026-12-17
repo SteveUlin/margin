@@ -177,10 +177,9 @@ pub fn workers(groups: &[Group]) -> Vec<crate::consumer::Group> {
     groups.iter().map(|g| crate::consumer::Group { agents: g.agents.iter().map(Agent::worker).collect() }).collect()
 }
 
-/// The groups a pane on `art` shows: the subagents of its linked sessions.
-pub fn for_pane(st: &crate::store::Store, art: &str) -> Vec<Group> {
-    let now = crate::util::epoch_now();
-    let mut out: Vec<Group> = super::link::all(st)
+/// The groups a pane on `art` shows at `now` (epoch seconds): the subagents of its linked sessions.
+pub fn for_pane(st: &crate::store::Store, art: &str, now: f64) -> Vec<Group> {
+    let mut out: Vec<Group> = super::link::all_at(st, now)
         .into_iter()
         .filter(|l| l.art == art && !l.transcript.is_empty())
         .flat_map(|l| groups(&dir_for(Path::new(&l.transcript)), now, KEEP_FINISHED))

@@ -73,24 +73,24 @@ pub fn install() {
 }
 
 impl Consumer for Adapter {
-    fn on_board(&self, st: &Store, board: &str) -> Option<Presence> {
-        let sessions = self.sessions(st, board);
+    fn on_board(&self, st: &Store, board: &str, wall: f64) -> Option<Presence> {
+        let sessions: Vec<String> = link::all_at(st, wall).into_iter().filter(|l| l.art == board).map(|l| l.session).collect();
         // no session keeps this board: the pane draws nothing of Claude, whatever other sessions
         // in the project are doing
         if sessions.is_empty() {
             return None;
         }
-        let (linked, ended) = link::liveness(st, board);
+        let (linked, ended) = link::liveness(st, board, wall);
         Some(Presence {
             // named only while a live session keeps the board: one that ended leaves the quiet
             // line saying when, and no name
             name: if linked { NAME.into() } else { String::new() },
             linked,
             ended,
-            activity: link::activity_for(st, board),
-            recap: recap::for_pane(st, board),
+            activity: link::activity_for(st, board, wall),
+            recap: recap::for_pane(st, board, wall),
             workers_title: "Agents".into(),
-            workers: agents::workers(&agents::for_pane(st, board)),
+            workers: agents::workers(&agents::for_pane(st, board, wall)),
             undelivered: if linked { undelivered(st, board, &sessions) } else { None },
         })
     }
@@ -281,18 +281,18 @@ mod tests {
         st.put(doc, None).unwrap();
         link::set(&st, "mine", "ci", "explicit");
         st.first_seen("mine");
-        assert_eq!(Adapter.on_board(&st, "ci").unwrap().undelivered, None, "nothing decided");
+        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered, None, "nothing decided");
         let e = st.decide("ci", "q1", "pick", json!("x"), "key", None).unwrap();
-        let u = Adapter.on_board(&st, "ci").unwrap().undelivered.expect("one waits");
+        let u = Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.expect("one waits");
         assert_eq!((u.count, u.active_since), (1, None), "no activity recorded: nothing says why");
         let act = |state: &str, since: f64| crate::store::Activity { session: "mine".into(), state: state.into(), since: crate::util::rfc3339(since), ..Default::default() };
         st.set_activity(&act("idle", u.oldest + 30.0));
-        assert_eq!(Adapter.on_board(&st, "ci").unwrap().undelivered.unwrap().active_since, Some(false), "the turn ended: an idle session is normal");
+        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since, Some(false), "the turn ended: an idle session is normal");
         st.set_activity(&act("thinking", u.oldest + 30.0));
-        assert_eq!(Adapter.on_board(&st, "ci").unwrap().undelivered.unwrap().active_since, Some(true), "a delivering hook ran and delivered nothing");
+        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered.unwrap().active_since, Some(true), "a delivering hook ran and delivered nothing");
         // the hook hands it over: the cursor passes it and nothing waits
         st.set_delivered("mine", e.seq);
-        assert_eq!(Adapter.on_board(&st, "ci").unwrap().undelivered, None);
+        assert_eq!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap().undelivered, None);
         // the signals, one at a time
         let d = |by: &str, at: f64| crate::doc::Doc { by: by.into(), updated: crate::util::rfc3339(at), ..crate::doc::Doc::empty("ci") };
         let t = 1_000_000.0;
@@ -313,17 +313,17 @@ mod tests {
         board(&st);
         let act = |s: &str| crate::store::Activity { session: s.into(), state: "running".into(), text: "Build".into(), since: crate::util::now_rfc3339(), ..Default::default() };
         st.set_activity(&act("other"));
-        assert!(Adapter.on_board(&st, "ci").is_none(), "a session elsewhere in the project is not on this board");
+        assert!(Adapter.on_board(&st, "ci", crate::util::epoch_now()).is_none(), "a session elsewhere in the project is not on this board");
         link::set(&st, "mine", "ci", "explicit");
         st.set_activity(&act("mine"));
-        let p = Adapter.on_board(&st, "ci").unwrap();
+        let p = Adapter.on_board(&st, "ci", crate::util::epoch_now()).unwrap();
         assert_eq!((p.name.as_str(), p.linked, p.workers_title.as_str()), (NAME, true, "Agents"));
         assert_eq!(p.activity.iter().map(|a| a.session.as_str()).collect::<Vec<_>>(), ["mine"]);
         // through the seam, once installed
         install();
-        assert_eq!(crate::consumer::on_board(&st, "ci").name, NAME);
+        assert_eq!(crate::consumer::on_board(&st, "ci", crate::util::epoch_now()).name, NAME);
         link::remove(&st, "mine");
-        assert_eq!(crate::consumer::on_board(&st, "ci"), Presence::default());
+        assert_eq!(crate::consumer::on_board(&st, "ci", crate::util::epoch_now()), Presence::default());
         std::fs::remove_dir_all(&st.home).ok();
     }
 

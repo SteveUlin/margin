@@ -100,6 +100,11 @@ margin render agents --width 90                             # or: margin open ag
 "Components", and `tests/shot/agents.json` is a whole board of them (`margin new agents <
 tests/shot/agents.json`).
 
+A board shows ages and timers, so it draws differently every second. To get the same frame on
+every run (a test, a picture), hand it the time: `margin render agents --now 2026-12-15T18:47:00Z`
+(also on `margin view`), or `MARGIN_NOW=…` for every command, which stamps writes with that time
+too. `margin help config`, "The clock", has the details.
+
 Creating and changing are different commands: `margin new` creates a board and refuses one
 that exists; every other write refuses a name with no board (and suggests the nearest), so a
 typo is an error, never a second board. `margin example services | margin new services` makes a

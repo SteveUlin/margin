@@ -8,7 +8,7 @@ use crate::host::{Host, Selection};
 use crate::scene::{Input, Placement, Scene};
 use crate::select;
 use crate::store::{Store, View};
-use crate::util::{epoch_now, now_rfc3339};
+use crate::util::epoch_now;
 use crate::watch::{Fired, Inotify};
 use serde_json::json;
 use std::os::fd::RawFd;
@@ -229,7 +229,7 @@ fn missing_doc(art: &str, why: &str) -> crate::doc::Doc {
 }
 
 fn store_like(st: &Store) -> Store {
-    Store { home: st.home.clone(), project: st.project.clone(), author: st.author.clone() }
+    Store { home: st.home.clone(), project: st.project.clone(), author: st.author.clone(), now: st.now }
 }
 
 /// What a reaction lands on in review mode: a row, and the text sulin selected in it (empty for
@@ -384,7 +384,7 @@ impl Live {
         let saved = st.view(art, pane);
         let mut view = saved.clone();
         if view.seen_at.is_empty() {
-            view.seen_at = now_rfc3339();
+            view.seen_at = crate::util::rfc3339(cfg.wall());
         }
         let mut scene = Scene::new(cfg);
         // a focus the view file names inside a section of a `tabs` block that is not on show
@@ -563,9 +563,9 @@ impl Live {
         // who is working on this board, through the seam (consumer.rs): nobody, unless a
         // consumer's session keeps it
         // (the pane's own project only: a consumer's sessions are not followed into another)
-        self.activity = self.scene.present(if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art) });
+        self.activity = self.scene.present(if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art, self.cfg.wall()) });
         self.scene.stopped = self.st.stopped();
-        self.scene.stale = crate::owner::stale_on(&self.st, &self.art, epoch_now());
+        self.scene.stale = crate::owner::stale_on(&self.st, &self.art, self.cfg.wall());
         self.toasts = crate::toast::load(&self.st, &self.art);
         self.delivered = self.st.delivered_max();
         // only what is new to Claude or to this pane: never the whole log on every reload
@@ -625,15 +625,15 @@ impl Live {
         let hash = self.doc.find(id).map(|b| b.hash()).unwrap_or(0);
         let r = self.st.act(&self.art, id, action, None, crate::who::HUMAN, via);
         let s = match r {
-            Ok(e) => Sent { seq: e.seq, kind: e.kind, at: epoch_now(), hash, refused: None, taken_at: None },
+            Ok(e) => Sent { seq: e.seq, kind: e.kind, at: self.cfg.wall(), hash, refused: None, taken_at: None },
             Err(e) => {
                 select::log_line(&format!("action {action} on {id}: {e}"));
-                Sent { seq: 0, kind: format!("{}.{action}", self.art), at: epoch_now(), hash, refused: Some(e), taken_at: None }
+                Sent { seq: 0, kind: format!("{}.{action}", self.art), at: self.cfg.wall(), hash, refused: Some(e), taken_at: None }
             }
         };
         self.sent.insert(id.to_string(), s);
         self.scene.flash(id, now);
-        self.sent_notes(epoch_now());
+        self.sent_notes(self.cfg.wall());
     }
 
     /// The key `c` with the focus where it is: fire the action that declares it, if one does.
@@ -1746,7 +1746,7 @@ impl Pane {
                     needs: needs || waiting,
                     // an overdue writer of the board is a failure of the board; so is a board
                     // that is not there
-                    failed: failed || l.gone.is_some() || !l.scene.stale.is_empty() || !l.data.stale(epoch_now()).is_empty() || l.toasts.iter().any(|t| t.level == "error"),
+                    failed: failed || l.gone.is_some() || !l.scene.stale.is_empty() || !l.data.stale(l.cfg.wall()).is_empty() || l.toasts.iter().any(|t| t.level == "error"),
                 }
             })
             .collect()
@@ -1884,7 +1884,8 @@ impl Pane {
 /// that say "a pane with this pid is in review mode" are removed (a mark left behind held back
 /// Claude's wake-up until something noticed the pid was dead).
 fn leave(pn: &mut Pane) {
-    pn.hide(epoch_now());
+    let wall = pn.tabs.first().map(|l| l.cfg.wall()).unwrap_or_else(epoch_now);
+    pn.hide(wall);
     for l in &mut pn.tabs {
         l.save_view();
         if l.review {
@@ -2262,7 +2263,7 @@ impl PaneApp {
         let tick = crate::consumer::Tick {
             activity: &acts,
             t,
-            wall: epoch_now(),
+            wall: self.cfg.wall(),
             cfg: &self.cfg,
             store: &pn.tabs[0].st,
             last_seq: pn.tabs.iter().filter(|l| !l.foreign).map(|l| l.last_seq).max().unwrap_or(0),
@@ -2383,7 +2384,7 @@ impl App for PaneApp {
     type End = Leave;
 
     fn frame(&mut self, t: f64, screen: &Screen) -> vellum::run::Frame {
-        let (size, wall) = (screen.size(), epoch_now());
+        let (size, wall) = (screen.size(), self.cfg.wall());
         self.wake = self.step_tab(size.cols, t, wall);
         self.step_toasts(t, wall);
         let mut frame = self.draw_scene(size, t, wall);
@@ -2399,7 +2400,7 @@ impl App for PaneApp {
         let lv = self.pn.lv();
         // once the change bars have faded, this look becomes the new "since you looked"
         if lv.fresh_look && !lv.scene.retained.nodes.values().any(|n| n.change.is_some()) {
-            lv.view.seen_at = now_rfc3339();
+            lv.view.seen_at = crate::util::rfc3339(lv.cfg.wall());
             lv.fresh_look = false;
         }
         // `margin tab` may have written the view file since this pane last read it: follow it
@@ -2434,7 +2435,7 @@ impl App for PaneApp {
         }
         if let Some(exe) = self.reload.due(t) {
             // the new binary's pane says `shown` when it starts
-            self.pn.hide(epoch_now());
+            self.pn.hide(self.cfg.wall());
             for l in &mut self.pn.tabs {
                 l.save_view();
             }
@@ -2460,7 +2461,7 @@ impl App for PaneApp {
                 if f && lv.scene.retained.any_unseen() {
                     self.pn.mark_seen(t);
                 }
-                self.pn.focus_changed(f, epoch_now());
+                self.pn.focus_changed(f, self.cfg.wall());
             }
             Event::Mouse { kind: MouseKind::Move, x, y, .. } => lv.scene.hover = lv.scene.row_at(x, y).map(String::from),
             // the wheel scrolls what it is over: the detail panel, or the list
@@ -2967,7 +2968,7 @@ mod action_tests {
             {"type": "text", "id": "note", "text": "a note of the layout"}]}))
         .unwrap();
         st.put(doc, None).unwrap();
-        st.add_owner(crate::owner::Owner { name: "queue".into(), board: "ci".into(), owns: "run".into(), expect_every: None, added: now_rfc3339(), last_write: String::new() }).unwrap();
+        st.add_owner(crate::owner::Owner { name: "queue".into(), board: "ci".into(), owns: "run".into(), expect_every: None, added: crate::util::now_rfc3339(), last_write: String::new() }).unwrap();
         let row = |id: &str, name: &str| crate::doc::parse_line(&json!({"type": "tr", "id": id, "parent": "jobs", "cells": {"name": name}}).to_string()).unwrap();
         st.apply_as("ci", "queue", &[row("run-1", "build"), row("run-2", "test")].concat()).unwrap();
         let mut pn = Pane::open(&st, "ci", &[], &Config::default(), "tty", false, true).unwrap();
@@ -3996,5 +3997,46 @@ mod copy_tests {
         s.send("zR", 1.0);
         assert_eq!(s.lit(), "", "and it does not come back with the text");
         std::fs::remove_dir_all(&s.st.home).ok();
+    }
+}
+
+/// The pane at a handed clock (`--now`, `MARGIN_NOW`: `Config::now`): what it draws counts from
+/// that time, not from the wall clock, so two panes on the same board show the same screen.
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use vellum::run::Loop;
+    use vellum::term::Size;
+
+    /// A pane's first screen of a board written at `t0` and drawn at `t0 + 125`.
+    fn screen() -> String {
+        let t0 = crate::util::parse_rfc3339("2026-12-01T10:00:00Z").unwrap();
+        let mut st = crate::store::tests::temp_store();
+        st.now = Some(t0);
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "clock", "title": "Clock", "blocks": [
+            {"type": "todo", "id": "s1", "text": "build the release"},
+            {"type": "timer", "id": "t1", "label": "deploy window", "since": "2026-12-01T09:58:30Z"}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        st.patch("clock", &[crate::doc::Op::Set { id: "s1".into(), field: "status".into(), value: json!("doing") }], None).unwrap();
+        let cfg = Config { motion: "off".into(), now: Some(t0 + 125.0), ..Config::default() };
+        let pn = Pane::open(&st, "clock", &[], &cfg, "tty", false, true).unwrap();
+        let mut app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, Reported::default(), 70);
+        let mut lp = Loop::new(Parser::new(), Size { cols: 70, rows: 12, px_w: 0, px_h: 0 });
+        assert!(lp.frame(&mut app, 1.0).is_none());
+        let text = crate::components::plain_text(&lp.screen().shown().unwrap().to_text());
+        let _ = std::fs::remove_dir_all(&st.home);
+        text
+    }
+
+    #[test]
+    fn the_pane_counts_ages_from_the_handed_clock() {
+        let text = screen();
+        assert!(text.lines().next().unwrap().contains("2m ago"), "the title's age:\n{text}");
+        assert!(text.lines().any(|l| l.contains("build the release") && l.contains(" 2m")), "the step's time:\n{text}");
+        assert!(text.contains("03:35"), "the timer:\n{text}");
+        // a second pane, started later by the wall clock, shows the same screen
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(text, screen());
     }
 }

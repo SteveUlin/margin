@@ -8,7 +8,7 @@
 //! same row replaces the older; floating ones keep the latest three.
 
 use crate::store::{write_atomic, Store};
-use crate::util::{now_rfc3339, parse_rfc3339};
+use crate::util::parse_rfc3339;
 use serde::{Deserialize, Serialize};
 
 pub const LEVELS: &[&str] = &["ok", "info", "warn", "error"];
@@ -68,7 +68,7 @@ pub fn send(st: &Store, art: &str, text: &str, level: &str, at: &str, ttl: Optio
         return Err(format!("no component {at:?} in {art} to anchor the toast to (leave --at off to float it)"));
     }
     let _l = st.lock().map_err(|e| e.to_string())?;
-    let now = crate::util::epoch_now();
+    let now = st.wall();
     let mut all: Vec<Toast> = load(st, art).into_iter().filter(|t| parse_rfc3339(&t.sent).map(|s| now - s < KEEP).unwrap_or(false)).collect();
     if !at.is_empty() {
         all.retain(|t| t.at != at);
@@ -80,7 +80,7 @@ pub fn send(st: &Store, art: &str, text: &str, level: &str, at: &str, ttl: Optio
         level: level.into(),
         at: at.into(),
         ttl: ttl.unwrap_or(TTL),
-        sent: now_rfc3339(),
+        sent: st.stamp(),
         by: by.into(),
         countdown: String::new(),
         border: String::new(),

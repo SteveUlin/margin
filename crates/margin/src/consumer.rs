@@ -237,7 +237,9 @@ pub trait PaneWatch {
 
 pub trait Consumer: Sync {
     /// Who keeps `board`. None: no session of this consumer does.
-    fn on_board(&self, st: &Store, board: &str) -> Option<Presence>;
+    /// `wall` is the time the frame is drawn at (epoch seconds): what is recent, fresh or
+    /// expired is judged against it, never against a clock the consumer reads itself.
+    fn on_board(&self, st: &Store, board: &str, wall: f64) -> Option<Presence>;
     /// A pane is starting: the state it keeps for that pane.
     fn pane(&self) -> Box<dyn PaneWatch>;
     /// A pane starts in this store (before its first frame).
@@ -259,8 +261,8 @@ pub fn install(c: &'static dyn Consumer) {
 }
 
 /// Who keeps `board`: nobody (the default) unless an installed consumer says otherwise.
-pub fn on_board(st: &Store, board: &str) -> Presence {
-    INSTALLED.get().and_then(|c| c.on_board(st, board)).unwrap_or_default()
+pub fn on_board(st: &Store, board: &str, wall: f64) -> Presence {
+    INSTALLED.get().and_then(|c| c.on_board(st, board, wall)).unwrap_or_default()
 }
 
 /// The installed consumer's state for a pane that is starting, if there is a consumer.

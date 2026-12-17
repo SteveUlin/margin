@@ -203,8 +203,8 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "tab", help: "margin tab <board> [--pane P] [--session S]\n  the tabs of the pane whose own board is <board>\nmargin tab <board> add|rm|show <tab-board> [--from PROJECT] [--pane P] [--session S]\n  add a board as a tab, remove one, or bring one on screen. The pane follows without a\n  restart: the set lives in its view file. --pane names the pane (zj-12, tty) when it can't be\n  found by its title. In the pane: click a tab, gt / gT, or 3gt for the third\n  --from PROJECT: <tab-board> is a board of another project in the same store (a name as\n  --project takes it); PROJECT:<tab-board> says the same. The list shows such a tab as\n  PROJECT:board, and rm / show also take its bare board name while only one tab has it.\n  The pane reads and watches that board where it is: keys and clicks on it write its\n  project's state and event log, so that project's handlers and daemon act on them. A board\n  or project that is not there shows as a tab saying so, and fills in when it appears\n    margin tab tracker add reviews --from home-me-work-api\n", flags: &["--pane", "--session", "--from"], max_pos: Some(3) },
     Cmd { name: "close", help: "margin close <board> [--session S]\n  close the panes showing it\n", flags: &["--session"], max_pos: Some(1) },
     Cmd { name: "panes", help: "margin panes <board> [--session S]\n  where it's showing (pane ids, or pids under the plain host)\n", flags: &["--session"], max_pos: Some(1) },
-    Cmd { name: "view", help: "margin view <board> [<board>...] [--while-pid PID]\n  the live renderer (what a margin pane runs). More boards show as tabs on the title line\n  (PROJECT:board: a board of another project)\n  (click, gt / gT, 3gt); with one board the pane shows the tabs its view file remembers\n  copying: drag over text, or double click it (a word, a table cell, a code span; a third click\n  takes the line). What is lit is on the clipboard (config: clipboard); esc or a click lets go.\n  A single click acts: folds a header, ticks, picks, selects a row; a row's › opens its target;\n  a table's column title sorts by that column (again: the other way; a third time: the\n  board's order; s and gs on a row do the same from the keys)\n  --while-pid PID: the pane exits as q does (its view saved) when that process ends; with a PID\n  that is not running it prints one line and exits\n", flags: &["--while-pid"], max_pos: None },
-    Cmd { name: "render", help: RENDER_HELP, flags: &["--width", "--height", "--ansi", "--focused", "--at", "--pane", "--motion", "--tab", "--detail", "--focus", "--section"], max_pos: None },
+    Cmd { name: "view", help: "margin view <board> [<board>...] [--while-pid PID] [--now TIME]\n  the live renderer (what a margin pane runs). More boards show as tabs on the title line\n  (PROJECT:board: a board of another project)\n  (click, gt / gT, 3gt); with one board the pane shows the tabs its view file remembers\n  copying: drag over text, or double click it (a word, a table cell, a code span; a third click\n  takes the line). What is lit is on the clipboard (config: clipboard); esc or a click lets go.\n  A single click acts: folds a header, ticks, picks, selects a row; a row's › opens its target;\n  a table's column title sorts by that column (again: the other way; a third time: the\n  board's order; s and gs on a row do the same from the keys)\n  --while-pid PID: the pane exits as q does (its view saved) when that process ends; with a PID\n  that is not running it prints one line and exits\n  --now TIME: draw at this time instead of the wall clock, and stamp what the pane writes with\n  it (epoch seconds or RFC 3339; $MARGIN_NOW does the same). The clock stands still: ages and\n  timers do not move, so a shot of the pane is the same picture every run\n", flags: &["--while-pid", "--now"], max_pos: None },
+    Cmd { name: "render", help: RENDER_HELP, flags: &["--width", "--height", "--ansi", "--focused", "--at", "--pane", "--motion", "--tab", "--detail", "--focus", "--section", "--now"], max_pos: None },
     Cmd { name: "select", help: "margin select [TEXT]\n  Zellij copy_command target: applies an mg: token, opens a link, or copies (stdin if no TEXT)\n  With the config key select_command set (or $MARGIN_SELECT_COMMAND), text that is not an mg:\n  token goes to that shell command on stdin (sh -c) instead: margin then opens no link and\n  copies nothing. The command's output is discarded; a failure is written to select.log in\n  the store. A selection dragged in the pane goes the same way\n", flags: &[], max_pos: None },
     Cmd { name: "pin", help: PIN_HELP, flags: &["--show"], max_pos: Some(0) },
     Cmd { name: "session", help: "margin session [NAME]\n  start (or attach) a Zellij session wired for margin (copy_command); default name margin\n", flags: &[], max_pos: Some(1) },
@@ -407,7 +407,7 @@ const DATA_HELP: &str = "datasets: values a board displays, kept outside the doc
 ";
 
 const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--height H] [--section ID]... [--focus ID] [--focused]
-              [--detail] [--tab ART] [--ansi] [--at SECS] [--motion on|off] [--pane P]
+              [--detail] [--tab ART] [--ansi] [--at SECS] [--now TIME] [--motion on|off] [--pane P]
   one frame to stdout, with no pane and no terminal: what the pane would draw
   --width W      the frame's width in cells (default 62)
   --height H     its height in rows (default 40)
@@ -421,6 +421,11 @@ const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--hei
   --ansi         ANSI escapes with colors and attributes, for a terminal; without it plain
                  text, where Nerd Font icons are replaced by ordinary characters (a check, a cross)
   --at SECS      the animation clock, seconds since the pane started (default 10: all settled)
+  --now TIME     the time the frame is drawn at, in place of the wall clock: epoch seconds or
+                 RFC 3339 (2026-12-01T10:02:05Z). Every age and timer counts from it, so the
+                 same board at the same TIME is the same output on every run. $MARGIN_NOW
+                 sets it for every command, writes included: a board written and drawn under
+                 it shows the ages you chose (margin help config)
   --motion on|off  with or without animation (default: the config's)
   --pane P       draw with pane P's saved view: folds, focus, scroll (default tty)
 ";
@@ -516,6 +521,19 @@ impl Args {
     }
 }
 
+/// The clock this run was handed, if any: `--now` (render, view), else `$MARGIN_NOW`, as epoch
+/// seconds or RFC 3339. With one, a frame is drawn at that time and a write is stamped with it,
+/// and nothing drawn reads the wall clock: the same board is the same frame on every run.
+fn handed_now(a: &Args) -> Result<Option<f64>, String> {
+    if let Some(s) = a.get("--now") {
+        return util::parse_now(s).map(Some).map_err(|e| format!("--now: {e}"));
+    }
+    match std::env::var("MARGIN_NOW") {
+        Ok(s) if !s.trim().is_empty() => util::parse_now(&s).map(Some).map_err(|e| format!("MARGIN_NOW: {e}")),
+        _ => Ok(None),
+    }
+}
+
 fn store(a: &Args) -> Store {
     let mut st = Store::open_cwd();
     // check_args validated --by before any command ran
@@ -526,6 +544,8 @@ fn store(a: &Args) -> Store {
     if let Some(p) = a.get("--project") {
         st.project = p.into();
     }
+    // (run() refused a clock that does not parse before any command got here)
+    st.now = handed_now(a).ok().flatten().or(st.now);
     st
 }
 
@@ -861,7 +881,10 @@ fn main() {
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
     author(a)?;
-    let cfg = Config::load();
+    let mut cfg = Config::load();
+    // refused here, before any command runs: a clock that does not parse must not pass for none
+    cfg.now = handed_now(a)?;
+    let cfg = cfg;
     match cmd {
         "schema" => {
             let only = a.pos.first().map(String::as_str);
@@ -1499,13 +1522,15 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             if let Some(m) = a.get("--motion") {
                 cfg.motion = m.into();
             }
+            // the one time this frame is drawn at: the handed clock (--now, MARGIN_NOW), else the wall clock
+            let wall = cfg.wall();
             let mut sc = scene::Scene::new(&cfg);
             sc.restore(&v);
             // who is working on the board, through the seam; nobody unless a session keeps it
-            let acts = sc.present(consumer::on_board(&st, art));
-            sc.stale = owner::stale_on(&st, art, util::epoch_now());
+            let acts = sc.present(consumer::on_board(&st, art, wall));
+            sc.stale = owner::stale_on(&st, art, wall);
             sc.data_gen = snap.gen;
-            let overdue = snap.stale(util::epoch_now());
+            let overdue = snap.stale(wall);
             sc.stale_data = data::bound_ids(&d).into_iter().filter_map(|(id, set)| overdue.get(&set).map(|why| (id, (set.clone(), why.clone())))).collect();
             sc.toasts = toast::load(&st, art).into_iter().map(|t| (t, 1.0)).collect();
             if set.len() > 1 {
@@ -1517,7 +1542,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     .map(|(d, title)| {
                         let (needs, failed) = tabs::attention(d, &st.state(&d.id));
                         // an overdue writer is a failure of the board: the same mark
-                        let failed = failed || !owner::stale_on(&st, &d.id, util::epoch_now()).is_empty();
+                        let failed = failed || !owner::stale_on(&st, &d.id, wall).is_empty();
                         tabs::TabInfo { art: d.id.clone(), title, unseen: 0, needs, failed, project: String::new() }
                     })
                     .collect();
@@ -1530,7 +1555,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 delivered: st.delivered_max(),
                 unread: 0,
                 now: at,
-                wall: util::epoch_now(),
+                wall,
                 cfg: &cfg,
                 kitty: false,
                 cell: (10, 20),
