@@ -2013,7 +2013,22 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         },
     };
     let tail_split = tail.as_ref().map(|t| lead_w + 1 + width(t) > avail).unwrap_or(false);
-    let content = qlines.len() + why.len() + radio_rows.len() + tok_rows.len() + 1 + tail_split as usize;
+    // "talk about this" (or "never mind", to take it back): a button at the status line's right
+    // where the line's own text fits whole before it, else on a row of its own, the card's last
+    // (the button gives way, never the status: it used to cut the tail to eight cells); a card
+    // too narrow for the label on its own row says "talk". It never just goes: until 2026-12-17
+    // a card under about 60 cells had no way to ask for the talk with the mouse.
+    let talk: Option<(&str, u16, bool)> = (cx.mouse && picked.is_none() && !held).then(|| {
+        let label = if talking { " never mind " } else { " talk about this " };
+        let label = if width(label) + 2 > avail { " talk " } else { label };
+        let bx = lim.saturating_sub(width(label) as u16 + 2);
+        let line = lead_w + tail.as_ref().filter(|_| !tail_split).map(|t| 1 + width(t)).unwrap_or(0);
+        let beside = bx as usize > x0 as usize + 2 + line + 1;
+        (label, if beside { bx } else { bx.max(x0 + 2) }, beside)
+    });
+    let talk = talk.filter(|(label, ..)| width(label) + 2 <= avail);
+    let talk_row = talk.map(|t| !t.2).unwrap_or(false);
+    let content = qlines.len() + why.len() + radio_rows.len() + tok_rows.len() + 1 + tail_split as usize + talk_row as usize;
     let h = content as u16 + 2;
     let mut g = new_grid(w, h, g0);
     let a = g.area();
@@ -2086,18 +2101,15 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let e = if let Some(pill) = &pill_text {
         parts::pill(&mut g.pen(ground, a), x, y, pill, parts::Pill { fill: p.purple, ink: p.bg0 })
     } else {
-        let e = put(&mut g, x, y, &lead, bg.with_fg(p.grey1));
+        let e = put(&mut g, x, y, &truncate(&lead, lim.saturating_sub(x) as usize), bg.with_fg(p.grey1));
         put(&mut g, e, y, &truncate(&lead_name, lim.saturating_sub(e) as usize), bg.with_fg(p.grey2))
     };
-    // at the status line's right: "talk about this", or "never mind" to take it back
     let mut tlim = lim;
-    if cx.mouse && picked.is_none() && !held {
-        let (label, c) = if talking { (" never mind ", p.purple) } else { (" talk about this ", p.purple) };
-        let bw = width(label) as u16 + 2;
-        let bx = lim.saturating_sub(bw);
-        if bx > e + 8 {
-            let x1 = parts::tag(&mut g.pen(ground, a), bx, y, label, c);
-            buttons.push((bx, y, x1 - bx, short("talk", &b.id, None)));
+    if let Some((label, bx, beside)) = talk {
+        let ty = if beside { y } else { y + 1 + tail_split as u16 };
+        let x1 = parts::tag(&mut g.pen(ground, a), bx, ty, label, p.purple);
+        buttons.push((bx, ty, x1 - bx, short("talk", &b.id, None)));
+        if beside {
             tlim = bx.saturating_sub(1);
         }
     }
@@ -4447,6 +4459,46 @@ mod note_tests {
                 // and stands inside the card: at most the cell before the pad column, the ring whole
                 assert!(x as u16 <= w - 4, "the robot is in the pad or the ring at w={w}:\n{text}");
                 assert_eq!(rows[y].get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
+            }
+        }
+    }
+
+    /// "talk about this" never vanishes without a word: beside the status line where both fit,
+    /// else on a row of its own under it, the card's last, and as "talk" where the card is too
+    /// narrow for the whole label. It is a button at every width. Seen missing at 46 cells in
+    /// the first board pictures (2026-12-17). The status line stays inside the ring throughout.
+    #[test]
+    fn talk_about_this_takes_its_own_row_when_the_status_line_has_no_room() {
+        let with_default = json!({"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?",
+            "options": ["Ship today", "Wait for the soak"], "default": "Wait for the soak", "applies": "at 14:30 if you don't pick"});
+        let waiting = json!({"type": "question", "id": "q1", "text": "Ship 2.4 today?", "options": ["Ship today", "Wait for the soak"]});
+        for (q, status_word) in [(with_default, "default"), (waiting, "waiting")] {
+            let d = dash_tests::doc(1, json!([q]));
+            let at = |w: u16, label: &str| {
+                let (text, drawn) = dash_tests::render_at(&d, w, true, 0.0);
+                let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+                let find = |s: &str| text.lines().position(|r| r.contains(s));
+                let status = find(status_word).unwrap_or_else(|| panic!("no status line at w={w}:\n{text}"));
+                let talk = find(label).unwrap_or_else(|| panic!("no {label:?} at w={w}:\n{text}"));
+                for r in &rows[1..rows.len() - 1] {
+                    assert_eq!(r.get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
+                }
+                let button = drawn["q1"].buttons.iter().find(|b| b.3 == "mg:talk/q1").unwrap_or_else(|| panic!("no talk button at w={w}:\n{text}"));
+                assert_eq!(button.1 as usize, talk, "the button is on the label's row at w={w}:\n{text}");
+                assert!(button.0 + button.2 <= w - 3, "the button ends before the pad column at w={w}:\n{text}");
+                (status, talk, rows.len())
+            };
+            let (status, talk, h) = at(104, "talk about this");
+            assert_eq!((talk, h), (status, status + 2), "wide: on the status line, the card's last row");
+            for w in 27..=70u16 {
+                let (status, talk, h) = at(w, "talk about this");
+                assert!(talk == status || talk == h - 2, "on the status line or the card's last row at w={w}");
+            }
+            let (status, talk, _) = at(46, "talk about this");
+            assert!(talk > status, "at 46 cells it has a row of its own");
+            for w in 20..27u16 {
+                let (status, talk, h) = at(w, "talk");
+                assert!(talk > status && talk == h - 2, "the short label on the card's last row at w={w}");
             }
         }
     }
