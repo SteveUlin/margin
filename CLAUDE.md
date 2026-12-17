@@ -134,11 +134,11 @@ Work a session can pick up without asking; each starts with step 1 above.
   cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
   since 2026-12-16, and is a session's choice: question Q3 in `tools/gallery_questions.toml`
   asks sulin whether the title or the nuggets should survive.
-- The pen migration, all but `scene.rs` (2026-12-17). `Pen::on(ground)` lends the same grid
-  on another ground; every vellum drawer (the widgets, the plots, the timeline, the meters)
-  takes a pen in place of `(grid, ground, clip)`; margin's `components.rs`, `diffblock.rs` and
-  `tabs.rs` each hold one pen for their grid and write through it. What is left: `scene.rs`
-  still writes as `put(&mut g, x, y, s, Style::fg(c).on(g0))`, 89 `.on(` calls.
+- Done: the pen migration (2026-12-17). `Pen::on(ground)` lends the same grid on another
+  ground; every vellum drawer (the widgets, the plots, the timeline, the meters) takes a pen in
+  place of `(grid, ground, clip)`; margin's `components.rs`, `diffblock.rs`, `tabs.rs` and
+  `scene.rs` each hold one pen for their grid and write through it, and a run with a narrower
+  clip writes through a pen lent from it (`pen.g.pen(pen.ground, clip)`).
 - Done: the two ignored specs `controls.rs` had for what Enter does in a text area and in a
   form's field are ordinary tests of the answered Q1 and Q2 (for example
   `enter_in_a_forms_field_moves_to_the_next_and_only_the_button_sends`); no `#[ignore]` is left

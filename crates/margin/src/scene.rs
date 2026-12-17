@@ -824,6 +824,8 @@ impl Scene {
         }
         boxed_in(&doc.blocks, 0, view, &mut Vec::new(), &mut boxes);
         self.boxes = boxes;
+        // a recursive walk: all but the blocks, depth and level pass unchanged down the tree,
+        // and a struct for them would be built once and only ever read here
         #[allow(clippy::too_many_arguments)]
         fn go(
             bs: &[Block],
