@@ -175,7 +175,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let mut g = Grid::new(w, rows + full.len() as u16);
     let a = g.area();
     g.fill(a, Style::default().on(g0));
-    let lay = tl.draw(&mut g, Rect::new(ind, 0, cw, rows), &st, g0, a);
+    let lay = tl.draw(&mut g.pen(g0, a), Rect::new(ind, 0, cw, rows), &st);
     // the focus caret, where the scene draws a row's: on the span's lane and on its lines
     let caret = Style::fg(p.purple).on(g0);
     if let Some((_, y)) = picked.and_then(|(li, _)| lay.lanes.iter().find(|(l, _)| *l == li)) {

@@ -62,7 +62,7 @@ fn column(g: &mut Grid, x: u16, y: u16, w: u16, max_lanes: u16, selected: Option
     g.put(x, y, &format!("{w} cells"), Style::fg(p.grey0).on(p.bg0));
     let tl = Timeline { window: Window::Last(45.0 * 60.0), motion: Motion::off(), max_lanes, selected, ..Timeline::new(&lanes, NOW) };
     let mut rows = 2;
-    tl.draw(g, Rect::new(x, y + rows, w, tl.rows(w)), &TimelineStyle::new(p), p.bg0, clip);
+    tl.draw(&mut g.pen(p.bg0, clip), Rect::new(x, y + rows, w, tl.rows(w)), &TimelineStyle::new(p));
     rows += tl.rows(w) + 1;
     let segments = [
         Segment { label: "lead", value: 212e3, color: None },

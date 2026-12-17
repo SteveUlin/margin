@@ -43,14 +43,13 @@
 //! let tl = Timeline { window: Window::Last(1800.0), ..Timeline::new(&lanes, 1800.0) };
 //! let mut g = Grid::new(60, tl.rows(60));
 //! let area = g.area();
-//! let drawn = tl.draw(&mut g, area, &TimelineStyle::default(), vellum::color::EVERFOREST.bg0, area);
+//! let drawn = tl.draw(&mut g.pen(vellum::color::EVERFOREST.bg0, area), area, &TimelineStyle::default());
 //! assert_eq!(drawn.rows, 2); // the axis, then one lane
 //! assert!(g.to_text().contains("15m"), "the running span's elapsed time");
 //! ```
 
 use crate::anim::{ambient, Motion};
 use crate::color::{Palette, Rgb, EVERFOREST};
-use crate::grid::Grid;
 use crate::layout::Rect;
 use crate::pen::Pen;
 use crate::style::Style;
@@ -665,26 +664,26 @@ impl<'a> Timeline<'a> {
         out
     }
 
-    /// Draw into `r`, on `ground`, inside `clip`. A rectangle shorter than [`Timeline::rows`]
-    /// holds fewer lanes and counts the rest on its last row.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &TimelineStyle, ground: Rgb, clip: Rect) -> Layout {
+    /// Draw into `r` through the pen: on its ground, inside its clip. A rectangle shorter than
+    /// [`Timeline::rows`] holds fewer lanes and counts the rest on its last row.
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &TimelineStyle) -> Layout {
         let r = Rect::new(r.x, r.y, r.w.min(MAX_WIDTH), r.h);
-        let clip = clip.intersect(r);
-        g.fill(clip, Style::default().on(ground));
+        let ground = pen.ground;
+        let pen = &mut Pen::new(pen.g, r, ground, pen.clip);
         if r.is_empty() {
             return Layout::default();
         }
         let p = self.plan(r.w, r.h);
         let mut out = Layout { rows: p.rows.min(r.h), summary: p.summary, ..Layout::default() };
         let x_at = |off: u16| r.x.saturating_add(off);
-        let dim = Style::fg(st.axis).on(ground);
+        let dim = Style::fg(st.axis);
         if self.lanes.is_empty() {
-            g.put_clipped(r.x, r.y, &truncate("no spans yet", p.w as usize), dim.italic(), clip);
+            pen.put(r.x, r.y, &truncate("no spans yet", p.w as usize), dim.italic());
             return out;
         }
         let mut y = r.y;
         if !p.summary {
-            self.axis(g, r, &p, st, ground, clip);
+            self.axis(pen, r, &p, st);
             y = y.saturating_add(1);
         }
         let breath = ambient::breath(self.now, BREATH, self.motion);
@@ -697,7 +696,7 @@ impl<'a> Timeline<'a> {
             out.lanes.push((li, y));
             let picked = self.selected.filter(|s| s.0 == li).map(|s| s.1);
             if p.summary {
-                self.summary_row(&mut g.pen(ground, clip), Rect::new(r.x, y, r.w, 1), lane, picked.is_some(), &p, st);
+                self.summary_row(pen, Rect::new(r.x, y, r.w, 1), lane, picked.is_some(), &p, st);
                 out.hits.extend(self.lane_state(lane).map(|si| Hit { lane: li, span: si, x: r.x, y, w: p.w }));
                 if let Some(si) = self.live_span(lane) {
                     sooner(&mut out.period, if self.now - lane.spans[si].start < 60.0 { 1.0 } else { 30.0 });
@@ -705,8 +704,8 @@ impl<'a> Timeline<'a> {
                 y = y.saturating_add(1);
                 continue;
             }
-            let name = Style::fg(if picked.is_some() { st.text } else { st.label }).on(ground).bold_if(picked.is_some());
-            g.put_clipped(r.x, y, &truncate(lane.label, p.label_w as usize), name, clip);
+            let name = Style::fg(if picked.is_some() { st.text } else { st.label }).bold_if(picked.is_some());
+            pen.put(r.x, y, &truncate(lane.label, p.label_w as usize), name);
             let cells = self.track(lane, &p, st);
             // a span's colour in one of its cells: faded unless selected, and breathing toward
             // full colour over the last cells of a bar that is still running
@@ -754,7 +753,7 @@ impl<'a> Timeline<'a> {
                     Tc::Glyph(i) => (one_cell(st.look(lane.spans[i].status).glyph, '·'), Style::fg(color(i, c)).on(ground)),
                     Tc::Mark(i) => (one_cell(st.failed_mark, 'x'), Style::fg(color(i, c)).on(ground).bold()),
                 };
-                g.put_clipped(x, y, ch.encode_utf8(&mut buf), style, clip);
+                pen.put_own(x, y, ch.encode_utf8(&mut buf), style);
             }
             // labels: inside the bar, else beside it, else cut, else none
             let mut taken: Vec<bool> = cells.iter().map(|c| *c != Tc::Empty).collect();
@@ -775,7 +774,7 @@ impl<'a> Timeline<'a> {
                 if s.status == Status::Failed {
                     if let Some(c) = full.pop() {
                         let x = tx.saturating_add(c as u16);
-                        g.put_clipped(x, y, one_cell(st.failed_mark, 'x').encode_utf8(&mut buf), Style::fg(ink(i)).on(color(i, c)).bold(), clip);
+                        pen.put_own(x, y, one_cell(st.failed_mark, 'x').encode_utf8(&mut buf), Style::fg(ink(i)).on(color(i, c)).bold());
                     }
                 }
                 let lw = width(s.label);
@@ -785,20 +784,20 @@ impl<'a> Timeline<'a> {
                 let inside = full.len().saturating_sub(2);
                 let free_right = (last + 1..cells.len()).take_while(|c| !taken[*c]).count();
                 let free_left = (0..first).rev().take_while(|c| !taken[*c]).count();
-                let beside = Style::fg(if bold { st.text } else { look.color.mix(st.label, 0.5) }).on(ground).bold_if(bold);
-                let mut put_inside = |g: &mut Grid, text: &str| {
+                let beside = Style::fg(if bold { st.text } else { look.color.mix(st.label, 0.5) }).bold_if(bold);
+                let mut put_inside = |pen: &mut Pen, text: &str| {
                     let mut c = full[1];
                     for (gr, gw) in crate::text::graphemes(text) {
-                        g.put_clipped(tx.saturating_add(c as u16), y, gr, Style::fg(ink(i)).on(color(i, c)).bold_if(bold), clip);
+                        pen.put_own(tx.saturating_add(c as u16), y, gr, Style::fg(ink(i)).on(color(i, c)).bold_if(bold));
                         c += gw;
                     }
                     for l in lettered.iter_mut().take(c + 1).skip(full[0]) {
                         *l = true;
                     }
                 };
-                let mut put_beside = |g: &mut Grid, taken: &mut Vec<bool>, at: usize, text: &str| {
+                let mut put_beside = |pen: &mut Pen, taken: &mut Vec<bool>, at: usize, text: &str| {
                     let tw = width(text);
-                    g.put_clipped(tx.saturating_add(at as u16), y, text, beside, clip);
+                    pen.put(tx.saturating_add(at as u16), y, text, beside);
                     // a cell of space each side is the label's too, so the next one keeps off
                     for t in taken.iter_mut().take((at + tw + 1).min(cells.len())).skip(at.saturating_sub(1)) {
                         *t = true;
@@ -806,15 +805,15 @@ impl<'a> Timeline<'a> {
                     out.hits.push(Hit { lane: li, span: i, x: tx.saturating_add(at as u16), y, w: tw as u16 });
                 };
                 if lw <= inside {
-                    put_inside(g, s.label);
+                    put_inside(pen, s.label);
                 } else if lw < free_right {
-                    put_beside(g, &mut taken, last + 2, s.label);
+                    put_beside(pen, &mut taken, last + 2, s.label);
                 } else if lw < free_left {
-                    put_beside(g, &mut taken, first - 1 - lw, s.label);
+                    put_beside(pen, &mut taken, first - 1 - lw, s.label);
                 } else if inside >= 4 {
-                    put_inside(g, &truncate(s.label, inside));
+                    put_inside(pen, &truncate(s.label, inside));
                 } else if free_right >= 5 {
-                    put_beside(g, &mut taken, last + 2, &truncate(s.label, free_right - 1));
+                    put_beside(pen, &mut taken, last + 2, &truncate(s.label, free_right - 1));
                 }
             }
             for (c, tc) in cells.iter().enumerate().filter(|(c, _)| !lettered[*c]) {
@@ -823,22 +822,22 @@ impl<'a> Timeline<'a> {
                 if look.fill != ' ' && !(lane.spans[i].status == Status::Failed && cells.get(c + 1) != Some(&Tc::Full(i))) {
                     let band = color(i, c);
                     let stroke = if picked == Some(i) { st.ink } else { look.color.mix(band, 0.35) };
-                    g.put_clipped(tx.saturating_add(c as u16), y, one_cell(look.fill, ' ').encode_utf8(&mut buf), Style::fg(stroke).on(band), clip);
+                    pen.put_own(tx.saturating_add(c as u16), y, one_cell(look.fill, ' ').encode_utf8(&mut buf), Style::fg(stroke).on(band));
                 }
             }
             // the now line: its own column at the window's edge, else over an empty cell
-            let line = Style::fg(st.now).on(ground);
+            let line = Style::fg(st.now);
             if p.now_col {
-                g.put_clipped(tx.saturating_add(p.track_w), y, "▏", line, clip);
+                pen.put(tx.saturating_add(p.track_w), y, "▏", line);
             } else if let Some((c, right)) = self.now_cell(&p) {
                 if cells.get(c) == Some(&Tc::Empty) && !taken[c] {
-                    g.put_clipped(tx.saturating_add(c as u16), y, if right { "▕" } else { "▏" }, line, clip);
+                    pen.put(tx.saturating_add(c as u16), y, if right { "▕" } else { "▏" }, line);
                 }
             }
             if let Some(si) = self.live_span(lane) {
                 let s = &lane.spans[si];
                 let gx = tx.saturating_add(p.track_w).saturating_add(p.now_col as u16).saturating_add(1);
-                g.put_clipped(gx, y, &dur_short(self.now - s.start), Style::fg(st.look(s.status).color).on(ground), clip);
+                pen.put(gx, y, &dur_short(self.now - s.start), Style::fg(st.look(s.status).color));
                 sooner(&mut out.period, if self.now - s.start < 60.0 { 1.0 } else { 30.0 });
                 sooner(&mut out.period, per_eighth.max(1.0));
                 out.animates |= self.motion.on && s.status == Status::Running;
@@ -851,7 +850,7 @@ impl<'a> Timeline<'a> {
             if p.hidden_live > 0 {
                 text.push_str(&format!(" · {} still going", p.hidden_live));
             }
-            g.put_clipped(r.x, y, &truncate(&text, p.w as usize), dim, clip);
+            pen.put(r.x, y, &truncate(&text, p.w as usize), dim);
         }
         out
     }
@@ -866,19 +865,19 @@ impl<'a> Timeline<'a> {
     }
 
     /// The axis row: ages back from `now` while it is in the window, else time from the start.
-    fn axis(&self, g: &mut Grid, r: Rect, p: &Plan, st: &TimelineStyle, ground: Rgb, clip: Rect) {
-        let style = Style::fg(st.axis).on(ground);
+    fn axis(&self, pen: &mut Pen, r: Rect, p: &Plan, st: &TimelineStyle) {
+        let style = Style::fg(st.axis);
         let tx = r.x.saturating_add(p.track_x);
         let cells = p.track_w as usize;
         let step = tick_step(p.t1 - p.t0, cells / 10);
         let ages = self.now.is_finite() && self.now >= p.t0 && self.now <= p.t1;
         let mut taken = vec![false; cells + 2];
-        let mut place = |g: &mut Grid, at: usize, text: &str, style: Style| {
+        let mut place = |pen: &mut Pen, at: usize, text: &str, style: Style| {
             let tw = width(text);
             if at + tw > cells + p.now_col as usize || (at.saturating_sub(1)..(at + tw + 1).min(taken.len())).any(|c| taken[c]) {
                 return;
             }
-            g.put_clipped(tx.saturating_add(at as u16), r.y, text, style, clip);
+            pen.put(tx.saturating_add(at as u16), r.y, text, style);
             for t in taken.iter_mut().skip(at).take(tw) {
                 *t = true;
             }
@@ -887,22 +886,22 @@ impl<'a> Timeline<'a> {
         if ages {
             // "now" ends on the now line; the ages count back from it, the nearest first
             let end = if p.now_col { cells + 1 } else { (cell_of(self.now) + 1).min(cells) };
-            place(g, end.saturating_sub(3), "now", Style::fg(st.now).on(ground));
+            place(pen, end.saturating_sub(3), "now", Style::fg(st.now));
             let mut k = 1.0;
             while self.now - k * step >= p.t0 && k < 4096.0 {
-                place(g, cell_of(self.now - k * step), &format!("-{}", tick_text(k * step, step)), style);
+                place(pen, cell_of(self.now - k * step), &format!("-{}", tick_text(k * step, step)), style);
                 k += 1.0;
             }
         } else if step >= p.t1 - p.t0 {
             // no tick falls inside the run: its two ends, where it began and how long it ran.
             // The origin alone, in the unit of a step longer than the run, gave no scale
             let total = dur_short(p.t1 - p.t0);
-            place(g, 0, "0", style);
-            place(g, cells.saturating_sub(width(&total)), &total, style);
+            place(pen, 0, "0", style);
+            place(pen, cells.saturating_sub(width(&total)), &total, style);
         } else {
             let mut k = 0.0;
             while p.t0 + k * step <= p.t1 && k < 4096.0 {
-                place(g, cell_of(p.t0 + k * step), &tick_text(k * step, step), style);
+                place(pen, cell_of(p.t0 + k * step), &tick_text(k * step, step), style);
                 k += 1.0;
             }
         }
@@ -911,26 +910,25 @@ impl<'a> Timeline<'a> {
     /// A lane as one line, for a width with no room for a track: its state's mark, its name,
     /// and how long its span has been going or how its last one ended.
     fn summary_row(&self, pen: &mut Pen, row: Rect, lane: &Lane, picked: bool, p: &Plan, st: &TimelineStyle) {
-        let (g, ground, clip) = (&mut *pen.g, pen.ground, pen.clip);
         let (r, y) = (row, row.y);
         let Some(si) = self.lane_state(lane) else {
-            g.put_clipped(r.x.saturating_add(2), y, &truncate(lane.label, p.w.saturating_sub(2) as usize), Style::fg(st.axis).on(ground), clip);
+            pen.put(r.x.saturating_add(2), y, &truncate(lane.label, p.w.saturating_sub(2) as usize), Style::fg(st.axis));
             return;
         };
         let s = &lane.spans[si];
         let look = st.look(s.status);
         let mut buf = [0u8; 4];
-        g.put_clipped(r.x, y, one_cell(look.glyph, '·').encode_utf8(&mut buf), Style::fg(look.color).on(ground).bold(), clip);
+        pen.put(r.x, y, one_cell(look.glyph, '·').encode_utf8(&mut buf), Style::fg(look.color).bold());
         let state = if s.end.is_none() && s.status.live() { dur_short(self.now - s.start) } else { s.status.name().to_string() };
         // the state keeps its cells while the name has four of its own; narrower, the name alone
         let room = p.w.saturating_sub(2) as usize;
         let sw = width(&state);
         let shows = room >= sw + 1 + 4.min(width(lane.label));
         let name_w = if shows { room - sw - 1 } else { room };
-        let name = Style::fg(if picked { st.text } else { st.label }).on(ground).bold_if(picked);
-        g.put_clipped(r.x.saturating_add(2), y, &truncate(lane.label, name_w), name, clip);
+        let name = Style::fg(if picked { st.text } else { st.label }).bold_if(picked);
+        pen.put(r.x.saturating_add(2), y, &truncate(lane.label, name_w), name);
         if shows {
-            g.put_clipped(r.x.saturating_add(p.w).saturating_sub(sw as u16), y, &state, Style::fg(look.color).on(ground), clip);
+            pen.put(r.x.saturating_add(p.w).saturating_sub(sw as u16), y, &state, Style::fg(look.color));
         }
     }
 }
@@ -960,7 +958,7 @@ fn sooner(period: &mut Option<f64>, t: f64) {
 mod tests {
     use super::*;
     use crate::color::EVERFOREST as P;
-    use crate::grid::assert_lines;
+    use crate::grid::{assert_lines, Grid};
 
     /// The moment the sample is drawn at: 47 minutes after its first span began.
     const NOW: f64 = 2820.0;
@@ -1003,7 +1001,7 @@ mod tests {
     fn draw(tl: &Timeline, w: u16) -> (Grid, Layout) {
         let mut g = Grid::new(w, tl.rows(w));
         let area = g.area();
-        let lay = tl.draw(&mut g, area, &st(), P.bg0, area);
+        let lay = tl.draw(&mut g.pen(P.bg0, area), area, &st());
         (g, lay)
     }
 
@@ -1442,7 +1440,7 @@ mod tests {
         let tl = Timeline { motion: Motion::off(), ..Timeline::new(&lanes, NOW) };
         let mut g = Grid::new(50, 3);
         let area = g.area();
-        let lay = tl.draw(&mut g, area, &st(), P.bg0, area);
+        let lay = tl.draw(&mut g.pen(P.bg0, area), area, &st());
         assert_eq!((lay.rows, g.to_text().lines().last().unwrap()), (3, "+2 more · 2 still going"));
         // the selected lane is never among the hidden, and a lane still running goes before a
         // waiting one and a finished one
@@ -1602,7 +1600,7 @@ mod tests {
             let r = Rect::new(at(&mut s, 20), at(&mut s, 4), at(&mut s, 90), at(&mut s, 10));
             let clip = if below(&mut s, 3) == 0 { Rect::new(at(&mut s, 30), at(&mut s, 4), at(&mut s, 60), at(&mut s, 8)) } else { g.area() };
             let before = g.clone();
-            let lay = tl.draw(&mut g, r, &style, ground, clip);
+            let lay = tl.draw(&mut g.pen(ground, clip), r, &style);
             let drawn = Rect::new(r.x, r.y, r.w.min(MAX_WIDTH), r.h);
             let own = drawn.intersect(clip);
             for cy in 0..g.h {
