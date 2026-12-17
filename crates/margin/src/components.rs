@@ -2425,18 +2425,20 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let room = w.saturating_sub(x + 2 + right_w) as usize;
     let lines = wrap_runs(&markup(b.s("text")), room.max(1));
     let rows = (lines.len() as u16).max(1);
-    let mut g = new_grid(w, rows + reason.is_some() as u16 + ack.is_some() as u16, g0);
+    let mut g = Grid::new(w, rows + reason.is_some() as u16 + ack.is_some() as u16);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
 
-    put(&mut g, ind, 0, gl, Style::fg(gc).on(g0).bold());
-    put(&mut g, ind + TX, 0, &b.id, Style::fg(gc).on(g0).bold());
+    pen.put(ind, 0, gl, Style::fg(gc).bold());
+    pen.put(ind + TX, 0, &b.id, Style::fg(gc).bold());
     for (i, l) in lines.iter().enumerate() {
         if struck {
             let mut lx = x + 1;
             for (s, _) in l {
-                lx = put(&mut g, lx, i as u16, s, Style::fg(p.grey1).on(g0).strike());
+                lx = pen.put(lx, i as u16, s, Style::fg(p.grey1).strike());
             }
         } else {
-            rich(&mut g.pen(p.bg0, g.area()), cx, x + 1, i as u16, l, p.fg, false, true);
+            rich(&mut pen, cx, x + 1, i as u16, l, p.fg, false, true);
         }
     }
     let mut buttons = Vec::new();
@@ -2446,18 +2448,18 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             buttons.push((ind, r, w.saturating_sub(ind + 1), t.clone()));
         }
     } else {
-        tok(&mut g, cx, w.saturating_sub(width(&t) as u16 + 1), 0, &t, g0, f);
+        parts::token(&mut pen, w.saturating_sub(width(&t) as u16 + 1), 0, &t, p, f);
     }
     let mut y = rows;
     if let Some(r) = reason {
-        put(&mut g, ind + 4, y, &truncate(&format!("you: “{r}”"), w.saturating_sub(ind + 5) as usize), Style::fg(p.purple).on(g0).italic());
+        pen.put(ind + 4, y, &truncate(&format!("you: “{r}”"), w.saturating_sub(ind + 5) as usize), Style::fg(p.purple).italic());
         y += 1;
     }
     if let Some(ac) = ack {
-        put(&mut g, ind + 4, y, icon::ROBOT, Style::fg(p.blue).on(g0));
+        pen.put(ind + 4, y, icon::ROBOT, Style::fg(p.blue));
         // the answer to a struck claim: under the consumer's name, or a plain label with nobody linked
-        let x = put(&mut g, ind + 4 + TX, y, if cx.consumer.is_empty() { "reply" } else { cx.consumer }, Style::fg(p.aqua).on(g0).bold());
-        put(&mut g, x + 1, y, &truncate(ac, w.saturating_sub(x + 2) as usize), Style::fg(p.grey2).on(g0));
+        let x = pen.put(ind + 4 + TX, y, if cx.consumer.is_empty() { "reply" } else { cx.consumer }, Style::fg(p.aqua).bold());
+        pen.put(x + 1, y, &truncate(ac, w.saturating_sub(x + 2) as usize), Style::fg(p.grey2));
     }
     Drawn { grid: Some(g), buttons, ..Default::default() }
 }
