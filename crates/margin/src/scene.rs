@@ -990,7 +990,8 @@ impl Scene {
         let p = &EVERFOREST;
         let (w, h) = (inp.w.max(20), inp.h.max(8));
         let mut g = Grid::new(w, h);
-        g.fill(g.area(), Style::default().on(p.bg0));
+        let a = g.area();
+        g.fill(a, Style::default().on(p.bg0));
         let mut wake = Wake::default();
         // the next block to expire goes on time, with no key pressed
         if let Some(at) = crate::doc::next_expiry(&inp.doc.blocks, inp.wall) {
@@ -1671,7 +1672,7 @@ impl Scene {
         // the head's lines wrap (HEAD_WRAP rows each), but the list keeps at least 4 rows
         let head_max = (head.len() * if inp.view.head_folded { 1 } else { HEAD_WRAP }).min(full_h.saturating_sub(5) as usize) as u16;
         self.head_h = if glance {
-            let mut rows = self.draw_head(&mut g, &head, inp, top, vbot_full.saturating_sub(top), true, &mut wake);
+            let mut rows = self.draw_head(&mut g.pen(p.bg0, a), &head, inp, top..vbot_full.max(top), true, &mut wake);
             // the title bar has no room for what changed at this width: it closes the strip
             let y = top + rows;
             if y < vbot_full && !meta_fits {
@@ -1686,7 +1687,7 @@ impl Scene {
             }
             rows
         } else if show_head {
-            let rows = self.draw_head(&mut g, &head, inp, top, head_max, false, &mut wake);
+            let rows = self.draw_head(&mut g.pen(p.bg0, a), &head, inp, top..top + head_max, false, &mut wake);
             // a thin rule under it: the head is the pane's, the rows below scroll
             for x in 1..lw.saturating_sub(1) {
                 g.put(x, top + rows, "─", Style::fg(p.bg2).on(p.bg0));
@@ -2015,7 +2016,6 @@ impl Scene {
             (_, false) => Ring::Flow { stops: stops.iter().map(|c| c.mix(p.bg3, 0.55)).collect(), period: inp.cfg.ring_period },
         };
         let ring_m = if focus_on && inp.cfg.ring == "flow" { m } else { Motion::off() };
-        let a = g.area();
         parts::rule(&mut g.pen(p.bg0, a), boxr.x, boxr.y, boxr.w, &ring, now, ring_m);
         ring.wake(now, ring_m, &mut wake);
         // title pill and meta set into the top edge
@@ -2500,16 +2500,17 @@ impl Scene {
     /// Draw the head's lines from row `y0`, at most `max_rows` of them, and return the rows used.
     /// One row each, cut with an ellipsis; `wrap` (glance mode) wraps each to the width instead.
     /// Every row is a button to its block (`mg:head/<id>`), and each id on the needs line its own.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_head(&mut self, g: &mut Grid, lines: &[HeadLine], inp: &Input, y0: u16, max_rows: u16, wrap: bool, wake: &mut Wake) -> u16 {
+    /// `pen` is the pane's, on its ground; each row's text writes through a pen lent from it,
+    /// clipped to end short of the row's right edge.
+    fn draw_head(&mut self, pen: &mut Pen, lines: &[HeadLine], inp: &Input, rows: std::ops::Range<u16>, wrap: bool, wake: &mut Wake) -> u16 {
         let p = &EVERFOREST;
         let m = inp.cfg.motion();
         // the list's columns: the detail panel may hold the rest
-        let w = if self.list_w > 0 { self.list_w.min(g.w) } else { g.w };
+        let w = if self.list_w > 0 { self.list_w.min(pen.g.w) } else { pen.g.w };
         let (gx, tx) = (2u16, 2 + components::TX);
         // text ends a cell short of the scrollbar's column, as rows do
         let edge = w.saturating_sub(2);
-        let end = y0 + max_rows;
+        let (y0, end) = (rows.start, rows.end);
         let mut y = y0;
         for l in lines {
             if y >= end {
@@ -2528,7 +2529,7 @@ impl Scene {
             }
             let tok = format!("mg:head/{}", l.target);
             let text = format!("{}{}", l.text, l.ids.join(", "));
-            g.put(gx, y, &glyph, Style::fg(gc).on(p.bg0).bold());
+            pen.put(gx, y, &glyph, Style::fg(gc).bold());
             if wrap {
                 // three rows a line at most: a long goal must not push the other two off the strip
                 const WRAP_MAX: usize = HEAD_WRAP;
@@ -2552,9 +2553,9 @@ impl Scene {
                         break;
                     }
                     if i + 1 == n && rw > 0 && rw + 4 < tw {
-                        g.put(edge.saturating_sub(rw as u16), y, &right, Style::fg(p.grey1).on(p.bg0));
+                        pen.put(edge.saturating_sub(rw as u16), y, &right, Style::fg(p.grey1));
                     }
-                    g.put_clipped(tx, y, row, Style::fg(tc).on(p.bg0), Rect::new(tx, y, edge.saturating_sub(tx), 1));
+                    pen.g.pen(pen.ground, Rect::new(tx, y, edge.saturating_sub(tx), 1)).put(tx, y, row, Style::fg(tc));
                     if !l.target.is_empty() {
                         self.hits.push((1, y, w.saturating_sub(2), tok.clone()));
                     }
@@ -2587,9 +2588,9 @@ impl Scene {
                     break;
                 }
                 let row = if i == 0 { row.as_str() } else { row.trim_start() };
-                g.put_clipped(tx, y, row, Style::fg(tc).on(p.bg0), Rect::new(tx, y, edge.saturating_sub(tx), 1));
+                pen.g.pen(pen.ground, Rect::new(tx, y, edge.saturating_sub(tx), 1)).put(tx, y, row, Style::fg(tc));
                 if i == 0 && rw > 0 {
-                    g.put(edge.saturating_sub(rw), y, &l.right, Style::fg(p.grey1).on(p.bg0));
+                    pen.put(edge.saturating_sub(rw), y, &l.right, Style::fg(p.grey1));
                 }
                 let mut from = if i == 0 { l.text.len().min(row.len()) } else { 0 };
                 while let Some(id) = ids.peek() {
