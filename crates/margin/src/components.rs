@@ -1921,30 +1921,33 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
         }
         "progress" => {
-            let mut g = new_grid(w, 1, g0);
+            let mut g = Grid::new(w, 1);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             let (done, total) = progress_counts(cx.doc, cx, b);
             let target = if total > 0 { done as f32 / total as f32 } else { b.num("value").unwrap_or(0.0) as f32 };
             let v = cx.progress.get(&b.id).copied().unwrap_or(target);
             let label = b.s("label");
             let mut x = ind;
             if !label.is_empty() {
-                x = put(&mut g, x, 0, label, Style::fg(p.grey1).on(g0)) + 1;
+                x = pen.put(x, 0, label, Style::fg(p.grey1)) + 1;
             }
             let tail = if total > 0 { format!("{done}/{total}") } else { String::new() };
             let pct = format!("{:>3}%", (target * 100.0).round() as i32);
             let bw = w.saturating_sub(x + width(&tail) as u16 + width(&pct) as u16 + 5);
-            let a = g.area();
-            parts::progress_bar(&mut g.pen(p.bg2, a), x, 0, bw, v, parts::Ramp { from: p.green, to: p.aqua });
+            parts::progress_bar(&mut pen.on(p.bg2), x, 0, bw, v, parts::Ramp { from: p.green, to: p.aqua });
             let mut tx = x + bw + 2;
             if !tail.is_empty() {
-                tx = put(&mut g, tx, 0, &tail, Style::fg(p.fg).on(g0).bold()) + 1;
+                tx = pen.put(tx, 0, &tail, Style::fg(p.fg).bold()) + 1;
             }
             let pc = if target >= 1.0 { p.green } else { p.grey1 };
-            put(&mut g, tx, 0, &pct, Style::fg(pc).on(g0));
+            pen.put(tx, 0, &pct, Style::fg(pc));
             Drawn { grid: Some(g), ..Default::default() }
         }
         "timer" => {
-            let mut g = new_grid(w, 1, g0);
+            let mut g = Grid::new(w, 1);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             let (secs, over) = if let Some(u) = b.opt("until").and_then(parse_rfc3339) {
                 let left = (u - cx.wall).ceil() as i64;
                 (left, left < 0)
@@ -1954,7 +1957,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             };
             let col = if over { p.red } else { p.grey2 };
             let value = parts::clock_text(secs);
-            let x = put(&mut g, ind, 0, icon::CLOCK, Style::fg(col).on(g0));
+            let x = pen.put(ind, 0, icon::CLOCK, Style::fg(col));
             let label = b.s("label");
             // labelled, it lays out as a status row: the label in the status text's column, the
             // value in its result column, so a run of checks and timers shares two left edges
@@ -1965,10 +1968,10 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 // does; it is cut only where the value would otherwise leave the row
                 let room = (w.saturating_sub(ind + TX + 2 + width(&value) as u16) as usize).max(status_text_width(w, ind));
                 let label = truncate(label, room);
-                put(&mut g, ind + TX, 0, &label, Style::fg(p.grey2).on(g0));
+                pen.put(ind + TX, 0, &label, Style::fg(p.grey2));
                 status_result_x(w, ind, width(&label) as u16)
             };
-            put(&mut g, vx, 0, &value, Style::fg(col).on(g0).bold_if(over));
+            pen.put(vx, 0, &value, Style::fg(col).bold_if(over));
             Drawn { grid: Some(g), tick: Some(1.0), ..Default::default() }
         }
         "status" => {
@@ -1985,7 +1988,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             } else {
                 vec![truncate(b.s("result"), 14).into_owned()]
             };
-            let mut g = new_grid(w, cmd.len().max(res.len()).max(1) as u16, g0);
+            let mut g = Grid::new(w, cmd.len().max(res.len()).max(1) as u16);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
             let mut tick = None;
             let (gl, col) = match state {
                 "pass" => (icon::DONE.to_string(), p.green),
@@ -1995,9 +2000,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     (parts::spinner(cx.now, cx.m).to_string(), p.yellow)
                 }
             };
-            put(&mut g, ind, 0, &gl, Style::fg(col).on(g0).bold());
+            pen.put(ind, 0, &gl, Style::fg(col).bold());
             for (i, l) in cmd.iter().enumerate() {
-                put(&mut g, ind + TX, i as u16, l, Style::fg(p.fg).on(g0));
+                pen.put(ind + TX, i as u16, l, Style::fg(p.fg));
             }
             let rcol = match state {
                 "pass" => p.grey1,
@@ -2006,7 +2011,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             };
             let mut ex = rx;
             for (i, l) in res.iter().enumerate() {
-                let e = put(&mut g, rx, i as u16, l, Style::fg(rcol).on(g0).bold_if(state == "fail"));
+                let e = pen.put(rx, i as u16, l, Style::fg(rcol).bold_if(state == "fail"));
                 if i == 0 {
                     ex = e;
                 }
@@ -2027,13 +2032,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 let sx = if b.s("result").is_empty() { rx } else { ex + 2 };
                 let sw = spark.len().min(w.saturating_sub(sx + 1 + tw) as usize);
                 if sw >= 4 {
-                    let a = g.area();
-                    ex = parts::sparkline(&mut g.pen(g0, a), sx, 0, &spark[spark.len() - sw..], parts::Ramp { from: p.aqua, to: p.yellow });
+                    ex = parts::sparkline(&mut pen, sx, 0, &spark[spark.len() - sw..], parts::Ramp { from: p.aqua, to: p.yellow });
                 }
             }
             if let Some(t) = t {
                 if w > ex + tw {
-                    tok(&mut g, cx, (w + 1).saturating_sub(tw), 0, &t, g0, fl(cx, &b.id));
+                    parts::token(&mut pen, (w + 1).saturating_sub(tw), 0, &t, p, fl(cx, &b.id));
                 }
             }
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
@@ -2097,9 +2101,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let label = b.s("text");
             let (par, prev) = family(cx, b);
             let top = prose_gap(par, prev, b).unwrap_or((depth == 0 && !first && !label.is_empty()) as u16);
-            let mut g = new_grid(w, 1 + top, g0);
+            let mut g = Grid::new(w, 1 + top);
             let a = g.area();
-            widgets::rule(&mut g.pen(g0, a), ind, top, w.saturating_sub(ind + 1), label, &theme::current());
+            widgets::rule(&mut Pen::new(&mut g, a, g0, a), ind, top, w.saturating_sub(ind + 1), label, &theme::current());
             Drawn { grid: Some(g), lead: top, ..Default::default() }
         }
         "table" => draw_table(cx, b, w, depth),
@@ -2111,8 +2115,10 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "meter" => crate::meter::draw(cx, b, w, ind),
         "diff" => crate::diffblock::draw(cx, b, w, ind),
         k => {
-            let mut g = new_grid(w, 1, g0);
-            put(&mut g, ind, 0, &format!("{} unknown component {k}", icon::WARN), Style::fg(p.red).on(g0));
+            let mut g = Grid::new(w, 1);
+            let a = g.area();
+            let mut pen = Pen::new(&mut g, a, g0, a);
+            pen.put(ind, 0, &format!("{} unknown component {k}", icon::WARN), Style::fg(p.red));
             Drawn { grid: Some(g), ..Default::default() }
         }
     }
