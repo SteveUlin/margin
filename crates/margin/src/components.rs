@@ -2090,7 +2090,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let top = prose_gap(par, prev, b).unwrap_or((depth == 0 && !first && !label.is_empty()) as u16);
             let mut g = new_grid(w, 1 + top, g0);
             let a = g.area();
-            widgets::rule(&mut g, ind, top, w.saturating_sub(ind + 1), label, &theme::current(), g0, a);
+            widgets::rule(&mut g.pen(g0, a), ind, top, w.saturating_sub(ind + 1), label, &theme::current());
             Drawn { grid: Some(g), lead: top, ..Default::default() }
         }
         "table" => draw_table(cx, b, w, depth),
@@ -3461,7 +3461,7 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
                 .sort
                 .map(|(i, d)| format!("{} {}", if lay.cols[i].title.is_empty() { &lay.keys[i] } else { &lay.cols[i].title }, d.arrow()))
                 .unwrap_or_default();
-            widgets::rule(&mut g, lay.ind, 0, c.w, &by, &th, g0, a);
+            widgets::rule(&mut g.pen(g0, a), lay.ind, 0, c.w, &by, &th);
             1
         }
         None => widgets::table_header(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &th, g0, a),
@@ -3543,7 +3543,7 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     let rows = lines.len().clamp(1, 40) as u16;
     let mut g = new_grid(w, rows + 1, g0);
     let a = g.area();
-    widgets::rule(&mut g, lay.ind, 0, card.w, "", &th, g0, a);
+    widgets::rule(&mut g.pen(g0, a), lay.ind, 0, card.w, "", &th);
     for (y, l) in lines.iter().enumerate().take(rows as usize) {
         widgets::put_pieces(&mut g, lay.ind, y as u16 + 1, l, g0, a);
     }

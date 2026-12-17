@@ -10,6 +10,7 @@ use crate::color::{Palette, Rgb};
 use crate::grid::Grid;
 use crate::layout::Rect;
 use crate::parts::{self, Pill, Ramp};
+use crate::pen::Pen;
 use crate::style::Style;
 use crate::text::{graphemes, width};
 use std::collections::HashMap;
@@ -481,30 +482,28 @@ pub fn put_pieces(g: &mut Grid, x: u16, y: u16, ps: &[Piece], ground: Rgb, clip:
 }
 
 /// A horizontal rule `w` cells wide, with an optional label inset two cells from the left:
-/// `── Reviews ─────────`. It owns all `w` cells: each is on `ground`, the blank each side of the
-/// label included, and nothing is drawn outside them (a wide `rule_glyph` cut by the end
-/// becomes a blank).
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-#[allow(clippy::too_many_arguments)]
-pub fn rule(g: &mut Grid, x: u16, y: u16, w: u16, label: &str, th: &Theme, ground: Rgb, clip: Rect) {
-    let clip = clip.intersect(Rect::new(x, y, w, 1));
-    g.fill(clip, Style::default().on(ground));
-    let line = Style::fg(th.rule_color).on(ground);
-    let put_line = |g: &mut Grid, from: u16, to: u16| {
+/// `── Reviews ─────────`. It owns all `w` cells: each is on the pen's ground, the blank each
+/// side of the label included, and nothing is drawn outside them or the pen's clip (a wide
+/// `rule_glyph` cut by the end becomes a blank).
+pub fn rule(pen: &mut Pen, x: u16, y: u16, w: u16, label: &str, th: &Theme) {
+    let mut pen = Pen::new(pen.g, Rect::new(x, y, w, 1), pen.ground, pen.clip);
+    let clip = pen.clip;
+    let line = Style::fg(th.rule_color);
+    let put_line = |pen: &mut Pen, from: u16, to: u16| {
         let (mut cx, to) = (from, to.min(clip.right()));
         while cx < to {
-            cx = g.put_clipped(cx, y, &th.rule_glyph, line, clip).max(cx.saturating_add(1));
+            cx = pen.put(cx, y, &th.rule_glyph, line).max(cx.saturating_add(1));
         }
     };
     let end = x.saturating_add(w);
     if label.is_empty() || w < 8 {
-        put_line(g, x, end);
+        put_line(&mut pen, x, end);
         return;
     }
-    put_line(g, x, x.saturating_add(2));
+    put_line(&mut pen, x, x.saturating_add(2));
     let room = (w - 5) as usize;
-    let e = g.put_clipped(x.saturating_add(3), y, &crate::text::truncate(label, room), Style::fg(th.rule_label).on(ground).bold(), clip);
-    put_line(g, e.saturating_add(1), end);
+    let e = pen.put(x.saturating_add(3), y, &crate::text::truncate(label, room), Style::fg(th.rule_label).bold());
+    put_line(&mut pen, e.saturating_add(1), end);
 }
 
 /// One run's outcome. `None` is a slot where nothing ran.
@@ -1162,7 +1161,7 @@ pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slo
         y = y.saturating_add(1);
     }
     // `rule` owns its cells and cuts a wide glyph at the table's edge
-    rule(g, x0, y, w, "", th, ground, clip);
+    rule(&mut g.pen(ground, clip), x0, y, w, "", th);
     1 + titled as u16
 }
 
@@ -1329,7 +1328,7 @@ pub fn table_footer(
     clip: Rect,
 ) -> u16 {
     let w = table_width(slots);
-    rule(g, x0, y, w, "", th, ground, clip);
+    rule(&mut g.pen(ground, clip), x0, y, w, "", th);
     let y = y.saturating_add(1);
     g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
     for s in slots {
@@ -1538,8 +1537,8 @@ mod tests {
         let t = th();
         let mut g = Grid::new(24, 2);
         let a = g.area();
-        rule(&mut g, 1, 0, 20, "Reviews", &t, EVERFOREST.bg0, a);
-        rule(&mut g, 1, 1, 20, "", &t, EVERFOREST.bg0, a);
+        rule(&mut g.pen(EVERFOREST.bg0, a), 1, 0, 20, "Reviews", &t);
+        rule(&mut g.pen(EVERFOREST.bg0, a), 1, 1, 20, "", &t);
         // the rule owns all twenty cells, the blank each side of the label included
         assert_lines(
             &g.to_styled_text(&[("line", t.rule_color), ("label", t.rule_label), ("ground", EVERFOREST.bg0)]),
@@ -1696,7 +1695,7 @@ mod tests {
             let mut t = th();
             t.rule_glyph = GLYPHS[below(&mut s, 5) as usize].into();
             let before = g.clone();
-            rule(&mut g, x, y, w, LABELS[below(&mut s, 7) as usize], &t, ground, clip);
+            rule(&mut g.pen(ground, clip), x, y, w, LABELS[below(&mut s, 7) as usize], &t);
             let own = Rect::new(x, y, w, 1).intersect(clip);
             for cy in 0..g.h {
                 for cx in 0..g.w {

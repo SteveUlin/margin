@@ -1011,9 +1011,9 @@ fn entries() -> Vec<Entry> {
         entry!(rect, "parts::status_bar", "error-key", Fixed(STATUS), |s| parts::status_bar(&mut s.g, s.clip, &StatusBar { key: "FAILED", key_bg: Some(P.red), ..bar() }, &LIPGLOSS_STATUS, s.clip)),
         entry!(rect, "parts::status_bar", "empty", Fixed(STATUS), |s| parts::status_bar(&mut s.g, s.clip, &StatusBar { key: "", key_bg: None, text: "", dim_text: "", nuggets: Vec::new() }, &LIPGLOSS_STATUS, s.clip)),
         // widgets
-        entry!(rect, "widgets::rule", "labelled", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g, s.x, s.y, s.w, "Reviews", &th(), GROUND, s.clip)),
-        entry!(rect, "widgets::rule", "unlabelled", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g, s.x, s.y, s.w, "", &th(), GROUND, s.clip)),
-        entry!(rect, "widgets::rule", "overflow", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g, s.x, s.y, s.w, "Everything waiting on a second reviewer", &th(), GROUND, s.clip)),
+        entry!(rect, "widgets::rule", "labelled", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, "Reviews", &th())),
+        entry!(rect, "widgets::rule", "unlabelled", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, "", &th())),
+        entry!(rect, "widgets::rule", "overflow", Fixed([(48, 1), (24, 1), (7, 1)]), |s| widgets::rule(&mut s.g.pen(GROUND, s.clip), s.x, s.y, s.w, "Everything waiting on a second reviewer", &th())),
         entry!(pieces, "widgets::who_pieces", "default", Auto, |s| widgets::who_pieces(&th(), "jess")).zellij(),
         entry!(pieces, "widgets::who_pieces", "override", Auto, |s| widgets::who_pieces(&named(), "Ana")),
         entry!(pieces, "widgets::who_pieces", "empty", Auto, |s| widgets::who_pieces(&th(), "  ")),
