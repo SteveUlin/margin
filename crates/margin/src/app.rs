@@ -5,7 +5,7 @@
 
 use crate::config::Config;
 use crate::host::{Host, Selection};
-use crate::scene::{Input, Placement, Scene};
+use crate::scene::{Input, Scene};
 use crate::select;
 use crate::store::{Store, View};
 use crate::util::epoch_now;
@@ -15,7 +15,7 @@ use std::os::fd::RawFd;
 use std::time::Instant;
 use vellum::anim::Wake;
 use vellum::grid::Grid;
-use vellum::image::{kitty_delete, kitty_place, kitty_probe, Reported};
+use vellum::image::{kitty_probe, Reported};
 use vellum::plot::{Marks, Render};
 use vellum::input::{Event, Key, MouseKind, Parser};
 use vellum::run::{App, Next, Redraw, Screen};
@@ -1495,61 +1495,6 @@ fn follow(at_start: &Option<std::path::PathBuf>, now: &Option<std::path::PathBuf
     }
 }
 
-/// How long an image placement must hold still before it is sent.
-const IMG_SETTLE: f64 = 0.15;
-
-/// Keeps kitty placements in step with the frames without re-sending a bitmap per frame. A
-/// placement that moves (slide-in, scroll, reflow) is taken down at once, a cheap delete, and sent
-/// again only once it has held still for IMG_SETTLE. Re-sending on every frame of a motion froze
-/// the pane: each send is the whole bitmap, and Zellij decodes and re-encodes it for the host.
-#[derive(Default)]
-struct ImgSync {
-    /// What the terminal is showing now.
-    shown: Vec<Placement>,
-    /// What the frames want, and since when they've wanted exactly that.
-    want: Option<(Vec<Placement>, f64)>,
-}
-
-#[derive(Default, Debug)]
-struct ImgPlan {
-    delete: Vec<Placement>,
-    send: Vec<Placement>,
-    /// Slots waiting for their image: draw a placeholder there.
-    pending: Vec<Placement>,
-    wake: Option<f64>,
-}
-
-impl ImgSync {
-    /// `repaint`: the cells were just redrawn from scratch (resize, end of a drag), which can
-    /// wipe placements, so what's shown is sent again at once.
-    fn step(&mut self, frame: &[Placement], t: f64, repaint: bool) -> ImgPlan {
-        let mut plan = ImgPlan::default();
-        if repaint && !self.shown.is_empty() && frame == self.shown.as_slice() {
-            self.want = Some((frame.to_vec(), t - IMG_SETTLE));
-            plan.delete = std::mem::take(&mut self.shown);
-        }
-        if frame == self.shown.as_slice() {
-            // includes an image scrolled out of view while it waited: both empty, nothing pending
-            self.want = None;
-            return plan;
-        }
-        plan.delete.append(&mut self.shown);
-        if self.want.as_ref().map(|(v, _)| v.as_slice()) != Some(frame) {
-            self.want = Some((frame.to_vec(), t));
-        }
-        let since = self.want.as_ref().map_or(t, |w| w.1);
-        if t - since >= IMG_SETTLE {
-            plan.send = frame.to_vec();
-            self.shown = frame.to_vec();
-            self.want = None;
-        } else {
-            plan.pending = frame.to_vec();
-            plan.wake = Some(since + IMG_SETTLE);
-        }
-        plan
-    }
-}
-
 /// The pane: one `Live` per tab and the tab on screen. The first tab is the pane's own artifact
 /// (what `margin view` was given first, what the Zellij pane is titled after); its view file
 /// keeps the tab set and the tab on screen (tabs.rs). Only the tab on screen is drawn, takes
@@ -1894,17 +1839,6 @@ fn leave(pn: &mut Pane) {
     }
 }
 
-/// The kitty deletes for the placements on screen (the tab is about to change under them).
-fn take_down(imgs: &ImgSync, lv: &Live, fitted: &std::collections::HashMap<(u32, u16, u16), vellum::image::Image>) -> String {
-    let mut out = String::new();
-    for p in &imgs.shown {
-        if let Some(Some(img)) = lv.scene.images.get(&p.key) {
-            out.push_str(&kitty_delete(fitted.get(&(img.id, p.cols, p.rows)).map(|f| f.id).unwrap_or(img.id)));
-        }
-    }
-    out
-}
-
 /// Reloading in place: the build this pane should become once a newer one is there.
 struct Reload {
     home: std::path::PathBuf,
@@ -1975,9 +1909,6 @@ struct PaneApp {
     ino: Inotify,
     /// Frames drawn because a dataset changed: 10 a second at most (data.rs `Pace`).
     pace: crate::data::Pace,
-    imgs: ImgSync,
-    /// Keyed by the source image's content id and the slot, so an edited PNG gets a fresh fit.
-    fitted: std::collections::HashMap<(u32, u16, u16), vellum::image::Image>,
     /// Toasts: is the pane on screen (their clocks start then), checked at most once a second.
     toast_vis: bool,
     toast_vis_t: f64,
@@ -2042,8 +1973,6 @@ impl PaneApp {
             data_files,
             ino,
             pace: crate::data::Pace::new(),
-            imgs: ImgSync::default(),
-            fitted: Default::default(),
             toast_vis: false,
             toast_vis_t: -10.0,
             consumer: crate::consumer::pane(),
@@ -2054,10 +1983,7 @@ impl PaneApp {
 
     /// Take up what `margin tab` wrote to the view file: the tab set, or the tab on screen.
     fn follow_view_file(&mut self, t: f64, screen: &mut Screen) {
-        let down = take_down(&self.imgs, self.pn.lv(), &self.fitted);
         if self.pn.sync(&self.cfg, t) {
-            screen.send(&down);
-            self.imgs = ImgSync::default();
             self.ino = watch(&self.pn, &self.reload, &self.data_files);
             screen.repaint();
         }
@@ -2200,55 +2126,6 @@ impl PaneApp {
         wake
     }
 
-    /// Bring the kitty placements in step with the frame (see ImgSync for when a placement is
-    /// taken down, held back and sent), and draw a placeholder in each slot still waiting.
-    /// `whole`: the frame is drawn from scratch, which wipes placements. Returns the bytes that
-    /// go out after the frame's cells, and when a waiting image is due.
-    fn sync_images(&mut self, frame: &mut crate::scene::Frame, whole: bool, size: Size, t: f64) -> (String, Wake) {
-        let lv = self.pn.lv();
-        let cell = self.cell;
-        let mut wake = Wake::default();
-        let mut out = String::new();
-        let plan = self.imgs.step(&frame.images, t, whole);
-        for p in &plan.delete {
-            if let Some(Some(img)) = lv.scene.images.get(&p.key) {
-                out.push_str(&kitty_delete(self.fitted.get(&(img.id, p.cols, p.rows)).map(|f| f.id).unwrap_or(img.id)));
-            }
-        }
-        for p in &plan.send {
-            if let Some(Some(img)) = lv.scene.images.get(&p.key) {
-                // sent at the slot's pixel size, cached per slot
-                let f = self.fitted.entry((img.id, p.cols, p.rows)).or_insert_with(|| img.fit(p.cols as u32 * cell.0 as u32, p.rows as u32 * cell.1 as u32));
-                out.push_str(&format!("\x1b[{};{}H", p.y + 1, p.x + 1));
-                out.push_str(&kitty_place(f, p.cols, p.rows));
-            }
-        }
-        if let Some(at) = plan.wake {
-            wake.at(at);
-        }
-        // while an image waits to be sent, its slot shows a placeholder: a raised ground and a
-        // spinner. Kitty images draw above the cells, and once sent the next frame repaints the
-        // slot bare, so a transparent PNG never shows the placeholder through
-        if !plan.pending.is_empty() {
-            let p = &vellum::color::EVERFOREST;
-            let m = lv.cfg.motion();
-            for pl in &plan.pending {
-                let r = vellum::layout::Rect::new(pl.x, pl.y, pl.cols.min(size.cols.saturating_sub(pl.x)), pl.rows);
-                frame.grid.tint(r, p.bg1);
-                let label = format!("{} loading image", vellum::parts::spinner(t, m));
-                let lw = vellum::text::width(&label) as u16;
-                if r.w > lw + 2 && pl.rows > 0 {
-                    let st = vellum::style::Style::fg(p.grey1).on(p.bg1);
-                    frame.grid.put(pl.x + (r.w - lw) / 2, pl.y + pl.rows / 2, &label, st);
-                }
-            }
-            if m.on {
-                wake.at(t + 0.1);
-            }
-        }
-        (out, wake)
-    }
-
     /// The board's consumer, for every tab's sessions: a pane none of whose boards a session
     /// keeps has no activity and takes none of this path. Returns when the consumer wants the
     /// pane awake next.
@@ -2354,28 +2231,25 @@ impl PaneApp {
 
     /// The keyboard focus and mouse reporting are the pane's, so every tab holds the same; and
     /// what the event asked of the pane itself (another tab) is done.
-    fn settle_pane(&mut self, screen: &mut Screen) {
+    fn settle_pane(&mut self) {
         let lv = self.pn.lv();
         let (mouse, focused, act) = (lv.mouse, lv.focused, lv.pane_act.take());
         for l in &mut self.pn.tabs {
             (l.mouse, l.focused) = (mouse, focused);
         }
+        // the pictures of the tab being left come down through the run loop's picture layer,
+        // which deletes what the next frame no longer shows
         if let Some(a) = act {
-            // the images on screen belong to the tab being left
-            let down = take_down(&self.imgs, self.pn.lv(), &self.fitted);
-            if self.pn.act(a) {
-                screen.send(&down);
-                self.imgs = ImgSync::default();
-            }
+            self.pn.act(a);
         }
     }
 
     /// The pane is leaving for good (q, the `--while-pid` process ended, SIGTERM, SIGHUP: the
-    /// tab or terminal closed): the view is kept, this pane's own marks go, and its images come
-    /// down. The terminal itself (raw mode, mouse reporting, the alternate screen, the cursor)
-    /// is restored when `term` drops, on a panic too (vellum's term.rs).
-    fn close(&mut self, term: &mut Terminal) {
-        let _ = term.write(&take_down(&self.imgs, self.pn.lv(), &self.fitted));
+    /// tab or terminal closed): the view is kept and this pane's own marks go. Its pictures came
+    /// down as the run loop ended (`run::Loop`, on a signal too). The terminal itself (raw mode,
+    /// mouse reporting, the alternate screen, the cursor) is restored when `term` drops, on a
+    /// panic too (vellum's term.rs).
+    fn close(&mut self) {
         leave(&mut self.pn);
     }
 }
@@ -2390,10 +2264,8 @@ impl App for PaneApp {
         let mut frame = self.draw_scene(size, t, wall);
         let marks_due = self.draw_pointer_marks(&mut frame.grid, size, t);
         self.wake.merge(marks_due);
-        let (images, image_due) = self.sync_images(&mut frame, screen.shown().is_none(), size, t);
         self.wake.merge(frame.wake);
-        self.wake.merge(image_due);
-        vellum::run::Frame { grid: frame.grid, after: images, pictures: frame.pictures }
+        vellum::run::Frame { grid: frame.grid, after: String::new(), pictures: frame.pictures }
     }
 
     fn next(&mut self, t: f64, screen: &mut Screen) -> Next<Leave> {
@@ -2485,7 +2357,7 @@ impl App for PaneApp {
             // nothing else the terminal says is the pane's
             _ => {}
         }
-        self.settle_pane(screen);
+        self.settle_pane();
     }
 
     fn watch(&self) -> Vec<RawFd> {
@@ -2569,7 +2441,7 @@ pub fn run(st: Store, art: String, more: Vec<String>, cfg: Config, host: Box<dyn
     match left {
         Some(Leave::Become(exe)) => Ok(Some(exe)),
         Some(Leave::Close) | None => {
-            app.close(&mut term);
+            app.close();
             Ok(None)
         }
     }
@@ -3564,49 +3436,84 @@ fn quotes_lose_padding_and_ellipses() {
     assert_eq!(clean_quote("first line\n   second"), "first line second");
 }
 
+/// Image blocks on a terminal that speaks kitty graphics, through the whole pane: the board's
+/// images go out as kitty commands after the frame's cells, and the terminal model below keeps
+/// which image ids hold a placement.
 #[cfg(test)]
-mod img_tests {
+mod image_tests {
     use super::*;
-    fn at(y: u16) -> Vec<Placement> {
-        vec![Placement { key: "im".into(), x: 2, y, cols: 20, rows: 6 }]
+    use std::collections::BTreeSet;
+    use vellum::run::Loop;
+    use vellum::term::{Polled, Size};
+
+    /// The kitty ids that hold a placement after `out`, from `before`: a transmit-and-place
+    /// (`a=T`, which also replaces whatever the id held, its placements included) or a place
+    /// (`a=p`) leaves its id placed, a delete (`a=d`) takes it down; the ids returned beside them
+    /// are the images deleted (`d=I`), not a placement taken off to be placed again (`d=i`). A chunk that continues a
+    /// transmission carries no `a=` and changes nothing.
+    fn placed_after(before: &BTreeSet<u32>, out: &str) -> (BTreeSet<u32>, Vec<u32>) {
+        let (mut placed, mut deleted) = (before.clone(), vec![]);
+        for cmd in out.split("\x1b_G").skip(1) {
+            let keys = cmd.split([';', '\x1b']).next().unwrap_or("");
+            let key = |k: &str| keys.split(',').find_map(|kv| kv.strip_prefix(k).and_then(|v| v.strip_prefix('=')));
+            let Some(id) = key("i").and_then(|v| v.parse::<u32>().ok()) else { continue };
+            match key("a") {
+                Some("T") | Some("p") => {
+                    placed.insert(id);
+                }
+                Some("d") => {
+                    placed.remove(&id);
+                    // `d=I` frees the image; `d=i` takes off its placement before a move
+                    if key("d") == Some("I") {
+                        deleted.push(id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (placed, deleted)
     }
 
+    /// Two image blocks that show the same PNG are two pictures on the terminal, each under an
+    /// id of its own: folding one block's section takes down that one's picture and leaves the
+    /// other placed. Ran on 2026-12-17, before the image block went through the run loop's
+    /// picture layer: both were sent under the content hash's id, so the second transmission
+    /// replaced the first and only one image ever showed (a shot, bare and under Zellij).
     #[test]
-    fn moving_image_waits_then_sends_once() {
-        let mut s = ImgSync::default();
-        let p = s.step(&at(10), 0.0, true);
-        assert!(p.send.is_empty() && p.pending == at(10) && p.wake == Some(IMG_SETTLE));
-        let p = s.step(&at(10), IMG_SETTLE, false);
-        assert_eq!(p.send, at(10));
-        assert!(p.pending.is_empty());
-        // held still: nothing more goes out
-        let p = s.step(&at(10), 1.0, false);
-        assert!(p.send.is_empty() && p.delete.is_empty() && p.pending.is_empty());
-        // scrolling: taken down at once, pending while it moves
-        let p = s.step(&at(9), 1.1, false);
-        assert_eq!(p.delete, at(10));
-        assert_eq!(p.pending, at(9));
-    }
-
-    #[test]
-    fn scrolled_away_while_pending_leaves_no_placeholder() {
-        let mut s = ImgSync::default();
-        s.step(&at(10), 0.0, false);
-        // gone from view before it was ever sent: no placement, no placeholder, no wake
-        let p = s.step(&[], 0.05, false);
-        assert!(p.pending.is_empty() && p.send.is_empty() && p.wake.is_none(), "{p:?}");
-        let p = s.step(&[], 1.0, false);
-        assert!(p.pending.is_empty(), "{p:?}");
-    }
-
-    #[test]
-    fn repaint_in_place_resends_now() {
-        let mut s = ImgSync::default();
-        s.step(&at(4), 0.0, false);
-        s.step(&at(4), 0.2, false);
-        let p = s.step(&at(4), 5.0, true);
-        assert_eq!((p.delete.clone(), p.send.clone()), (at(4), at(4)));
-        assert!(p.pending.is_empty());
+    fn two_blocks_with_the_same_image_are_two_pictures() {
+        let st = crate::store::tests::temp_store();
+        let png = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/demo/graph.png");
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "two", "title": "two", "blocks": [
+            {"type": "section", "id": "a", "title": "First", "children": [{"type": "image", "id": "g1", "path": png, "alt": "first", "rows": 4}]},
+            {"type": "section", "id": "b", "title": "Second", "children": [{"type": "image", "id": "g2", "path": png, "alt": "second", "rows": 4}]}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        let cfg = Config { motion: "off".into(), ..Config::default() };
+        let pn = Pane::open(&st, "two", &[], &cfg, "tty", false, true).unwrap();
+        let told = Reported { graphics: true, cell: (10, 20) };
+        let mut app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, told, 70);
+        let mut lp = Loop::new(Parser::new(), Size { cols: 70, rows: 30, px_w: 700, px_h: 600 });
+        // a few frames, a second apart: whatever waits for the pictures to hold still is over
+        let mut out = String::new();
+        for t in [1.0, 2.0, 3.0] {
+            assert!(lp.frame(&mut app, t).is_none());
+            out += &lp.take_output();
+        }
+        let (shown, _) = placed_after(&BTreeSet::new(), &out);
+        assert_eq!(shown.len(), 2, "both images placed, each under an id of its own: {shown:?}");
+        // the first section has the focus: fold it
+        lp.woke(&mut app, Polled { input: b"za".to_vec(), resized: None, ready: vec![] }, 4.0);
+        let mut out = String::new();
+        for t in [4.0, 5.0, 6.0] {
+            assert!(lp.frame(&mut app, t).is_none());
+            out += &lp.take_output();
+        }
+        let text = lp.screen().shown().unwrap().to_text();
+        assert!(!text.contains("first") && text.contains("second"), "the first section folded:\n{text}");
+        let (left, deleted) = placed_after(&shown, &out);
+        assert_eq!(left.len(), 1, "the second image is still placed: {left:?}, after deleting {deleted:?}");
+        assert!(left.is_subset(&shown) && deleted.len() == 1, "one picture taken down, the other kept under its id: deleted {deleted:?}, placed {left:?} of {shown:?}");
+        std::fs::remove_dir_all(&st.home).ok();
     }
 }
 

@@ -45,21 +45,11 @@ pub struct Input<'a> {
     pub activity: &'a [crate::store::Activity],
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Placement {
-    pub key: String,
-    pub x: u16,
-    pub y: u16,
-    pub cols: u16,
-    pub rows: u16,
-}
-
 pub struct Frame {
     pub grid: Grid,
-    pub images: Vec<Placement>,
-    /// The pictures blocks drew over their own blank cells (plots in pixels), each under its
-    /// block's id, moving with its block and cut to the block's rows in view. The run loop
-    /// keeps them on the terminal (`vellum::run::Frame::pictures`).
+    /// The pictures blocks drew over their own blank cells (plots in pixels, image blocks),
+    /// each under its block's id, moving with its block and cut to the block's rows in view.
+    /// The run loop keeps them on the terminal (`vellum::run::Frame::pictures`).
     pub pictures: Vec<Shown>,
     pub wake: Wake,
 }
@@ -1498,7 +1488,6 @@ impl Scene {
                     d.grid = Some(gg);
                     if !ends {
                         d.buttons.iter_mut().for_each(|bt| bt.0 += ox);
-                        d.images.iter_mut().for_each(|im| im.1 += ox);
                     }
                 }
             }
@@ -1676,7 +1665,6 @@ impl Scene {
 
         // composite
         let focus_on = inp.focused_pane;
-        let mut images = Vec::new();
         let mut pictures = Vec::new();
         let mut stale_said: HashSet<String> = HashSet::new();
         for (it, d, iy, rows) in &mut drawn {
@@ -1768,12 +1756,6 @@ impl Scene {
                 if yy >= vtop as i32 && yy < vbot as i32 {
                     let gl = note_glyph(nd.value["r"].as_str().unwrap_or(""));
                     g.put(gx, yy as u16, gl, Style::fg(p.purple).on(p.bg0).bold());
-                }
-            }
-            for (key, x, y0, cols, rws) in &d.images {
-                let scr_y = sy + *y0 as i32;
-                if *y0 + *rws <= *rows && scr_y >= vtop as i32 && scr_y + *rws as i32 <= vbot as i32 {
-                    images.push(Placement { key: key.clone(), x: ix + x, y: scr_y as u16, cols: *cols, rows: *rws });
                 }
             }
             if let Some(picture) = d.picture.take() {
@@ -2145,7 +2127,7 @@ impl Scene {
             parts::status_bar(&mut g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
         }
         let _ = self.loaded_at;
-        Frame { grid: g, images, pictures, wake }
+        Frame { grid: g, pictures, wake }
     }
 
     /// Will the help rows show the pane's keys (and not a field's keys, the review's, a prompt,

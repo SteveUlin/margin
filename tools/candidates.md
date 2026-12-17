@@ -17,9 +17,9 @@ default applied, never a gate.
 On items 1, 2, 4 and 5 he also said, after a one-line summary of each (he had not read the text
 below): "ok i liked all the suggestions for 1245".
 
-Build order by value for cost: 7, 1, 2. (Items 3, the diagram width cap, 4, `margin tab-name`,
-5, `apply --as --replace`, and 6, the action lists read together, landed 2026-12-17 and left
-this file; the numbers are the survey's and stay.)
+Build order by value for cost: 1, 2. (Items 3, the diagram width cap, 4, `margin tab-name`,
+5, `apply --as --replace`, 6, the action lists read together, and 7, images through Zellij,
+landed 2026-12-17 and left this file; the numbers are the survey's and stay.)
 
 ## 1. Name colours and badges consistent across panes, with no collisions
 
@@ -42,13 +42,3 @@ this file; the numbers are the survey's and stay.)
   narrow fallback all change). Each with gallery pictures.
 - The survey named no order between the two; variants first is a session's choice, because they
   are small and a columns block builds on them.
-
-## 7. Images through Zellij, and the kitty id
-
-- Today: margin's image block calls `kitty_place` and `kitty_delete` itself (`app.rs`
-  `sync_images`) with `Image::id`, the content's hash, as the kitty id. Plots go through
-  `image::Layer`, which keeps an id per key, replaces in place and moves with a short placement.
-- Likely fault under Zellij (inferred, not reproduced): one picture in two slots or at two sizes
-  shares or churns an id, and a delete by id removes both.
-- Direction: reproduce with `tools/shot --zellij`, then move the image block onto `Layer` through
-  `run::Frame::pictures`. Size M.

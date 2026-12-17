@@ -217,10 +217,8 @@ pub static NO_SORTS: BTreeMap<String, String> = BTreeMap::new();
 #[derive(Default)]
 pub struct Drawn {
     pub grid: Option<Grid>,
-    /// Kitty image placements: (image id key, x, y, cols, rows) relative to the block grid.
-    pub images: Vec<(String, u16, u16, u16, u16)>,
     /// A picture the block drew over some of its cells, which it left blank (a plot's body in
-    /// pixels), in the block grid's coordinates.
+    /// pixels, an image block's PNG), in the block grid's coordinates.
     pub picture: Option<vellum::image::Picture>,
     /// The block keeps moving on its own (spinner, timer): ask for frames at this period.
     pub tick: Option<f64>,
@@ -3489,9 +3487,29 @@ fn draw_feed(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     Drawn { grid: Some(g), ..Default::default() }
 }
 
+thread_local! {
+    /// Each image fitted to the pixel size of a slot it was drawn in, by the source's content
+    /// id and that size: a frame that draws the same slot again shares the pixels (the run
+    /// loop's picture layer then sends nothing), and an edited PNG gets a fresh fit. Two blocks
+    /// showing the same image share the fitted pixels too; on the terminal they are still two
+    /// pictures, each under its block's id (`image::Layer`). Emptied when it passes `FITS`, so
+    /// a pane resized many times does not keep every size it went through.
+    static FITTED: RefCell<HashMap<(u32, u32, u32), Rc<Image>>> = RefCell::new(HashMap::new());
+}
+
+/// How many fitted images `FITTED` keeps before it starts again.
+const FITS: usize = 32;
+
+/// An image block: its alt line, then the PNG in a slot the pane's width (or `cols`) wide and at
+/// most `rows` tall. On a terminal that shows kitty graphics the slot's cells stay blank on the
+/// ground and the picture goes back with the block (`Drawn::picture`), for the run loop to keep
+/// on the terminal under the block's id, cut where the view cuts it; elsewhere the slot is half
+/// blocks with a tag saying so.
 fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let p = cx.p;
-    let g0 = p.bg0;
+    // a picture can't be tinted afterwards as cells are, so the focused image is drawn on the
+    // ground the scene's focus highlight gives its rows (as a plot is)
+    let g0 = if cx.kitty && cx.focused == Some(b.id.as_str()) { p.bg1 } else { p.bg0 };
     let img = cx.images.get(&b.id).and_then(|i| i.as_ref());
     let alt = if b.s("alt").is_empty() { b.s("path") } else { b.s("alt") };
     let Some(img) = img else {
@@ -3513,17 +3531,25 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     };
     let mut g = new_grid(w, rows + 1, g0);
     put(&mut g, ind, 0, icon::IMAGE, Style::fg(p.blue).on(g0));
-    let mut x = put(&mut g, ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2).on(g0).italic());
-    let mut images = vec![];
-    if cx.kitty {
-        images.push((b.id.clone(), ind, 1, cols, rows));
-    } else {
-        let a = g.area();
-        vellum::image::halfblocks(&mut g, img, Rect::new(ind, 1, cols, rows), g0, a);
-        x = vellum::image::fallback_tag(&mut g.pen(g0, a), x + 2, 0, p.grey1);
+    let x = put(&mut g, ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2).on(g0).italic());
+    let a = g.area();
+    let slot = Rect::new(ind, 1, cols, rows);
+    if !cx.kitty {
+        vellum::image::halfblocks(&mut g, img, slot, g0, a);
+        vellum::image::fallback_tag(&mut g.pen(g0, a), x + 2, 0, p.grey1);
+        return Drawn { grid: Some(g), ..Default::default() };
     }
-    let _ = x;
-    Drawn { grid: Some(g), images, ..Default::default() }
+    // sent at the slot's pixel size
+    let (pw, ph) = (cols as u32 * cx.cell.0 as u32, rows as u32 * cx.cell.1 as u32);
+    let image = FITTED.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.len() >= FITS && !f.contains_key(&(img.id, pw, ph)) {
+            f.clear();
+        }
+        f.entry((img.id, pw, ph)).or_insert_with(|| Rc::new(img.fit(pw, ph))).clone()
+    });
+    let picture = vellum::image::Picture { image, rect: slot, clip: a, ground: g0 };
+    Drawn { grid: Some(g), picture: Some(picture), ..Default::default() }
 }
 
 pub trait ItalicIf {
