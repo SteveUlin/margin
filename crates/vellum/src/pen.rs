@@ -2,9 +2,10 @@
 //! outside its clip or on another ground, and no call passes a foreground and a ground side by
 //! side.
 //!
-//! It began as `plot`'s private helper; `parts` takes one in place of `(grid, ground, clip)`.
-//! A caller with a grid makes one where it draws: `parts::tag(&mut g.pen(ground, clip), x, y,
-//! "3", p.purple)`. The widgets and the plots' own `draw` still take the three apart.
+//! It began as `plot`'s private helper; `parts`, the widgets and the plots' `draw` take one in
+//! place of `(grid, ground, clip)`. A caller with a grid makes one where it draws:
+//! `parts::tag(&mut g.pen(ground, clip), x, y, "3", p.purple)`, and a row with a second ground
+//! lends it with [`Pen::on`]. The timeline's and the meters' `draw` still take the three apart.
 
 use crate::color::Rgb;
 use crate::grid::Grid;
