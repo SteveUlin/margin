@@ -1081,7 +1081,7 @@ fn entries() -> Vec<Entry> {
         entry!(rect, "meter::draw_group", "segmented", Fixed(METER), |s| meter::draw_group(&mut s.g, s.clip, &[Meter { segments: &SHARES, thresholds: &[750e3], ..Meter::new("tokens", 507e3, 1e6, "tok") }], &ms(), GROUND, s.clip)),
         entry!(rect, "meter::draw_group", "no-limit", Fixed([(70, 1), (44, 1), (14, 1)]), |s| meter::draw_group(&mut s.g, s.clip, &[Meter::new("tokens", 412e3, 0.0, "tok")], &ms(), GROUND, s.clip)),
         entry!(rect, "meter::draw_group", "group", Fixed([(72, 4), (44, 7), (14, 4)]), |s| meter::draw_group(&mut s.g, s.clip, &budgets(), &ms(), GROUND, s.clip)),
-        entry!(rect, "meter::Meter::draw", "in-shared-columns", Fixed([(72, 1), (44, 2), (14, 1)]), |s| budgets()[2].draw(&mut s.g, s.clip, &meter::layout(&budgets(), s.w), &ms(), GROUND, s.clip)),
+        entry!(rect, "meter::Meter::draw", "in-shared-columns", Fixed([(72, 1), (44, 2), (14, 1)]), |s| budgets()[2].draw(&mut s.g.pen(GROUND, s.clip), s.clip, &meter::layout(&budgets(), s.w), &ms())),
         // plot
         entry!(exact, "plot::Sparkline::pieces", "default", Fixed(STRIP), |s| Sparkline::new(&LATENCY).pieces(s.w, &st())),
         entry!(exact, "plot::Sparkline::pieces", "threshold", Fixed(STRIP), |s| Sparkline::new(&LATENCY).threshold(30.0).pieces(s.w, &st())),

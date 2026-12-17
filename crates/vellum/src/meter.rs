@@ -351,16 +351,15 @@ impl<'a> Meter<'a> {
         1 + (!self.segments.is_empty()) as u16 + self.tail_under(cols) as u16
     }
 
-    /// Draw into `r`, on `ground`, inside `clip`, in the columns of its group. Returns the rows
-    /// used (at most `r.h`).
-    pub fn draw(&self, g: &mut Grid, r: Rect, cols: &Cols, st: &MeterStyle, ground: Rgb, clip: Rect) -> u16 {
+    /// Draw into `r` through the pen (on its ground, inside its clip), in the columns of its
+    /// group. Returns the rows used (at most `r.h`).
+    pub fn draw(&self, pen: &mut Pen, r: Rect, cols: &Cols, st: &MeterStyle) -> u16 {
         let r = Rect::new(r.x, r.y, r.w.min(MAX_WIDTH), r.h);
-        let clip = clip.intersect(r);
-        g.fill(clip, Style::default().on(ground));
+        let pen = &mut Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return 0;
         }
-        let on = |c: Rgb| Style::fg(c).on(ground);
+        let on = Style::fg;
         let state = self.number_color(st);
         // where the group has dropped the amounts, a meter with no limit shows its amount in
         // the percentages' column: it is the only number it has
@@ -371,32 +370,32 @@ impl<'a> Meter<'a> {
             let num = truncate(&pct, r.w as usize);
             let nw = width(&num);
             let name = truncate(self.label, (r.w as usize).saturating_sub(nw + 1));
-            g.put_clipped(r.x, r.y, &name, on(st.label), clip);
-            g.put_clipped(r.right().saturating_sub(nw as u16), r.y, &num, on(state).bold_if(self.over()), clip);
+            pen.put(r.x, r.y, &name, on(st.label));
+            pen.put(r.right().saturating_sub(nw as u16), r.y, &num, on(state).bold_if(self.over()));
             return 1;
         }
-        g.put_clipped(r.x, r.y, &truncate(self.label, cols.label as usize), on(st.label), clip);
+        pen.put(r.x, r.y, &truncate(self.label, cols.label as usize), on(st.label));
         let bx = r.x.saturating_add(cols.label).saturating_add((cols.label > 0) as u16);
-        self.bar(&mut g.pen(ground, clip), bx, r.y, cols.bar, st);
+        self.bar(pen, bx, r.y, cols.bar, st);
         let mut x = bx.saturating_add(cols.bar).saturating_add(2);
         if cols.value > 0 {
             // amounts right-aligned in their column, so the slashes of a stack need not line up
             // but the percentages do
             let v = self.value_text();
-            g.put_clipped(x.saturating_add(cols.value.saturating_sub(width(&v) as u16)), r.y, &v, on(st.value), clip);
+            pen.put(x.saturating_add(cols.value.saturating_sub(width(&v) as u16)), r.y, &v, on(st.value));
             x = x.saturating_add(cols.value).saturating_add(2);
         }
-        g.put_clipped(x.saturating_add(cols.pct.saturating_sub(width(&pct) as u16)), r.y, &pct, on(state).bold_if(self.over()), clip);
+        pen.put(x.saturating_add(cols.pct.saturating_sub(width(&pct) as u16)), r.y, &pct, on(state).bold_if(self.over()));
         x = x.saturating_add(cols.pct).saturating_add(2);
         // the parts of the projection that fit in `room` cells, the nearest event first
-        let tail = |g: &mut Grid, mut x: u16, y: u16, room: u16| {
+        let tail = |pen: &mut Pen, mut x: u16, y: u16, room: u16| {
             let end = x.saturating_add(room) as usize;
             for (i, (text, urgent)) in self.projection().iter().enumerate() {
                 if x as usize + width(text) + if i > 0 { 3 } else { 0 } > end {
                     break;
                 }
                 if i > 0 {
-                    x = g.put_clipped(x, y, " · ", on(st.dim), clip);
+                    x = pen.put(x, y, " · ", on(st.dim));
                 }
                 // a limit that comes before the reset is a warning: the next step's colour
                 let c = if *urgent {
@@ -406,19 +405,19 @@ impl<'a> Meter<'a> {
                 } else {
                     st.dim
                 };
-                x = g.put_clipped(x, y, text, on(c), clip);
+                x = pen.put(x, y, text, on(c));
             }
         };
         let mut rows = 1u16;
         if !cols.tail_below && cols.tail > 0 {
-            tail(g, x, r.y, cols.tail);
+            tail(pen, x, r.y, cols.tail);
         }
         if !self.segments.is_empty() && rows < r.h {
-            self.legend(&mut g.pen(ground, clip), bx, r.y.saturating_add(rows), r.right().saturating_sub(bx), st);
+            self.legend(pen, bx, r.y.saturating_add(rows), r.right().saturating_sub(bx), st);
             rows += 1;
         }
         if self.tail_under(cols) && rows < r.h {
-            tail(g, bx, r.y.saturating_add(rows), cols.tail);
+            tail(pen, bx, r.y.saturating_add(rows), cols.tail);
             rows += 1;
         }
         rows
@@ -427,7 +426,6 @@ impl<'a> Meter<'a> {
     /// The bar: `w` cells of a slim line, filled to the half cell, the track tinted from each
     /// threshold on.
     fn bar(&self, pen: &mut Pen, x: u16, y: u16, w: u16, st: &MeterStyle) {
-        let (g, ground, clip) = (&mut *pen.g, pen.ground, pen.clip);
         let cells = w as usize;
         // without a limit there is nothing to fill toward: a segmented bar is then the shares
         // of the whole, and a plain one is not drawn
@@ -487,14 +485,13 @@ impl<'a> Meter<'a> {
             } else {
                 (whole, track(c))
             };
-            g.put_clipped(x.saturating_add(c as u16), y, ch.encode_utf8(&mut buf), Style::fg(color).on(ground), clip);
+            pen.put(x.saturating_add(c as u16), y, ch.encode_utf8(&mut buf), Style::fg(color));
         }
     }
 
     /// The legend under a segmented bar: a mark, a name and an amount each, as many as fit,
     /// then a count of the rest. Where not even the first fits with its amount, names alone.
     fn legend(&self, pen: &mut Pen, x: u16, y: u16, w: u16, st: &MeterStyle) {
-        let (g, ground, clip) = (&mut *pen.g, pen.ground, pen.clip);
         let mut buf = [0u8; 4];
         let mark = if width(st.legend_glyph.encode_utf8(&mut buf)) == 1 { st.legend_glyph } else { '■' };
         let entries: Vec<(usize, &Segment)> = self.segments.iter().enumerate().filter(|(_, s)| s.value.is_finite() && s.value > 0.0).collect();
@@ -510,16 +507,16 @@ impl<'a> Meter<'a> {
             if cx as usize + need(s, amounts) + after(rest) > end {
                 let more = format!("+{}", rest + 1);
                 if cx as usize + more.len() <= end {
-                    g.put_clipped(cx, y, &more, Style::fg(st.dim).on(ground), clip);
+                    pen.put(cx, y, &more, Style::fg(st.dim));
                 }
                 return;
             }
             // (a no-break space after the mark: a terminal may enlarge a symbol into a blank)
-            g.put_clipped(cx, y, mark.encode_utf8(&mut buf), Style::fg(s.color.unwrap_or_else(|| st.series_color(*i))).on(ground), clip);
-            g.put_clipped(cx.saturating_add(1), y, "\u{a0}", Style::default().on(ground), clip);
-            cx = g.put_clipped(cx.saturating_add(2), y, s.label, Style::fg(st.value).on(ground), clip);
+            pen.put(cx, y, mark.encode_utf8(&mut buf), Style::fg(s.color.unwrap_or_else(|| st.series_color(*i))));
+            pen.put(cx.saturating_add(1), y, "\u{a0}", Style::default());
+            cx = pen.put(cx.saturating_add(2), y, s.label, Style::fg(st.value));
             if amounts {
-                cx = g.put_clipped(cx.saturating_add(1), y, &money(s.value, self.unit), Style::fg(st.dim).on(ground), clip);
+                cx = pen.put(cx.saturating_add(1), y, &money(s.value, self.unit), Style::fg(st.dim));
             }
             cx = cx.saturating_add(2);
         }
@@ -591,7 +588,7 @@ pub fn draw_group(g: &mut Grid, r: Rect, meters: &[Meter], st: &MeterStyle, grou
         if y >= r.h {
             break;
         }
-        y += m.draw(g, Rect::new(r.x, r.y.saturating_add(y), r.w, r.h - y), &cols, st, ground, clip);
+        y += m.draw(&mut g.pen(ground, clip), Rect::new(r.x, r.y.saturating_add(y), r.w, r.h - y), &cols, st);
     }
     y
 }

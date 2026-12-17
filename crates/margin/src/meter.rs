@@ -170,7 +170,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let mut g = Grid::new(w, rows + note.len() as u16);
     let a = g.area();
     g.fill(a, Style::default().on(g0));
-    me.draw(&mut g, Rect::new(ind, 0, cw, rows), &cols, &st, g0, a);
+    me.draw(&mut g.pen(g0, a), Rect::new(ind, 0, cw, rows), &cols, &st);
     for (i, l) in note.iter().enumerate() {
         g.put(ind, rows + i as u16, l, Style::fg(p.grey1).on(g0).italic());
     }
