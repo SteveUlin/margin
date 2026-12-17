@@ -329,7 +329,7 @@ fn saturation(c: Rgb) -> f32 {
 }
 
 /// WCAG contrast ratio of two colours, 1 to 21.
-fn contrast(a: Rgb, b: Rgb) -> f32 {
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> f32 {
     let lum = |c: Rgb| {
         let lin = |v: u8| {
             let v = v as f32 / 255.0;

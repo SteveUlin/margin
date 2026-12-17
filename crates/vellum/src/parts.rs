@@ -91,12 +91,29 @@ pub fn tag(pen: &mut Pen, x: u16, y: u16, text: &str, ink: Rgb) -> u16 {
     pill(pen, x, y, text, Pill { fill, ink })
 }
 
-/// A selection token: aqua with a dotted underline. `flash` in 0..1 blends toward an inverse
-/// purple block, the acknowledgement that a double-click reached the app.
+/// The share of a token's flash, from full down, that is the block; under it the text is alone.
+const FLASH_BLOCK: f32 = 0.5;
+/// How much of the purple the block keeps at its dimmest, 0 to 1. Its dark text is 4.59:1 on
+/// it over the darkest ground and more over the others (ran 2026-12-16, the palette's six
+/// grounds); a dimmer block would take the text under 4.5:1.
+const FLASH_DIM: f32 = 0.8;
+
+/// A selection token: aqua with a dotted underline. `flash` in 0..1 is the acknowledgement
+/// that a double-click reached the app, fading out as it falls: at 1 an inverse purple block,
+/// which dims a little down to [`FLASH_BLOCK`] and then lets go; under that the text alone, on
+/// the ground, cooling from purple back to aqua. Why two parts and not one blend: text and
+/// ground fading toward each other cross where they are the same colour, and no ink reads at
+/// 4.5:1 on a block halfway between this ground and the purple.
 pub fn token(pen: &mut Pen, x: u16, y: u16, tok: &str, p: &Palette, flash: f32) -> u16 {
     if flash > 0.01 {
-        let block = pen.ground.mix(p.purple, flash);
-        return run(pen, x, y, tok, Style::fg(p.aqua.mix(p.bg0, flash)).on(block).bold());
+        let flash = flash.min(1.0);
+        if flash >= FLASH_BLOCK {
+            let held = (flash - FLASH_BLOCK) / (1.0 - FLASH_BLOCK);
+            let block = pen.ground.mix(p.purple, FLASH_DIM + (1.0 - FLASH_DIM) * held);
+            return run(pen, x, y, tok, Style::fg(p.bg_dim).on(block).bold());
+        }
+        let ink = p.aqua.mix(p.purple, flash / FLASH_BLOCK);
+        return run(pen, x, y, tok, Style::fg(ink).on(pen.ground).bold().underline(Underline::Dotted, Some(ink.mix(p.bg0, 0.3))));
     }
     run(pen, x, y, tok, Style::fg(p.aqua).on(pen.ground).underline(Underline::Dotted, Some(p.aqua.mix(p.bg0, 0.3))))
 }
@@ -662,11 +679,22 @@ mod tests {
     }
 
     /// A token at rest is aqua with a dotted underline on the ground; a full flash is an
-    /// inverse purple block. It is as wide as its text, and a narrow clip cuts it.
+    /// inverse purple block. It is as wide as its text, and a narrow clip cuts it. The flash
+    /// fades in two parts: the block dims a little under its dark text, then lets go, and the
+    /// text cools from purple to aqua on the ground.
     #[test]
     fn token_at_three_widths_and_flashing() {
         let p = &EVERFOREST;
-        let names = [("aqua", p.aqua), ("ground", GROUND), ("faded", p.aqua.mix(p.bg0, 0.3)), ("purple", p.purple), ("bg0", p.bg0)];
+        let names = [
+            ("aqua", p.aqua),
+            ("ground", GROUND),
+            ("faded", p.aqua.mix(p.bg0, 0.3)),
+            ("purple", p.purple),
+            ("ink", p.bg_dim),
+            ("dimmed block", GROUND.mix(p.purple, 0.8)),
+            ("half purple", p.aqua.mix(p.purple, 0.5)),
+            ("faded half purple", p.aqua.mix(p.purple, 0.5).mix(p.bg0, 0.3)),
+        ];
         let rest = "a = aqua on ground ul=dotted ul_color=faded";
         for clip_w in [7, 4] {
             let mut end = 0;
@@ -674,9 +702,42 @@ mod tests {
             assert_eq!(end, 5);
         }
         assert_lines(&row(8, 2, &names, |pen| _ = token(pen, 1, 0, "mg:x", p, 0.0)), &[" mg", "", ".aa.....", "", rest]);
-        assert_lines(&row(8, 7, &names, |pen| _ = token(pen, 1, 0, "mg:x", p, 1.0)), &[" mg:x", "", ".aaaa...", "", "a = bg0 on purple bold"]);
-        // under one part in a hundred a flash is over
-        assert_lines(&row(8, 7, &names, |pen| _ = token(pen, 1, 0, "mg:x", p, 0.005)), &[" mg:x", "", ".aaaa...", "", rest]);
+        let at = |flash: f32| row(8, 7, &names, |pen| _ = token(pen, 1, 0, "mg:x", p, flash));
+        assert_lines(&at(1.0), &[" mg:x", "", ".aaaa...", "", "a = ink on purple bold"]);
+        // the block's last frame, then the first frame of the text alone
+        assert_lines(&at(0.5), &[" mg:x", "", ".aaaa...", "", "a = ink on dimmed block bold"]);
+        assert_lines(&at(0.25), &[" mg:x", "", ".aaaa...", "", "a = half purple on ground bold ul=dotted ul_color=faded half purple"]);
+        // under one part in a hundred a flash is over, and a flash that is no number is none
+        for none in [0.005, f32::NAN, -1.0] {
+            assert_lines(&at(none), &[" mg:x", "", ".aaaa...", "", rest]);
+        }
+        assert_eq!(at(7.0), at(1.0), "past 1 it is the full flash");
+    }
+
+    /// The text stays readable through the whole flash (2026-12-16: text and ground each
+    /// faded toward the other and crossed at about 1.1:1 near the middle). On the grounds a
+    /// page is drawn on it never drops under 4.5:1, the ratio asked of body text; on the
+    /// lighter grounds of a lit row, where the token at rest is under that already, it keeps
+    /// the 3:1 asked of large text and marks.
+    #[test]
+    fn token_text_keeps_its_contrast_through_the_whole_flash() {
+        use crate::select::contrast;
+        let p = &EVERFOREST;
+        for (ground, floor) in [(p.bg_dim, 4.5), (p.bg0, 4.5), (p.bg1, 4.5), (p.bg2, 3.0), (p.bg3, 3.0), (p.bg4, 3.0)] {
+            let mut least = (f32::INFINITY, 0.0);
+            for k in 0..=1000 {
+                let flash = k as f32 / 1000.0;
+                let mut g = Grid::new(4, 1);
+                let area = g.area();
+                token(&mut g.pen(ground, area), 0, 0, "mg:x", p, flash);
+                let st = g.get(0, 0).unwrap().style;
+                let c = contrast(st.fg.unwrap(), st.bg.unwrap());
+                if c < least.0 {
+                    least = (c, flash);
+                }
+            }
+            assert!(least.0 >= floor, "on {}: {:.2}:1 at flash {}, under {floor}:1", ground.to_hex(), least.0, least.1);
+        }
     }
 
     /// A help line: bold key, a blank, the description, a dim bullet between pairs, every cell
@@ -1360,7 +1421,10 @@ mod tests {
                         let end = token(&mut pen, x, y, text, p, number);
                         assert_eq!(end, end_of(x, tw), "case {case}: token's end");
                         confine = clip.intersect(run(end));
-                        owned = vec![(run(end), if number > 0.01 { GROUND.mix(p.purple, number) } else { GROUND })];
+                        // the block while the flash is in its upper part, else the ground
+                        let held = (number.min(1.0) - FLASH_BLOCK) / (1.0 - FLASH_BLOCK);
+                        let block = GROUND.mix(p.purple, FLASH_DIM + (1.0 - FLASH_DIM) * held);
+                        owned = vec![(run(end), if number >= FLASH_BLOCK { block } else { GROUND })];
                     }
                     3 => {
                         let end = help_line(&mut pen, x, y, &[(text, "move"), ("q", text)], p);

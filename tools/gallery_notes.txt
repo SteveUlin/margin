@@ -22,7 +22,7 @@ warning: The same shape in yellow, saying "stale". Check it reads as a caution w
 
 [parts::token] A clickable token: aqua text with a dotted underline, the thing you double-click in margin.
 default: At rest. Check the dotted underline is visible and the token reads as something you can act on.
-flash: Just after a double-click, partway through the flash toward an inverted purple block. Check it reads as "received", still legible.
+flash: Just after a double-click: a purple block with dark text that dims a little, then lets go, and the text alone cools from purple back to aqua. The still is the block partway dimmed. Check it reads as "received" and that the text is easy to read in every frame of the animation: no frame where text and ground come close.
 
 [select::highlight] Selected text: what a drag or a double click in the pane covers, shown on a plum ground until the next click. The text under it is what was copied. On the plum only an accent colour (a green state, an aqua link) keeps its colour; grey and plain text are the same cream ink, a pill loses its rounded ends into the highlight, and a bar keeps its own colour. Wrong: grey text on plum, or a solid bright block where a pill or a bar was.
 prose: A drag from the middle of the first row to the start of the third, over plain text, an aqua code span, dim grey text, a red badge and a two-cell character. Check every selected glyph is still readable (the dim grey and the badge turn to plain ink), that the unselected ends keep their own colours, and that the two-cell character is covered whole.
