@@ -392,11 +392,6 @@ fn right(pen: &mut Pen, y: u16, s: &str, st: Style, w: u16) -> u16 {
     x
 }
 
-fn tok(g: &mut Grid, cx: &Ctx, x: u16, y: u16, t: &str, ground: Rgb, flash: f32) -> u16 {
-    let a = g.area();
-    parts::token(&mut g.pen(ground, a), x, y, t, cx.p, flash)
-}
-
 fn fl(cx: &Ctx, id: &str) -> f32 {
     cx.flash.get(id).copied().unwrap_or(0.0)
 }
@@ -2310,9 +2305,10 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let talk_row = talk.map(|t| !t.2).unwrap_or(false);
     let content = qlines.len() + why.len() + radio_rows.len() + tok_rows.len() + 1 + tail_split as usize + talk_row as usize;
     let h = content as u16 + 2;
-    let mut g = new_grid(w, h, g0);
+    let mut g = Grid::new(w, h);
     let a = g.area();
-    g.fill(Rect::new(1, 0, w.saturating_sub(2), h), Style::default().on(ground));
+    let mut pen = Pen::new(&mut g, a, g0, a);
+    pen.on(ground).fill(Rect::new(1, 0, w.saturating_sub(2), h));
     // the ring: purple when focused; a calm breath while it waits on sulin, resting on a quiet edge
     let focused = cx.focused == Some(b.id.as_str());
     let rest = p.bg3;
@@ -2323,21 +2319,22 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     } else {
         Ring::Plain(rest)
     };
-    parts::frame(&mut g.pen(g0, a), Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, cx.now, cx.m);
+    parts::frame(&mut pen, Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, cx.now, cx.m);
+    // everything inside the ring is on the card's ground
+    let mut card = pen.on(ground);
     let mut y = 1;
-    let bg = Style::default().on(ground);
     for (i, l) in qlines.iter().enumerate() {
         if i == 0 {
-            put(&mut g, x0, y, icon::QUESTION, bg.with_fg(p.yellow).bold());
-            let x = put(&mut g, x0 + 2, y, &b.id, bg.with_fg(p.yellow).bold());
-            put(&mut g, x + 1, y, l, bg.with_fg(p.fg).bold());
+            card.put(x0, y, icon::QUESTION, Style::fg(p.yellow).bold());
+            let x = card.put(x0 + 2, y, &b.id, Style::fg(p.yellow).bold());
+            card.put(x + 1, y, l, Style::fg(p.fg).bold());
         } else {
-            put(&mut g, x0 + 3 + width(&b.id) as u16, y, l, bg.with_fg(p.fg).bold());
+            card.put(x0 + 3 + width(&b.id) as u16, y, l, Style::fg(p.fg).bold());
         }
         y += 1;
     }
     for l in &why {
-        put(&mut g, x0 + 2, y, l, bg.with_fg(p.grey1).italic());
+        card.put(x0 + 2, y, l, Style::fg(p.grey1).italic());
         y += 1;
     }
     let mut buttons = Vec::new();
@@ -2348,7 +2345,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // nothing is lit until sulin picks: a default or a suggestion is a line below, not a state
             let chosen = picked.as_deref() == Some(o);
             let col = if chosen { p.purple } else { p.grey1 };
-            put(&mut g, x, y, if chosen { icon::RADIO_ON } else { icon::RADIO_OFF }, bg.with_fg(col).bold_if(chosen));
+            card.put(x, y, if chosen { icon::RADIO_ON } else { icon::RADIO_OFF }, Style::fg(col).bold_if(chosen));
             // the suggested answer's robot is the information and its label gives way to it: the
             // label is cut two cells short (a blank, the robot). The icon draws wider than its
             // cell, and the pad column before the ring is the room for that, so the robot may
@@ -2356,9 +2353,9 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             // were laid out with, and an answer that just fitted its row lost its mark)
             let marked = *o == suggest;
             let room = (lim.saturating_sub(x + 2) as usize).saturating_sub(if marked { 2 } else { 0 });
-            let mut e = put(&mut g, x + 2, y, &truncate(o, room), bg.with_fg(if chosen { p.fg } else { p.grey2 }).bold_if(chosen));
+            let mut e = card.put(x + 2, y, &truncate(o, room), Style::fg(if chosen { p.fg } else { p.grey2 }).bold_if(chosen));
             if marked && e + 2 <= lim {
-                e = put(&mut g, e + 1, y, icon::ROBOT, bg.with_fg(p.blue));
+                e = card.put(e + 1, y, icon::ROBOT, Style::fg(p.blue));
             }
             if cx.mouse {
                 buttons.push((x, y, e - x, short("pick", &b.id, Some(o))));
@@ -2373,21 +2370,21 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         for t in row {
             // the flash lands on the token sulin picked
             let this = picked.as_deref().map(|pk| t.ends_with(&format!("={pk}"))).unwrap_or(false);
-            x = tok(&mut g, cx, x, y, t, ground, if this { f } else { 0.0 }) + 2;
+            x = parts::token(&mut card, x, y, t, p, if this { f } else { 0.0 }) + 2;
         }
         y += 1;
     }
     let x = x0 + 2;
     let e = if let Some(pill) = &pill_text {
-        parts::pill(&mut g.pen(ground, a), x, y, pill, parts::Pill { fill: p.purple, ink: p.bg0 })
+        parts::pill(&mut card, x, y, pill, parts::Pill { fill: p.purple, ink: p.bg0 })
     } else {
-        let e = put(&mut g, x, y, &truncate(&lead, lim.saturating_sub(x) as usize), bg.with_fg(p.grey1));
-        put(&mut g, e, y, &truncate(&lead_name, lim.saturating_sub(e) as usize), bg.with_fg(p.grey2))
+        let e = card.put(x, y, &truncate(&lead, lim.saturating_sub(x) as usize), Style::fg(p.grey1));
+        card.put(e, y, &truncate(&lead_name, lim.saturating_sub(e) as usize), Style::fg(p.grey2))
     };
     let mut tlim = lim;
     if let Some((label, bx, beside)) = talk {
         let ty = if beside { y } else { y + 1 + tail_split as u16 };
-        let x1 = parts::tag(&mut g.pen(ground, a), bx, ty, label, p.purple);
+        let x1 = parts::tag(&mut card, bx, ty, label, p.purple);
         buttons.push((bx, ty, x1 - bx, short("talk", &b.id, None)));
         if beside {
             tlim = bx.saturating_sub(1);
@@ -2403,7 +2400,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         } else {
             p.grey1
         };
-        put(&mut g, tx, ty, &truncate(t, lim_here.saturating_sub(tx) as usize), bg.with_fg(col).bold_if(tail_hot));
+        card.put(tx, ty, &truncate(t, lim_here.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot));
     }
     Drawn { grid: Some(g), ring: Some(ring), buttons, tick, ..Default::default() }
 }
