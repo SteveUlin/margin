@@ -31,7 +31,7 @@ board() {
 }
 
 typing=(--do key:Return --do "type:v2 日本語 👍 ok" --do key:Left --do key:Left --do key:Left --do key:Left)
-more=(--do key:Escape --do key:j --do key:Return --do "type:first line" --do key:alt+Return
+more=(--do key:Escape --do key:j --do key:Return --do "type:first line" --do key:Return
   --do "type:second 行 with emoji 🎉 and a long tail that has to wrap around the edge of the box")
 
 board bare

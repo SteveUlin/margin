@@ -294,20 +294,29 @@ pub fn text_field(g: &mut Grid, r: Rect, f: &TextField, o: &Opts, clip: Rect) ->
 // ---------------------------------------------------------------------------------------------
 // text area
 
-/// What a plain `Enter` does in a text area; with Alt or Shift it does the other.
+/// What a plain `Enter` does in a text area; `Alt-Enter` does the other. `Shift-Enter` and `C-j`
+/// always break the line, so neither can send by accident.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum EnterKey {
-    /// Enter submits and Alt-Enter breaks the line: a chat box.
+    /// Enter breaks the line and Alt-Enter submits: an editor. The default (sulin, 2026-12-16:
+    /// Enter is a new line and a key combination sends, "ok alt enter it is"). Why Alt and not
+    /// Ctrl: a terminal sends Ctrl-Enter as Enter's own byte unless it speaks the kitty keyboard
+    /// protocol, so there Ctrl-Enter could only ever start a line (read 2026-12-16:
+    /// `input::Parser` decodes CR as a plain Enter and `CSI 13;5u` as Ctrl-Enter), while
+    /// Alt-Enter is `ESC CR` or `CSI 13;3u`, told from Enter either way. Ctrl-Enter is treated
+    /// as Enter. A terminal whose config binds Shift-Enter to `ESC CR` makes it an Alt-Enter
+    /// before any app sees it (ran 2026-12-16, a Ghostty config with that keybind): there
+    /// Shift-Enter submits.
     #[default]
-    Submit,
-    /// Enter breaks the line and Alt-Enter submits: an editor.
     Newline,
+    /// Enter submits and Alt-Enter breaks the line: a chat box.
+    Submit,
 }
 
 /// Many lines of text, soft-wrapped, scrolling with the cursor. Beyond [`binding`]'s table:
 /// `↑` `↓` (`C-p` `C-n`) move by a row of the wrapped text and keep their column, `PageUp`
-/// `PageDown` by a screen, `Alt-Enter` (`Shift-Enter`, `C-j` where the terminal tells them
-/// from Enter) breaks the line. A paste keeps its line breaks.
+/// `PageDown` by a screen, `Enter` (`Shift-Enter`, `C-j`) breaks the line and `Alt-Enter`
+/// submits, unless [`TextArea::enter`] swaps the two. A paste keeps its line breaks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextArea {
     pub editor: Editor,
@@ -327,7 +336,7 @@ impl Default for TextArea {
         TextArea {
             editor: Editor::lines(),
             placeholder: String::new(),
-            enter: EnterKey::Submit,
+            enter: EnterKey::default(),
             rows: 3,
             top: 0,
             size: (u16::MAX, u16::MAX),
@@ -416,7 +425,7 @@ impl TextArea {
         let mut vertical = false;
         let reply = match ev {
             Event::Key(Key::Esc, _) => Reply::Cancel,
-            Event::Key(Key::Enter, m) if (self.enter == EnterKey::Submit) != (m.alt || m.shift) => Reply::Submit,
+            Event::Key(Key::Enter, m) if !m.shift && (self.enter == EnterKey::Submit) != m.alt => Reply::Submit,
             Event::Key(Key::Enter, _) | Event::Key(Key::Char('j'), Mods { ctrl: true, alt: false, .. }) => {
                 self.editor.apply(&Edit::Insert("\n".into()));
                 Reply::Consumed
@@ -1403,19 +1412,31 @@ mod tests {
     }
 
     #[test]
-    fn enter_submits_an_area_and_alt_enter_breaks_the_line_or_the_other_way_round() {
+    fn enter_starts_a_line_in_an_area_and_alt_enter_sends() {
+        // sulin, 2026-12-16: Enter is a new line and a key combination sends; "ok alt enter it is"
         let alt_enter = with(Key::Enter, |m| m.alt = true);
-        let mut chat = TextArea::new();
-        assert_eq!(chat.handle(&alt_enter, 0.0), Reply::Consumed);
+        let mut a = TextArea::new();
+        assert_eq!(a.enter, EnterKey::Newline, "the default");
+        assert_eq!(a.handle(&key(Key::Enter), 0.0), Reply::Consumed, "Enter starts a line");
+        assert_eq!(a.handle(&shift(Key::Enter), 0.0), Reply::Consumed, "so does Shift-Enter");
+        assert_eq!(a.handle(&ctrl('j'), 0.0), Reply::Consumed, "and C-j");
+        // most terminals send Ctrl-Enter as Enter, so it must never mean more than Enter does
+        assert_eq!(a.handle(&with(Key::Enter, |m| m.ctrl = true), 0.0), Reply::Consumed, "Ctrl-Enter is Enter");
+        assert_eq!(a.text(), "\n\n\n\n");
+        assert_eq!(a.handle(&alt_enter, 0.0), Reply::Submit);
+        assert_eq!(a.handle(&key(Key::Esc), 0.0), Reply::Cancel);
+        assert_eq!(a.handle(&key(Key::Tab), 0.0), Reply::Ignored, "Tab is the owner's: a form moves the focus with it");
+        assert_eq!(a.text(), "\n\n\n\n", "sending and leaving type nothing");
+    }
+
+    #[test]
+    fn an_owner_can_make_enter_send_an_area_and_alt_enter_start_a_line() {
+        let mut chat = TextArea { enter: EnterKey::Submit, ..TextArea::new() };
+        assert_eq!(chat.handle(&with(Key::Enter, |m| m.alt = true), 0.0), Reply::Consumed);
+        assert_eq!(chat.handle(&shift(Key::Enter), 0.0), Reply::Consumed);
         assert_eq!(chat.handle(&ctrl('j'), 0.0), Reply::Consumed);
+        assert_eq!(chat.text(), "\n\n\n");
         assert_eq!(chat.handle(&key(Key::Enter), 0.0), Reply::Submit);
-        assert_eq!(chat.text(), "\n\n");
-        let mut editor = TextArea { enter: EnterKey::Newline, ..TextArea::new() };
-        assert_eq!(editor.handle(&key(Key::Enter), 0.0), Reply::Consumed);
-        assert_eq!(editor.handle(&alt_enter, 0.0), Reply::Submit);
-        assert_eq!(editor.handle(&key(Key::Esc), 0.0), Reply::Cancel);
-        assert_eq!(editor.handle(&key(Key::Tab), 0.0), Reply::Ignored);
-        assert_eq!(editor.text(), "\n");
     }
 
     fn row(w: u16, draw: impl Fn(&mut Grid, Rect, &Opts, Rect)) -> String {
@@ -1751,9 +1772,14 @@ mod tests {
         assert_eq!(focus(&mut f, &[key(Key::Down), key(Key::Down), key(Key::Tab), key(Key::Down), key(Key::Down)]), [1, 1, 2, 3, 4]);
         // the choice takes two to reach its last row, hands the third on, and the button has none below
         assert_eq!(focus(&mut f, &[key(Key::Down), key(Key::Down), key(Key::Down), key(Key::Down), key(Key::Up), key(Key::Up)]), [4, 4, 5, 5, 4, 4]);
-        // Enter moves on, and never submits before the button
+        // Enter moves on from every control but the area, where it starts a line and Alt-Enter moves on;
+        // it never submits before the button
         f.set_focus(0);
-        assert_eq!(focus(&mut f, &[key(Key::Enter), key(Key::Enter), key(Key::Enter), key(Key::Enter)]), [1, 2, 3, 4]);
+        assert_eq!(
+            focus(&mut f, &[key(Key::Enter), key(Key::Enter), with(Key::Enter, |m| m.alt = true), key(Key::Enter), key(Key::Enter)]),
+            [1, 1, 2, 3, 4]
+        );
+        assert_eq!(f.fields[1].control.value(), Value::Text("\n".into()));
         assert_eq!(f.handle(&key(Key::Down), 0.0), Reply::Consumed);
         assert_eq!(f.handle(&key(Key::Esc), 0.0), Reply::Consumed, "Esc leaves the other… field first");
         assert_eq!(f.handle(&key(Key::Esc), 0.0), Reply::Cancel);
@@ -2063,19 +2089,6 @@ mod tests {
                 g.to_styled_text(&names())
             );
         }
-    }
-
-    /// OPEN: what does Enter do in a text area, by default? Today it submits and Alt-Enter (or
-    /// Shift-Enter, C-j) starts a line: the chat convention, and a one-row answer needs no
-    /// second key. The other option is an editor's: Enter starts a line and another key
-    /// submits (this spec asserts that one, so it fails until sulin picks). An owner can
-    /// already choose per area with `TextArea::enter`.
-    #[test]
-    #[ignore = "open question: does Enter submit a text area (Alt-Enter for a new line), or start a new line?"]
-    fn open_enter_in_a_text_area() {
-        let mut a = TextArea::new();
-        assert_eq!(a.handle(&key(Key::Enter), 0.0), Reply::Consumed, "Enter starts a line");
-        assert_eq!(a.text(), "\n");
     }
 
     /// OPEN: what does Enter do in a form's text field? Today it moves to the next control,

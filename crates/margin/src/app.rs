@@ -807,6 +807,7 @@ impl Live {
 
     /// A key or a paste while a card is being typed into (entry.rs): the card's controls take
     /// it, whatever it is, so nothing typed into a field is one of the pane's keys. Enter sends
+    /// (Alt-Enter in a box of several rows; on a form, Enter on its button)
     /// the answer as his decision (kind `answer`: the text, or a form's values by key); Esc
     /// leaves the field with its draft kept. False when no card is being typed into: the event
     /// is the pane's.
@@ -3705,18 +3706,26 @@ mod typing_tests {
     }
 
     #[test]
-    fn several_lines_take_alt_enter_and_a_bracketed_paste() {
-        let mut s = stage();
-        s.send("j");
-        s.send("\rfirst");
+    fn several_lines_take_enter_and_a_bracketed_paste_and_alt_enter_sends() {
         // alt-enter as a legacy terminal sends it (ESC CR) and as kitty does (CSI 13;3u)
-        s.send("\x1b\rsecond");
-        s.send("\x1b[13;3uthird ");
-        // a paste is text whatever it holds: its escape sequence and its q do nothing else
-        assert!(s.send("\x1b[200~pasted q\x1b[A\x1b[201~"));
-        assert_eq!(s.typing().as_deref(), Some("notes"));
-        assert!(s.send("\r"));
-        assert_eq!(s.decided(), vec![("notes".into(), "answer".into(), json!("first\nsecond\nthird pasted q[A"))]);
+        for alt_enter in ["\x1b\r", "\x1b[13;3u"] {
+            let mut s = stage();
+            s.send("j");
+            s.send("\rfirst");
+            // enter starts a line, and so does everything a terminal may send for a modified
+            // enter that is not alt's: ctrl-enter and shift-enter as kitty encodes them
+            // (CSI 13;5u, CSI 13;2u), and LF, which is C-j without the kitty flag
+            s.send("\rsecond");
+            s.send("\x1b[13;5u3");
+            s.send("\x1b[13;2u4");
+            s.send("\n5 ");
+            // a paste is text whatever it holds: its escape sequence and its q do nothing else
+            assert!(s.send("\x1b[200~pasted q\x1b[A\x1b[201~"));
+            assert_eq!(s.typing().as_deref(), Some("notes"));
+            assert_eq!(s.decided(), vec![], "nothing but alt-enter sends");
+            assert!(s.send(alt_enter));
+            assert_eq!(s.decided(), vec![("notes".into(), "answer".into(), json!("first\nsecond\n3\n4\n5 pasted q[A"))]);
+        }
     }
 
     #[test]

@@ -665,6 +665,24 @@ mod tests {
         assert_eq!(p.feed(b"\x1b[\x1b[A", 0.0), vec![Event::Key(Key::Up, Mods::default())]);
         assert_eq!(p.feed(b"\x1b[1;5\x1b[Bj", 0.0), vec![Event::Key(Key::Down, Mods::default()), k('j')]);
     }
+    /// What reaches an app for Enter and its combinations (ran 2026-12-16 with tools/shot: Ghostty
+    /// 1.4.1-dev, bare and under Zellij 0.46.1, with the kitty keyboard flag on and off). Alt-Enter
+    /// is told from Enter in every case; nothing else is, in a terminal without the flag.
+    #[test]
+    fn enter_and_its_combinations_as_terminals_send_them() {
+        let enter = |f: fn(&mut Mods)| {
+            let mut m = Mods::default();
+            f(&mut m);
+            Event::Key(Key::Enter, m)
+        };
+        let mut p = Parser::new();
+        // Enter is CR with the flag on or off; LF is what C-j sends without it
+        assert_eq!(p.feed(b"\r\n", 0.0), vec![enter(|_| ()), enter(|_| ())]);
+        // Alt-Enter: ESC CR, or CSI 13;3u with the flag on
+        assert_eq!(p.feed(b"\x1b\r\x1b[13;3u", 0.0), vec![enter(|m| m.alt = true), enter(|m| m.alt = true)]);
+        // Ctrl-Enter and Shift-Enter have bytes of their own only with the flag on
+        assert_eq!(p.feed(b"\x1b[13;5u\x1b[13;2u", 0.0), vec![enter(|m| m.ctrl = true), enter(|m| m.shift = true)]);
+    }
     #[test]
     fn lone_esc_and_alt_keys() {
         let alt = Mods { alt: true, ..Default::default() };

@@ -364,8 +364,8 @@ impl Entry {
         let d = self.draft(self.typing.as_deref()?)?;
         Some(match d {
             Draft::Line(_) => vec![("⏎", "send"), ("esc", "leave, keep the draft")],
-            Draft::Lines(_) => vec![("⏎", "send"), ("alt-⏎", "new line"), ("esc", "leave, keep the draft")],
-            Draft::Form(_) => vec![("tab", "next field"), ("⏎", "next, send on the button"), ("esc", "leave, keep the draft")],
+            Draft::Lines(_) => vec![("alt-⏎", "send"), ("⏎", "new line"), ("esc", "leave, keep the draft")],
+            Draft::Form(_) => vec![("tab", "next field"), ("shift-tab", "back"), ("⏎", "next, send on the button"), ("esc", "leave, keep the draft")],
         })
     }
 }
@@ -516,7 +516,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         (None, true, _) => match (refused, shape) {
             (Some(r), _) => (None, r, true),
             (None, Shape::Line) => (None, "enter sends · esc leaves".into(), false),
-            (None, Shape::Lines(_)) => (None, "enter sends · alt-enter starts a line · esc leaves".into(), false),
+            (None, Shape::Lines(_)) => (None, "alt-enter sends · esc leaves".into(), false),
             (None, Shape::Form) => (None, "tab moves on · esc leaves".into(), false),
         },
         (None, false, true) => (None, format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
@@ -759,14 +759,14 @@ mod tests {
     }
 
     #[test]
-    fn several_lines_take_alt_enter_and_a_paste_keeps_its_line_breaks() {
+    fn several_lines_take_enter_alt_enter_sends_and_a_paste_keeps_its_line_breaks() {
         let (b, mut e) = (lines(), Entry::default());
         e.start(&b, None);
         type_str(&mut e, "one");
-        assert_eq!(e.handle(&Event::Key(Key::Enter, Mods { alt: true, ..Mods::default() }), 0.0), Reply::Consumed);
+        assert_eq!(e.handle(&key(Key::Enter), 0.0), Reply::Consumed);
         assert_eq!(e.handle(&Event::Paste("two\r\nthree\tend\u{7}".into()), 0.0), Reply::Consumed);
         assert_eq!(e.value("q2"), Some(json!("one\ntwo\nthree    end")));
-        assert_eq!(e.handle(&key(Key::Enter), 0.0), Reply::Submit);
+        assert_eq!(e.handle(&Event::Key(Key::Enter, Mods { alt: true, ..Mods::default() }), 0.0), Reply::Submit);
         // one line takes a paste's breaks as blanks
         let (b, mut e) = (line(), Entry::default());
         e.start(&b, None);

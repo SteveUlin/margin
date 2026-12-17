@@ -58,21 +58,24 @@
 id = "Q1"
 ask = "In a multi-line text box, should Enter send what you typed, or start a new line?"
 why = "It is the default for every answer box in a margin pane; an app can still set it for one box."
-applied = "a"
-status = "open"
-where = "crates/vellum/src/controls.rs: TextArea::enter, EnterKey; the ignored spec open_enter_in_a_text_area asserts option b"
+applied = "b"
+status = "answered"
+answer = "b"
+answered = "2026-12-16"
+said = "Q1 ctrl enter instead of alt enter and ctrl enter sends, would this work well on a macbook? If not, go with alt instead but like the key combo to send. | ok alt enter it is"
+where = "crates/vellum/src/controls.rs: TextArea::enter, EnterKey (Newline is the default); the spec enter_starts_a_line_in_an_area_and_alt_enter_sends. Ctrl-Enter is not bound: a terminal without the kitty keyboard protocol sends it as Enter, and Ghostty keeps it for itself (ran 2026-12-16: nothing reaches the app). A terminal config that binds shift+enter to ESC CR (luna's Ghostty config does) turns Shift-Enter into Alt-Enter, so there it sends (ran 2026-12-16)."
 pictures = ["controls.text_area--focused--natural"]
 
 [[question.option]]
 key = "a"
 label = "Enter sends; Alt-Enter starts a new line"
-note = "What chat boxes do. A one-line answer needs one key. Shift-Enter and Ctrl-J also start a line."
+note = "What chat boxes do. A one-line answer needs one key."
 pictures = []
 
 [[question.option]]
 key = "b"
 label = "Enter starts a new line; Alt-Enter sends"
-note = "What an editor does. Safer for long answers, one more key for short ones."
+note = "What an editor does. Safer for long answers, one more key for short ones. Shift-Enter and Ctrl-J also start a line."
 pictures = []
 
 [[question]]
