@@ -539,7 +539,7 @@ fn draw_plot(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         "hist" => {
             let empty = Vec::new();
             let samples = raw.first().map(|s| &s.1).unwrap_or(&empty);
-            picture = Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut g, r, &st, g0, clip);
+            picture = Histogram::new(samples).marker(Marker::Median).color(color_of_or(&raw, &st, 0)).draw(&mut g.pen(g0, clip), r, &st);
         }
         _ => {
             let series: Vec<Series> = raw.iter().enumerate().map(|(i, s)| Series::new(&s.0, &s.1).color(color_of(i))).collect();

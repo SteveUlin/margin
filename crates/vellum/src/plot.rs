@@ -2330,11 +2330,11 @@ impl<'a> Histogram<'a> {
         }
     }
 
-    /// Draw into `r` on `ground`. With [`Marks::Pixels`] the columns are the returned
+    /// Draw into `r` on the pen's ground. With [`Marks::Pixels`] the columns are the returned
     /// [`Picture`]; `None` when everything drawn is in the grid.
-    pub fn draw(&self, g: &mut Grid, r: Rect, st: &PlotStyle, ground: Rgb, clip: Rect) -> Option<Picture> {
+    pub fn draw(&self, pen: &mut Pen, r: Rect, st: &PlotStyle) -> Option<Picture> {
         let r = cap(r);
-        let mut pen = Pen::new(g, r, ground, clip);
+        let mut pen = Pen::new(pen.g, r, pen.ground, pen.clip);
         if r.is_empty() {
             return None;
         }
@@ -3176,7 +3176,7 @@ mod tests {
         let s = st();
         let spread: Vec<f64> = (0..200).map(|i| ((i * 37 % 100) as f64 / 10.0 + (i * 53 % 100) as f64 / 10.0) / 2.0).collect();
         assert_eq!(
-            render(34, 7, |g, a| Histogram::new(&spread).marker(Marker::Mean).draw(g, a, &s, BG, a)),
+            render(34, 7, |g, a| Histogram::new(&spread).marker(Marker::Mean).draw(&mut g.pen(BG, a), a, &s)),
             [
                 "40🭾            ▁▁▁▃▃▃",
                 "  ▕            ██████▄▄▄",
@@ -3189,20 +3189,20 @@ mod tests {
         );
         let samples = [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 9.0];
         assert_eq!(
-            render(24, 5, |g, a| Histogram::new(&samples).bins(9).marker(Marker::Median).draw(g, a, &s, BG, a)),
+            render(24, 5, |g, a| Histogram::new(&samples).bins(9).marker(Marker::Median).draw(&mut g.pen(BG, a), a, &s)),
             ["4🭾    ██", "3🭾  ████", "2🭾████████", "1🭾██████████      ██", "  1   ▲3           9"]
         );
         // a marker near the right end keeps its glyph on its column: the value moves left of it
         let skew = [0.0, 10.0, 10.0, 10.0];
-        let rows = render(22, 4, |g, a| Histogram::new(&skew).bins(10).marker(Marker::Median).labels(false, true).draw(g, a, &s, BG, a));
+        let rows = render(22, 4, |g, a| Histogram::new(&skew).bins(10).marker(Marker::Median).labels(false, true).draw(&mut g.pen(BG, a), a, &s));
         assert_eq!(rows[3], "0                10▲");
         // one distinct value, one row, no samples
         assert_eq!(
-            render(24, 4, |g, a| Histogram::new(&[5.0; 3]).marker(Marker::Mean).draw(g, a, &s, BG, a)),
+            render(24, 4, |g, a| Histogram::new(&[5.0; 3]).marker(Marker::Mean).draw(&mut g.pen(BG, a), a, &s)),
             ["3🭾       ███████", "2🭾       ███████", "1🭾       ███████", "  4.5       ▲5      5.5"]
         );
-        assert_eq!(render(24, 1, |g, a| Histogram::new(&samples).bins(8).draw(g, a, &s, BG, a)), ["▅▅▅▆▆▆███▅▅▅▃▃▃▁▁▁▁▁▁▃▃▃"]);
-        assert_eq!(render(12, 2, |g, a| Histogram::new(&[f64::NAN]).draw(g, a, &s, BG, a)), ["  no data", ""]);
+        assert_eq!(render(24, 1, |g, a| Histogram::new(&samples).bins(8).draw(&mut g.pen(BG, a), a, &s)), ["▅▅▅▆▆▆███▅▅▅▃▃▃▁▁▁▁▁▁▃▃▃"]);
+        assert_eq!(render(12, 2, |g, a| Histogram::new(&[f64::NAN]).draw(&mut g.pen(BG, a), a, &s)), ["  no data", ""]);
     }
 
     #[test]
@@ -3349,7 +3349,7 @@ mod tests {
                         x_labels: n.is_multiple_of(2),
                         color: None,
                     }
-                    .draw(g, r, s, BG, clip)
+                    .draw(&mut g.pen(BG, clip), r, s)
                     .map(|p| check_picture(&p, r, clip, s))
                 }),
             ),
@@ -3486,7 +3486,7 @@ mod tests {
                 0 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &st()),
                 1 => LinePlot::new(&series).draw(&mut g.pen(BG, a), a, &blocks()),
                 2 => ColumnChart::new(&bars).draw(&mut g.pen(BG, a), a, &st()),
-                3 => Histogram::new(&values).draw(g, a, &st(), BG, a),
+                3 => Histogram::new(&values).draw(&mut g.pen(BG, a), a, &st()),
                 _ => Scatter::new(&points).draw(g, a, &st(), BG, a),
             });
             let what = format!("case {case}: plot {kind} at {w}x{h} of {values:?} drew\n{}", rows.join("\n"));
@@ -3672,7 +3672,7 @@ mod tests {
             let a = g.area();
             LinePlot::new(&[Series::new("p99", &LAT)]).fill(true).x(XAxis::Index).draw(&mut g.pen(BG, a), r, &s);
             ColumnChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
-            Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g, r, &s, BG, a);
+            Histogram::new(&LAT).marker(Marker::Mean).draw(&mut g.pen(BG, a), r, &s);
             Scatter::new(&[(0.0, 0.0), (1.0, 1.0)]).draw(&mut g, r, &s, BG, a);
             BarChart::new(&bars).draw(&mut g.pen(BG, a), r, &s);
             Heatmap::new(&[("web", &LAT)]).draw(&mut g, r, &s, BG, a);

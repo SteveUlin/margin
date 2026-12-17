@@ -576,7 +576,7 @@ mod tests {
         let s = pixels();
         let mut g = Grid::new(30, 6);
         let a = g.area();
-        let p = Histogram::new(&LAT).bins(6).marker(Marker::Median).draw(&mut g, a, &s, BG, a).unwrap();
+        let p = Histogram::new(&LAT).bins(6).marker(Marker::Median).draw(&mut g.pen(BG, a), a, &s).unwrap();
         assert_eq!(g.to_text().lines().last().unwrap(), "   12 ▲17                45");
         assert_eq!(ink(&p, s.series[0]), ["", "████", "████", "████▒▒▒▒▒▒▒▒        ▒▒▒▒", "▒██▒▒██▒▒██▒▒▒▒▒▒▒▒▒▒██▒"]);
 
