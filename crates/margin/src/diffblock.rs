@@ -577,7 +577,6 @@ mod tests {
             pulse_period: 2.4,
             pulse_breaths: 0.0,
             mouse: false,
-            hover: None,
             flog: false,
             entry: None,
             linked: true,

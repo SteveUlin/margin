@@ -127,7 +127,7 @@ fn list_item(l: &str) -> Option<(usize, String, Option<bool>)> {
 fn heading(l: &str) -> Option<(usize, &str)> {
     let n = l.chars().take_while(|&c| c == '#').count();
     // (a closing run of #s is decoration)
-    (n >= 1 && n <= 6 && l[n..].starts_with(' ')).then(|| (n, l[n + 1..].trim().trim_end_matches('#').trim_end()))
+    ((1..=6).contains(&n) && l[n..].starts_with(' ')).then(|| (n, l[n + 1..].trim().trim_end_matches('#').trim_end()))
 }
 
 /// A line that opens a code fence: its marker and length (``` or ~~~, three or more).

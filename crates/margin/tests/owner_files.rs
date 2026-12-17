@@ -300,7 +300,7 @@ fn an_old_single_file_board_migrates_on_the_first_owner_write() {
     assert!(!t.ok(&["doctor"], "").contains("still in doc.json"));
     // unclaimed rows are ordinary layout, and a base taken before the move still holds
     assert_eq!(t.ok(&["set", "old", "jj-1", "text=mine", "--base-rev", "41"], "").trim(), "old rev 42");
-    assert_eq!(t.ok(&["act", "old", "pr-1", "open"], "").trim().parse::<u64>().is_ok(), true);
+    assert!(t.ok(&["act", "old", "pr-1", "open"], "").trim().parse::<u64>().is_ok());
     // `doctor --fix` is the same move, for a board nobody writes
     let t2 = Tmp::new("migrate3");
     let before = old_board(&t2);

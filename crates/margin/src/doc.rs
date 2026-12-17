@@ -1091,7 +1091,7 @@ impl Doc {
         v
     }
 
-    fn find_mut<'a>(bs: &'a mut Vec<Block>, id: &str) -> Option<&'a mut Block> {
+    fn find_mut<'a>(bs: &'a mut [Block], id: &str) -> Option<&'a mut Block> {
         for b in bs.iter_mut() {
             if b.id == id {
                 return Some(b);

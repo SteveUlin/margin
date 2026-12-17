@@ -1727,7 +1727,6 @@ impl Pane {
         old.drag = None;
         old.keys.reset();
         old.scene.pending_keys.clear();
-        old.scene.hover = None;
         self.active = i;
         let new = self.lv();
         // its time on screen starts now
@@ -1891,6 +1890,8 @@ impl Pane {
     }
 
     /// A tab's board appeared or went since the watches were built.
+    // every tab's flag is taken, so `any`, which stops at the first true, would leave the rest set
+    #[allow(clippy::unnecessary_fold)]
     fn take_rewatch(&mut self) -> bool {
         self.tabs.iter_mut().fold(false, |any, l| std::mem::take(&mut l.rewatch) || any)
     }
@@ -2446,7 +2447,6 @@ impl App for PaneApp {
                 }
                 self.pn.focus_changed(f, self.cfg.wall());
             }
-            Event::Mouse { kind: MouseKind::Move, x, y, .. } => lv.scene.hover = lv.scene.row_at(x, y).map(String::from),
             // the wheel scrolls what it is over: the detail panel, or the list
             Event::Mouse { kind: MouseKind::WheelDown, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(3),
             Event::Mouse { kind: MouseKind::WheelUp, x, y, .. } if lv.scene.in_detail(x, y) => lv.scene.detail_scroll_by(-3),
@@ -3220,7 +3220,7 @@ mod action_tests {
         // off the table only the board's action is on offer
         lv.scene.focus = Some("note".into());
         assert!(!lv.action_key('e', 1.0) && lv.action_key('u', 1.0));
-        let kinds: Vec<(String, String)> = st.events().into_iter().filter(|e| crate::store::is_action(e)).map(|e| (e.kind, e.id)).collect();
+        let kinds: Vec<(String, String)> = st.events().into_iter().filter(crate::store::is_action).map(|e| (e.kind, e.id)).collect();
         assert_eq!(
             kinds,
             [("ci.retry", "job-1"), ("ci.cancel", "job-2"), ("ci.retry", "job-2"), ("ci.refresh", "job-2"), ("ci.refresh", "note")]

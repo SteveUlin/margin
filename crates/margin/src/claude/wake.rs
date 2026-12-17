@@ -35,9 +35,9 @@ fn dir() -> PathBuf {
     {
         // a test never reads or writes the real runtime directory: its own (`temp_runtime`),
         // else one of this test thread's, which nothing else fills
-        return TEST_DIR
+        TEST_DIR
             .with(|d| d.borrow().clone())
-            .unwrap_or_else(|| std::env::temp_dir().join(format!("margin-test-run-{}-{:?}", std::process::id(), std::thread::current().id())));
+            .unwrap_or_else(|| std::env::temp_dir().join(format!("margin-test-run-{}-{:?}", std::process::id(), std::thread::current().id())))
     }
     #[cfg(not(test))]
     {

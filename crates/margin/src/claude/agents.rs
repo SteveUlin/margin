@@ -62,6 +62,7 @@ pub struct Step {
 }
 
 impl Agent {
+    #[cfg(test)]
     pub fn tool_count(&self) -> u32 {
         self.tools.values().sum()
     }
@@ -192,14 +193,6 @@ pub fn for_pane(st: &crate::store::Store, art: &str, now: f64) -> Vec<Group> {
         a.progress = held.as_ref().and_then(|(d, s)| a.plan_progress(d, s));
     }
     out
-}
-
-/// An agent parsed from transcript lines, for tests elsewhere that need a real phase.
-#[cfg(test)]
-pub fn parsed_for_test(description: &str, transcript: &str) -> Agent {
-    let mut a = Agent { description: description.into(), ..Default::default() };
-    a.ingest(transcript);
-    a
 }
 
 impl Agent {
@@ -474,6 +467,7 @@ impl Agent {
 
     /// `plan_progress` for a plan in any artifact of the store, loading it. For the pane's own
     /// artifact prefer `plan_progress` with the document already in hand.
+    #[cfg(test)]
     pub fn plan_progress_in(&self, st: &crate::store::Store) -> Option<Progress> {
         let (art, _) = self.plan.as_ref()?;
         self.plan_progress(&st.load(art).ok()?, &st.state(art))
@@ -552,7 +546,7 @@ impl Track {
         let count = |p: Phase| self.votes.iter().filter(|v| **v == p).count();
         let mut tally: Vec<(usize, Phase)> =
             [Phase::Planning, Phase::Coding, Phase::Testing, Phase::Reviewing].into_iter().map(|p| (count(p), p)).collect();
-        tally.sort_by(|a, b| b.0.cmp(&a.0));
+        tally.sort_by_key(|t| std::cmp::Reverse(t.0));
         if tally[0].0 > tally[1].0 {
             self.phase = tally[0].1;
         }

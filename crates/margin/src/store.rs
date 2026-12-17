@@ -393,7 +393,7 @@ fn cached<T: for<'a> Deserialize<'a> + 'static>(p: &Path, fresh: bool) -> Result
 
 // ------------------------------------------------------------------ layout + owned = the board
 
-fn find_block_mut<'a>(bs: &'a mut Vec<Block>, id: &str) -> Option<&'a mut Block> {
+fn find_block_mut<'a>(bs: &'a mut [Block], id: &str) -> Option<&'a mut Block> {
     for b in bs.iter_mut() {
         if b.id == id {
             return Some(b);
@@ -2182,6 +2182,8 @@ impl Store {
         (0..=EVENTS_KEEP).flat_map(|n| parse_events(&fs::read(self.events_gen(n)).unwrap_or_default())).map(|e| e.seq).max().unwrap_or(0)
     }
 
+    // each argument is a field of the event it writes
+    #[allow(clippy::too_many_arguments)]
     fn append_event_locked(&self, a: &str, id: &str, kind: &str, value: Value, by: &str, via: &str, rev: u64) -> Result<Event, String> {
         let path = self.events_path();
         let mut len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -2630,7 +2632,7 @@ pub mod tests {
         let s = temp_store();
         assert_eq!(s.put(plan(), None).unwrap(), 1);
         let set = Op::Set { id: "t1".into(), field: "note".into(), value: json!("x") };
-        assert_eq!(s.patch("plan", &[set.clone()], Some(1)).unwrap(), 2);
+        assert_eq!(s.patch("plan", std::slice::from_ref(&set), Some(1)).unwrap(), 2);
         let e = s.patch("plan", &[set], Some(1)).unwrap_err();
         assert!(e.contains("stale base"), "{e}");
         assert!(!s.art("plan").join("history.jsonl").exists(), "old revisions are not kept");
@@ -2769,7 +2771,7 @@ pub mod tests {
             "within two edits, no further"
         );
         let set = Op::Set { id: "t1".into(), field: "text".into(), value: json!("x") };
-        assert_eq!(s.patch("scratch", &[set.clone()], None).unwrap_err(), plain);
+        assert_eq!(s.patch("scratch", std::slice::from_ref(&set), None).unwrap_err(), plain);
         assert_eq!(s.replace(Doc::empty("scratch"), None).unwrap_err(), plain);
         assert_eq!(s.load("scratch").unwrap_err(), plain);
         assert_eq!(s.archive("scratch").unwrap_err(), plain);
@@ -2885,7 +2887,7 @@ pub mod tests {
         let e = s.load("plan").unwrap_err();
         assert!(e.contains("version 2") && e.contains("doc.json"), "{e}");
         let set = Op::Set { id: "t1".into(), field: "text".into(), value: json!("x") };
-        assert!(s.patch("plan", &[set.clone()], None).is_err());
+        assert!(s.patch("plan", std::slice::from_ref(&set), None).is_err());
         assert!(s.replace(plan(), None).is_err());
         assert!(s.put(plan(), None).is_err(), "a put over it would reset what it can't read");
         assert!(s.decide("plan", "Q1", "pick", json!("mcp"), "select", None).is_err());
@@ -3275,7 +3277,7 @@ pub mod tests {
         assert_eq!((kids(&d, "jobs").len(), kids(&d, "top")), (5, vec!["intro", "f-1"]));
         // the assistant read rev 1 before all of that: its edit still applies
         let set = Op::Set { id: "note".into(), field: "text".into(), value: json!("edited") };
-        assert_eq!(s.patch("dash", &[set.clone()], Some(1)).unwrap(), 2);
+        assert_eq!(s.patch("dash", std::slice::from_ref(&set), Some(1)).unwrap(), 2);
         assert!(s.patch("dash", &[set], Some(1)).unwrap_err().contains("stale base"), "another layout write is what makes it stale");
         // each owner's file holds its own blocks and nobody else's
         let q: Owned = serde_json::from_str(&fs::read_to_string(s.art("dash").join("owned/owner.queue.json")).unwrap()).unwrap();
@@ -3755,13 +3757,17 @@ pub mod tests {
             std::thread::spawn(move || f(st)).join().unwrap()
         };
         let ops = tr("q-1", 2500);
-        other(Box::new(move |st| drop(st.apply_as("dash", "queue", &ops).unwrap())));
+        other(Box::new(move |st| {
+            st.apply_as("dash", "queue", &ops).unwrap();
+        }));
         assert_eq!(
             cost(&|| assert_eq!(reader.load("dash").unwrap().owned["owner:queue"].rev, 2)),
             (1, size("owned/owner.queue.json")),
             "one owner wrote: its file, alone"
         );
-        other(Box::new(|st| drop(st.patch("dash", &[Op::Set { id: "note".into(), field: "text".into(), value: json!("edited") }], None).unwrap())));
+        other(Box::new(|st| {
+            st.patch("dash", &[Op::Set { id: "note".into(), field: "text".into(), value: json!("edited") }], None).unwrap();
+        }));
         assert_eq!(cost(&|| assert_eq!(reader.load("dash").unwrap().rev, 2)), (1, size("doc.json")), "the layout changed: doc.json, alone");
         assert_eq!(cost(&|| drop(reader.load("dash").unwrap())), (0, 0));
         // a board nobody owns a part of costs its doc.json and no registry
@@ -3792,13 +3798,10 @@ pub mod tests {
         };
         let hs = vec![
             spawn(Box::new(|st, i| {
-                drop(
-                    st.apply_as("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}})))
-                        .unwrap(),
-                )
+                st.apply_as("dash", "queue", &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}}))).unwrap();
             })),
             spawn(Box::new(|st, i| {
-                drop(st.apply_as("dash", "ci", &line(json!({"type": "row", "id": format!("ci-{i}"), "text": "c", "parent": "top"}))).unwrap())
+                st.apply_as("dash", "ci", &line(json!({"type": "row", "id": format!("ci-{i}"), "text": "c", "parent": "top"}))).unwrap();
             })),
             spawn(Box::new(|st, i| {
                 let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
@@ -4001,20 +4004,15 @@ pub mod tests {
         };
         let hs = vec![
             spawn(Box::new(|st, i| {
-                drop(
-                    st.apply_as_replacing(
-                        "dash",
-                        "queue",
-                        &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}})),
-                    )
-                    .unwrap(),
+                st.apply_as_replacing(
+                    "dash",
+                    "queue",
+                    &line(json!({"type": "tr", "id": format!("q-{i}"), "parent": "jobs", "cells": {"name": "q"}})),
                 )
+                .unwrap();
             })),
             spawn(Box::new(|st, i| {
-                drop(
-                    st.apply_as("dash", "ci", &line(json!({"type": "tr", "id": format!("ci-{i}"), "parent": "jobs", "cells": {"name": "c"}})))
-                        .unwrap(),
-                )
+                st.apply_as("dash", "ci", &line(json!({"type": "tr", "id": format!("ci-{i}"), "parent": "jobs", "cells": {"name": "c"}}))).unwrap();
             })),
         ];
         hs.into_iter().for_each(|h| h.join().unwrap());

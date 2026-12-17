@@ -71,6 +71,8 @@ pub fn short(verb: &str, id: &str, value: Option<&str>) -> String {
     }
 }
 
+// one Outcome a selection, returned and matched at once: boxing the Event would save nothing
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Applied(Event),
@@ -113,10 +115,8 @@ pub fn resolve(tok: &Token) -> Option<(Store, String)> {
             None => st.list(),
         };
         for d in docs {
-            if d.find(&tok.id).is_some() || (tok.verb == "open" && d.id == tok.id) {
-                if best.as_ref().map(|b| d.updated > b.0).unwrap_or(true) {
-                    best = Some((d.updated.clone(), p.clone(), d.id.clone()));
-                }
+            if (d.find(&tok.id).is_some() || (tok.verb == "open" && d.id == tok.id)) && best.as_ref().map(|b| d.updated > b.0).unwrap_or(true) {
+                best = Some((d.updated.clone(), p.clone(), d.id.clone()));
             }
         }
         // an explicit project hint wins as soon as it matches
@@ -486,10 +486,8 @@ pub fn client_ttys() -> Vec<String> {
         for pid in procs.split("pid=").skip(1).filter_map(|s| s.split(',').next()) {
             if let Ok(t) = std::fs::read_link(format!("/proc/{pid}/fd/0")) {
                 let t = t.to_string_lossy().into_owned();
-                if t.starts_with("/dev/pts/") || t.starts_with("/dev/tty") {
-                    if !ttys.contains(&t) {
-                        ttys.push(t);
-                    }
+                if (t.starts_with("/dev/pts/") || t.starts_with("/dev/tty")) && !ttys.contains(&t) {
+                    ttys.push(t);
                 }
             }
         }

@@ -192,8 +192,7 @@ mod tests {
     use super::*;
     #[test]
     fn pick_follows_config_then_env() {
-        let mut c = Config::default();
-        c.host = "plain".into();
+        let mut c = Config { host: "plain".into(), ..Config::default() };
         assert_eq!(pick(&c, Some("s")).name(), "plain");
         c.host = "zellij".into();
         assert_eq!(pick(&c, None).name(), "zellij");

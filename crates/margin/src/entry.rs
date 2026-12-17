@@ -351,6 +351,7 @@ impl Entry {
     /// Before a frame: drafts learn the width they are drawn at, a draft whose block changed
     /// under it is rebuilt around what it held, and one whose block went (or stopped taking
     /// text) goes with it. Typing lasts only while its card holds the focus.
+    #[cfg(test)]
     pub fn fit(&mut self, doc: &Doc, focus: Option<&str>, pane_focused: bool, w: u16) {
         self.fit_in(doc, focus, pane_focused, |_| w)
     }
@@ -733,7 +734,6 @@ mod tests {
             pulse_period: 2.4,
             pulse_breaths: 0.0,
             mouse: true,
-            hover: None,
             flog: false,
             entry,
             linked: true,
@@ -1053,7 +1053,7 @@ mod tests {
             let mut e = Entry::default();
             e.start(b, None);
             for _ in 0..rnd(30) {
-                let m = Mods { ctrl: rnd(5) == 0, alt: rnd(6) == 0, shift: rnd(6) == 0, ..Mods::default() };
+                let m = Mods { ctrl: rnd(5) == 0, alt: rnd(6) == 0, shift: rnd(6) == 0 };
                 match e.handle(&Event::Key(keys[rnd(keys.len() as u64) as usize], m), 0.0) {
                     Reply::Cancel => e.leave(),
                     Reply::Submit => assert!(e.value(&b.id).is_some()),

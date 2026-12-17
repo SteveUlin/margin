@@ -166,11 +166,7 @@ pub fn pending(all: &[Event], from: u64, now: f64, settle: f64) -> (Vec<Event>, 
         last.push(e);
     }
     let heard = |e: &Event| {
-        all.iter()
-            .filter(|x| x.seq <= from)
-            .filter(mine)
-            .filter(|x| x.artifact == e.artifact && x.id == e.id && family(&x.kind) == family(&e.kind))
-            .last()
+        all.iter().filter(|x| x.seq <= from).filter(mine).rfind(|x| x.artifact == e.artifact && x.id == e.id && family(&x.kind) == family(&e.kind))
     };
     let net = last
         .into_iter()
@@ -402,7 +398,7 @@ pub fn run(kind: &str) -> Result<(), String> {
         ("post-tool", Some(l)) => {
             let tool = v["tool_name"].as_str().unwrap_or("");
             let n = link::tick(&st, l, link::is_pane_write(tool, &v["tool_input"]));
-            if n == link::STALE || (n > link::STALE && (n - link::STALE) % link::STALE_AGAIN == 0) {
+            if n == link::STALE || (n > link::STALE && (n - link::STALE).is_multiple_of(link::STALE_AGAIN)) {
                 lines.push(format!(
                     "margin: {n} tool calls since you last wrote to your pane ({}); update it as you go (chain the write onto your next real step)",
                     l.art

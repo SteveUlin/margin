@@ -188,6 +188,27 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// The store for a working directory (hooks get `cwd` from Claude Code, not from the process).
+pub fn project_store_for(cwd: &std::path::Path) -> crate::store::Store {
+    crate::store::Store::new(crate::store::default_home(), crate::store::project_for(cwd))
+}
+
+/// How to name this binary in a command sulin runs by hand: `margin` when a `margin` is on PATH,
+/// else this executable's absolute path (a dev build outside the repo's direnv printed a
+/// `margin view …` that the shell couldn't find).
+pub fn self_cmd() -> String {
+    let on_path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("margin").is_file())).unwrap_or(false);
+    if on_path {
+        return "margin".into();
+    }
+    std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_else(|_| "margin".into())
+}
+
+/// The format version doc.json and events.jsonl carry (`"v": 1`); a missing `v` reads as 1.
+pub fn v1() -> u64 {
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,25 +251,4 @@ mod tests {
             assert_eq!(glob_match(p, s), want, "{p} {s}");
         }
     }
-}
-
-/// The store for a working directory (hooks get `cwd` from Claude Code, not from the process).
-pub fn project_store_for(cwd: &std::path::Path) -> crate::store::Store {
-    crate::store::Store::new(crate::store::default_home(), crate::store::project_for(cwd))
-}
-
-/// How to name this binary in a command sulin runs by hand: `margin` when a `margin` is on PATH,
-/// else this executable's absolute path (a dev build outside the repo's direnv printed a
-/// `margin view …` that the shell couldn't find).
-pub fn self_cmd() -> String {
-    let on_path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("margin").is_file())).unwrap_or(false);
-    if on_path {
-        return "margin".into();
-    }
-    std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_else(|_| "margin".into())
-}
-
-/// The format version doc.json and events.jsonl carry (`"v": 1`); a missing `v` reads as 1.
-pub fn v1() -> u64 {
-    1
 }

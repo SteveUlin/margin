@@ -22,7 +22,6 @@ pub struct Pane {
     pub title: String,
     pub tab_id: u64,
     pub is_floating: bool,
-    pub is_focused: bool,
     pub exited: bool,
 }
 
@@ -73,7 +72,6 @@ pub fn list_panes(sess: &str) -> Result<Vec<Pane>, String> {
                     title: p["title"].as_str().unwrap_or("").to_string(),
                     tab_id: p["tab_id"].as_u64().unwrap_or(0),
                     is_floating: p["is_floating"].as_bool().unwrap_or(false),
-                    is_focused: p["is_focused"].as_bool().unwrap_or(false),
                     exited: p["exited"].as_bool().unwrap_or(false),
                 })
                 .collect()

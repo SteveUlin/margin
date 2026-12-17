@@ -575,7 +575,7 @@ mod tests {
             {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook stop", "timeout": 5}]},
             {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": 3600}]}])
         );
-        assert!(rewake::DEADLINE < 3600.0, "the watcher leaves before Claude Code would kill it");
+        const { assert!(rewake::DEADLINE < 3600.0, "the watcher leaves before Claude Code would kill it") };
         assert!(!o.claude_dir.join("settings.json.bak").exists(), "nothing to back up on a fresh machine");
         done(&o);
     }

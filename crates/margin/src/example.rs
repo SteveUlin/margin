@@ -17,6 +17,8 @@ pub struct Example {
     pub script: &'static str,
     pub data: &'static str,
     /// The script's output for `data`: the handler's parts of `artifact`, line for line.
+    // only the tests read it: they check the handler's output against its sample board
+    #[cfg_attr(not(test), allow(dead_code))]
     pub out: &'static str,
     /// The id prefix the handler owns.
     pub owns: &'static str,

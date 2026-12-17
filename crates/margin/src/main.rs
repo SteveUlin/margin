@@ -6,6 +6,10 @@
 //! `claude` is one consumer of it, the Claude Code adapter: this file dispatches `margin claude …`
 //! to it and plugs it into the core's seam (`consumer.rs`) at start-up. No core module names it.
 
+// A tuple type here is local to a field or a binding with its parts named in the comment beside
+// it; an alias for each would name a type used once (12 places on 2026-12-17).
+#![allow(clippy::type_complexity)]
+
 mod app;
 mod claude;
 mod components;

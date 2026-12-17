@@ -49,7 +49,6 @@ icons! {
     BULB = "\u{f0eb}" => "✦",
     ROBOT = "\u{f06a9}" => "◈",
     USER = "\u{f007}" => "☺",
-    EYE = "\u{f06e}" => "◎",
     HOURGLASS = "\u{f252}" => "⧗",
     RIGHT = "\u{f054}" => "▸",
     DOWN = "\u{f078}" => "▼",
@@ -200,8 +199,6 @@ pub struct Ctx<'a> {
     /// Mouse reporting is on: a click on a section header folds it, so the header needs no
     /// `mg:fold` token (that token is the double-click route when Zellij owns the mouse).
     pub mouse: bool,
-    /// The block under the pointer (mouse mode), so its buttons can show.
-    pub hover: Option<&'a str>,
     /// Draw graphs in Flog symbols (config graph_glyphs = "flog"), else box-drawing.
     pub flog: bool,
     /// What sulin is typing into the cards that take text (entry.rs); `None` where nothing can
@@ -317,10 +314,8 @@ pub fn default_folded(state: &State, b: &Block) -> bool {
                 open = true;
             }
         }
-        "question" => {
-            if !state.decisions.contains_key(&c.id) && !c.flag("applied") {
-                open = true;
-            }
+        "question" if !state.decisions.contains_key(&c.id) && !c.flag("applied") => {
+            open = true;
         }
         _ => {}
     });
@@ -898,8 +893,8 @@ fn inline_toks(s: &str, out: &mut Vec<Tok>) {
             }
         }
         // `~[3 5 2 9]` (or `~[3,5,2,9|orange]`): a sparkline in the line of text, one cell a value
-        if rest.starts_with("~[") {
-            if let Some((cells, color, len)) = rest[2..].find(']').and_then(|e| inline_spark(&rest[2..2 + e]).map(|(c, col)| (c, col, 2 + e + 1))) {
+        if let Some(spark) = rest.strip_prefix("~[") {
+            if let Some((cells, color, len)) = spark.find(']').and_then(|e| inline_spark(&spark[..e]).map(|(c, col)| (c, col, 2 + e + 1))) {
                 flush(&mut plain, out);
                 out.push((cells, Span::Who(color), None));
                 i += len;
@@ -2097,6 +2092,8 @@ pub fn progress_counts(doc: &Doc, cx: &Ctx, b: &Block) -> (usize, usize) {
 
 /// A settled decision: its text wrapped with markup, the answer after it (on its own line when
 /// the last one has no room), and who decided, with the time, at the first line's right.
+// waits on the pen migration
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Option<(&str, bool)>, by_you: bool, at: Option<&str>, w: u16) -> Grid {
     let p = cx.p;
     let g0 = p.bg0;
@@ -2728,9 +2725,6 @@ enum Total {
     Diff(u64, u64),
 }
 
-/// The functions a column's `total` can name (doc.rs checks the word).
-pub const TOTAL_FNS: &[&str] = &["sum", "count", "avg", "min", "max"];
-
 /// Does a table end in a totals row? It does when it has rows and a column asks for a total
 /// or the table gives a cell in `totals`.
 pub fn has_totals(t: &Block) -> bool {
@@ -2775,7 +2769,7 @@ fn number_printed(n: f64, frac: usize, grouped: bool) -> String {
     format!("{}{out}{}", if n < 0.0 { "-" } else { "" }, tail.map(|f| format!(".{f}")).unwrap_or_default())
 }
 
-/// What a column of `kind` comes to under `func` (one of `TOTAL_FNS`) over its rows' cells.
+/// What a column of `kind` comes to under `func` (one of `doc::TOTAL_FNS`) over its rows' cells.
 /// `count` counts the cells that hold something, in any column. The others read the cells
 /// that are numbers (a cell of other text is passed over) and print the result as the column
 /// prints its numbers: the longest fraction among them (an average: at least one digit), their
@@ -3953,7 +3947,6 @@ mod dash_tests {
             pulse_period: 2.4,
             pulse_breaths: 0.0,
             mouse,
-            hover: None,
             flog: false,
             entry: None,
             linked: true,
@@ -4492,7 +4485,7 @@ mod dash_tests {
     /// strips still end in one column), dim, red when the newest run failed, inside the column.
     #[test]
     fn a_runs_column_can_end_in_its_failure_count() {
-        let fails: Vec<&str> = std::iter::repeat("ok").take(11).chain(["fail"]).collect();
+        let fails: Vec<&str> = std::iter::repeat_n("ok", 11).chain(["fail"]).collect();
         // a revision per table: the layout cache goes by the doc's address and revision, and the
         // second doc may be allocated where the first was (it was, in the nix build's sandbox)
         let table = |summary: bool| {
@@ -5020,7 +5013,6 @@ mod note_tests {
             pulse_period: 2.4,
             pulse_breaths: 0.0,
             mouse: true,
-            hover: None,
             flog: false,
             entry: None,
             linked: true,
@@ -5419,7 +5411,7 @@ mod note_tests {
 
     #[test]
     fn italic_strike_and_link_spans() {
-        let m = |s: &str| markup(s).into_iter().map(|(t, sp)| (t, sp)).collect::<Vec<_>>();
+        let m = |s: &str| markup(s).into_iter().collect::<Vec<_>>();
         let own = |v: &[(&str, Span)]| v.iter().map(|(t, sp)| (t.to_string(), *sp)).collect::<Vec<_>>();
         assert_eq!(
             m("*a* _b_ ~~c~~ ***d***"),
@@ -5715,7 +5707,6 @@ mod variant_tests {
             pulse_period: 2.4,
             pulse_breaths: 0.0,
             mouse: true,
-            hover: None,
             flog: false,
             entry: None,
             linked: true,

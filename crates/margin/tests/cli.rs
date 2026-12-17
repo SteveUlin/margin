@@ -1630,7 +1630,7 @@ fn no_feed_command_and_no_help_that_mentions_one() {
             assert!(!words.split(|c: char| !c.is_alphanumeric()).any(|w| w == "feed" || w == "feeds"), "{what} mentions a feed: {line}");
         }
     }
-    assert!(run(&["help", "feeds"]).0 == false, "the feeds topic is gone");
+    assert!(!run(&["help", "feeds"]).0, "the feeds topic is gone");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
 }

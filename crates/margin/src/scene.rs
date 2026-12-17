@@ -498,8 +498,6 @@ pub struct Scene {
     /// Boxes drawn over the list this frame (toasts), each with its token. A click inside one is
     /// its own, whatever button lies underneath.
     overlays: Vec<(Rect, String)>,
-    /// The block under the pointer, when mouse reporting is on.
-    pub hover: Option<String>,
     /// Screen row where the scrolled list starts (below the title bar), for mapping clicks.
     pub view_top: u16,
     pub view_h: u16,
@@ -605,7 +603,6 @@ impl Scene {
             hits: Vec::new(),
             stuck: Vec::new(),
             overlays: Vec::new(),
-            hover: None,
             view_h: 0,
             total_h: 0,
             help_open: false,
@@ -735,6 +732,8 @@ impl Scene {
         self.anchor = v.anchor.clone().map(|a| (a, v.anchor_off));
     }
 
+    // the frame's inputs, passed straight through from its one caller; a struct for them would be built once and taken apart once
+    #[allow(clippy::too_many_arguments)]
     fn flatten(&mut self, doc: &Doc, view: &View, state: &State, now: f64, m: Motion, first_frame: bool, delivered: u64) -> Vec<Item> {
         let t = self.retained.timings;
         // which blocks are logically visible (not inside a folded section)
@@ -1162,7 +1161,7 @@ impl Scene {
             // boxes stack tight, and the folded one ends in its own border) and as the first
             // item of the board
             let under_parent = inp.doc.find(&prev_id).map(|pb| pb.kind == "section" && pb.children.iter().any(|c| c.id == it.id)).unwrap_or(false);
-            let after_folded = std::mem::replace(&mut prev_folded_end, Some(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid))));
+            let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
             let box_gap = after_folded == Some(false) && !under_parent;
             prev_id.clone_from(&it.id);
             if boxed {
@@ -1476,11 +1475,11 @@ impl Scene {
                     // the word on a row with no plan, after the plan's count on a row with one
                     // (the columns stay where they are), and only where the row has the room
                     let why = ag.waiting_why(inp.wall).map(|r| format!(" · {r}")).unwrap_or_default();
-                    let plan = ag.progress.as_ref().filter(|_| cols.count_x + cols.count_w + 1 <= edge);
+                    let plan = ag.progress.as_ref().filter(|_| cols.count_x + cols.count_w < edge);
                     let mut after_plan = "";
-                    if cols.phase_x + width(&word) as u16 + 1 <= edge {
+                    if cols.phase_x + (width(&word) as u16) < edge {
                         let x = gg.put(cols.phase_x, 0, &word, Style::fg(pc).on(p.bg0));
-                        if plan.is_none() && !why.is_empty() && x + width(&why) as u16 + 1 <= edge {
+                        if plan.is_none() && !why.is_empty() && x + (width(&why) as u16) < edge {
                             gg.put(x, 0, &why, Style::fg(p.grey1).on(p.bg0));
                         } else {
                             after_plan = &why;
@@ -1493,7 +1492,7 @@ impl Scene {
                         let x = gg.put(cols.bar_x, 0, &"▰".repeat(full), Style::fg(if pr.done >= pr.total { p.green } else { p.grey2 }).on(p.bg0));
                         gg.put(x, 0, &"▱".repeat(AGENT_BAR_W as usize - full), Style::fg(p.bg4).on(p.bg0));
                         let x = gg.put(cols.count_x, 0, &format!("{}/{}", pr.done, pr.total), Style::fg(p.grey2).on(p.bg0));
-                        if !after_plan.is_empty() && x + width(after_plan) as u16 + 1 <= edge {
+                        if !after_plan.is_empty() && x + (width(after_plan) as u16) < edge {
                             gg.put(x, 0, after_plan, Style::fg(p.grey1).on(p.bg0));
                         }
                     }
@@ -2405,7 +2404,6 @@ impl Scene {
             pulse_period: inp.cfg.pulse_period,
             pulse_breaths: inp.cfg.pulse_breaths,
             mouse: inp.mouse,
-            hover: self.hover.as_deref(),
             flog: inp.cfg.graph_glyphs == "flog",
             entry: Some(&self.entry),
             sorts: &inp.view.sorts,
@@ -2787,7 +2785,6 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
         pulse_period: 1.0,
         pulse_breaths: 0.0,
         mouse: false,
-        hover: None,
         flog: false,
         plots: Default::default(),
         entry: None,
@@ -2801,6 +2798,8 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
 /// glyph and text inside, the row it's about (if any) dim on the right. No countdown on show:
 /// it stays fully lit, then fades into the background over its last moments (sulin didn't like
 /// a draining edge, 2026-11-08).
+// waits on the pen migration
+#[allow(clippy::too_many_arguments)]
 fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast, left: f32, x: u16, y: u16, w: u16, style: &str, border: &str) {
     if w < 8 {
         return;
@@ -2813,7 +2812,7 @@ fn draw_toast(g: &mut Grid, p: &vellum::color::Palette, t: &crate::toast::Toast,
     };
     // the fade: the last ~20% of its time (1.5 s of 8) eases everything toward the background;
     // every style fades at the very end, "fade" shows nothing else
-    let fade = (1.0 - (left / 0.2).clamp(0.0, 1.0)) as f32;
+    let fade = 1.0 - (left / 0.2).clamp(0.0, 1.0);
     let errorish = t.level == "error";
     let dim = |c: vellum::color::Rgb| c.mix(p.bg0, fade * 0.9);
     let (col, fg_main, fg_dim) = (dim(col), dim(p.fg), dim(p.grey1));
@@ -2906,8 +2905,7 @@ fn live_activity(acts: &[crate::store::Activity], wall: f64) -> Option<(crate::s
     // a turn that ended stays "your turn" for an hour; a session silent mid-turn for 15 minutes is gone
     let fresh = |a: &&crate::store::Activity| a.state != "ended" && age(a) < if a.state == "idle" { 3600.0 } else { 900.0 };
     let agents = acts.iter().filter(|a| !a.agent.is_empty() && a.state != "idle" && age(a) < 300.0).count();
-    let main =
-        acts.iter().filter(|a| a.agent.is_empty()).find(fresh).or_else(|| acts.iter().filter(|a| !a.agent.is_empty() && age(a) < 300.0).next())?;
+    let main = acts.iter().filter(|a| a.agent.is_empty()).find(fresh).or_else(|| acts.iter().find(|a| !a.agent.is_empty() && age(a) < 300.0))?;
     let agents = if main.agent.is_empty() { agents } else { agents.saturating_sub(1) };
     Some((main.clone(), agents))
 }
@@ -3707,12 +3705,12 @@ mod tests {
         // slow clock ticks may remain (ages, fades); spinner frames (100 ms) must not
         for t in [5.0, 50.0] {
             let ms = sc.frame(&inp(t)).wake.timeout_ms(t);
-            assert!(ms < 0 || ms >= 1000, "woke in {ms} ms at t={t}");
+            assert!(!(0..1000).contains(&ms), "woke in {ms} ms at t={t}");
         }
     }
 
-    /// With the mouse on, a hovered todo shows next/skip/done buttons as click targets, and
-    /// nothing when not hovered.
+    /// With the mouse on, each todo shows the buttons its owner allows as click targets, no
+    /// hover needed.
     #[test]
     fn todo_controls_follow_who_owns_the_step() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
@@ -4003,8 +4001,8 @@ mod tests {
                 let edge = rows[top].iter().rposition(|&c| c == '╮').unwrap();
                 let bottom =
                     (top + 1..rows.len()).find(|&y| rows[y].get(edge) == Some(&'╯')).unwrap_or_else(|| panic!("card bottom at w={w}:\n{text}"));
-                for y in top + 1..bottom {
-                    assert_eq!(rows[y].get(edge), Some(&'│'), "row {y} overran the ring at w={w}:\n{text}");
+                for (y, row) in rows.iter().enumerate().take(bottom).skip(top + 1) {
+                    assert_eq!(row.get(edge), Some(&'│'), "row {y} overran the ring at w={w}:\n{text}");
                 }
                 assert!(text.contains(want), "status tail missing at w={w}:\n{text}");
             }
@@ -4372,7 +4370,7 @@ mod tests {
         sc.stopped = true; // the project's flag, up for some other board's session
         let acts = sc.present(crate::consumer::Presence::default());
         assert!(acts.is_empty() && !sc.linked && sc.consumer.is_empty() && sc.agents.is_empty() && sc.recap.is_none());
-        let mut text = |sc: &mut Scene, acts: &[crate::store::Activity], help: bool| {
+        let text = |sc: &mut Scene, acts: &[crate::store::Activity], help: bool| {
             sc.help_open = help;
             let inp = Input {
                 doc: &doc,
@@ -4634,7 +4632,7 @@ mod tests {
         // motion is on, and still nothing asks for a sub-second frame: its glyph does not spin
         for now in [5.0, 50.0] {
             let ms = agents_frame(&mut sc, now, wall, 80).wake.timeout_ms(now);
-            assert!(ms < 0 || ms >= 1000, "woke in {ms} ms at t={now}");
+            assert!(!(0..1000).contains(&ms), "woke in {ms} ms at t={now}");
         }
     }
 
@@ -5177,7 +5175,7 @@ mod tests {
         let tab = |t: &str, needs: bool| crate::tabs::TabInfo { art: t.into(), title: t.into(), needs, ..Default::default() };
         let mut sc = Scene::new(&cfg);
         sc.tabs = vec![tab("tour", false), tab("PR reviews", true), tab("goal", false)];
-        let mut frame = |sc: &mut Scene, w: u16| {
+        let frame = |sc: &mut Scene, w: u16| {
             let inp = Input {
                 doc: &doc,
                 state: &state,
@@ -5280,7 +5278,7 @@ mod tests {
         .unwrap();
         let mut view = View { seen_at: "2026-11-06T10:00:00Z".into(), ..View::default() };
         let mut sc = Scene::new(&cfg);
-        let mut frame = |sc: &mut Scene, doc: &Doc, view: &View, now: f64| {
+        let frame = |sc: &mut Scene, doc: &Doc, view: &View, now: f64| {
             let inp = Input {
                 doc,
                 state: &state,
@@ -5368,7 +5366,7 @@ mod tests {
         let mut view = View { detail: true, ..View::default() };
         let mut sc = Scene::new(&cfg);
         sc.focus = Some("r1".into());
-        let mut frame = |sc: &mut Scene, view: &View, w: u16, now: f64| {
+        let frame = |sc: &mut Scene, view: &View, w: u16, now: f64| {
             let inp = Input {
                 doc: &doc,
                 state: &state,
