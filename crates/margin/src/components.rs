@@ -3531,7 +3531,7 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
     let Some(card) = &lay.cards else {
         let mut g = new_grid(w, 2, g0);
         let a = g.area();
-        widgets::table_footer(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &cells, &th, g0, a);
+        widgets::table_footer(&mut g.pen(g0, a), lay.ind, 0, &lay.cols, &lay.slots, &cells, &th);
         return Drawn { grid: Some(g), ..Default::default() };
     };
     let bold: Vec<Vec<Piece>> = cells.into_iter().map(|ps| ps.into_iter().map(|(s, st)| (s, st.bold())).collect()).collect();

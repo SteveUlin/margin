@@ -1305,29 +1305,17 @@ pub fn table_bar(g: &mut Grid, x0: u16, y: u16, slot: Slot, cell: &BarCell, grou
 /// A table's footer, the row of totals under its last row: a thin rule on row `y`, the header's
 /// rule again, and under it `cells` (by column, as [`table_cell`] takes them) in bold, each in
 /// its column's slot and alignment, so a sum stands under the numbers it adds. Returns the rows
-/// used, 2. It owns those rows for the table's width, on `ground`: the footer is not a row of
-/// the body, so it takes no stripe, and the rule and the weight set it apart.
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-#[allow(clippy::too_many_arguments)]
-pub fn table_footer(
-    g: &mut Grid,
-    x0: u16,
-    y: u16,
-    cols: &[Column],
-    slots: &[Slot],
-    cells: &[Vec<Piece>],
-    th: &Theme,
-    ground: Rgb,
-    clip: Rect,
-) -> u16 {
+/// used, 2. It owns those rows for the table's width, on the pen's ground: the footer is not a
+/// row of the body, so it takes no stripe, and the rule and the weight set it apart.
+pub fn table_footer(pen: &mut Pen, x0: u16, y: u16, cols: &[Column], slots: &[Slot], cells: &[Vec<Piece>], th: &Theme) -> u16 {
     let w = table_width(slots);
-    rule(&mut g.pen(ground, clip), x0, y, w, "", th);
+    rule(pen, x0, y, w, "", th);
     let y = y.saturating_add(1);
-    g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
+    pen.fill(Rect::new(x0, y, w, 1));
     for s in slots {
         let Some(c) = cols.get(s.col) else { continue };
         let ps = cells.get(s.col).map(|ps| ps.iter().map(|(t, st)| (t.clone(), st.bold())).collect()).unwrap_or_default();
-        table_cell(&mut g.pen(ground, clip), x0, y, *s, c.align, ps);
+        table_cell(pen, x0, y, *s, c.align, ps);
     }
     2
 }
@@ -1674,7 +1662,7 @@ mod tests {
                 } else {
                     let cells: Vec<Vec<Piece>> =
                         (0..below(&mut s, 6)).map(|_| vec![(TEXTS[below(&mut s, 6) as usize].to_string(), Style::default())]).collect();
-                    ("footer", table_footer(&mut g, x0, y, &cols, &slots, &cells, &th(), ground, clip))
+                    ("footer", table_footer(&mut g.pen(ground, clip), x0, y, &cols, &slots, &cells, &th()))
                 };
                 // (rows past the grid's last, or the one after `u16::MAX`, are nobody's)
                 let own: Vec<Rect> =
@@ -2362,7 +2350,7 @@ mod tests {
             let mut g = Grid::new(grid_w, 2);
             let a = g.area();
             let slots = table_layout(&cols, w);
-            assert_eq!(table_footer(&mut g, 0, 0, &cols, &slots, &cells, &t, bg, a), 2);
+            assert_eq!(table_footer(&mut g.pen(bg, a), 0, 0, &cols, &slots, &cells, &t), 2);
             g.to_styled_text(&[("fg", EVERFOREST.fg), ("line", t.rule_color), ("ground", bg)])
         };
         // wide: the table takes its natural 20 cells of the 30; the long label is cut to its slot
@@ -2387,7 +2375,7 @@ mod tests {
         // no cells at all: the rule and a blank row on the ground, still two rows
         let mut g = Grid::new(8, 2);
         let a = g.area();
-        assert_eq!(table_footer(&mut g, 0, 0, &cols, &table_layout(&cols, 8), &[], &t, bg, a), 2);
+        assert_eq!(table_footer(&mut g.pen(bg, a), 0, 0, &cols, &table_layout(&cols, 8), &[], &t), 2);
         assert!((0..8).all(|x| g.get(x, 1).unwrap().style.bg == Some(bg)));
     }
 

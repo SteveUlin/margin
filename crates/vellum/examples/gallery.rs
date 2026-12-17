@@ -1184,8 +1184,8 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "a-count", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &BarCell { label_w: 5, ..bar_cell(0.3, "3/10") }, GROUND, s.clip)),
         entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th())).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th())),
-        entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g, s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)).zellij(),
-        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th(), GROUND, s.clip)),
+        entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())).zellij(),
+        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())),
     ]
 }
 
