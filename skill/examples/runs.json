@@ -5,6 +5,6 @@
   "blocks": [
     {"type": "section", "id": "run-now", "title": "Running", "children": []},
     {"type": "section", "id": "run-wait", "title": "Waiting", "children": []},
-    {"type": "section", "id": "run-done", "title": "Finished", "children": []}
+    {"type": "section", "id": "run-done", "title": "Finished", "variant": "quiet", "children": []}
   ]
 }

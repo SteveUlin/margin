@@ -793,7 +793,7 @@ impl Scene {
                 if b.kind == "table" && !chain.is_empty() {
                     out.insert(format!("~foot-{}", b.id), chain.clone());
                 }
-                let bordered = b.kind == "section" && b.flag("border");
+                let bordered = b.kind == "section" && components::boxed(b);
                 if bordered {
                     chain.push((b.id.clone(), depth));
                     out.insert(format!("~end-{}", b.id), chain.clone());
@@ -835,7 +835,7 @@ impl Scene {
                     Some(order) => order.iter().for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, logical, vis, now, m, out)),
                     None => go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out),
                 }
-                if b.kind == "section" && b.flag("border") {
+                if b.kind == "section" && components::boxed(b) {
                     out.push(Item { id: format!("~end-{}", b.id), kind: Kind::BoxEnd(b.id.clone()), focusable: false });
                 }
                 // a table's totals, under its last row while its rows show
@@ -859,7 +859,7 @@ impl Scene {
             // the boxes the ghost was in: those of its predecessor, and the predecessor itself
             // when that is a bordered section, less any the ghost was not deep enough to be inside
             let mut chain: Vec<(String, usize)> = gh.after.as_ref().and_then(|a| self.boxes.get(a)).cloned().unwrap_or_default();
-            if let Some(a) = gh.after.as_ref().filter(|a| doc.find(a).map(|b| b.kind == "section" && b.flag("border")).unwrap_or(false)) {
+            if let Some(a) = gh.after.as_ref().filter(|a| doc.find(a).map(|b| b.kind == "section" && components::boxed(b)).unwrap_or(false)) {
                 chain.extend(self.boxes.get(&format!("~end-{a}")).and_then(|c| c.last()).cloned());
             }
             chain.retain(|(_, sdepth)| *sdepth < gh.depth);
@@ -1143,7 +1143,10 @@ impl Scene {
             if boxed {
                 insets.insert(it.id.clone(), (ox, cw));
             }
-            let side_ring = |sid: &str| components::section_ring(p, inp.focused_pane && self.focus.as_deref() == Some(sid));
+            let side_ring = |sid: &str| match inp.doc.find(sid) {
+                Some(sb) => components::section_ring(p, sb, inp.focused_pane && self.focus.as_deref() == Some(sid)),
+                None => Ring::Plain(p.bg3),
+            };
             let mut cx = self.ctx(inp, p, &flash, &prog);
             // a row with a note at its right edge (drawn in the composite below) keeps its plot
             // in cells: a picture would have to give up its top row for the note to show
@@ -1165,7 +1168,7 @@ impl Scene {
                         bb = b.clone();
                         bb.children.truncate(b.children.len());
                         bb.f.insert("_folded".into(), (*folded).into());
-                        bb.f.insert("_gap".into(), (box_gap && !*folded && b.flag("border")).into());
+                        bb.f.insert("_gap".into(), (box_gap && !*folded && components::boxed(b)).into());
                         &bb
                     } else if b.kind == "bullet" {
                         bb = b.clone();
@@ -1683,7 +1686,7 @@ impl Scene {
             let (rx, rw) = insets.get(&it.id).map(|&(ox, cw)| (ix + ox, cw)).unwrap_or((ix, iw));
             let is_focus = focus_on && self.focus.as_deref() == Some(it.id.as_str());
             // a card's focus is its ring, and so is a bordered section's
-            let is_card = inp.doc.find(&it.id).map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && b.flag("border"))).unwrap_or(false);
+            let is_card = inp.doc.find(&it.id).map(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && components::boxed(b))).unwrap_or(false);
             if is_focus && !is_card {
                 let kind = inp.doc.find(&it.id).map(|b| b.kind.as_str());
                 let fr = if matches!(kind, Some("diff")) { 1 } else { *rows };
@@ -3057,6 +3060,45 @@ mod tests {
         assert!(lines[f1].starts_with(&format!("╭─ {} Retry storm ─", icon::RIGHT)), "{t}");
         assert_eq!(lines[f1 + 1], bottom, "{t}");
         assert!(lines[f1 + 2].contains("Pager skips Sunday") && !t.contains("no backoff"), "{t}");
+    }
+
+    /// The scene asks `components::boxed`, so a section with `variant: "emphasis"` (and
+    /// `card`) is a box like `border: true`: sides beside its children and a bottom border, in
+    /// the section's tone at rest, and a blank row above it when it follows something open. A
+    /// quiet section is no box, and sits tight under what is above it.
+    #[test]
+    fn an_emphasis_section_is_a_box_in_its_tone_and_a_quiet_one_is_not() {
+        let (cfg, state, view) = (Config::default(), State::default(), View::default());
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "text", "id": "intro", "text": "Above."},
+            {"type": "section", "id": "e", "title": "Hot", "variant": "emphasis", "tone": "red", "children": [
+                {"type": "text", "id": "ea", "text": "first words"}, {"type": "text", "id": "eb", "text": "second words"}]},
+            {"type": "text", "id": "mid", "text": "Between."},
+            {"type": "section", "id": "q", "title": "Logs", "variant": "quiet", "children": [{"type": "text", "id": "qa", "text": "log words"}]}]}))
+        .unwrap();
+        let inp = Input { doc: &doc, state: &state, view: &view, delivered: 0, unread: 0, now: 0.0, wall: 0.0, cfg: &cfg, kitty: false,
+            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 44, h: 30, activity: &[] };
+        let mut sc = Scene::new(&cfg);
+        let g = sc.frame(&inp).grid;
+        let t = g.to_text();
+        let lines: Vec<&str> = t.lines().collect();
+        let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no {what:?} in\n{t}"));
+        let (head, end) = (at("Hot"), at("Between.") - 1);
+        assert_eq!(lines[head - 1].trim(), "", "a blank row above the open box\n{t}");
+        assert!(lines[head].trim().starts_with('╭'), "{t}");
+        for l in &lines[head + 1..end] {
+            assert!(l.trim().starts_with("│ ") && l.trim().ends_with(" │"), "sides beside its children: {l:?}\n{t}");
+        }
+        assert!(lines[end].trim().starts_with('╰') && lines[end].trim().ends_with('╯'), "a bottom border: {:?}\n{t}", lines[end]);
+        // the sides and the bottom border wear the tone, as the top does
+        let x = |y: usize, ch: char| lines[y].chars().position(|c| c == ch).unwrap() as u16;
+        let p = &vellum::color::EVERFOREST;
+        assert_eq!(g.get(x(head + 1, '│'), (head + 1) as u16).unwrap().style.fg, Some(p.red), "side\n{t}");
+        assert_eq!(g.get(x(end, '╰'), end as u16).unwrap().style.fg, Some(p.red), "bottom\n{t}");
+        // quiet: no box, no blank row between "Between." and its header
+        let q = at("Logs");
+        assert_eq!(q, at("Between.") + 1, "a quiet header sits tight\n{t}");
+        assert!(!lines[q].contains('╭') && !lines[q + 1].contains('│'), "{t}");
     }
 
     /// Two open boxes one after the other have a blank row between them, so each reads as its

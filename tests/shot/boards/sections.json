@@ -1,0 +1,27 @@
+{
+  "title": "Checkout review",
+  "purpose": "Five sections, one of each look",
+  "blocks": [
+    {"type": "section", "id": "steps", "title": "Steps", "note": "plain", "children": [
+      {"type": "todo", "id": "s1", "text": "Read the retry loop", "status": "done"},
+      {"type": "todo", "id": "s2", "text": "Write the backoff test", "status": "doing"},
+      {"type": "todo", "id": "s3", "text": "Ask for review"}
+    ]},
+    {"type": "section", "id": "log", "title": "Run log", "variant": "quiet", "note": "quiet", "children": [
+      {"type": "text", "id": "l1", "text": "09:58 cargo test: 412 passed", "style": "dim"},
+      {"type": "text", "id": "l2", "text": "10:02 soak test started", "style": "dim"}
+    ]},
+    {"type": "section", "id": "notes", "title": "Notes", "variant": "card", "note": "card", "children": [
+      {"type": "bullet", "id": "n1", "text": "The loop retries every 50 ms with no cap"},
+      {"type": "bullet", "id": "n2", "text": "Only `checkout.rs` calls it"}
+    ]},
+    {"type": "section", "id": "risk", "title": "Retry storm", "variant": "emphasis", "tone": "red", "note": "emphasis", "children": [
+      {"type": "text", "id": "r1", "text": "A failed payment retries **20 times a second** until the client gives up."},
+      {"type": "bullet", "id": "r2", "text": "Seen twice in production this week"}
+    ]},
+    {"type": "section", "id": "pager", "title": "Pager skips Sunday", "variant": "emphasis", "folded": true, "summary": "emphasis, folded", "children": [
+      {"type": "text", "id": "p1", "text": "The rota has no Sunday entry."},
+      {"type": "text", "id": "p2", "text": "Nobody is paged."}
+    ]}
+  ]
+}

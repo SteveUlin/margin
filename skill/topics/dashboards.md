@@ -446,6 +446,24 @@ on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` 
  "note": "src/retry.rs:88", "summary": "blocking · src/retry.rs:88", "children": []}
 ```
 
+`variant` picks a section's look in one field; it wins over `border` when both are set.
+
+- `card`: the box above, the same as `border: true`.
+- `quiet`: the plain header lowered: grey, not bold, no count, no blank row above it, `tone`
+  ignored. For what a reader may skip: a log, references, finished work.
+- `emphasis`: a box whose border and title take the section's `tone` (yellow without one), at
+  rest and folded, so it is what the eye lands on first, even folded in a stack; purple with the
+  focus, as every box. Keep it to the one or two groups that must be read first: a board of
+  emphasis boxes has no emphasis.
+
+```json
+{"type": "section", "id": "risk", "variant": "emphasis", "tone": "red", "title": "Retry storm", "children": []}
+```
+
+```json
+{"type": "section", "id": "log", "variant": "quiet", "title": "Run log", "children": []}
+```
+
 **text**, **bullet**: prose that wraps. `text` takes `style`: `note` `dim` `warn`. A `bullet`
 holds sub-bullets as children. Both take `tone`.
 

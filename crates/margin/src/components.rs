@@ -1242,8 +1242,9 @@ fn proposal_strip(cx: &Ctx, id: &str, pr: &serde_json::Value, g: &Grid, w: u16, 
     (out, buttons)
 }
 
-/// The look of a bordered section's box (`border: true`): the border quiet like a card's, purple
-/// while the section has the focus; the mark and the title coloured as an unbordered header's.
+/// The look of a bordered section's box (`boxed`): the border quiet like a card's, purple
+/// while the section has the focus; the mark and the title coloured as an unbordered header's,
+/// except an emphasis section's title, which takes its tone (yellow without one) as its ring does.
 pub fn section_look<'a>(p: &Palette, b: &'a Block, depth: usize, open: bool, summary: &'a str, ring: &'a Ring) -> parts::Section<'a> {
     parts::Section {
         title: b.s("title"),
@@ -1252,7 +1253,7 @@ pub fn section_look<'a>(p: &Palette, b: &'a Block, depth: usize, open: bool, sum
         marks: Some((icon::DOWN, icon::RIGHT)),
         ring,
         corners: parts::Corners::Round,
-        title_ink: tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }),
+        title_ink: if variant(b) == "emphasis" { emphasis_ink(p, b) } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) },
         mark_ink: if open { p.purple } else { p.grey1 },
         summary_ink: p.grey1,
     }
@@ -1263,9 +1264,37 @@ fn counted(b: &Block) -> bool {
     b.f.get("count").and_then(|v| v.as_bool()) != Some(false)
 }
 
-/// A bordered section's ring: purple with the focus, else a card's resting edge.
-pub fn section_ring(p: &Palette, focused: bool) -> Ring {
-    Ring::Plain(if focused { p.purple } else { p.bg3 })
+/// A section's look: `variant` when set, else "card" for `border: true`, else "" (the plain
+/// header).
+fn variant(b: &Block) -> &str {
+    match b.s("variant") {
+        "" if b.flag("border") => "card",
+        v => v,
+    }
+}
+
+/// Does the section draw as a box (its title in the top border, sides beside its children, a
+/// bottom border)? `border: true`, or a card or emphasis variant; a variant wins over `border`.
+/// The scene's box logic asks this, never the fields, so it cannot miss a look.
+pub fn boxed(b: &Block) -> bool {
+    matches!(variant(b), "card" | "emphasis")
+}
+
+/// An emphasis section's ink, for its resting ring and its title: its tone, yellow without one.
+fn emphasis_ink(p: &Palette, b: &Block) -> Rgb {
+    tone(p, b.s("tone"), p.yellow)
+}
+
+/// A bordered section's ring: purple with the focus, else a card's resting edge, or for an
+/// emphasis section its tone, folded or open, so an important box stands out in a stack.
+pub fn section_ring(p: &Palette, b: &Block, focused: bool) -> Ring {
+    Ring::Plain(if focused {
+        p.purple
+    } else if variant(b) == "emphasis" {
+        emphasis_ink(p, b)
+    } else {
+        p.bg3
+    })
 }
 
 /// Where a bordered section's box sits in an item grid `w` wide, for a section at `depth`:
@@ -1302,7 +1331,7 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
         let both = format!("{right}  {t}");
         right = if !right.is_empty() && width(&both) + width(b.s("title")) + 12 <= bw as usize { both } else { t };
     }
-    let ring = section_ring(p, cx.focused == Some(b.id.as_str()));
+    let ring = section_ring(p, b, cx.focused == Some(b.id.as_str()));
     let a = g.area();
     parts::section_row(&mut g.pen(g0, a), x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
     Drawn { grid: Some(g), lead: top, ..Default::default() }
@@ -1328,22 +1357,26 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     match b.kind.as_str() {
         "section" => {
             let open = !b.flag("_folded");
-            if b.flag("border") {
+            if boxed(b) {
                 return section_head(cx, b, w, depth, open);
             }
+            // a quiet section's header is lowered so a reader can skip it: grey, not bold, no
+            // count, no breathing room above
+            let quiet = variant(b) == "quiet";
             // breathing room above a top-level section, or an open nested one; a run of folded
             // nested sections stays tight so it reads as one list
-            let top = if first || (depth > 0 && !open) { 0 } else { 1 };
+            let top = if quiet || first || (depth > 0 && !open) { 0 } else { 1 };
             let mut g = new_grid(w, 1 + top, g0);
             let y = top;
             let x0 = indent(depth);
-            let (ch, chc) = if open { (icon::DOWN, p.purple) } else { (icon::RIGHT, p.grey1) };
-            put(&mut g, x0, y, ch, Style::fg(chc).on(g0).bold());
+            let (ch, chc) = if open && !quiet { (icon::DOWN, p.purple) } else if open { (icon::DOWN, p.grey1) } else { (icon::RIGHT, p.grey1) };
+            let heavy = |s: Style| if quiet { s } else { s.bold() };
+            put(&mut g, x0, y, ch, heavy(Style::fg(chc).on(g0)));
             // headers carry colour so the eye finds them: green at the top level, blue nested
-            let tc = tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green });
-            let mut x = put(&mut g, x0 + 2, y, b.s("title"), Style::fg(tc).on(g0).bold());
+            let tc = if quiet { p.grey2 } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) };
+            let mut x = put(&mut g, x0 + 2, y, b.s("title"), heavy(Style::fg(tc).on(g0)));
             let n = b.children.len();
-            if n > 0 && counted(b) {
+            if n > 0 && counted(b) && !quiet {
                 let a = g.area();
                 x = parts::tag(&mut g.pen(g0, a), x + 1, y, &format!("{n}"), p.grey2);
             }
@@ -5026,5 +5059,128 @@ mod total_tests {
         assert_eq!(total(ColKind::Runs, "count", json!([["ok"], [], ["fail", "ok"]])), "2");
         assert_eq!(total(ColKind::Runs, "sum", json!([["ok"]])), "-");
         assert_eq!(number_printed(-1234567.891, 2, true), "-1,234,567.89");
+    }
+}
+
+/// A section's `variant`: `card` is `border: true` by another name, `quiet` a header lowered so
+/// a reader can skip what is under it, `emphasis` a card that wears its tone at rest.
+#[cfg(test)]
+mod variant_tests {
+    use super::*;
+    use serde_json::json;
+    use vellum::color::EVERFOREST;
+    use vellum::grid::assert_lines;
+
+    /// A section with two rows, `extra` merged into it.
+    fn sec(extra: serde_json::Value) -> Block {
+        let mut v = json!({"type": "section", "id": "s", "title": "Logs", "note": "old", "children": [
+            {"type": "row", "id": "r1", "text": "one"}, {"type": "row", "id": "r2", "text": "two"}]});
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let b: Block = serde_json::from_value(v).unwrap();
+        crate::doc::check_block(&b).unwrap();
+        b
+    }
+
+    /// The section's own row(s) as the scene draws it: `_folded` and `_gap` set as the scene
+    /// sets them, the focus on it or not, never the first item.
+    fn head(b: &Block, w: u16, folded: bool, gap: bool, focused: bool) -> Grid {
+        let mut b = b.clone();
+        b.f.insert("_folded".into(), folded.into());
+        b.f.insert("_gap".into(), gap.into());
+        let doc: Doc = serde_json::from_value(json!({"id": "d", "rev": 1, "blocks": [b.clone()]})).unwrap();
+        let state = State::default();
+        let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let cx = Ctx {
+            doc: &doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
+            progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focused.then_some("s"), pulse: &pulse,
+            pulse_period: 2.4, pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &NO_SORTS,
+        };
+        draw(&cx, &b, w, 0, false).grid.unwrap()
+    }
+
+    fn names(p: &Palette) -> Vec<(&'static str, Rgb)> {
+        vec![("ground", p.bg0), ("fg", p.fg), ("grey0", p.grey0), ("grey1", p.grey1), ("grey2", p.grey2), ("bg3", p.bg3), ("green", p.green),
+            ("yellow", p.yellow), ("red", p.red), ("purple", p.purple)]
+    }
+
+    /// `boxed` is the one answer to "does this section draw as a box": border, or a card or
+    /// emphasis variant; a variant wins over `border`.
+    #[test]
+    fn boxed_is_border_or_a_card_or_emphasis_variant() {
+        assert!(!boxed(&sec(json!({}))));
+        assert!(boxed(&sec(json!({"border": true}))));
+        assert!(boxed(&sec(json!({"variant": "card"}))));
+        assert!(boxed(&sec(json!({"variant": "emphasis"}))));
+        assert!(!boxed(&sec(json!({"variant": "quiet"}))));
+        assert!(!boxed(&sec(json!({"variant": "quiet", "border": true}))), "the variant wins");
+        assert!(boxed(&sec(json!({"variant": "card", "border": false}))), "the variant wins");
+    }
+
+    /// `variant: "card"` draws, cell for cell and style for style, what `border: true` draws:
+    /// open and folded, with the focus and without, with the lead row and without.
+    #[test]
+    fn a_card_variant_draws_what_border_true_draws() {
+        let p = &EVERFOREST;
+        let (card, border) = (sec(json!({"variant": "card", "tone": "red"})), sec(json!({"border": true, "tone": "red"})));
+        for folded in [false, true] {
+            for gap in [false, true] {
+                for focused in [false, true] {
+                    let a = head(&card, 40, folded, gap, focused).to_styled_text(&names(p));
+                    let b = head(&border, 40, folded, gap, focused).to_styled_text(&names(p));
+                    assert_eq!(a, b, "folded {folded} gap {gap} focused {focused}");
+                }
+            }
+        }
+    }
+
+    /// A quiet section's header is lowered: the fold mark grey1, the title grey2 and not bold,
+    /// no count tag, no blank row above it even after something, the note as today. Its tone is
+    /// ignored.
+    #[test]
+    fn a_quiet_header_is_grey_unbolded_untagged_and_tight() {
+        let p = &EVERFOREST;
+        let g = head(&sec(json!({"variant": "quiet", "tone": "red"})), 24, false, false, false);
+        let down = icon::DOWN;
+        assert_lines(
+            &g.to_styled_text(&names(p)),
+            &[
+                &format!(" {down} Logs            old"),
+                "",
+                "abaccccaaaaaaaaaaaabbbaa",
+                "",
+                "a = - on ground",
+                "b = grey1 on ground",
+                "c = grey2 on ground",
+            ],
+        );
+        // folded: the mark turns, the rest stays lowered
+        let g = head(&sec(json!({"variant": "quiet", "summary": "all fine"})), 24, true, false, false);
+        let t = g.to_styled_text(&names(p));
+        assert_eq!(g.h, 1, "{t}");
+        assert!(t.contains(&format!(" {} Logs", icon::RIGHT)) && t.contains("all fine") && t.contains("c = grey2 on ground\n"), "{t}");
+    }
+
+    /// An emphasis section is a card whose resting ring and title take its tone (yellow when it
+    /// has none); with the focus its ring is purple, as on every card; folded it keeps the
+    /// toned ring.
+    #[test]
+    fn an_emphasis_rings_in_its_tone_at_rest_purple_focused_toned_folded() {
+        let p = &EVERFOREST;
+        // the ring's top-left corner and the title's first letter
+        let inks = |b: &Block, folded: bool, focused: bool| {
+            let g = head(b, 40, folded, false, focused);
+            let t = g.to_text();
+            let x = t.lines().next().unwrap().chars().position(|c| c == 'L').unwrap() as u16;
+            (g.get(1, 0).unwrap().style.fg, g.get(x, 0).unwrap().style.fg)
+        };
+        let plain = sec(json!({"variant": "emphasis"}));
+        let red = sec(json!({"variant": "emphasis", "tone": "red"}));
+        assert_eq!(inks(&plain, false, false), (Some(p.yellow), Some(p.yellow)), "at rest, no tone: yellow");
+        assert_eq!(inks(&red, false, false), (Some(p.red), Some(p.red)), "at rest: its tone");
+        assert_eq!(inks(&red, false, true).0, Some(p.purple), "focused: purple");
+        assert_eq!(inks(&red, true, false), (Some(p.red), Some(p.red)), "folded: still its tone");
+        assert_eq!(inks(&plain, true, true).0, Some(p.purple), "folded and focused: purple");
+        // a card at rest stays quiet, for contrast
+        assert_eq!(inks(&sec(json!({"variant": "card"})), false, false).0, Some(p.bg3));
     }
 }

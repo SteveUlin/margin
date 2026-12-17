@@ -29,7 +29,7 @@ paint() {  # the board's three sections, whole, from the tool's files (margin re
     sec("run-now"; "Running"; [$cur | select(. != null) | {type: "row", id: "run-\(.seq)", glyph: "spin", text: .label,
         since: .started, actions: [{key: "X", name: "cancel", label: "cancel this run"}]}]),
     sec("run-done"; "Finished"; [$d | reverse | .[:20][] | {type: "row", id: "run-\(.seq)", text: .label, detail: .tail,
-        glyph: (if .outcome == "ok" then "done" else "fail" end), aside: "\(.outcome) · \(.secs)s"}])
+        glyph: (if .outcome == "ok" then "done" else "fail" end), aside: "\(.outcome) · \(.secs)s"}]) + {variant: "quiet"}
   ' | "$M" apply "$BOARD" --as "$ME" >/dev/null
 }
 
