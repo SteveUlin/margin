@@ -7,7 +7,6 @@
 //! margin's blocks: margin's components parse a block and call these.
 
 use crate::color::{Palette, Rgb};
-use crate::grid::Grid;
 use crate::layout::Rect;
 use crate::parts::{self, Pill, Ramp};
 use crate::pen::Pen;
@@ -1268,14 +1267,12 @@ pub fn bar_cell_width(label_w: u16) -> u16 {
 /// column (read in a Ghostty shot of a fourteen-row table, 2026-12-16), while a line leaves
 /// each row its own and lets a stripe run under it. A share above nothing shows at least half
 /// a cell, a share short of the whole is never drawn full. The cell owns its slot: every cell
-/// is on `ground`. Too narrow, the bar goes first, whole (under [`CELL_BAR_MIN`] cells it is
-/// no picture of anything), and the label has the slot; a slot narrower than the label cuts
-/// it with `…`.
-// the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
-pub fn table_bar(g: &mut Grid, x0: u16, y: u16, slot: Slot, cell: &BarCell, ground: Rgb, clip: Rect) {
+/// is on the pen's ground. Too narrow, the bar goes first, whole (under [`CELL_BAR_MIN`]
+/// cells it is no picture of anything), and the label has the slot; a slot narrower than the
+/// label cuts it with `…`.
+pub fn table_bar(pen: &mut Pen, x0: u16, y: u16, slot: Slot, cell: &BarCell) {
     let left = x0.saturating_add(slot.x);
-    let own = Rect::new(left, y, slot.w, 1).intersect(clip);
-    g.fill(own, Style::default().on(ground));
+    let mut pen = Pen::new(pen.g, Rect::new(left, y, slot.w, 1), pen.ground, pen.clip);
     let label_w = cell.label_w.max(width(cell.label).min(u16::MAX as usize) as u16);
     let beside = if label_w > 0 { label_w.saturating_add(1) } else { 0 };
     let bar = slot.w.saturating_sub(beside);
@@ -1293,13 +1290,13 @@ pub fn table_bar(g: &mut Grid, x0: u16, y: u16, slot: Slot, cell: &BarCell, grou
                 1 => ("╸", cell.fill.at(t)),
                 _ => ("━", cell.fill.at(t)),
             };
-            g.put_clipped(left.saturating_add(k), y, sym, Style::fg(color).on(ground), own);
+            pen.put(left.saturating_add(k), y, sym, Style::fg(color));
         }
     }
     let room = if bar > 0 { label_w } else { slot.w };
     let label = crate::text::truncate(cell.label, room as usize);
     let x = left.saturating_add(slot.w).saturating_sub(width(&label).min(u16::MAX as usize) as u16);
-    g.put_clipped(x, y, &label, Style::fg(cell.ink).on(ground), own);
+    pen.put(x, y, &label, Style::fg(cell.ink));
 }
 
 /// A table's footer, the row of totals under its last row: a thin rule on row `y`, the header's
@@ -1324,7 +1321,7 @@ pub fn table_footer(pen: &mut Pen, x0: u16, y: u16, cols: &[Column], slots: &[Sl
 mod tests {
     use super::*;
     use crate::color::EVERFOREST;
-    use crate::grid::assert_lines;
+    use crate::grid::{assert_lines, Grid};
 
     fn th() -> Theme {
         Theme::new(&EVERFOREST)
@@ -1637,7 +1634,7 @@ mod tests {
                             track,
                             ink: EVERFOREST.fg,
                         };
-                        table_bar(&mut g, x0, y, slot, &cell, ground, clip);
+                        table_bar(&mut g.pen(ground, clip), x0, y, slot, &cell);
                         "bar"
                     }
                 };
@@ -2297,7 +2294,7 @@ mod tests {
         let draw = |w: u16, cell: &BarCell| {
             let mut g = Grid::new(18, 1);
             let a = g.area();
-            table_bar(&mut g, 1, 0, Slot { col: 0, x: 0, w }, cell, ground, a);
+            table_bar(&mut g.pen(ground, a), 1, 0, Slot { col: 0, x: 0, w }, cell);
             g.to_styled_text(&[("ground", ground), ("track", track), ("green", p.green), ("fg", p.fg)])
         };
         // natural: ten cells of bar, half full; "50%" ends on the slot's edge, in four cells

@@ -271,7 +271,7 @@ impl Stage {
                         widgets::table_cell(&mut self.g.pen(ground, self.clip), self.x, y, *s, Align::Left, vec![(name.to_string(), Style::fg(P.fg))])
                     }
                     1 => widgets::table_pill(&mut self.g.pen(ground, self.clip), self.x, y, *s, Align::Left, &soft_pill(status, *color, ground)),
-                    _ => widgets::table_bar(&mut self.g, self.x, y, *s, &bar_cell(*frac, &format!("{:.0}%", frac * 100.0)), ground, self.clip),
+                    _ => widgets::table_bar(&mut self.g.pen(ground, self.clip), self.x, y, *s, &bar_cell(*frac, &format!("{:.0}%", frac * 100.0))),
                 }
             }
         }
@@ -1178,10 +1178,10 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "right-with-a-mark", Fixed([(16, 1), (10, 1), (3, 1)]), |s| widgets::table_pill(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, &PillCell { mark: "✓", ..soft_pill("approved", P.green, GROUND) })),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_pill", "one-cell", Fixed([(3, 1), (2, 1), (1, 1)]), |s| widgets::table_pill(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, &soft_pill("failing", P.red, GROUND))),
         entry!(status_rows, "widgets::table_pill", "in-rows", Fixed([(46, 4), (30, 4), (14, 4)]), |s| widgets::table_pill(&mut s.g.pen(GROUND, s.clip), s.x, s.y, widgets::table_layout(&status_cols(), s.w)[1], Align::Left, &soft_pill("merged", P.purple, GROUND))).zellij(),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "partial", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.45, "45%"), GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "full", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(1.0, "100%"), GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "empty", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.0, "0%"), GROUND, s.clip)),
-        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "a-count", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &BarCell { label_w: 5, ..bar_cell(0.3, "3/10") }, GROUND, s.clip)),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "partial", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.45, "45%"))),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "full", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(1.0, "100%"))),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "empty", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &bar_cell(0.0, "0%"))),
+        entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_bar", "a-count", Fixed(CELL_BAR_AT), |s| widgets::table_bar(&mut s.g.pen(GROUND, s.clip), s.x, s.y, Slot { col: 0, x: 0, w: s.w }, &BarCell { label_w: 5, ..bar_cell(0.3, "3/10") })),
         entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th())).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th())),
         entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())).zellij(),

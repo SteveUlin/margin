@@ -3667,7 +3667,7 @@ fn draw_tr(cx: &Ctx, b: &Block, w: u16) -> Drawn {
                 track: p.bg4,
                 ink: p.fg,
             };
-            widgets::table_bar(&mut g, lay.ind, 0, *slot, &bar, ground, a);
+            widgets::table_bar(&mut g.pen(ground, a), lay.ind, 0, *slot, &bar);
             continue;
         }
         for (i, ps) in cell.into_iter().take(rows as usize).enumerate() {
