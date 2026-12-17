@@ -490,9 +490,10 @@ impl Braille {
         Some((char::from_u32(0x2800 + bits as u32).unwrap_or(' '), self.palette.get(most as usize).copied().unwrap_or_default()))
     }
 
-    /// Draw the lit cells with their top left at (x, y) on `ground`; blank cells are left alone.
-    pub fn draw(&self, g: &mut Grid, x: u16, y: u16, ground: Rgb, clip: Rect) {
-        draw_cells(g, x, y, self.w, self.h, ground, clip, |cx, cy| self.cell(cx, cy));
+    /// Draw the lit cells with their top left at (x, y) on the pen's ground; blank cells are
+    /// left alone.
+    pub fn draw(&self, pen: &mut Pen, x: u16, y: u16) {
+        draw_cells(pen.g, x, y, self.w, self.h, pen.ground, pen.clip, |cx, cy| self.cell(cx, cy));
     }
 }
 
@@ -1711,7 +1712,7 @@ impl<'a> LinePlot<'a> {
                     prev = Some(p);
                 }
             }
-            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
+            canvas.draw(&mut pen, bx16, r.y);
         }
         gut.draw(&mut pen, r.x as i64, by, gw, st, Some(anchor));
 
@@ -2458,7 +2459,7 @@ impl<'a> Scatter<'a> {
             for p in self.points.iter().filter(ok).filter(inside) {
                 canvas.set(xdot(p.0) as i32, ydot(p.1) as i32, color);
             }
-            canvas.draw(pen.g, bx16, r.y, pen.ground, pen.clip);
+            canvas.draw(&mut pen, bx16, r.y);
         }
         gut.draw(&mut pen, r.x as i64, r.y as i64, gw, st, Some(Anchor::Centre));
         if x_h > 0 {
@@ -2687,7 +2688,7 @@ mod tests {
         c.set(12, 8, c0);
         c.line(-2_000_000_000, 3, 2_000_000_000, 3, c0);
         c.line(i32::MIN, i32::MIN, i32::MIN, i32::MAX, c0);
-        assert_eq!(render(6, 2, |g, a| c.draw(g, 0, 0, BG, a)), ["⣑⣢⣀⣀⣛⣛", "⣀⣀⣀⠉⠢⢄"]);
+        assert_eq!(render(6, 2, |g, a| c.draw(&mut g.pen(BG, a), 0, 0)), ["⣑⣢⣀⣀⣛⣛", "⣀⣀⣀⠉⠢⢄"]);
         assert!(c.get(0, 0) && c.get(11, 7) && !c.get(0, 1) && !c.get(99, 99));
         c.unset(0, 0);
         assert!(!c.get(0, 0));
@@ -2721,7 +2722,7 @@ mod tests {
             g.put(0, 0, "abcd", Style::default());
             let mut c = Braille::new(4, 1);
             c.set(2, 0, c0);
-            c.draw(g, 0, 0, BG, a);
+            c.draw(&mut g.pen(BG, a), 0, 0);
         });
         assert_eq!(rows, ["a⠁cd"]);
         // degenerate sizes
@@ -3659,7 +3660,7 @@ mod tests {
                 let _ = (c.get(x1, y1), k.height(x1));
             }
             let mut g = Grid::new(gw, gh);
-            c.draw(&mut g, r.x, r.y, BG, clip);
+            c.draw(&mut g.pen(BG, clip), r.x, r.y);
             k.draw(&mut g, r.x, r.y, BG, clip);
         }
     }

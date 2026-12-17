@@ -1127,7 +1127,7 @@ fn entries() -> Vec<Entry> {
         entry!(rect, "plot::Heatmap::draw", "default", Fixed([(40, 3), (28, 3), (9, 3)]), |s| Heatmap::new(&HEAT).draw(&mut s.g.pen(GROUND, s.clip), s.clip, &st())),
         entry!(exact, "plot::box_pieces", "default", Fixed([(32, 1), (20, 1), (5, 1)]), |s| plot::box_pieces(&samples(), s.w, Bounds::default(), &st())),
         entry!(exact, "plot::box_pieces", "empty", Fixed([(32, 1), (20, 1), (5, 1)]), |s| plot::box_pieces(&[], s.w, Bounds::default(), &st())),
-        entry!(over, "plot::Braille::draw", "sine", Fixed([(40, 4), (24, 3), (8, 2)]), |s| sine(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
+        entry!(over, "plot::Braille::draw", "sine", Fixed([(40, 4), (24, 3), (8, 2)]), |s| sine(s.w, s.h).draw(&mut s.g.pen(GROUND, s.clip), s.x, s.y)).zellij(),
         entry!(over, "plot::Blocks::draw", "ramp", Fixed([(40, 3), (24, 3), (8, 2)]), |s| ramp(s.w, s.h).draw(&mut s.g, s.x, s.y, GROUND, s.clip)).zellij(),
         // image
         entry!(rect, "image::halfblocks", "test-card", Fixed(PICTURE), |s| { let slot = under_tag(s); image::halfblocks(&mut s.g, &card(), slot, GROUND, s.clip) }).zellij(),

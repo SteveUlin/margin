@@ -215,7 +215,7 @@ impl Sheet {
         for i in 0..3 {
             g.put(edge, y + i, "│", dim);
         }
-        b.draw(g, LABEL, y, ground, area);
+        b.draw(&mut g.pen(ground, area), LABEL, y);
         y += 3;
 
         let spaced: String = ICONS.iter().flat_map(|c| [*c, ' ']).collect();
