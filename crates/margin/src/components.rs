@@ -2506,20 +2506,21 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         detail.push(format!("{}…", truncate(&last, dw.saturating_sub(1)).trim_end_matches('…')));
     }
     // a tall grid, cut to the rows used once the text is laid out
-    let mut g = new_grid(w, if full { 64 } else { 1 + detail.len() as u16 }, g0);
+    let mut g = Grid::new(w, if full { 64 } else { 1 + detail.len() as u16 });
     let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
     let (gl, dcol, spins) = row_glyph(cx, b.s("glyph"));
     let mut tick = spins.then_some(0.1);
     let gc = tone(p, b.s("tone"), dcol);
-    put(&mut g, ind, 0, &gl, Style::fg(gc).on(g0).bold());
+    pen.put(ind, 0, &gl, Style::fg(gc).bold());
     let mut x = ind + TX;
     if let Some(t) = b.opt("tag") {
-        x = parts::tag(&mut g.pen(g0, a), x, 0, &truncate(t, if full { (w / 2) as usize } else { 14 }), tone(p, b.s("tag_tone"), p.grey2)) + 1;
+        x = parts::tag(&mut pen, x, 0, &truncate(t, if full { (w / 2) as usize } else { 14 }), tone(p, b.s("tag_tone"), p.grey2)) + 1;
     }
     // whose row it is: the name's badge, before the text
     if let Some(n) = b.opt("who") {
         let ps = widgets::truncate_pieces(theme::who_pieces(&theme::current(), n), 18);
-        x = widgets::put_pieces(&mut g.pen(g0, a), x, 0, &ps) + 1;
+        x = widgets::put_pieces(&mut pen, x, 0, &ps) + 1;
     }
     // right edge: a live age, else meta
     let age = b.opt("since").and_then(parse_rfc3339).map(|t| cx.wall - t);
@@ -2533,7 +2534,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let rx = w.saturating_sub(width(&right_s) as u16 + 1);
     if !right_s.is_empty() {
         let fresh = age.map(|s| s < 10.0).unwrap_or(false);
-        put(&mut g, rx, 0, &right_s, Style::fg(if fresh { p.fg } else { p.grey1 }).on(g0));
+        pen.put(rx, 0, &right_s, Style::fg(if fresh { p.fg } else { p.grey1 }));
     }
     let aside = b.s("aside");
     let aw = if aside.is_empty() { 0 } else { (width(aside) as u16).min(w / 3) };
@@ -2558,7 +2559,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     for (i, l) in text.iter().enumerate() {
         let mut e = x;
         for (s, sp) in l {
-            e = put(&mut g, e, i as u16, s, span_style(p, *sp, tcol, false, emph).on(g0).bold_if(b.flag("bold") || *sp == Span::Bold));
+            e = pen.put(e, i as u16, s, span_style(p, *sp, tcol, false, emph).bold_if(b.flag("bold") || *sp == Span::Bold));
         }
         if i == 0 {
             tx = e;
@@ -2567,20 +2568,20 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let acol = tone(p, b.s("aside_tone"), p.grey1);
     let aside_cut = under || width(aside) > aw as usize || ax <= tx;
     if aw > 0 && ax > tx && !(full && aside_cut) {
-        put(&mut g, ax, 0, &truncate(aside, aw as usize), Style::fg(acol).on(g0));
+        pen.put(ax, 0, &truncate(aside, aw as usize), Style::fg(acol));
     }
     let mut y = text.len().max(1) as u16;
     if full && aside_cut && !aside.is_empty() {
         for l in wrap(aside, dw).iter().take(8) {
-            put(&mut g, ind + TX, y, l, Style::fg(acol).on(g0));
+            pen.put(ind + TX, y, l, Style::fg(acol));
             y += 1;
         }
     }
-    for l in detail.iter().take(g.area().h.saturating_sub(y) as usize) {
-        put(&mut g, ind + TX, y, l, Style::fg(p.grey1).on(g0).italic());
+    for l in detail.iter().take(a.h.saturating_sub(y) as usize) {
+        pen.put(ind + TX, y, l, Style::fg(p.grey1).italic());
         y += 1;
     }
-    if y < g.area().h {
+    if y < a.h {
         let mut cut = new_grid(w, y, g0);
         let ca = cut.area();
         cut.blit(&g, 0, y, 0, 0, ca);
