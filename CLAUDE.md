@@ -134,20 +134,15 @@ Work a session can pick up without asking; each starts with step 1 above.
   cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
   since 2026-12-16, and is a session's choice: question Q3 in `tools/gallery_questions.toml`
   asks sulin whether the title or the nuggets should survive.
-- The pen migration. `parts` take a `Pen`; margin still makes one for each call
-  (`&mut g.pen(g0, a)`) and writes everything else as `put(&mut g, x, y, s, Style::fg(c).on(g0))`,
-  about 210 `.on(ground)` calls. What it takes: each component in `components.rs`, `scene.rs`,
-  `diffblock.rs` and `tabs.rs` holds one pen for its grid and writes through `pen.put` (the
-  ground leaves every style); `widgets::rule`, `table_cell`, `table_header`, `put_pieces` and
-  `symbol_guard` and the plots' `draw` take the pen in place of `(grid, ground, clip)`; the
-  seven `too_many_arguments` allows then go. A row with two grounds (a zebra stripe, a focus
-  tint) needs a pen for each, so `Pen` wants a cheap `on(ground)` that lends the same grid.
-- Two ignored specs in `controls.rs` predate the questions file: what Enter does in a text area
-  (submit, or a new line) and in a form's field (the next field, or submit). Both are Q1 and
-  Q2 there now, with today's behaviour applied as the default, so each spec can become an
-  ordinary test of that default (they assert the other option and stay ignored until then).
-  sulin answered the first five on 2026-12-15: widths, the soft hyphen, key names, the tab,
-  the badge glyph.
+- The pen migration, all but `scene.rs` (2026-12-17). `Pen::on(ground)` lends the same grid
+  on another ground; every vellum drawer (the widgets, the plots, the timeline, the meters)
+  takes a pen in place of `(grid, ground, clip)`; margin's `components.rs`, `diffblock.rs` and
+  `tabs.rs` each hold one pen for their grid and write through it. What is left: `scene.rs`
+  still writes as `put(&mut g, x, y, s, Style::fg(c).on(g0))`, 89 `.on(` calls.
+- Done: the two ignored specs `controls.rs` had for what Enter does in a text area and in a
+  form's field are ordinary tests of the answered Q1 and Q2 (for example
+  `enter_in_a_forms_field_moves_to_the_next_and_only_the_button_sends`); no `#[ignore]` is left
+  in `controls.rs`.
 
 ## The gate: `tools/check`
 
@@ -167,17 +162,16 @@ exits 0 only when all passed.
 - **clippy**: `cargo clippy --workspace --all-targets -- -D warnings`. An `allow` carries its
   reason beside it. `too_many_arguments` is on for the crate since 2026-12-15 (sulin: a part
   with 8 or 9 arguments takes a `Pen` and names its colours in a struct, `parts::Pill`,
-  `parts::Ramp`); seven functions in `widgets.rs` and `plot.rs` each carry an allow that says
-  what it waits on.
-- **test**: `cargo test --workspace`, doctests included. Why the whole workspace when fmt and
-  clippy are vellum's only: a vellum change can break what margin draws, and margin's tests
-  are where that shows.
+  `parts::Ramp`); the allows that waited on the pen migration went with it, and each one left
+  says its reason beside it.
+- **test**: `cargo test --workspace`, doctests included. Why the whole workspace: a vellum change
+  can break what margin draws, and margin's tests are where that shows.
 - **questions**: `tools/gallery --questions`, no shots. It fails on a mistake in
   `tools/gallery_questions.toml` or a stored option picture that is missing. Why in the default
   run: the gallery page is the only place sulin answers from, so a question the file lost is
   one he never sees.
-- **gallery** (with `--gallery`): `tools/gallery --check`, 21 shots and 495 pictures in about
-  40 s (ran 2026-12-15, six shots side by side on luna's 16 cores). It fails on a picture
+- **gallery** (with `--gallery`): `tools/gallery --check`, 40 shots and 659 pictures in about
+  60 s (ran 2026-12-17, six shots side by side on luna's 16 cores). It fails on a picture
   that differs from its golden and on a golden no entry draws any more; a picture nobody
   approved yet only counts in the summary line. Why opt-in: it doubles the gate's run (35 s without it, ran),
   and only a change to what a component draws can move a picture. Why new pictures pass: until a
@@ -304,10 +298,10 @@ component that read a clock would make its golden fail on the next run, which is
 
 **What it does not show.** The harness's gaps below apply (luna's Ghostty, pinned fonts,
 software rendering): goldens are valid for one Ghostty rev, one Zellij version, one config and
-one scale (2). margin's board components are not in it: `components::draw` lives in a binary
-crate and needs a whole `Doc`, `State` and store, so a block can only be shot as part of a
-board (`margin render`), and that frame reads the wall clock (`util::epoch_now`: the title's
-age, a turn's timer). They join when margin has a clock it can be handed.
+one scale (2). margin's board components are in it as whole boards:
+`tools/gallery.py` `board_entries` shoots every fixture in `tests/shot/boards/` with `margin
+view` at a pinned clock as `margin.board--<name>--wide|narrow` (104 and 46 cells). To add one,
+write a JSON board there and its line under `[margin::board]` in `tools/gallery_notes.txt`.
 
 ## Seeing what vellum draws: `tools/shot`
 
@@ -445,5 +439,6 @@ cut and removed without leftovers.
   screen.
 - **The text dump is plain text** (Ghostty's `write_screen_file`): no colours or attributes,
   and no golden comparison for it yet.
-- **Anything that shows a clock** ("2m ago") changes between runs; a golden needs a fixture
-  without one.
+- **Anything that shows a clock** ("2m ago") changes between runs unless the clock is pinned:
+  margin reads `MARGIN_NOW` in place of the wall clock (`board_env` in `tools/gallery.py` sets
+  it, with `TZ=UTC`), which is how the board pictures are goldens.
