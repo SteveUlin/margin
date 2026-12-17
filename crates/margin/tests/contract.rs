@@ -224,10 +224,15 @@ fn a_view_event_reaches_only_a_handler_that_names_it_and_starts_no_daemon_otherw
     assert_eq!(std::fs::canonicalize(cwd.trim()).unwrap(), std::fs::canonicalize(t.work()).unwrap(), "it runs where it was registered");
     // the handler registered for an action, and by a glob that names no board, was given none of the view events
     assert!(!out.join("approve.stdin").exists(), "{:?}", std::fs::read_to_string(out.join("approve.stdin")));
+    // the worker commits the block and its cursor together and writes its status just after
+    // (handler.rs, the run's end): wait for that status before reading it (ran 2026-12-17: read
+    // too early, `last_outcome` was "" in 1 run of 200 under load)
+    let more_of = |ls: &Value| ls["handlers"].as_array().unwrap().iter().find(|h| h["name"] == json!("more")).cloned().unwrap();
+    wait_for("the handler's status", || more_of(&t.json(&["handler", "ls", "--json"]))["last_outcome"] == json!("ok"));
     let ls = t.json(&["handler", "ls", "--json"]);
     has(&ls, &[("v", "number"), ("daemon", "object"), ("handlers", "list")], "handler ls");
-    let more = ls["handlers"].as_array().unwrap().iter().find(|h| h["name"] == json!("more")).unwrap();
-    has(more, &[("name", "string"), ("on", "list"), ("cmd", "list"), ("paused", "bool"), ("state", "string"), ("cursor", "number"), ("pending", "number"), ("attempts", "number"), ("last_run", "string"), ("last_outcome", "string"), ("last_error", "string")], "a handler");
+    let more = more_of(&ls);
+    has(&more, &[("name", "string"), ("on", "list"), ("cmd", "list"), ("paused", "bool"), ("state", "string"), ("cursor", "number"), ("pending", "number"), ("attempts", "number"), ("last_run", "string"), ("last_outcome", "string"), ("last_error", "string")], "a handler");
     assert_eq!((more["cursor"].as_u64(), more["last_outcome"].as_str(), more["board"].as_str(), more["owns"].as_str()), (Some(seq), Some("ok"), Some("reviews"), Some("pr")));
     // an action is not passive: both of approve's globs select it
     t.ok(&["act", "reviews", "pr-7", "approve"], "");
