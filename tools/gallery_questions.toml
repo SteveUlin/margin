@@ -159,20 +159,20 @@ pictures = ["tests/shot/questions/Q5.b.pr-44-table.png@1"]
 
 [[question]]
 id = "Q6"
-ask = "The circle check and circle x on a plan's steps are already as big as a terminal draws a symbol in one line of text: should they become small pictures that fill the line's height, about 1.4 times the size (option b, a mock-up)?"
-why = "Bigger than today is real work: the marks stop being text, and show only where the terminal can draw pictures."
+ask = "The circle check and circle x are small only in the web terminal (go/claude), whose font shrinks every icon to one cell: switch it to the font Ghostty uses, so icons draw as large there as in Ghostty?"
+why = "It is a change to the web terminal's font on luna, not to margin, and every icon in that terminal grows, not only margin's marks; say 'Q6 b' and the hearth session can apply it."
 applied = "a"
 status = "open"
-where = "crates/margin/src/components.rs: the marks of todo, status, claim, row and a table's state cells (icon::DONE, icon::BLOCKED, row_glyph); the spec a_state_mark_is_followed_by_a_blank_and_the_text_keeps_one_column. Measured in Ghostty 1.4.1-dev, 10x27 px cells: 17 px across before a blank (today, bare and under Zellij), 10 px before a no-break space; no icon set's circle draws above 19 px"
+where = "Not in this repo. Measured 2026-12-16 with a private copy of the web terminal (ttyd 1.7.7, xterm.js, DOM renderer) in headless Chromium at a phone's size: a mark is 8 px in a 7.64 px cell with the served VictorMonoNerdFontMono (the Mono variant fits every icon to one cell), 13 px (1.7 cells, Ghostty's ratio) with VictorMonoNerdFont. In Ghostty margin's marks already draw 17 px in a 10 px cell, bare and under Zellij: each mark is followed by a plain blank it may spill into (spec a_state_mark_is_followed_by_a_blank_and_the_text_keeps_one_column in crates/margin/src/components.rs). Option b is two edits in ~/.config/claude-term/nginx.conf: serve the non-Mono woff2 in the three @font-face rules and two preloads, and add a style rule that makes the default ground of a cell transparent, or the next cell's ground cuts each mark in half. Icons on tinted grounds still clip until margin draws the blank after an icon in the icon's style."
 
 [[question.option]]
 key = "a"
-label = "Keep the marks as text"
-note = "Today's size: 17 px across in a 27 px line, the most the terminal gives a symbol."
-pictures = ["tests/shot/questions/Q6.a.line-items.png"]
+label = "Leave the web terminal as it is"
+note = "Today on a phone: each mark fits one cell."
+pictures = ["tests/shot/questions/Q6.a.web-terminal-marks-today.png"]
 
 [[question.option]]
 key = "b"
-label = "Draw the marks as pictures, filling the line"
-note = "A mock-up made from option a's shot, not drawn by margin: about 25 px across. Text stays in the same column."
-pictures = ["tests/shot/questions/Q6.b.line-items-picture-marks-mockup.png"]
+label = "Give the web terminal Ghostty's font"
+note = "A test copy of the web terminal, same board: marks, the clock and the fold arrows all grow."
+pictures = ["tests/shot/questions/Q6.b.web-terminal-marks-ghostty-font.png"]
