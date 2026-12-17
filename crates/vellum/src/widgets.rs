@@ -593,6 +593,153 @@ pub struct Column {
     /// The lines its text may take in a row before it is cut with `…`: a column of notes or
     /// snippets worth reading without moving onto the row. 0 and 1 are one line.
     pub lines: u16,
+    /// The table's rows are sorted by this column: its title ends in the direction's arrow
+    /// ([`table_header`]), and the layout keeps the two cells that takes.
+    pub sort: Option<Sort>,
+}
+
+/// The direction a table's rows are sorted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    /// Smallest first: 1 2 10, a b c.
+    Asc,
+    /// Largest first.
+    Desc,
+}
+
+impl Sort {
+    /// The arrow a sorted column's title ends in: a triangle pointing the way the values
+    /// grow down the column's rows (up: smallest first). One cell wide. The full-size triangle,
+    /// not the small one (`▴`): beside a bold title in Ghostty the small one read as a speck
+    /// (seen in a shot, 2026-12-16).
+    pub fn arrow(self) -> &'static str {
+        match self {
+            Sort::Asc => "▲",
+            Sort::Desc => "▼",
+        }
+    }
+}
+
+/// The cells a column's title takes in the header: the title, and for the sorted column a
+/// blank and the arrow after it.
+fn title_width(c: &Column) -> u16 {
+    let t = width(&c.title).min(u16::MAX as usize) as u16;
+    match c.sort {
+        Some(_) if t > 0 => t.saturating_add(2),
+        Some(_) => 1,
+        None => t,
+    }
+}
+
+/// What a cell sorts as ([`sort_key`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SortKey {
+    /// A number or a quantity, in its base unit (`35m` is 2100, `2h` 7200).
+    Num(f64),
+    /// Text, lower-cased.
+    Text(String),
+    /// Nothing: last in either direction.
+    Empty,
+}
+
+/// What a cell's text sorts as: a number when it reads as one (`12`, `-3.5`, `1,204`, `$40`,
+/// `#1482`, `97%`), a quantity in its base unit when it ends in a unit of time or size (`35m`
+/// before `2h` before `1d`; `900K` before `1.2M`), else its text without case; blank text is
+/// [`SortKey::Empty`].
+pub fn sort_key(text: &str) -> SortKey {
+    let t = text.trim();
+    if t.is_empty() {
+        return SortKey::Empty;
+    }
+    let (neg, body) = match t.strip_prefix(['-', '−']) {
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let body = body.trim_start_matches(['$', '€', '£', '~', '<', '>', '#']);
+    let digits: String = body.chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).collect();
+    let unit = body[digits.len()..].trim();
+    let scale = match unit {
+        "" | "%" => Some(1.0),
+        "ms" => Some(1e-3),
+        "s" | "sec" => Some(1.0),
+        "m" | "min" => Some(60.0),
+        "h" | "hr" => Some(3600.0),
+        "d" => Some(86_400.0),
+        "w" | "wk" => Some(604_800.0),
+        "mo" => Some(2_592_000.0),
+        "y" | "yr" => Some(31_536_000.0),
+        "k" | "K" | "KB" | "kB" => Some(1e3),
+        "M" | "MB" => Some(1e6),
+        "G" | "GB" => Some(1e9),
+        "T" | "TB" => Some(1e12),
+        // any other short unit with no digit in it (`req`, `rows`): the bare number
+        u if u.chars().count() <= 4 && !u.chars().any(|c| c.is_ascii_digit() || c == '.' || c.is_whitespace()) => Some(1.0),
+        _ => None,
+    };
+    let n = digits.replace(',', "").parse::<f64>().ok().filter(|n| n.is_finite() && body.starts_with(|c: char| c.is_ascii_digit()));
+    match (n, scale) {
+        (Some(n), Some(k)) => SortKey::Num(if neg { -n * k } else { n * k }),
+        _ => SortKey::Text(t.to_lowercase()),
+    }
+}
+
+/// Text against text the way a reader orders names: runs of digits compare as numbers
+/// (`pr-9` before `pr-12`), everything else character by character.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (ai.peek().copied(), bi.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let run = |it: &mut std::iter::Peekable<std::str::Chars>| -> String {
+                    let mut s = String::new();
+                    while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
+                        s.push(c);
+                        it.next();
+                    }
+                    s.trim_start_matches('0').to_string()
+                };
+                let (x, y) = (run(&mut ai), run(&mut bi));
+                let o = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                ai.next();
+                bi.next();
+            }
+        }
+    }
+}
+
+/// The order of rows whose cells in the sorted column are `keys`: the indices of the rows,
+/// first row first. Numbers come before text, each in the direction asked; rows with nothing
+/// in the cell come last in either direction; rows that compare equal keep the order they had.
+pub fn sort_rows(keys: &[SortKey], dir: Sort) -> Vec<usize> {
+    use std::cmp::Ordering;
+    let class = |k: &SortKey| match k {
+        SortKey::Num(_) => 0,
+        SortKey::Text(_) => 1,
+        SortKey::Empty => 2,
+    };
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by(|&i, &j| {
+        let (a, b) = (&keys[i], &keys[j]);
+        let within = match (a, b) {
+            (SortKey::Num(x), SortKey::Num(y)) => x.total_cmp(y),
+            (SortKey::Text(x), SortKey::Text(y)) => natural_cmp(x, y),
+            _ => Ordering::Equal,
+        };
+        class(a).cmp(&class(b)).then(if dir == Sort::Desc { within.reverse() } else { within })
+    });
+    order
 }
 
 /// Blank cells between two neighboring strip columns.
@@ -621,10 +768,10 @@ pub const FLEX_FLOOR: u16 = 4;
 /// runs off the
 /// right edge, where drawing clips it.
 pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
-    let nat = |c: &Column| c.natural.max(width(&c.title) as u16).max(1);
+    let nat = |c: &Column| c.natural.max(title_width(c)).max(1);
     // a fixed column keeps its title whole: a cut title (`Sco…`) names nothing. A strip's
     // title may be longer than the few runs it can be squeezed to, so a strip is exempt
-    let min = |c: &Column| if c.flex || c.strip { c.min } else { c.min.max(width(&c.title) as u16) }.clamp(1, nat(c));
+    let min = |c: &Column| if c.flex || c.strip { c.min } else { c.min.max(title_width(c)) }.clamp(1, nat(c));
     let mut vis: Vec<usize> = (0..cols.len()).collect();
     let gap = |a: usize, b: usize| if cols[a].strip && cols[b].strip { STRIP_GAP } else { 1 };
     let need = |vis: &[usize]| -> u32 {
@@ -653,7 +800,7 @@ pub fn table_layout(cols: &[Column], avail: u16) -> Vec<Slot> {
         }
         // then whichever column is widest gives a cell, the rightmost of equals, until the
         // table fits or each is at its floor: four cells or its title. A strip keeps its minimum
-        let floor = |k: usize| FLEX_FLOOR.max(width(&cols[vis[k]].title) as u16).min(ws[k]);
+        let floor = |k: usize| FLEX_FLOOR.max(title_width(&cols[vis[k]])).min(ws[k]);
         let floors: Vec<u16> = (0..vis.len()).map(floor).collect();
         while over > 0 {
             let Some(k) = (0..vis.len()).filter(|&k| !cols[vis[k]].strip && ws[k] > floors[k]).max_by_key(|&k| (ws[k], k)) else { break };
@@ -699,7 +846,7 @@ pub fn table_width(slots: &[Slot]) -> u16 {
 /// better as cards ([`card_layout`]).
 pub fn table_fits(cols: &[Column], avail: u16) -> bool {
     let kept: Vec<&Column> = cols.iter().filter(|c| !c.optional).collect();
-    let nat = |c: &Column| c.natural.max(width(&c.title) as u16).max(1) as u32;
+    let nat = |c: &Column| c.natural.max(title_width(c)).max(1) as u32;
     let cells: u32 = kept.iter().map(|c| if c.flex { nat(c).min(c.min.max(1) as u32) } else { nat(c) }).sum();
     cells + kept.len().saturating_sub(1) as u32 <= avail as u32
 }
@@ -939,20 +1086,37 @@ pub fn table_cell(g: &mut Grid, x0: u16, y: u16, slot: Slot, align: Align, ps: V
     put_pieces(g, x, y, &ps, ground, clip);
 }
 
+/// A column's title as the header prints it in `w` cells: the title in bold, and for the
+/// column the rows are sorted by a blank and the direction's arrow after it, in the theme's
+/// emphasis. Too narrow, the title is cut and the arrow stays: the arrow is the news.
+fn title_pieces(th: &Theme, c: &Column, w: u16) -> Vec<Piece> {
+    let title = Style::fg(th.header).bold();
+    let Some(dir) = c.sort else { return vec![(c.title.clone(), title)] };
+    let arrow = (dir.arrow().to_string(), Style::fg(th.emphasis).bold());
+    if c.title.is_empty() || w < 3 {
+        return vec![arrow];
+    }
+    let mut ps = truncate_pieces(vec![(c.title.clone(), title)], w as usize - 2);
+    ps.push((" ".into(), title));
+    ps.push(arrow);
+    ps
+}
+
 /// A table's header: the titles in bold on row `y` (when any column has one), and a thin rule
 /// under them. Returns the rows used: 2 with titles, 1 without. It owns those rows for the
-/// table's width: each cell is on `ground`, the blank between two columns included.
+/// table's width: each cell is on `ground`, the blank between two columns included. The column
+/// the rows are sorted by ([`Column::sort`]) ends its title in an arrow.
 // the grid, the ground and the clip are one `Pen` once the widgets take one, as `parts` do
 #[allow(clippy::too_many_arguments)]
 pub fn table_header(g: &mut Grid, x0: u16, y: u16, cols: &[Column], slots: &[Slot], th: &Theme, ground: Rgb, clip: Rect) -> u16 {
-    let titled = slots.iter().any(|s| !cols[s.col].title.is_empty());
+    let titled = slots.iter().any(|s| cols.get(s.col).is_some_and(|c| !c.title.is_empty() || c.sort.is_some()));
     let mut y = y;
     let w = table_width(slots);
     if titled {
         g.fill(Rect::new(x0, y, w, 1).intersect(clip), Style::default().on(ground));
         for s in slots {
             let Some(c) = cols.get(s.col) else { continue };
-            table_cell(g, x0, y, *s, c.align, vec![(c.title.clone(), Style::fg(th.header).bold())], ground, clip);
+            table_cell(g, x0, y, *s, c.align, title_pieces(th, c, s.w), ground, clip);
         }
         y = y.saturating_add(1);
     }
@@ -1179,12 +1343,13 @@ mod tests {
                         natural: 1 + below(&mut s, 12),
                         min: 1,
                         align: ALIGNS[below(&mut s, 3) as usize],
+                        sort: [None, None, Some(Sort::Asc), Some(Sort::Desc)][below(&mut s, 4) as usize],
                         ..Default::default()
                     })
                     .collect();
                 let slots = table_layout(&cols, below(&mut s, 40));
                 let rows = table_header(&mut g, x0, y, &cols, &slots, &th(), ground, clip);
-                assert_eq!(rows, 1 + cols.iter().any(|c| !c.title.is_empty()) as u16, "case {case}");
+                assert_eq!(rows, 1 + slots.iter().any(|s| !cols[s.col].title.is_empty() || cols[s.col].sort.is_some()) as u16, "case {case}");
                 let own: Vec<Rect> = (0..rows).map(|r| Rect::new(x0, y.saturating_add(r), table_width(&slots), 1).intersect(clip)).collect();
                 check("header", case, &g, &before, &own);
             }
@@ -1674,6 +1839,140 @@ mod tests {
         assert_eq!(table_header(&mut Grid::new(8, 2), 0, 0, &bare, &table_layout(&bare, 8), &t, bg, a), 1);
         let cut = truncate_pieces(vec![("ab".into(), Style::default()), ("cdef".into(), Style::default().bold())], 4);
         assert_eq!((text(&cut), cut.last().unwrap().1.bold), ("abc…".to_string(), true));
+    }
+
+    /// The column a table is sorted by ends its title in an arrow, a blank after the title: up
+    /// for smallest first, down for largest first, in the theme's emphasis. The layout keeps the
+    /// two cells, so a title as wide as its column is not cut by its own arrow; in a slot too
+    /// narrow for both, the title is cut and the arrow stays, and under three cells the arrow
+    /// stands alone.
+    #[test]
+    fn the_sorted_column_s_title_ends_in_an_arrow() {
+        let t = th();
+        let bg = EVERFOREST.bg0;
+        let cols = |sort: Option<Sort>, by_n: Option<Sort>| {
+            vec![
+                Column { sort, ..col("name", 6) },
+                Column { title: "score".into(), natural: 3, min: 3, align: Align::Right, sort: by_n, ..Default::default() },
+            ]
+        };
+        let header = |cols: &[Column], w: u16| {
+            let mut g = Grid::new(w, 2);
+            let a = g.area();
+            let slots = table_layout(cols, w);
+            assert_eq!(table_header(&mut g, 0, 0, cols, &slots, &t, bg, a), 2);
+            (g.to_styled_text(&[("header", t.header), ("arrow", t.emphasis), ("line", t.rule_color), ("ground", bg)]), table_width(&slots))
+        };
+        // wide: the arrow a blank after its title; the right-aligned column's title and arrow
+        // end on the column's edge. The sorted column is two cells wider than its title
+        let (wide, w) = header(&cols(Some(Sort::Asc), None), 30);
+        assert_lines(
+            &wide,
+            &[
+                "name ▲ score",
+                "────────────",
+                "",
+                "aaaaabcaaaaa..................",
+                "dddddddddddd..................",
+                "",
+                "a = header on ground bold",
+                "b = arrow on ground bold",
+                "c = - on ground",
+                "d = line on ground",
+            ],
+        );
+        assert_eq!(w, 12);
+        let (desc, w) = header(&cols(None, Some(Sort::Desc)), 30);
+        assert_eq!(desc.lines().next(), Some("name   score ▼"));
+        assert_eq!(w, 6 + 1 + 7, "the score column grew from its title's five cells to seven");
+        // natural: exactly the cells the table needs
+        let (nat, _) = header(&cols(None, Some(Sort::Desc)), 14);
+        assert_eq!(nat.lines().next(), Some("name   score ▼"));
+        // too narrow: the widest column gives first, and a title is cut before its arrow goes
+        let narrow = vec![Column { sort: Some(Sort::Asc), flex: true, min: 1, ..col("a long title", 12) }];
+        let mut g = Grid::new(6, 2);
+        let a = g.area();
+        table_header(&mut g, 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 6 }], &t, bg, a);
+        assert_eq!(g.to_text().lines().next(), Some("a l… ▲"));
+        let mut g = Grid::new(2, 2);
+        let a = g.area();
+        table_header(&mut g, 0, 0, &narrow, &[Slot { col: 0, x: 0, w: 2 }], &t, bg, a);
+        assert_eq!(g.to_text().lines().next(), Some("▲"));
+        // a sorted column with no title: the arrow alone, and the header has its title row
+        let bare = vec![Column { sort: Some(Sort::Desc), ..col("", 4) }];
+        let mut g = Grid::new(6, 2);
+        let a = g.area();
+        assert_eq!(table_header(&mut g, 0, 0, &bare, &table_layout(&bare, 6), &t, bg, a), 2);
+        assert_eq!(g.to_text().lines().next(), Some("▼"));
+    }
+
+    /// What cells sort as: numbers as numbers (not as text: 9 before 10), quantities in their
+    /// base unit (35m before 2h before 1d), text without case and with its digit runs as numbers
+    /// (pr-9 before pr-12). Numbers come before text. A blank cell is last in both directions,
+    /// and equal cells keep the order the rows had.
+    #[test]
+    fn rows_sort_by_number_then_text_and_blanks_stay_last() {
+        let order = |cells: &[&str], dir: Sort| -> Vec<String> {
+            let keys: Vec<SortKey> = cells.iter().map(|c| sort_key(c)).collect();
+            sort_rows(&keys, dir).into_iter().map(|i| cells[i].to_string()).collect()
+        };
+        assert_eq!(order(&["10", "9", "", "-3.5", "1,204", "$40", "#7"], Sort::Asc), ["-3.5", "#7", "9", "10", "$40", "1,204", ""]);
+        assert_eq!(order(&["10", "9", "", "-3.5", "1,204"], Sort::Desc), ["1,204", "10", "9", "-3.5", ""]);
+        assert_eq!(order(&["2h", "35m", "1d", "41d", "90s", "  "], Sort::Asc), ["90s", "35m", "2h", "1d", "41d", "  "]);
+        assert_eq!(order(&["1.2M", "900K", "3G", "12"], Sort::Desc), ["3G", "1.2M", "900K", "12"]);
+        assert_eq!(order(&["banana", "Apple", "cherry", "apple"], Sort::Asc), ["Apple", "apple", "banana", "cherry"]);
+        assert_eq!(
+            order(&["banana", "Apple", "", "cherry", "apple"], Sort::Desc),
+            ["cherry", "banana", "Apple", "apple", ""],
+            "equal cells keep their order in both directions"
+        );
+        assert_eq!(order(&["pr-12", "pr-9", "PR-100", "pr-9b"], Sort::Asc), ["pr-9", "pr-9b", "pr-12", "PR-100"]);
+        assert_eq!(order(&["n/a", "7", "v1.2.3", "0.5"], Sort::Asc), ["0.5", "7", "n/a", "v1.2.3"], "numbers before text");
+        assert_eq!(sort_key(" 97% "), SortKey::Num(97.0));
+        assert_eq!(sort_key("12 req"), SortKey::Num(12.0));
+        assert_eq!(sort_key("1.2.3"), SortKey::Text("1.2.3".into()));
+        assert_eq!(sort_key("日本語"), SortKey::Text("日本語".into()));
+        assert!(sort_rows(&[], Sort::Asc).is_empty());
+    }
+
+    /// Any cells sort without a panic into a permutation of the rows, the same one every time,
+    /// with every blank cell after every other.
+    #[test]
+    fn fuzz_sort_rows_is_a_permutation_with_blanks_last() {
+        const CELLS: [&str; 14] = [
+            "",
+            " ",
+            "7",
+            "-0",
+            "1e9",
+            "0009",
+            "999999999999999999999999999999999999",
+            "0.5.5",
+            "日本語",
+            "a\u{301}",
+            "👩\u{200d}💻",
+            "12%",
+            "3 GB",
+            "NaN",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut below = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as usize
+        };
+        for case in 0..500 {
+            let cells: Vec<&str> = (0..below(12)).map(|_| CELLS[below(CELLS.len())]).collect();
+            let keys: Vec<SortKey> = cells.iter().map(|c| sort_key(c)).collect();
+            for dir in [Sort::Asc, Sort::Desc] {
+                let order = sort_rows(&keys, dir);
+                let mut seen = order.clone();
+                seen.sort_unstable();
+                assert_eq!(seen, (0..cells.len()).collect::<Vec<_>>(), "case {case}: {cells:?}");
+                assert_eq!(order, sort_rows(&keys, dir), "case {case}");
+                let first_blank = order.iter().position(|&i| keys[i] == SortKey::Empty).unwrap_or(order.len());
+                assert!(order[first_blank..].iter().all(|&i| keys[i] == SortKey::Empty), "case {case}: {cells:?} {order:?}");
+            }
+        }
     }
 
     /// Every default badge glyph has a face in the fonts the render harness pins (VictorMono

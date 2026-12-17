@@ -221,12 +221,23 @@ its own id.
               "ci": ["ok", "ok", "fail", "running"], "age": "2026-11-10T16:05:00Z"}}]}
 ```
 
-- Table fields: `columns`, `empty` (text shown while it has no rows), `zebra` (`false` turns off
+- Table fields: `columns`, `empty` (text shown while it has no rows), `sort` (below), `zebra` (`false` turns off
   the stripes on alternate rows; they are on by default, from the config). The focused row takes
   a ground a step past the stripe, so it reads on a striped row and on a plain one.
 - **A long table keeps its header in view.** Once the titles scroll off the top of the pane they
   stay on its first rows, over the table's rows, until the table's last row passes; the pane's
   own pinned head stays above them. A table drawn as cards has no titles to hold.
+- **The reader sorts.** In the pane a click on a column's title sorts the rows by that column:
+  smallest first, on the next click largest first, on the third the board's own order again. On
+  a row, `s` steps the sort through the columns (after the last: the board's order) and `gs`
+  turns it round. The sorted column's title ends in `▲` or `▼`; cards name it on the rule above
+  them. Numbers and quantities sort as numbers (`9` before `10`, `35m` before `2h`, `900K`
+  before `1.2M`), text without case and with its numbers in order (`pr-9` before `pr-12`), an
+  `age` youngest first, `runs` by failures, a `diff` by lines changed; an empty cell is last
+  either way. The sort belongs to the pane: the board is not rewritten, the selected row stays
+  selected wherever it lands, and the choice survives every update that keeps the column.
+  `"sort": "age"` or `"sort": "score desc"` on the table is the order it opens in, and what the
+  third click returns to. A table with a `graph` column keeps its rows as written.
 - **Narrow panes: rows become cards.** When the pane is too narrow to show every column (text at
   20 cells), each row draws as a card of a few lines instead of a table that hides columns: the
   columns before the first text column lead the first line (a state mark, an id), that text

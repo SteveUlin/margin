@@ -631,6 +631,13 @@ fn hit_cells(w: u16) -> Vec<Vec<Piece>> {
     ]
 }
 
+/// The review table sorted by column `by` in direction `dir`: that title carries the arrow.
+fn sorted(by: usize, dir: widgets::Sort) -> Vec<Column> {
+    let mut c = cols();
+    c[by].sort = Some(dir);
+    c
+}
+
 /// The same columns with no titles: the header is its rule alone.
 fn untitled() -> Vec<Column> {
     cols().into_iter().map(|c| Column { title: String::new(), ..c }).collect()
@@ -942,6 +949,8 @@ fn entries() -> Vec<Entry> {
         entry!(table(cols(), unstriped(), None), "widgets::table_header", "unstriped", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
         entry!(table(untitled(), th(), None), "widgets::table_header", "untitled", Fixed([(64, 5), (44, 5), (18, 5)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &untitled(), &widgets::table_layout(&untitled(), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_header", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &th(), GROUND, s.clip)),
+        entry!(table(sorted(0, widgets::Sort::Desc), th(), None), "widgets::table_header", "sorted-descending", Fixed(TABLE_AT), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(0, widgets::Sort::Desc), &widgets::table_layout(&sorted(0, widgets::Sort::Desc), s.w), &th(), GROUND, s.clip)).zellij(),
+        entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g, s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th(), GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "left", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Left, vec![("checkout-service".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "right", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Right, vec![("184 ms".into(), Style::fg(P.fg))], GROUND, s.clip)),
         entry!(owns(Rect::new(s.x, s.y, s.w, 1)), "widgets::table_cell", "center", Fixed([(24, 1), (16, 1), (6, 1)]), |s| widgets::table_cell(&mut s.g, s.x, s.y, Slot { col: 0, x: 0, w: s.w }, Align::Center, vec![("ok".into(), Style::fg(P.green))], GROUND, s.clip)),

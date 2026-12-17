@@ -835,7 +835,11 @@ impl Scene {
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
                     focusable: !matches!(b.kind.as_str(), "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter") || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
                 });
-                go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out);
+                // a table's rows in the order the reader sorted them (or the board declares)
+                match Some(b).filter(|b| b.kind == "table").and_then(|b| components::table_order(b, &view.sorts)) {
+                    Some(order) => order.iter().for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, logical, vis, now, m, out)),
+                    None => go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out),
+                }
                 if b.kind == "section" && b.flag("border") {
                     out.push(Item { id: format!("~end-{}", b.id), kind: Kind::BoxEnd(b.id.clone()), focusable: false });
                 }
@@ -2129,6 +2133,12 @@ impl Scene {
             _ if focused.map(|b| b.opt("target").is_some()).unwrap_or(false) => push("⏎", "open"),
             _ => {}
         }
+        // on a table's row, with the help open: the keys that sort the table and turn the sort
+        // round. Not in the short row: a title's click is the way most sorts start, and the
+        // row is the one place a narrow pane has for the board's own keys
+        if self.help_open && focused.filter(|b| b.kind == "tr").and_then(|b| inp.doc.parent_of(&b.id)).is_some_and(|t| !components::sortable_columns(t).is_empty()) {
+            push("s/gs", "sort/reverse");
+        }
         // inside a tabs component (or on its strip): the keys that switch its tabs
         let mut at = focused;
         while let Some(b) = at {
@@ -2237,6 +2247,7 @@ impl Scene {
             hover: self.hover.as_deref(),
             flog: inp.cfg.graph_glyphs == "flog",
             entry: Some(&self.entry),
+            sorts: &inp.view.sorts,
             plots: self.plots,
         }
     }
@@ -2573,13 +2584,7 @@ impl Scene {
 
 /// The table a row belongs to.
 fn table_of<'a>(doc: &'a Doc, row: &str) -> Option<&'a Block> {
-    let mut found = None;
-    crate::doc::walk(&doc.blocks, &mut |b, parent, _| {
-        if b.id == row {
-            found = parent.filter(|t| t.kind == "table");
-        }
-    });
-    found
+    doc.parent_of(row).filter(|t| t.kind == "table")
 }
 
 /// The rows of a drawn table's item that are its header and can be held at the top of the
@@ -2596,6 +2601,7 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
     let cx = Ctx {
         linked: true,
         consumer: "",
+        sorts: &inp.view.sorts,
         doc: inp.doc,
         state: inp.state,
         p: &EVERFOREST,
@@ -4555,7 +4561,7 @@ mod tests {
         let pairs: Vec<&str> = rows[1..].iter().flat_map(|r| r.split(" • ")).collect();
         assert_eq!(
             pairs,
-            ["A approve", "R rerun CI", "j/k move", "d detail", "gg/G top/end", "zh fold head", "]]/[[ sections", "]c/[c changes", "/ find", "c review", "i ids", "zM/zR fold all", "drag/2×click copy", "m mouse off", "q quit"],
+            ["A approve", "R rerun CI", "j/k move", "s/gs sort/reverse", "d detail", "gg/G top/end", "zh fold head", "]]/[[ sections", "]c/[c changes", "/ find", "c review", "i ids", "zM/zR fold all", "drag/2×click copy", "m mouse off", "q quit"],
             "{t}"
         );
         assert!(rows.iter().all(|r| vellum::text::width(r) <= 96), "{t}");
@@ -4896,5 +4902,83 @@ mod tests {
         let rows: Vec<&str> = t.lines().collect();
         assert_eq!(sc.focus.as_deref(), Some("p11"));
         assert!(rows[top].contains("Title") && rows[top + 2].contains("row 11"), "{t}");
+    }
+
+    fn frame_with(sc: &mut Scene, doc: &Doc, view: &View, now: f64) -> Frame {
+        let cfg = Config::default();
+        let state = State::default();
+        let inp = Input {
+            doc, state: &state, view, delivered: 0, unread: 0, now, wall: 0.0, cfg: &cfg, kitty: false,
+            cell: (10, 20), focused_pane: false, mouse: true, project: "p", w: 60, h: 16, activity: &[],
+        };
+        sc.frame(&inp)
+    }
+
+    /// The reader's sort of a table (the view's, by table id) is the order its rows are drawn
+    /// and walked in: numbers as numbers, a row with nothing in the cell last. The sorted
+    /// column's title carries the arrow, stripes go by the place a row has on screen, and each
+    /// title is the button that sorts by its column. The board is not touched: with no sort in
+    /// the view the rows are as written, or as the board's own `sort` says. The sort outlives an
+    /// update of the board that keeps the column, and lapses when the column goes.
+    #[test]
+    fn a_table_s_rows_are_drawn_in_the_reader_s_sort() {
+        let table = |rev: u64, sort: Option<&str>, cols: serde_json::Value, extra: Option<serde_json::Value>| -> Doc {
+            let mut rows = vec![
+                json!({"type": "tr", "id": "p1", "cells": {"pr": "#1", "title": "beta", "n": 5}}),
+                json!({"type": "tr", "id": "p2", "cells": {"pr": "#2", "title": "Alpha", "n": 120}}),
+                json!({"type": "tr", "id": "p3", "cells": {"pr": "#3", "title": "gamma"}}),
+                json!({"type": "tr", "id": "p4", "cells": {"pr": "#4", "title": "delta", "n": 40}})];
+            rows.extend(extra);
+            let mut t = json!({"type": "table", "id": "prs", "columns": cols, "children": rows});
+            if let Some(s) = sort {
+                t["sort"] = json!(s);
+            }
+            serde_json::from_value(json!({"id": "a", "rev": rev, "blocks": [t]})).unwrap()
+        };
+        let cols = json!([{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}, {"key": "n", "title": "N", "kind": "num"}]);
+        let doc = table(1, None, cols.clone(), None);
+        let rows = |sc: &Scene| sc.focusable.iter().filter(|f| f.starts_with('p')).cloned().collect::<Vec<_>>().join(" ");
+        let mut sc = Scene::new(&Config::default());
+        let mut view = View::default();
+        let t = frame_with(&mut sc, &doc, &view, 0.0).grid.to_text();
+        assert!(rows(&sc) == "p1 p2 p3 p4" && !t.contains('▲') && !t.contains('▼'), "as written: {t}");
+        // largest first: 120, 40, 5, and the row with no number last
+        view.sorts.insert("prs".into(), "n desc".into());
+        let f = frame_with(&mut sc, &doc, &view, 1.0);
+        let t = f.grid.to_text();
+        assert_eq!(rows(&sc), "p2 p4 p1 p3", "{t}");
+        assert!(t.contains("N ▼"), "{t}");
+        let line = |id: &str| (sc.view_top as i32 + sc.item_pos[id].0 - sc.scroll) as u16;
+        assert!(line("p2") < line("p4") && line("p4") < line("p1") && line("p1") < line("p3"));
+        // the second and the fourth row on screen are the striped ones, whichever rows they are
+        let th = crate::theme::current();
+        let ground = |id: &str| f.grid.get(8, line(id)).unwrap().style.bg;
+        let striped = |id: &str| ground(id) == Some(th.zebra_ground);
+        assert_eq!([striped("p2"), striped("p4"), striped("p1"), striped("p3")], [false, true, false, true], "stripes by place");
+        // a title is its column's button
+        let hy = line("p2") - 2;
+        let tx = t.lines().nth(hy as usize).unwrap().find("Title").unwrap() as u16;
+        assert_eq!(sc.hit_at(tx, hy), Some("mg:sort/prs/title"));
+        // text without case
+        view.sorts.insert("prs".into(), "title".into());
+        let t = frame_with(&mut sc, &doc, &view, 2.0).grid.to_text();
+        assert!(rows(&sc) == "p2 p1 p4 p3" && t.contains("Title ▲"), "{t}");
+        // an update that keeps the column keeps the sort, and the new row takes its place in it
+        let doc2 = table(2, None, cols.clone(), Some(json!({"type": "tr", "id": "p5", "cells": {"pr": "#5", "title": "aardvark", "n": 1}})));
+        sc.set_doc(&doc2, &State::default(), 3.0, Motion { on: false, slow: 1.0 });
+        frame_with(&mut sc, &doc2, &view, 3.0);
+        assert_eq!(rows(&sc), "p5 p2 p1 p4 p3");
+        // the column is gone: the rows are as the board has them, and no title has an arrow
+        let doc3 = table(3, None, json!([{"key": "pr", "title": "PR", "kind": "id"}, {"key": "n", "title": "N", "kind": "num"}]), None);
+        sc.set_doc(&doc3, &State::default(), 4.0, Motion { on: false, slow: 1.0 });
+        let t = frame_with(&mut sc, &doc3, &view, 4.0).grid.to_text();
+        assert!(rows(&sc) == "p1 p2 p3 p4" && !t.contains('▲'), "{t}");
+        // the board's own sort holds until the reader sorts, and his wins
+        let own = table(1, Some("n"), cols.clone(), None);
+        let mut sc = Scene::new(&Config::default());
+        let t = frame_with(&mut sc, &own, &View::default(), 0.0).grid.to_text();
+        assert!(rows(&sc) == "p1 p4 p2 p3" && t.contains("N ▲"), "{t}");
+        frame_with(&mut sc, &own, &view, 1.0);
+        assert_eq!(rows(&sc), "p2 p1 p4 p3");
     }
 }

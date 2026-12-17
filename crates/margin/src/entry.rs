@@ -680,7 +680,7 @@ mod tests {
         let cx = Ctx {
             doc: &doc, state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focused.then_some(b.id.as_str()), pulse: &pulse,
-            pulse_period: 2.4, pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry, linked: true, consumer: "Otto",
+            pulse_period: 2.4, pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry, linked: true, consumer: "Otto", sorts: &crate::components::NO_SORTS,
         };
         draw(&cx, b, w).grid.unwrap()
     }

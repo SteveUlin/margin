@@ -254,6 +254,8 @@ fn reactions(kind: &str) -> &'static [(&'static str, &'static str)] {
 /// What a key does in the pane. Contextual ones (Activate, a digit's pick) depend on the focused component.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
+    SortNext,
+    SortFlip,
     Down,
     Up,
     Top,
@@ -344,6 +346,8 @@ fn bindings() -> Vec<(&'static str, Act)> {
         ("gt", TabNext), ("gT", TabPrev), ("<Right>", TabNext), ("<Left>", TabPrev),
         // the detail panel: d opens and closes it, J and K scroll it (j and k move the list)
         ("d", Detail), ("J", DetailDown), ("K", DetailUp),
+        // on a table's row: sort the table by its next column, and turn the sort round
+        ("s", SortNext), ("gs", SortFlip),
     ]
 }
 
@@ -999,6 +1003,12 @@ impl Live {
             Act::TabNext => self.pane_act = Some(PaneAct::Next(1)),
             Act::TabPrev => self.pane_act = Some(PaneAct::Prev(n as u32)),
             Act::Detail => self.view.detail = !self.view.detail,
+            Act::SortNext | Act::SortFlip => {
+                if let Some(t) = focus.as_deref().and_then(|f| self.doc.parent_of(f)).filter(|t| t.kind == "table") {
+                    let to = if act == Act::SortNext { crate::components::sort_after_step(t, &self.view.sorts) } else { crate::components::sort_flipped(t, &self.view.sorts) };
+                    self.sort_table(&t.id.clone(), to);
+                }
+            }
             Act::HeadFold => self.view.head_folded = !self.view.head_folded,
             Act::SubNext => self.subtab_step(n),
             Act::SubPrev => self.subtab_step(-n),
@@ -1013,6 +1023,19 @@ impl Live {
                 self.reload(now);
             }
             _ => {}
+        }
+    }
+
+    /// Sort the table `table` as `to` says (`components::parse_sort`), or put it back in the
+    /// board's own order (None). The view holds it; the board is not written. The focused row
+    /// is the same row afterwards, and stays in view wherever the sort moved it.
+    fn sort_table(&mut self, table: &str, to: Option<String>) {
+        match to {
+            Some(s) => self.view.sorts.insert(table.to_string(), s),
+            None => self.view.sorts.remove(table),
+        };
+        if self.scene.focus.as_deref().and_then(|f| self.doc.parent_of(f)).is_some_and(|t| t.id == table) {
+            self.scene.scroll_to_focus = true;
         }
     }
 
@@ -1313,6 +1336,15 @@ impl Live {
         // an action's button: in the hint row, or its line in the detail panel
         if let Some((id, name)) = button.as_deref().and_then(|b| b.strip_prefix("mg:act/")).and_then(|r| r.rsplit_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
             self.fire(&id, &name, "mouse", now);
+            return;
+        }
+        // a column's title: sort the table by it, the other way on the next click, and back to
+        // the board's order on the third
+        if let Some((table, key)) = button.as_deref().and_then(|b| b.strip_prefix("mg:sort/")).and_then(|r| r.split_once('/')).map(|(a, b)| (a.to_string(), b.to_string())) {
+            if let Some(t) = self.doc.find(&table) {
+                let to = crate::components::sort_after_click(t, &self.view.sorts, &key);
+                self.sort_table(&table, to);
+            }
             return;
         }
         // a table row's open mark: the row takes the focus, then opens
@@ -3883,6 +3915,44 @@ mod copy_tests {
         s.click((x + 1, y), 1.0);
         assert_eq!((s.events("b.open"), s.copies().len()), (vec!["job-1".to_string()], 0));
         assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("job-1"));
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    /// A click on a column's title sorts the table by it: ascending, descending on the next,
+    /// the board's order on the third. `s` on a row steps the sort through the columns and `gs`
+    /// turns it round. The sort is the pane's (its view), the selected row is the same row
+    /// wherever the sort puts it, and nothing is written to the board.
+    #[test]
+    fn a_click_on_a_title_and_s_on_a_row_sort_the_table() {
+        let mut s = stage();
+        let rev = s.st.load("b").unwrap().rev;
+        let order = |s: &Stage| {
+            let t = s.grid().to_text();
+            (t.find("exit code 2").unwrap() < t.find("all 40 green").unwrap(), t.lines().find(|l| l.contains("Note")).unwrap().trim().to_string())
+        };
+        assert_eq!(order(&s), (true, "Job   Note".to_string()));
+        s.click(s.find("exit code"), 1.0);
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("job-1"));
+        let note = s.find("Note");
+        s.click(note, 1.0);
+        assert_eq!(order(&s), (false, "Job   Note ▲".to_string()), "all 40 green sorts before exit code 2");
+        assert_eq!(s.app.pn.lv().view.sorts.get("job").map(String::as_str), Some("note"));
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("job-1"), "the selected row is still job-1");
+        s.click(note, 1.0);
+        assert_eq!(order(&s), (true, "Job   Note ▼".to_string()));
+        s.click(note, 1.0);
+        assert_eq!(order(&s), (true, "Job   Note".to_string()));
+        assert!(s.app.pn.lv().view.sorts.is_empty(), "back in the board's order: the view holds nothing");
+        // the keys, from the selected row: s by the first column, s by the next, gs the other way
+        s.send("s", 1.0);
+        assert_eq!(order(&s), (true, "Job ▲ Note".to_string()));
+        s.send("s", 1.0);
+        assert_eq!(order(&s), (false, "Job   Note ▲".to_string()));
+        s.send("gs", 1.0);
+        assert_eq!(order(&s), (true, "Job   Note ▼".to_string()));
+        s.send("s", 1.0);
+        assert_eq!(order(&s), (true, "Job   Note".to_string()), "after the last column: the board's order");
+        assert_eq!((s.st.load("b").unwrap().rev, s.events("b.open").len(), s.copies().len()), (rev, 0, 0), "the board was not written, nothing opened or copied");
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 

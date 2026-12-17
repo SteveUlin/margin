@@ -9,7 +9,7 @@ use crate::store::{Decision, State};
 use crate::theme;
 use crate::util::{local_hm, parse_rfc3339};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use vellum::anim::Motion;
 use vellum::color::{Palette, Rgb};
@@ -19,7 +19,7 @@ use vellum::layout::Rect;
 use vellum::parts::{self, Ring};
 use vellum::style::Style;
 use vellum::text::{truncate, width, wrap, wrap_runs};
-use vellum::widgets::{self, Align, Outcome, Piece, Slot, Theme};
+use vellum::widgets::{self, Align, Outcome, Piece, Slot, Sort, SortKey, Theme};
 
 /// The text column after a row's leading icon: the icon, then two cells. Nerd-font icons draw
 /// wider than their one cell, so a single space reads as touching.
@@ -52,7 +52,7 @@ icons! {
     EYE = "\u{f06e}" => "◎",
     HOURGLASS = "\u{f252}" => "⧗",
     RIGHT = "\u{f054}" => "▸",
-    DOWN = "\u{f078}" => "▾",
+    DOWN = "\u{f078}" => "▼",
     IMAGE = "\u{f03e}" => "▣",
     LINK = "\u{f0c1}" => "↗",
     SEND = "\u{f1d8}" => "➤",
@@ -75,7 +75,7 @@ icons! {
     SKIP = "\u{f05e}" => "⊘",
     UP = "\u{f062}" => "↑",
     /// The up chevron of DOWN and RIGHT's family: a folded head.
-    CHEVRON_UP = "\u{f077}" => "▴",
+    CHEVRON_UP = "\u{f077}" => "▲",
 }
 
 /// The shapes outside the icon set that are Nerd Font glyphs too: a pill's round caps (the tab
@@ -206,7 +206,12 @@ pub struct Ctx<'a> {
     pub entry: Option<&'a crate::entry::Entry>,
     /// What plots draw their series with (config `plots`, resolved on this terminal).
     pub plots: vellum::plot::Marks,
+    /// The reader's sort of each table he sorted, by the table's id (`View::sorts`).
+    pub sorts: &'a BTreeMap<String, String>,
 }
+
+/// No table sorted by the reader: what a render with no view draws from.
+pub static NO_SORTS: BTreeMap<String, String> = BTreeMap::new();
 
 /// What a drawn block wants beyond its cells.
 #[derive(Default)]
@@ -2361,6 +2366,8 @@ pub(crate) struct TableLayout {
     cards: Option<widgets::CardLayout>,
     /// With a graph column: each row's lanes, by row id. Empty when no row names another.
     graph: HashMap<String, crate::graph::Row>,
+    /// The column the rows are sorted by and the direction (`table_sort`).
+    sort: Option<(usize, Sort)>,
 }
 
 /// A runs cell's failure count as a `summary: true` column prints it: `1/6`, and whether the
@@ -2550,9 +2557,131 @@ fn cell_of<'a>(row: &'a Block, key: &str) -> Option<&'a serde_json::Value> {
     row.f.get("cells").and_then(|cs| cs.get(key))
 }
 
+/// A column's kind as its spec names it (text when it names none).
+fn col_kind(c: &serde_json::Value) -> ColKind {
+    match c["kind"].as_str().unwrap_or("text") {
+        "num" => ColKind::Num,
+        "who" => ColKind::Who,
+        "id" => ColKind::Id,
+        "runs" => ColKind::Runs,
+        "age" => ColKind::Age,
+        "state" => ColKind::State,
+        "graph" => ColKind::Graph,
+        "path" => ColKind::Path,
+        "diff" => ColKind::Diff,
+        _ => ColKind::Text,
+    }
+}
+
+/// A sort as a table's `sort` field and the view write it: a column's key, then `asc` (the
+/// default) or `desc`. None for text that names no key.
+pub fn parse_sort(s: &str) -> Option<(&str, Sort)> {
+    let s = s.trim();
+    let (key, dir) = match s.rsplit_once(' ') {
+        Some((k, "desc")) => (k.trim_end(), Sort::Desc),
+        Some((k, "asc")) => (k.trim_end(), Sort::Asc),
+        _ => (s, Sort::Asc),
+    };
+    (!key.is_empty()).then_some((key, dir))
+}
+
+/// `parse_sort`'s text for a key and a direction.
+pub fn sort_text(key: &str, dir: Sort) -> String {
+    format!("{key}{}", if dir == Sort::Desc { " desc" } else { "" })
+}
+
+/// The keys of the columns a table's rows can be sorted by, in the columns' order: every column
+/// but a `graph`. None at all in a table that has a graph column: its lanes join neighbouring
+/// rows, and another order would cross them.
+pub fn sortable_columns(t: &Block) -> Vec<String> {
+    let specs = t.f.get("columns").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+    if specs.iter().any(|c| col_kind(c) == ColKind::Graph) {
+        return Vec::new();
+    }
+    specs.iter().filter_map(|c| c["key"].as_str().filter(|k| !k.is_empty()).map(String::from)).collect()
+}
+
+/// The sort a table is drawn in: the reader's (`sorts`, by table id) while it names a column
+/// the table still has, else the one the board declares (`sort`), else none: the rows in the
+/// board's order.
+pub fn table_sort(t: &Block, sorts: &BTreeMap<String, String>) -> Option<(String, Sort)> {
+    let cols = sortable_columns(t);
+    let pick = |s: Option<&str>| s.and_then(parse_sort).filter(|(k, _)| cols.iter().any(|c| c == k)).map(|(k, d)| (k.to_string(), d));
+    pick(sorts.get(&t.id).map(String::as_str)).or_else(|| pick(t.opt("sort")))
+}
+
+/// What a cell sorts as in a column of `kind`: a JSON number as itself; an age by its time,
+/// youngest first; a run strip by how many of its runs failed; a change by its lines; anything
+/// else by its text as a reader sees it (`widgets::sort_key`: numbers and quantities as numbers).
+fn cell_sort_key(kind: ColKind, v: Option<&serde_json::Value>) -> SortKey {
+    match (kind, v) {
+        (_, Some(serde_json::Value::Number(n))) if kind != ColKind::Age => n.as_f64().map_or(SortKey::Empty, SortKey::Num),
+        (ColKind::Age, v) => match cell_time(v) {
+            Some(t) => SortKey::Num(-t),
+            None => widgets::sort_key(&cell_text(v)),
+        },
+        (ColKind::Runs, v) => widgets::run_count(&outcomes(v)).map_or(SortKey::Empty, |(failed, _, _)| SortKey::Num(failed as f64)),
+        (ColKind::Diff, v) => diff_counts(v).map_or(SortKey::Empty, |(a, d)| SortKey::Num(a as f64 + d as f64)),
+        (ColKind::Text, v) => widgets::sort_key(&markup(&cell_text(v)).into_iter().map(|(s, _)| s).collect::<String>()),
+        (_, v) => widgets::sort_key(&cell_text(v)),
+    }
+}
+
+/// A table's rows in the order they are drawn: for each place, the index of the row among the
+/// table's children. None while the table is in the board's own order (`table_sort`).
+pub fn table_order(t: &Block, sorts: &BTreeMap<String, String>) -> Option<Vec<usize>> {
+    let (key, dir) = table_sort(t, sorts)?;
+    let spec = t.f.get("columns").and_then(|v| v.as_array())?.iter().find(|c| c["key"].as_str() == Some(key.as_str()))?;
+    let kind = col_kind(spec);
+    let keys: Vec<SortKey> = t.children.iter().map(|r| cell_sort_key(kind, cell_of(r, &key))).collect();
+    Some(widgets::sort_rows(&keys, dir))
+}
+
+/// What the reader's sort of a table becomes (`View::sorts`; None: no entry, the board's own
+/// order) after a click on the title of column `key`: ascending by it, on the next click
+/// descending, on the third the board's own order again. Where the board's own order is this
+/// column's (its `sort` field), the click that would change nothing is skipped.
+pub fn sort_after_click(t: &Block, sorts: &BTreeMap<String, String>, key: &str) -> Option<String> {
+    if !sortable_columns(t).iter().any(|c| c == key) {
+        return sorts.get(&t.id).cloned();
+    }
+    let now = table_sort(t, sorts);
+    let own = table_sort(t, &NO_SORTS);
+    let steps = [Some((key.to_string(), Sort::Asc)), Some((key.to_string(), Sort::Desc)), None];
+    let at = match (&now, sorts.contains_key(&t.id)) {
+        (Some((k, Sort::Asc)), true) if k == key => 0,
+        (Some((k, Sort::Desc)), true) if k == key => 1,
+        _ => 2,
+    };
+    // the next step whose order differs from the one on show
+    let next = (1..=3).map(|n| &steps[(at + n) % 3]).find(|st| (*st).clone().or_else(|| own.clone()) != now)?;
+    next.as_ref().filter(|st| Some(*st) != own.as_ref()).map(|(k, d)| sort_text(k, *d))
+}
+
+/// The reader's sort after the key that steps the sort through the columns: ascending by the
+/// first column, then by the next, and after the last the board's own order.
+pub fn sort_after_step(t: &Block, sorts: &BTreeMap<String, String>) -> Option<String> {
+    let cols = sortable_columns(t);
+    let at = match table_sort(t, sorts).filter(|_| sorts.contains_key(&t.id)) {
+        Some((k, _)) => cols.iter().position(|c| *c == k).map_or(0, |i| i + 1),
+        None => 0,
+    };
+    cols.get(at).map(|k| sort_text(k, Sort::Asc))
+}
+
+/// The reader's sort after the key that turns the sort round: the column the table is sorted
+/// by, the other way; in a table in the board's own order, its first column, largest first.
+pub fn sort_flipped(t: &Block, sorts: &BTreeMap<String, String>) -> Option<String> {
+    match table_sort(t, sorts) {
+        Some((k, d)) => Some(sort_text(&k, if d == Sort::Asc { Sort::Desc } else { Sort::Asc })),
+        None => sortable_columns(t).first().map(|k| sort_text(k, Sort::Desc)),
+    }
+}
+
 /// Lay a table out for a grid `w` wide: read its columns, measure every row's cells once, and
-/// let vellum place the columns.
-fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
+/// let vellum place the columns. `sorts` is the reader's sort of each table: the column this
+/// one is sorted by keeps room for its arrow.
+fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap<String, String>) -> TableLayout {
     LAYOUTS.with(|n| n.set(n.get() + 1));
     let ind: u16 = indent(depth);
     let specs = t.f.get("columns").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -2560,18 +2689,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
     let (mut graph, mut graph_w) = (HashMap::new(), None::<u16>);
     for c in &specs {
         let key = c["key"].as_str().unwrap_or("").to_string();
-        let kind = match c["kind"].as_str().unwrap_or("text") {
-            "num" => ColKind::Num,
-            "who" => ColKind::Who,
-            "id" => ColKind::Id,
-            "runs" => ColKind::Runs,
-            "age" => ColKind::Age,
-            "state" => ColKind::State,
-            "graph" => ColKind::Graph,
-            "path" => ColKind::Path,
-            "diff" => ColKind::Diff,
-            _ => ColKind::Text,
-        };
+        let kind = col_kind(c);
         if kind == ColKind::Graph && graph_w.is_none() {
             let nodes: Vec<(String, Vec<String>)> = t.children.iter().map(|r| (r.id.clone(), crate::doc::row_links(r))).collect();
             graph = crate::graph::layout_linked(&nodes);
@@ -2636,9 +2754,13 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         cols.push(widgets::Column { title: c["title"].as_str().unwrap_or("").to_string(), align, natural, min, flex, optional: c["optional"].as_bool().unwrap_or(false), strip: kind == ColKind::Runs, label: kind == ColKind::Num, lines: match &c["wrap"] {
             serde_json::Value::Bool(true) => WRAP_LINES,
             n => n.as_u64().map_or(1, |n| n.clamp(1, 40) as u16),
-        } });
+        }, sort: None });
         keys.push(key);
         kinds.push(kind);
+    }
+    let sort = table_sort(t, sorts).and_then(|(k, d)| keys.iter().position(|key| *key == k).map(|i| (i, d)));
+    if let Some((i, d)) = sort {
+        cols[i].sort = Some(d);
     }
     // a row with a target ends in its open mark: the table keeps a blank and a cell for it at
     // its right, so a table that fills the pane still shows it
@@ -2655,7 +2777,7 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
         None => graph_w.is_none() && !t.children.is_empty() && (hides || !widgets::table_fits(&cols, avail)),
     };
     let cards = as_cards.then(|| widgets::card_layout(&cols, avail));
-    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph }
+    TableLayout { ind, keys, kinds, cols, slots, zebra, sum_w, pad, cards, mark, graph, sort }
 }
 
 /// The layouts of every table in the doc being drawn, built once per doc revision, pane width
@@ -2664,10 +2786,11 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme) -> TableLayout {
 /// (as a ghost, while it animates out) in the columns it had.
 #[derive(Default)]
 struct TableCache {
-    /// (doc address, doc id, rev, grid width, theme generation, dataset generation)
-    key: Option<(usize, String, u64, u16, u64, u64)>,
+    /// (doc address, doc id, rev, grid width, theme generation, dataset generation, the
+    /// reader's sorts)
+    key: Option<(usize, String, u64, u16, u64, u64, BTreeMap<String, String>)>,
     tables: HashMap<String, Rc<TableLayout>>,
-    /// row id → its table's layout and its index among the rows
+    /// row id → its table's layout and its place among the rows as they are drawn (sorted)
     rows: HashMap<String, (Rc<TableLayout>, usize)>,
     old_tables: HashMap<String, Rc<TableLayout>>,
     old_rows: HashMap<String, (Rc<TableLayout>, usize)>,
@@ -2697,7 +2820,7 @@ pub fn table_slot_at(id: &str, x: u16) -> Option<(u16, u16)> {
 /// Run `f` on the table cache, rebuilt first if the doc, the width or the theme changed.
 fn with_tables<R>(cx: &Ctx, w: u16, f: impl FnOnce(&TableCache) -> R) -> R {
     // a table bound to a dataset gets new rows without a new revision (data.rs `expand`)
-    let key = (cx.doc as *const Doc as usize, cx.doc.id.clone(), cx.doc.rev, w, theme::generation(), crate::data::current().gen);
+    let key = (cx.doc as *const Doc as usize, cx.doc.id.clone(), cx.doc.rev, w, theme::generation(), crate::data::current().gen, cx.sorts.clone());
     TABLES.with(|c| {
         let mut c = c.borrow_mut();
         if c.key.as_ref() != Some(&key) {
@@ -2711,9 +2834,11 @@ fn with_tables<R>(cx: &Ctx, w: u16, f: impl FnOnce(&TableCache) -> R) -> R {
             let th = theme::current();
             crate::doc::walk(&cx.doc.blocks, &mut |b, _, depth| {
                 if b.kind == "table" {
-                    let lay = Rc::new(table_layout_of(b, depth, w, &th));
-                    for (i, r) in b.children.iter().enumerate() {
-                        c.rows.insert(r.id.clone(), (lay.clone(), i));
+                    let lay = Rc::new(table_layout_of(b, depth, w, &th, cx.sorts));
+                    // a row's stripe goes by its place on screen, not in the board
+                    match table_order(b, cx.sorts) {
+                        Some(order) => order.iter().enumerate().for_each(|(place, &i)| drop(c.rows.insert(b.children[i].id.clone(), (lay.clone(), place)))),
+                        None => b.children.iter().enumerate().for_each(|(i, r)| drop(c.rows.insert(r.id.clone(), (lay.clone(), i)))),
                     }
                     c.tables.insert(b.id.clone(), lay);
                 }
@@ -2734,18 +2859,26 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     }
     let lay = with_tables(cx, w, |c| c.tables.get(&b.id).or_else(|| c.old_tables.get(&b.id)).cloned())
         // a table that isn't in the doc (a ghost from before this pane opened) lays itself out
-        .unwrap_or_else(|| Rc::new(table_layout_of(b, depth, w, &th)));
+        .unwrap_or_else(|| Rc::new(table_layout_of(b, depth, w, &th, cx.sorts)));
     let empty = b.opt("empty").filter(|_| b.children.is_empty());
     let mut g = new_grid(w, 2 + empty.is_some() as u16, g0);
     let a = g.area();
     let used = match &lay.cards {
-        // cards carry no column titles: the rule alone, as wide as the cards
+        // cards carry no column titles: the rule alone, as wide as the cards, and on it the
+        // column the cards are sorted by, since no title is there to carry the arrow
         Some(c) => {
-            widgets::rule(&mut g, lay.ind, 0, c.w, "", &th, g0, a);
+            let by = lay.sort.map(|(i, d)| format!("{} {}", if lay.cols[i].title.is_empty() { &lay.keys[i] } else { &lay.cols[i].title }, d.arrow())).unwrap_or_default();
+            widgets::rule(&mut g, lay.ind, 0, c.w, &by, &th, g0, a);
             1
         }
         None => widgets::table_header(&mut g, lay.ind, 0, &lay.cols, &lay.slots, &th, g0, a),
     };
+    // a title is the button that sorts by its column
+    let mut buttons = Vec::new();
+    if cx.mouse && lay.cards.is_none() && used == 2 {
+        let sortable = sortable_columns(b);
+        buttons.extend(lay.slots.iter().filter(|s| sortable.contains(&lay.keys[s.col])).map(|s| (lay.ind + s.x, 0, s.w, format!("mg:sort/{}/{}", b.id, lay.keys[s.col]))));
+    }
     let mut rows = used;
     if let Some(e) = empty {
         put(&mut g, lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1).on(g0).italic());
@@ -2765,8 +2898,9 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         let ta = tall.area();
         tall.blit(&g, 0, rows, 0, top as i32, ta);
         g = tall;
+        buttons.iter_mut().for_each(|bt| bt.1 += top);
     }
-    Drawn { grid: Some(g), lead: top, ..Default::default() }
+    Drawn { grid: Some(g), lead: top, buttons, ..Default::default() }
 }
 
 /// One table row: each cell in its column's slot, cut with `…` (a table is the one place text
@@ -3102,7 +3236,7 @@ mod dash_tests {
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
+            pulse_breaths: 0.0, mouse, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &NO_SORTS,
         };
         let (mut text, mut drawn, mut first) = (String::new(), HashMap::new(), true);
         crate::doc::walk(&doc.blocks, &mut |b, _, depth| {
@@ -3806,7 +3940,7 @@ mod note_tests {
         let cx = Ctx {
             doc, state: &state, p: &EVERFOREST, now: 0.0, wall: 0.0, m: Motion { on: false, slow: 1.0 }, delivered: 0, flash: &flash,
             progress: &progress, kitty: false, cell: (10, 20), plots: Default::default(), images: &images, focused: focus, pulse: &pulse, pulse_period: 2.4,
-            pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto",
+            pulse_breaths: 0.0, mouse: true, hover: None, flog: false, entry: None, linked: true, consumer: "Otto", sorts: &crate::components::NO_SORTS,
         };
         let (mut text, mut grids) = (String::new(), HashMap::new());
         fn go(cx: &Ctx, bs: &[Block], depth: usize, level: usize, w: u16, text: &mut String, grids: &mut HashMap<String, Grid>) {
@@ -3923,7 +4057,7 @@ mod note_tests {
     fn the_sample_note_renders_as_a_document() {
         let md = "# Title\n\nA paragraph with **bold**, `code` and a [link](https://example.com).\n\n> a quote\n\n- one\n  - nested\n- two\n\n1. first\n2. second\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n### Sub\n\ntext after\n\n- [ ] task open\n- [x] task done\n\n*italic* and ~~struck~~\n";
         let (text, _) = frame(&note(md), 44, None);
-        let want = " ▾ T [9]\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▾ Sub [4]\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
+        let want = " ▼ T [9]\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▼ Sub [4]\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
         assert_eq!(plain_text(&text), want, "\n{}", plain_text(&text));
     }
 
@@ -3947,3 +4081,97 @@ mod note_tests {
     }
 }
 
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn table(sort: Option<&str>) -> Block {
+        let mut t = json!({"type": "table", "id": "t", "columns": [
+            {"key": "name", "title": "Name"}, {"key": "age", "title": "Age", "kind": "age"}, {"key": "ci", "kind": "runs"}, {"key": "d", "kind": "diff"}, {"key": "took"}],
+            "children": [
+                {"type": "tr", "id": "a", "cells": {"name": "**Zed**", "age": 100, "ci": ["ok", "fail", "fail"], "d": [5, 5], "took": "2h"}},
+                {"type": "tr", "id": "b", "cells": {"name": "apple", "age": 300, "ci": ["ok"], "d": "+1 -0", "took": "35m"}},
+                {"type": "tr", "id": "c", "cells": {"name": "Mango", "age": 200, "ci": ["fail"], "d": [400, 0], "took": "1d"}},
+                {"type": "tr", "id": "e", "cells": {}}]});
+        if let Some(s) = sort {
+            t["sort"] = json!(s);
+        }
+        serde_json::from_value(t).unwrap()
+    }
+
+    fn view(s: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([("t".to_string(), s.to_string())])
+    }
+
+    /// Each kind of column sorts by what its cells mean: text without its markup or case, an
+    /// age by its time with the youngest first, a run strip by its failures, a change by its
+    /// lines, a quantity in its unit. The row with nothing in the cell is last both ways.
+    #[test]
+    fn each_kind_of_column_sorts_by_what_its_cells_mean() {
+        let t = table(None);
+        let order = |s: &str| table_order(&t, &view(s)).unwrap().into_iter().map(|i| t.children[i].id.as_str()).collect::<Vec<_>>().join("");
+        assert_eq!(table_order(&t, &NO_SORTS), None, "no sort: the board's order");
+        assert_eq!((order("name"), order("name desc")), ("bcae".into(), "acbe".into()));
+        assert_eq!((order("age"), order("age desc")), ("bcae".into(), "acbe".into()), "the youngest has the latest time");
+        assert_eq!((order("ci"), order("ci desc")), ("bcae".into(), "acbe".into()));
+        assert_eq!((order("d"), order("d desc")), ("bace".into(), "cabe".into()));
+        assert_eq!((order("took"), order("took desc")), ("bace".into(), "cabe".into()));
+        assert_eq!(table_order(&t, &view("gone desc")), None, "a sort by a column the table lost is no sort");
+        // a table with a graph column keeps its rows as written
+        let g: Block = serde_json::from_value(json!({"type": "table", "id": "t", "columns": [{"key": "g", "kind": "graph"}, {"key": "name"}], "children": []})).unwrap();
+        assert!(sortable_columns(&g).is_empty() && table_sort(&g, &view("name")).is_none());
+    }
+
+    /// A click on a title: ascending, then descending, then the board's own order. The key
+    /// steps through the columns and ends in the board's own order; the other key turns the
+    /// sort round. Where the board declares a sort, the click that would change nothing is
+    /// skipped and the view holds no entry while the table is in the board's order.
+    #[test]
+    fn clicks_and_keys_step_the_sort() {
+        let t = table(None);
+        let click = |t: &Block, at: Option<&str>, key: &str| sort_after_click(t, &at.map(view).unwrap_or_default(), key);
+        assert_eq!(click(&t, None, "took").as_deref(), Some("took"));
+        assert_eq!(click(&t, Some("took"), "took").as_deref(), Some("took desc"));
+        assert_eq!(click(&t, Some("took desc"), "took"), None);
+        assert_eq!(click(&t, Some("took desc"), "name").as_deref(), Some("name"), "another column starts ascending");
+        assert_eq!(click(&t, Some("took"), "nope").as_deref(), Some("took"), "no such column: as it was");
+        // the board sorts by took, largest first: a click on took turns it, the next gives it back
+        let own = table(Some("took desc"));
+        assert_eq!(click(&own, None, "took").as_deref(), Some("took"));
+        assert_eq!(click(&own, Some("took"), "took"), None, "descending is the board's own: no entry");
+        assert_eq!(click(&own, None, "name").as_deref(), Some("name"));
+        assert_eq!(click(&own, Some("name desc"), "name"), None);
+        // s: name, age, ci, d, took, and back to the board's order
+        let mut at: Option<String> = None;
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            at = sort_after_step(&t, &at.as_deref().map(view).unwrap_or_default());
+            seen.push(at.clone().unwrap_or_else(|| "-".into()));
+        }
+        assert_eq!(seen, ["name", "age", "ci", "d", "took", "-"]);
+        // gs
+        assert_eq!(sort_flipped(&t, &view("age")).as_deref(), Some("age desc"));
+        assert_eq!(sort_flipped(&t, &view("age desc")).as_deref(), Some("age"));
+        assert_eq!(sort_flipped(&t, &NO_SORTS).as_deref(), Some("name desc"));
+        assert_eq!(sort_flipped(&own, &NO_SORTS).as_deref(), Some("took"));
+        assert_eq!((parse_sort(" a b desc "), parse_sort("x asc"), parse_sort("  ")), (Some(("a b", Sort::Desc)), Some(("x", Sort::Asc)), None));
+    }
+
+    /// A table drawn as cards has no titles: the rule over the cards names the column they are
+    /// sorted by. A table with titles offers each as a button, at the title's cells.
+    #[test]
+    fn cards_name_their_sort_on_the_rule_and_titles_are_buttons() {
+        let d = dash_tests::doc(1, json!([{"type": "table", "id": "t", "cards": true, "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]));
+        let (text, _) = dash_tests::render_at(&d, 40, true, 0.0);
+        assert!(text.lines().next().unwrap().starts_with(" ── Score ▼ ──"), "{text}");
+        let d = dash_tests::doc(1, json!([{"type": "table", "id": "t", "sort": "n desc", "columns": [{"key": "name", "title": "Name"}, {"key": "n", "title": "Score", "kind": "num"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"name": "one", "n": 1}}, {"type": "tr", "id": "b", "cells": {"name": "two", "n": 2}}]}]));
+        let (text, dr) = dash_tests::render_at(&d, 40, true, 0.0);
+        assert_eq!(text.lines().next().unwrap(), " Name Score ▼", "{text}");
+        assert_eq!(dr["t"].buttons, [(1, 0, 4, "mg:sort/t/name".to_string()), (6, 0, 7, "mg:sort/t/n".to_string())]);
+        let (_, dr) = dash_tests::render_at(&d, 40, false, 0.0);
+        assert!(dr["t"].buttons.is_empty(), "no mouse: no buttons");
+    }
+}

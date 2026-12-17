@@ -95,6 +95,11 @@ pub struct View {
     /// A `tabs` component's section on show, by the component's id (default: its first).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub subtabs: BTreeMap<String, String>,
+    /// The tables the reader sorted, by the table's id: the column's key, then `desc` when it
+    /// is largest first (`components::parse_sort`). A table with no entry is in the board's
+    /// own order. The board is never rewritten: a sort is how this pane shows it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sorts: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
