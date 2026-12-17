@@ -17,6 +17,7 @@ use vellum::grid::Grid;
 use vellum::image::Image;
 use vellum::layout::Rect;
 use vellum::parts::{self, Ring};
+use vellum::pen::Pen;
 use vellum::style::Style;
 use vellum::text::{truncate, width, wrap, wrap_runs};
 use vellum::widgets::{self, Align, Outcome, Piece, Slot, Sort, SortKey, Theme};
@@ -1053,25 +1054,26 @@ pub fn unmarked(s: &str) -> String {
 /// Draw one wrapped line of rich text; code takes aqua. `emph`: bold takes the theme's emphasis
 /// color, so a lead-in reads first when scanning. A caller passes false when the line already
 /// has a color that means something (a tone, a warning, a finished step's dim): there bold stays
-/// in the line's own color, so the one emphasis color never overrides a meaning.
+/// in the line's own color, so the one emphasis color never overrides a meaning. Written through
+/// the pen, on its ground.
 #[allow(clippy::too_many_arguments)]
-fn rich(g: &mut Grid, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
-    rich_linked(g, cx, x, y, line, base, italic, emph, 0)
+fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
+    rich_linked(pen, cx, x, y, line, base, italic, emph, 0)
 }
 
 /// `rich`, with the line's link spans carrying the hyperlink `href` (a `Grid::link` number; 0:
 /// none), so a terminal that knows OSC 8 opens the block's one URL from its label.
 #[allow(clippy::too_many_arguments)]
-fn rich_linked(g: &mut Grid, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool, href: u16) -> u16 {
+fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool, href: u16) -> u16 {
     let p = cx.p;
     let e = emph.then(|| theme::current().emphasis);
     let mut x = x;
     for (s, sp) in line {
-        let mut st = span_style(p, *sp, base, italic, e).on(p.bg0);
+        let mut st = span_style(p, *sp, base, italic, e);
         if *sp == Span::Link {
             st.link = href;
         }
-        x = put(g, x, y, s, st);
+        x = pen.put(x, y, s, st);
     }
     x
 }
@@ -1523,7 +1525,17 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
             }
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(&mut g, cx, x, gap + i as u16, l, base, style == "note", b.s("tone").is_empty() && style != "warn", link);
+                rich_linked(
+                    &mut g.pen(p.bg0, g.area()),
+                    cx,
+                    x,
+                    gap + i as u16,
+                    l,
+                    base,
+                    style == "note",
+                    b.s("tone").is_empty() && style != "warn",
+                    link,
+                );
             }
             let buttons = draw_target(&mut g, cx, b, x, gap, gap + lines.len() as u16, &url, w);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
@@ -1639,7 +1651,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let link = href(&mut g, b);
             put(&mut g, x, gap, glyph, Style::fg(gc).on(g0).bold());
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(&mut g, cx, tx, gap + i as u16, l, tc, false, b.s("tone").is_empty(), link);
+                rich_linked(&mut g.pen(p.bg0, g.area()), cx, tx, gap + i as u16, l, tc, false, b.s("tone").is_empty(), link);
             }
             let buttons = draw_target(&mut g, cx, b, tx, gap, gap + lines.len() as u16, &url, w);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
@@ -1807,7 +1819,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     x
                 } else {
                     // a finished step stays dim throughout: its bold keeps the dim
-                    rich(&mut g, cx, tx, y, runs, base, false, st != "done")
+                    rich(&mut g.pen(p.bg0, g.area()), cx, tx, y, runs, base, false, st != "done")
                 };
             }
             // an icon last on the row draws over the blank after it (two cells), so what follows
@@ -2149,7 +2161,7 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     put(g, ind + TX, y, id, Style::fg(p.green).on(g0).bold());
     let mut x = tx;
     for (i, l) in lines.iter().enumerate() {
-        x = rich(g, cx, tx, i as u16, l, p.fg, false, true);
+        x = rich(&mut g.pen(p.bg0, g.area()), cx, tx, i as u16, l, p.fg, false, true);
     }
     if let Some((a, mine)) = answer {
         let (ax, ay) = if ans_below { (tx, rows) } else { (x + 1, rows - 1) };
@@ -2422,7 +2434,7 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 lx = put(&mut g, lx, i as u16, s, Style::fg(p.grey1).on(g0).strike());
             }
         } else {
-            rich(&mut g, cx, x + 1, i as u16, l, p.fg, false, true);
+            rich(&mut g.pen(p.bg0, g.area()), cx, x + 1, i as u16, l, p.fg, false, true);
         }
     }
     let mut buttons = Vec::new();
