@@ -578,9 +578,11 @@ thread_local! {
 fn note_line(cx: &Ctx, text: &str, w: u16, ind: u16) -> Drawn {
     let (p, g0) = (cx.p, cx.p.bg0);
     let lines = wrap(text, w.saturating_sub(ind + 1).max(8) as usize);
-    let mut g = new_grid(w, lines.len().clamp(1, 6) as u16, g0);
+    let mut g = Grid::new(w, lines.len().clamp(1, 6) as u16);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, g0, a);
     for (i, l) in lines.iter().take(6).enumerate() {
-        put(&mut g, ind, i as u16, l, Style::fg(p.grey1).on(g0).italic());
+        pen.put(ind, i as u16, l, Style::fg(p.grey1).italic());
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
