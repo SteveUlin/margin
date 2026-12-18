@@ -231,3 +231,23 @@ key = "b"
 label = "Text, four blanks, note: no mark"
 note = "Quieter, but the gap is the only thing that parts them, and a wrapped step's row can end near it."
 pictures = ["tests/shot/questions/Q8.b.margin.board--plan--wide.png", "tests/shot/questions/Q8.b.margin.board--plan--narrow.png"]
+
+[[question]]
+id = "Q9"
+ask = "A row whose facts have gone stale: keep it, grey and on one line with its age, or hide it behind a count as an expired row is?"
+why = "Every block with stale_after looks this way once its time passes; status pages for agents are where it shows most."
+applied = "a"
+status = "open"
+where = "crates/margin/src/scene.rs: Scene::frame, the stale pass after components::draw; doc.rs staleness"
+
+[[question.option]]
+key = "a"
+label = "Keep it, grey and on one line, with its age (◷ 47m)"
+note = "Old news stays readable but cannot alarm or reassure; a section of nothing but stale rows folds to one row."
+pictures = ["margin.board--stale--wide", "margin.board--stale--narrow"]
+
+[[question.option]]
+key = "b"
+label = "Hide it, and count it in its section's header"
+note = "A cleaner page, but stale and expired become one state, and what the writer last said is gone from sight. Pictured with the expired count's words."
+pictures = ["tests/shot/questions/Q9.b.margin.board--stale--wide.png", "tests/shot/questions/Q9.b.margin.board--stale--narrow.png"]
