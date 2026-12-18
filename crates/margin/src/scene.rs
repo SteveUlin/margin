@@ -7280,6 +7280,11 @@ mod tests {
 
     /// A graph's frame at width 60 with `view`, the pane focused.
     fn graph_frame(sc: &mut Scene, doc: &Doc, view: &View, now: f64) -> String {
+        graph_frame_at(sc, doc, view, now, 60)
+    }
+
+    /// A graph's frame at pane width `w` with `view`, the pane focused.
+    fn graph_frame_at(sc: &mut Scene, doc: &Doc, view: &View, now: f64, w: u16) -> String {
         let cfg = Config { motion: "off".into(), ..Config::default() };
         let state = State::default();
         let inp = Input {
@@ -7296,11 +7301,42 @@ mod tests {
             focused_pane: true,
             mouse: true,
             project: "p",
-            w: 60,
+            w,
             h: 40,
             activity: &[],
         };
         sc.frame(&inp).grid.to_text()
+    }
+
+    /// At 46 cells (the narrow board picture's width) the counts of every row stay in their
+    /// columns whichever node has the focus, the longest-named one included: the focused node
+    /// wraps its name and note in their own columns and gives up nothing at its right end.
+    #[test]
+    fn the_counts_hold_their_columns_whichever_node_has_the_focus() {
+        let doc = graph_doc();
+        let mut view = View::default();
+        view.folds.insert("vellum".into(), false);
+        // the column of each `→` and `←` that ends a row, by the row's name
+        let counts = |t: &str| -> Vec<(String, Vec<usize>)> {
+            let names: Vec<&str> =
+                "color text layout style grid widgets pen anim parts timeline meter components scene app store".split(' ').collect();
+            t.lines()
+                .filter_map(|l| {
+                    let name = names.iter().find(|n| l.contains(&format!("├ {n} ")) || l.contains(&format!("└ {n} ")))?;
+                    let cols: Vec<usize> = l.chars().enumerate().skip(30).filter(|(_, c)| *c == '→' || *c == '←').map(|(i, _)| i).collect();
+                    Some((name.to_string(), cols))
+                })
+                .collect()
+        };
+        let mut sc = Scene::new(&Config::default());
+        let base = counts(&graph_frame_at(&mut sc, &doc, &view, 0.0, 46));
+        assert_eq!(base.len(), 15, "{base:?}");
+        for (i, f) in ["components", "timeline", "widgets", "grid", "scene"].into_iter().enumerate() {
+            sc.focus = Some(f.to_string());
+            let t = graph_frame_at(&mut sc, &doc, &view, 1.0 + i as f64, 46);
+            assert!(t.contains("← used by"), "{f} draws in full:\n{t}");
+            assert_eq!(counts(&t), base, "focus on {f}:\n{t}");
+        }
     }
 
     fn graph_doc() -> Doc {
