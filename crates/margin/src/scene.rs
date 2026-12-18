@@ -903,6 +903,11 @@ impl Scene {
                     }
                     continue;
                 }
+                if b.kind == "columns" {
+                    // adds no depth: its cells sit where it does
+                    boxed_in(&b.children, depth, view, chain, out);
+                    continue;
+                }
                 if b.kind == "table" && !chain.is_empty() {
                     out.insert(format!("~foot-{}", b.id), chain.clone());
                 }
@@ -938,6 +943,12 @@ impl Scene {
             for (i, b) in bs.iter().enumerate() {
                 let shown = logical.contains(&b.id) || vis.get(&b.id).map(|v| !v.done(now, m)).unwrap_or(false);
                 if !shown {
+                    continue;
+                }
+                if b.kind == "columns" {
+                    // no row of its own: its cells are listed in its place, at its depth (rule 2:
+                    // stacked, it is exactly its children written there)
+                    go(&b.children, depth, level, view, state, stale, logical, vis, now, m, out);
                     continue;
                 }
                 if b.kind == "tabs" {
@@ -1265,8 +1276,11 @@ impl Scene {
         let mut graphs: HashMap<String, crate::graph::Row> = HashMap::new();
         walk(&inp.doc.blocks, &mut |b, _, _| {
             if b.kind == "section" {
-                let nodes: Vec<(String, Vec<String>)> =
-                    b.children.iter().filter(|c| c.kind == "todo").map(|c| (c.id.clone(), crate::doc::row_links(c))).collect();
+                let nodes: Vec<(String, Vec<String>)> = crate::doc::cells_of(&b.children)
+                    .into_iter()
+                    .filter(|c| c.kind == "todo")
+                    .map(|c| (c.id.clone(), crate::doc::row_links(c)))
+                    .collect();
                 graphs.extend(crate::graph::layout_linked(&nodes));
             }
         });
@@ -1305,7 +1319,11 @@ impl Scene {
             // under its parent's header (the header leads into it), after a folded box (folded
             // boxes stack tight, and the folded one ends in its own border) and as the first
             // item of the board
-            let under_parent = inp.doc.find(&prev_id).map(|pb| pb.kind == "section" && pb.children.iter().any(|c| c.id == it.id)).unwrap_or(false);
+            let under_parent = inp
+                .doc
+                .find(&prev_id)
+                .map(|pb| pb.kind == "section" && crate::doc::cells_of(&pb.children).iter().any(|c| c.id == it.id))
+                .unwrap_or(false);
             let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
             let box_gap = after_folded == Some(false) && !under_parent;
             prev_id.clone_from(&it.id);
@@ -7096,5 +7114,115 @@ mod tests {
         assert_eq!(sc.focus.as_deref(), Some("components"));
         assert!(t.contains("→ uses widgets, pen, parts, scene") && t.contains("← used by scene") && t.contains("↻ in a cycle with scene"), "{t}");
         assert!(row(&t, "vellum 11").contains('→') && row(&t, "scene ").contains('↔'), "{t}");
+    }
+
+    // ------------------------------------------------------------ columns
+
+    /// The plan's example board (B, "What the author writes"), then a section that holds a
+    /// `columns` block of two short facts, at the wall clock `cols_wall`.
+    fn columns_board() -> serde_json::Value {
+        json!({"id": "cols", "rev": 1, "title": "glance", "updated": "2026-12-01T10:00:00Z", "blocks": [
+            {"type": "columns", "id": "glance", "min": 18, "children": [
+                {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+                {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5"},
+                {"type": "row", "id": "prs", "glyph": "you", "text": "PRs", "aside": "2 need you"},
+                {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}]},
+            {"type": "columns", "id": "work", "children": [
+                {"type": "section", "id": "run", "title": "Running", "children": [
+                    {"type": "row", "id": "r1", "glyph": "spin", "text": "tables: rewriting the width solver"},
+                    {"type": "row", "id": "r2", "glyph": "spin", "text": "fold: shooting folded sections"}]},
+                {"type": "section", "id": "wait", "title": "Waits on you", "children": [
+                    {"type": "row", "id": "w1", "glyph": "perm", "text": "tables wants to run tools/gallery"}]}]},
+            {"type": "section", "id": "checks", "title": "Checks", "children": [
+                {"type": "columns", "id": "pair", "min": 18, "children": [
+                    {"type": "todo", "id": "t1", "text": "fmt"},
+                    {"type": "todo", "id": "t2", "text": "clippy"}]}]}]})
+    }
+
+    fn cols_wall() -> f64 {
+        crate::util::parse_rfc3339("2026-12-01T10:07:00Z").unwrap()
+    }
+
+    /// One frame of a board with motion off and the pane focused, `w` by `h`.
+    fn cols_frame(sc: &mut Scene, doc: &Doc, view: &View, now: f64, w: u16, h: u16) -> Frame {
+        let cfg = Config { motion: "off".into(), ..Config::default() };
+        let state = State::default();
+        sc.frame(&Input {
+            doc,
+            state: &state,
+            view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall: cols_wall(),
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: true,
+            project: "p",
+            w,
+            h,
+            activity: &[],
+        })
+    }
+
+    /// Every block of a board, with each `columns` block replaced by its children in its place.
+    fn without_columns(v: &serde_json::Value) -> serde_json::Value {
+        let mut v = v.clone();
+        let key = if v.get("blocks").is_some() { "blocks" } else { "children" };
+        if let Some(kids) = v.get_mut(key).and_then(|k| k.as_array_mut()) {
+            let mut out = Vec::new();
+            for k in kids.drain(..) {
+                let k = without_columns(&k);
+                if k["type"] == "columns" {
+                    out.extend(k["children"].as_array().cloned().unwrap_or_default());
+                } else {
+                    out.push(k);
+                }
+            }
+            *kids = out;
+        }
+        v
+    }
+
+    /// Rule 2, stacked is absence: below the width a `columns` block pairs at, it draws exactly
+    /// what its children draw written in its place: the same rows, the same focus order, the
+    /// same gaps, cell for cell and colour for colour. With every `min` removed (the default 36)
+    /// nothing pairs below an item grid of 74, a pane of 76.
+    #[test]
+    fn too_narrow_columns_draw_as_their_children_in_place() {
+        let mut with = columns_board();
+        for c in ["glance", "pair"] {
+            fn strip(v: &mut serde_json::Value, id: &str) {
+                if v["id"] == id {
+                    v.as_object_mut().unwrap().remove("min");
+                }
+                for k in ["blocks", "children"] {
+                    if let Some(a) = v.get_mut(k).and_then(|a| a.as_array_mut()) {
+                        a.iter_mut().for_each(|x| strip(x, id));
+                    }
+                }
+            }
+            strip(&mut with, c);
+        }
+        let flat: Doc = serde_json::from_value(without_columns(&with)).unwrap();
+        let with: Doc = serde_json::from_value(with).unwrap();
+        assert!(flat.find("glance").is_none() && flat.find("ci").is_some());
+        let view = View::default();
+        for w in 20..=75u16 {
+            let (mut a, mut b) = (Scene::new(&Config::default()), Scene::new(&Config::default()));
+            for (step, now) in [(0, 0.0), (1, 1.0), (3, 2.0)] {
+                for _ in 0..step {
+                    a.move_focus(1);
+                    b.move_focus(1);
+                }
+                let fa = cols_frame(&mut a, &with, &view, now, w, 40).grid.to_styled_text(&[]);
+                let fb = cols_frame(&mut b, &flat, &view, now, w, 40).grid.to_styled_text(&[]);
+                assert_eq!(fa, fb, "pane {w}, focus {:?}", a.focus);
+                assert_eq!(a.focusable, b.focusable, "pane {w}");
+                assert_eq!(a.focus, b.focus, "pane {w}");
+            }
+        }
     }
 }

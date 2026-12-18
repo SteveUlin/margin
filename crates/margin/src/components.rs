@@ -656,10 +656,12 @@ fn color_of_or(raw: &[(String, Vec<f64>, Option<Rgb>)], st: &vellum::plot::PlotS
 fn id_column(cx: &Ctx, id: &str, kinds: &[&str], short_only: bool) -> u16 {
     let shown = |i: &str| !short_only || short_id(i);
     let own = if shown(id) { width(id) as u16 } else { 0 };
-    let siblings: Vec<&Block> = match cx.doc.parent_of(id) {
-        Some(par) => par.children.iter().collect(),
-        None => cx.doc.blocks.iter().collect(),
-    };
+    // the list as a reader sees it: a `columns` block's cells are its parent's (`doc::cells_of`)
+    let mut par = cx.doc.parent_of(id);
+    while let Some(c) = par.filter(|c| c.kind == "columns") {
+        par = cx.doc.parent_of(&c.id);
+    }
+    let siblings = crate::doc::cells_of(par.map(|p| p.children.as_slice()).unwrap_or(&cx.doc.blocks));
     siblings.iter().filter(|c| kinds.contains(&c.kind.as_str()) && shown(&c.id)).map(|c| width(&c.id) as u16).max().unwrap_or(0).max(own)
 }
 
@@ -1443,7 +1445,7 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     let mut g = Grid::new(w, 1 + top);
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
-    let n = b.children.len();
+    let n = crate::doc::cells_of(&b.children).len();
     let mut right = if open {
         b.s("note").to_string()
     } else {
@@ -1552,7 +1554,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // headers carry colour so the eye finds them: green at the top level, blue nested
             let tc = if quiet { p.grey2 } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) };
             let mut x = pen.put(x0 + 2, y, b.s("title"), heavy(Style::fg(tc)));
-            let n = b.children.len();
+            let n = crate::doc::cells_of(&b.children).len();
             // a stale section is one row of old news: its age says it, not how much is inside
             let stale_sec = stale_section_note(b);
             if n > 0 && counted(b) && !quiet && stale_sec.is_none() {

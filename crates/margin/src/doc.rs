@@ -814,6 +814,21 @@ fn check_columns_block(b: &Block) -> Result<(), String> {
     err.map_or(Ok(()), Err)
 }
 
+/// A list of blocks as a reader sees it: each `columns` block replaced by its cells, in their
+/// place (rule 2: the block has no row of its own). What a section counts and what follows its
+/// header read through this.
+pub fn cells_of(bs: &[Block]) -> Vec<&Block> {
+    let mut out = Vec::new();
+    for b in bs {
+        if b.kind == "columns" {
+            out.extend(cells_of(&b.children));
+        } else {
+            out.push(b);
+        }
+    }
+    out
+}
+
 /// A component's binding to a dataset (data.rs): the name is a dataset's name, and the fields
 /// that only mean something with a binding are refused without one.
 fn check_binding(b: &Block) -> Result<(), String> {
