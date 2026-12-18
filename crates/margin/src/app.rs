@@ -4211,6 +4211,33 @@ mod copy_tests {
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 
+    /// A todo in the right column of a side-by-side `columns` block answers to the keyboard (the
+    /// focus goes down the left cell, then to the right) and to a click on its circle, and
+    /// nothing in the left column is decided by either.
+    #[test]
+    fn a_todo_in_the_right_column_ticks_by_key_and_by_click() {
+        let mut s = stage_with(json!({"id": "b", "title": "b", "blocks": [
+            {"type": "columns", "id": "c", "min": 18, "children": [
+                {"type": "todo", "id": "l1", "text": "left one"},
+                {"type": "todo", "id": "r1", "text": "right one"},
+                {"type": "todo", "id": "l2", "text": "left two"},
+                {"type": "todo", "id": "r2", "text": "right two"}]}]}));
+        let decided = |s: &Stage| -> Vec<String> { s.st.events().into_iter().filter(crate::store::is_decision).map(|e| e.id).collect() };
+        let (lx, ly) = s.find("left one");
+        let (rx, ry) = s.find("right one");
+        assert!(ly == ry && rx > lx + 20, "side by side:\n{}", s.grid().to_text());
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("l1"));
+        s.send("j", 0.5);
+        assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("r1"), "the next cell is the right one");
+        s.send(" ", 0.5);
+        assert_eq!(decided(&s), ["r1"], "space ticks the focused right todo");
+        // a click on its circle, left of its short id (a todo shows one, dim)
+        let (tx, ty) = s.find("right two");
+        s.click((tx - 5, ty), 1.0);
+        assert_eq!(decided(&s), ["r1", "r2"], "a click on its circle:\n{}", s.grid().to_text());
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
     /// Rule 8: a triple click takes the line within its column, not the screen row.
     #[test]
     fn a_triple_click_takes_the_line_within_the_column() {
