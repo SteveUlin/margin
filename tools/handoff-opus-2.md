@@ -766,8 +766,8 @@ second pass.
 
 ## Status (the building coordinator ticks these)
 
-- [ ] A1 schema and time  - [ ] A2 the stamp  - [ ] A3 the look  - [ ] A4 fixture and pictures
-- [ ] A5 docs  - [ ] A6 question Q9
-- [ ] C1 schema  - [ ] C2 depmap.rs  - [ ] C3 drawing  - [ ] C4 fixtures and pictures  - [ ] C5 docs
-- [ ] B1 schema  - [ ] B2 stacked is absence  - [ ] B3 side by side  - [ ] B4 selection
-- [ ] B5 cards as cells  - [ ] B6 fixture, pictures, docs  - [ ] B7 question Q10
+- [x] A1 schema and time  - [x] A2 the stamp  - [x] A3 the look  - [x] A4 fixture and pictures
+- [x] A5 docs  - [x] A6 question Q9
+- [x] C1 schema  - [x] C2 depmap.rs  - [x] C3 drawing  - [x] C4 fixtures and pictures  - [x] C5 docs
+- [x] B1 schema  - [x] B2 stacked is absence  - [x] B3 side by side  - [x] B4 selection
+- [x] B5 cards as cells  - [x] B6 fixture, pictures, docs  - [x] B7 question Q10
