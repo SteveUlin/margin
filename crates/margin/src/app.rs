@@ -118,6 +118,8 @@ struct Live {
 /// (`select::plain`'s answer, or `too long`).
 struct Picked {
     range: vellum::select::Selection,
+    /// The cells it may cover: the text columns, or the column of a `columns` block it began in.
+    clip: vellum::layout::Rect,
     text: String,
     at: f64,
     how: &'static str,
@@ -140,6 +142,15 @@ fn folds(b: Option<&crate::doc::Block>) -> bool {
 
 fn text_clip(g: &Grid) -> vellum::layout::Rect {
     vellum::layout::Rect::new(1, 0, g.w.saturating_sub(2), g.h)
+}
+
+/// The cells a selection that starts at `at` may cover: `text_clip`, cut to the column of a
+/// side-by-side `columns` block when it starts in one (rule 8: it stays in that column).
+fn sel_clip(g: &Grid, scene: &crate::scene::Scene, at: (u16, u16)) -> vellum::layout::Rect {
+    match scene.track_at(at.0, at.1) {
+        Some(r) => text_clip(g).intersect(r),
+        None => text_clip(g),
+    }
 }
 
 /// A `<board>.detail` some handler will be run for: the block, when (epoch seconds), and what
@@ -1226,11 +1237,14 @@ impl Live {
             self.target = None;
             return;
         };
+        // the columns it may cover: the text columns, or the column of a `columns` block it began in
+        let clip = sel_clip(g, &self.scene, if moved { a } else { b });
+        let (left, right) = (clip.x, (clip.x + clip.w).saturating_sub(1).min(w.saturating_sub(2)));
         let (cells, quote) = if moved {
-            let c = sel_rows(a, b, w);
+            let c = sel_rows(a, b, left, right);
             (c.clone(), clean_quote(&sel_text(g, &c)))
         } else {
-            (vec![(b.1, 1, w.saturating_sub(2))], String::new())
+            (vec![(b.1, left, right)], String::new())
         };
         self.scene.focus = Some(row.clone());
         self.target = Some(Target { row, quote, cells, pills: Vec::new() });
@@ -1283,8 +1297,8 @@ impl Live {
     /// clipboard as `select::plain` has it, except that an OSC 52 with no Zellij client tty to
     /// write to goes out through the pane's own terminal (a bare terminal, ssh, a web client),
     /// where it used to go nowhere. An empty range selects nothing.
-    fn pick(&mut self, range: vellum::select::Selection, g: &Grid, now: f64, screen: &mut Screen) {
-        let text = range.text(g, text_clip(g), vellum::select::is_rule);
+    fn pick(&mut self, range: vellum::select::Selection, clip: vellum::layout::Rect, g: &Grid, now: f64, screen: &mut Screen) {
+        let text = range.text(g, clip, vellum::select::is_rule);
         self.picked = None;
         if text.is_empty() {
             return;
@@ -1299,7 +1313,7 @@ impl Live {
             false => select::plain(&text, &self.cfg),
         };
         select::log_line(&format!("pane copy {} chars via {how}", text.chars().count()));
-        self.picked = Some(Picked { range, text, at: now, how });
+        self.picked = Some(Picked { range, clip, text, at: now, how });
     }
 
     /// The second or third click on one cell: select what is under it and copy it. A word; in a
@@ -1321,12 +1335,13 @@ impl Live {
         // a table cell is its column's slot, whatever the gap to the next (rows are drawn
         // from column 1, the scene's item origin)
         let slot = self.scene.row_at(x, y).filter(|_| unit == Unit::Field).and_then(|id| crate::components::table_slot_at(id, x.saturating_sub(1)));
+        let clip = sel_clip(g, &self.scene, (x, y));
         let range = match slot {
-            Some((sx, sw)) => vellum::select::unit_at(g, x, y, Unit::Line, vellum::layout::Rect::new(sx + 1, y, sw, 1).intersect(text_clip(g))),
-            None => vellum::select::unit_at(g, x, y, unit, text_clip(g)),
+            Some((sx, sw)) => vellum::select::unit_at(g, x, y, Unit::Line, vellum::layout::Rect::new(sx + 1, y, sw, 1).intersect(clip)),
+            None => vellum::select::unit_at(g, x, y, unit, clip),
         };
         match range {
-            Some(range) => self.pick(range, g, now, screen),
+            Some(range) => self.pick(range, clip, g, now, screen),
             None => self.picked = None,
         }
     }
@@ -1498,11 +1513,11 @@ fn clean_quote(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('…').trim().to_string()
 }
 
-/// The cells a drag from `a` to `b` covers, in reading order, clipped to the content columns (the
-/// gutter and the right margin aren't text): (row, first col, last col) per row.
-fn sel_rows(a: (u16, u16), b: (u16, u16), w: u16) -> Vec<(u16, u16, u16)> {
+/// The cells a drag from `a` to `b` covers, in reading order, clipped to columns `left` to
+/// `right` (the content columns: the gutter and the right margin aren't text; or one column of a
+/// `columns` block): (row, first col, last col) per row.
+fn sel_rows(a: (u16, u16), b: (u16, u16), left: u16, right: u16) -> Vec<(u16, u16, u16)> {
     let ((x0, y0), (x1, y1)) = if (a.1, a.0) <= (b.1, b.0) { (a, b) } else { (b, a) };
-    let (left, right) = (1u16, w.saturating_sub(2));
     (y0..=y1)
         .map(|y| {
             let xs = if y == y0 { x0.max(left) } else { left };
@@ -2215,13 +2230,13 @@ impl PaneApp {
         let mut wake = Wake::default();
         // the selection highlight, Everforest's visual-mode ground: the range being dragged,
         // else the one that was copied, for as long as its text is still what is there
-        let (clip, look) = (text_clip(grid), vellum::select::Look::of(&vellum::color::EVERFOREST));
+        let look = vellum::select::Look::of(&vellum::color::EVERFOREST);
         if let Some((a, b, true)) = lv.drag {
-            vellum::select::highlight(grid, &vellum::select::Selection::new(a, b), clip, look);
-        } else if lv.picked.as_ref().is_some_and(|p| p.range.text(grid, clip, vellum::select::is_rule) != p.text) {
+            vellum::select::highlight(grid, &vellum::select::Selection::new(a, b), sel_clip(grid, &lv.scene, a), look);
+        } else if lv.picked.as_ref().is_some_and(|p| p.range.text(grid, p.clip, vellum::select::is_rule) != p.text) {
             lv.picked = None;
         } else if let Some(p) = &lv.picked {
-            vellum::select::highlight(grid, &p.range, clip, look);
+            vellum::select::highlight(grid, &p.range, p.clip, look);
             // the note itself is the status bar's (`Scene::copied`, set in `draw_scene`)
             if t < p.at + COPIED_SECS {
                 wake.at(p.at + COPIED_SECS);
@@ -2340,7 +2355,8 @@ impl PaneApp {
             if moved {
                 // the range stays lit: it is what was copied
                 lv.clicks.reset();
-                lv.pick(vellum::select::Selection::new(a, b), &g, t, screen);
+                let clip = sel_clip(&g, &lv.scene, a);
+                lv.pick(vellum::select::Selection::new(a, b), clip, &g, t, screen);
             } else {
                 let nth = lv.clicks.click((x, y), t);
                 if nth >= 2 && !lv.double_click_acts(&g, x, y) {
@@ -3759,7 +3775,7 @@ mod sel_tests {
         // column 0 is the gutter (change bars): text starts at 1, the last column is margin
         g.put(0, 0, ".ab cd      ", vellum::style::Style::default());
         g.put(0, 1, ".ef         ", vellum::style::Style::default());
-        let rows = sel_rows((3, 1), (2, 0), 12);
+        let rows = sel_rows((3, 1), (2, 0), 1, 10);
         assert_eq!(rows, vec![(0, 2, 10), (1, 1, 3)]);
         assert_eq!(sel_text(&g, &rows), "b cd\nef");
     }
@@ -4023,15 +4039,18 @@ mod copy_tests {
     }
 
     fn stage() -> Stage {
-        let st = crate::store::tests::temp_store();
-        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "b", "title": "b", "blocks": [
+        stage_with(json!({"id": "b", "title": "b", "blocks": [
             {"type": "text", "id": "p", "text": "See src/run.rs:42, then run `cargo test -p vellum` twice."},
             {"type": "todo", "id": "t1", "text": "ship it"},
             {"type": "section", "id": "sec", "title": "Jobs", "children": [
                 {"type": "table", "id": "job", "columns": [{"key": "name", "title": "Job"}, {"key": "note", "title": "Note"}], "children": [
                     {"type": "tr", "id": "job-1", "target": "https://example.com/job/1", "cells": {"name": "build", "note": "exit code 2"}},
                     {"type": "tr", "id": "job-2", "cells": {"name": "test", "note": "all 40 green"}}]}]}]}))
-        .unwrap();
+    }
+
+    fn stage_with(doc: serde_json::Value) -> Stage {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(doc).unwrap();
         st.put(doc, None).unwrap();
         let cfg = Config { motion: "off".into(), clipboard: "osc52".into(), ..Config::default() };
         let pn = Pane::open(&st, "b", &[], &cfg, "tty", true, true).unwrap();
@@ -4155,6 +4174,57 @@ mod copy_tests {
         let code = s.find("test -p");
         s.dclick(code);
         assert_eq!(s.copies(), ["cargo test -p vellum"], "a code span is one unit");
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    /// Two columns of plain lines, side by side at 70 cells (item grid 68, columns of 33).
+    fn columns_stage() -> Stage {
+        stage_with(json!({"id": "b", "title": "b", "blocks": [
+            {"type": "columns", "id": "c", "min": 18, "children": [
+                {"type": "text", "id": "l1", "text": "left one"},
+                {"type": "text", "id": "r1", "text": "right one"},
+                {"type": "text", "id": "l2", "text": "left two"},
+                {"type": "text", "id": "r2", "text": "right two"}]}]}))
+    }
+
+    /// Rule 8: a drag that starts in a column stays in it, for the highlight and the copy, however
+    /// far across the other column the pointer goes.
+    #[test]
+    fn a_drag_begun_in_a_column_copies_that_column_only() {
+        let mut s = columns_stage();
+        let (x, y) = s.find("left one");
+        let (_, y2) = s.find("left two");
+        let (rx, _) = s.find("right two");
+        assert!(rx > x + 20, "side by side:\n{}", s.grid().to_text());
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", rx + 9, y2 + 1), 0.1);
+        let lit = s.lit();
+        assert!(lit.contains("left one") && lit.contains("left two") && !lit.contains("right"), "{lit:?}");
+        s.release((rx + 8, y2));
+        assert_eq!(s.copies(), ["left one\nleft two"]);
+        // and from the right column, the right column's
+        let (x, y) = s.find("right one");
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", 69, y2 + 1), 0.1);
+        s.release((68, y2));
+        assert_eq!(s.copies(), ["right one\nright two"]);
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
+    /// Rule 8: a triple click takes the line within its column, not the screen row.
+    #[test]
+    fn a_triple_click_takes_the_line_within_the_column() {
+        let mut s = columns_stage();
+        let at = s.find("left one");
+        s.click(at, 1.0);
+        s.click(at, 0.15);
+        s.click(at, 0.15);
+        assert_eq!(s.copies().last().map(String::as_str), Some("left one"));
+        let at = s.find("right one");
+        s.click(at, 1.0);
+        s.click(at, 0.15);
+        s.click(at, 0.15);
+        assert_eq!(s.copies().last().map(String::as_str), Some("right one"));
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 

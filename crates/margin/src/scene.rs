@@ -3117,6 +3117,15 @@ impl Scene {
         self.item_in(Some(x), y)
     }
 
+    /// The column of a side-by-side `columns` block at (x, y), as screen cells: its columns
+    /// (with the boxes around the block on its side) over the view's rows. None outside one. A
+    /// selection that starts in one stays in it (app.rs, `sel_clip`).
+    pub fn track_at(&self, x: u16, y: u16) -> Option<Rect> {
+        let id = self.row_at(x, y)?;
+        let &(from, to) = self.tracks.get(id)?;
+        Some(Rect::new(from + 1, self.view_top, to.saturating_sub(from), self.view_h))
+    }
+
     /// Scroll the detail panel by `d` lines (`J` / `K`, the wheel over it).
     pub fn detail_scroll_by(&mut self, d: i32) {
         self.detail_scroll = (self.detail_scroll as i32 + d).clamp(0, self.detail_max as i32) as usize;
