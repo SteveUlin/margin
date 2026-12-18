@@ -114,12 +114,68 @@ pub fn age_short(secs: f64) -> String {
 }
 
 /// How often an age label needs a redraw: every second under a minute, else every 30 s.
-fn age_tick(secs: f64) -> f64 {
+pub fn age_tick(secs: f64) -> f64 {
     if secs < 60.0 {
         1.0
     } else {
         30.0
     }
+}
+
+/// A stale block's look (doc.rs `staleness`): every ink grey, and every ground that is not
+/// the pane's own blended halfway back toward it and stripped of its hue (the pane ground's
+/// tint at the blend's lightness), so a red cross, a green tick and a red pill all go grey (a
+/// stale failure must not alarm, a stale pass must not reassure). A glyph inked in a ground
+/// colour is part of that ground, not ink (a pill's round caps, vellum `parts::pill`), so it
+/// takes the same grey as the ground beside it: the review of the stale pictures saw grey1
+/// caps around a dark middle. Over the cells as drawn, so it holds for any kind, and asks
+/// nothing new of vellum's grid.
+pub fn dim(g: &mut Grid, p: &Palette) {
+    let a = g.area();
+    let ground = p.bg0.to_oklab();
+    let quiet = |c: Rgb| {
+        let l = p.bg0.mix(c, 0.5).to_oklab().l;
+        Rgb::from_oklab(vellum::color::Oklab { l, ..ground })
+    };
+    let mut grounds = std::collections::HashSet::new();
+    for y in 0..a.h {
+        for x in 0..a.w {
+            if let Some(bg) = g.get(x, y).and_then(|c| c.style.bg).filter(|b| *b != p.bg0) {
+                grounds.insert(bg);
+            }
+        }
+    }
+    for y in 0..a.h {
+        for x in 0..a.w {
+            if let Some(c) = g.get_mut(x, y) {
+                c.style.fg = Some(match c.style.fg {
+                    Some(fg) if grounds.contains(&fg) => quiet(fg),
+                    _ => p.grey1,
+                });
+                if c.style.ul_color.is_some() {
+                    c.style.ul_color = Some(p.grey1);
+                }
+                if let Some(bg) = c.style.bg.filter(|b| *b != p.bg0) {
+                    c.style.bg = Some(quiet(bg));
+                }
+            }
+        }
+    }
+}
+
+/// `◷ N stale` for a section some of whose blocks are stale (`_stale`, set by the scene from
+/// doc.rs `staleness`), else "".
+fn stale_note(b: &Block) -> String {
+    match b.num("_stale").unwrap_or(0.0) as usize {
+        0 => String::new(),
+        n => format!("◷ {n} stale"),
+    }
+}
+
+/// The note of a stale section (`_stale_section`, its age, set by the scene), in place of its
+/// note or summary: `◷ stale · 3h`.
+fn stale_section_note(b: &Block) -> Option<String> {
+    b.opt("_stale_section").map(|age| format!("◷ stale · {age}"))
 }
 
 /// How long a step took or has run: "45s", "12m", "1h04", "3d". Unlike an age it never reads
@@ -1398,9 +1454,20 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     };
     let (x, bw) = section_box(w, depth);
     // children that expired are counted after the note, where the border has room for both
-    // (the border shows its right-hand words whole or not at all); recoloured below
+    // (the border shows its right-hand words whole or not at all); recoloured below. Stale ones
+    // are counted before them and kept the longest; a stale section says so in place of its note
     let gone = expired_note(b);
-    if !gone.is_empty() {
+    let stale = stale_note(b);
+    if let Some(s) = stale_section_note(b) {
+        right = s;
+    } else if !stale.is_empty() {
+        let fits = |s: &str| width(s) + width(b.s("title")) + 12 <= bw as usize;
+        let mut tail = stale.clone();
+        if !gone.is_empty() && fits(&format!("{tail}  {gone}")) {
+            tail = format!("{tail}  {gone}");
+        }
+        right = if !right.is_empty() && fits(&format!("{right}  {tail}")) { format!("{right}  {tail}") } else { tail };
+    } else if !gone.is_empty() {
         let both = if right.is_empty() { gone.clone() } else { format!("{right}  {gone}") };
         if width(&both) + width(b.s("title")) + 12 <= bw as usize || right.is_empty() {
             right = both;
@@ -1486,7 +1553,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let tc = if quiet { p.grey2 } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) };
             let mut x = pen.put(x0 + 2, y, b.s("title"), heavy(Style::fg(tc)));
             let n = b.children.len();
-            if n > 0 && counted(b) && !quiet {
+            // a stale section is one row of old news: its age says it, not how much is inside
+            let stale_sec = stale_section_note(b);
+            if n > 0 && counted(b) && !quiet && stale_sec.is_none() {
                 x = parts::tag(&mut pen, x + 1, y, &format!("{n}"), p.grey2);
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
@@ -1499,14 +1568,30 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     parts::token(&mut pen, edge, y, &t, p, fl(cx, &b.id));
                 }
             }
-            let note = if open { b.s("note").to_string() } else { b.opt("summary").unwrap_or(b.s("note")).to_string() };
+            let note = match &stale_sec {
+                Some(s) => s.clone(),
+                None if open => b.s("note").to_string(),
+                None => b.opt("summary").unwrap_or(b.s("note")).to_string(),
+            };
             let (mut end, mut room) = (edge.saturating_sub(1).max(1), edge.saturating_sub(x + 3) as usize);
-            // children that expired are counted after the note, the quietest thing on the row;
-            // where both do not fit the count stays and the note is cut first
-            let gone = expired_note(b);
-            if !gone.is_empty() && room >= width(&gone) {
+            // stale and expired children are counted after the note, the quietest things on the
+            // row, `◷ N stale` before `+N expired`. Short of room the note is cut first, then the
+            // expired count goes; the stale count goes last
+            let (stale, gone) = (if stale_sec.is_some() { String::new() } else { stale_note(b) }, expired_note(b));
+            let stale_fits = !stale.is_empty() && room >= width(&stale);
+            let left = if stale_fits { room.saturating_sub(width(&stale) + 2) } else { room };
+            if !gone.is_empty() && left >= width(&gone) {
                 end = right(&mut pen, y, &gone, Style::fg(p.grey0), end).saturating_sub(1);
                 room = room.saturating_sub(width(&gone) + 2);
+            } else if !gone.is_empty() && !stale.is_empty() {
+                // a count that went: the note, which gives way before it, goes too
+                room = 0;
+            }
+            if stale_fits {
+                end = right(&mut pen, y, &stale, Style::fg(p.grey1), end).saturating_sub(1);
+                room = room.saturating_sub(width(&stale) + 2);
+            } else if !stale.is_empty() {
+                room = 0;
             }
             if !note.is_empty() && room > 4 {
                 right(&mut pen, y, &truncate(&note, room), Style::fg(p.grey1), end);

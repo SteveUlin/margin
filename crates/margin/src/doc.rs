@@ -1162,8 +1162,6 @@ impl Clock {
     }
     /// When the block turns stale: `as_of` plus `stale_after`. A length with no `as_of` the pane
     /// can read (rule 5: unknown age is old age) turns it stale from the start of time.
-    // read only by `staleness`, which the scene reads from a later change
-    #[allow(dead_code)]
     fn stale_from(&self) -> Option<f64> {
         match self.as_of {
             Some(Some(t)) => self.stale_after.map(|l| t + l),
@@ -1186,8 +1184,6 @@ pub fn walk_clocks<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a Block, Clock))
 }
 
 /// Which blocks of a board are stale at a moment (`staleness`).
-// the scene reads it from a later change; until then only its tests do
-#[allow(dead_code)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Staleness {
     /// Each stale block's `as_of`, by id: None where it has none the pane can read.
@@ -1200,8 +1196,6 @@ pub struct Staleness {
 
 /// The board's stale blocks at `wall`: stale once the clock is past `as_of` + `stale_after`, each
 /// resolved to the nearest value on the block or around it.
-// the scene calls it from a later change; until then only its tests do
-#[allow(dead_code)]
 pub fn staleness(d: &Doc, wall: f64) -> Staleness {
     fn go(bs: &[Block], up: Clock, wall: f64, out: &mut Staleness) -> Vec<bool> {
         bs.iter()

@@ -1269,7 +1269,7 @@ impl Live {
     /// view. `log` records it as a passive event; a fold that arrived as an event isn't re-logged.
     fn toggle_fold(&mut self, id: &str, want: Option<bool>, log: bool) {
         let Some(b) = self.doc.find(id).filter(|b| folds(Some(b))) else { return };
-        let cur = self.view.folds.get(id).copied().unwrap_or_else(|| crate::components::starts_folded(&self.state, b));
+        let cur = self.scene.folded(&self.view, &self.state, b);
         let next = want.unwrap_or(!cur);
         if next != cur {
             self.view.folds.insert(id.to_string(), next);
@@ -2914,6 +2914,26 @@ mod action_tests {
             })
             .grid;
         (g.to_text(), g)
+    }
+
+    /// A section folded by itself because it is stale opens on one press of the fold key:
+    /// `toggle_fold` reads the fold the scene draws (`Scene::folded`), staleness included.
+    #[test]
+    fn an_auto_folded_stale_section_opens_in_one_press() {
+        let st = crate::store::tests::temp_store();
+        let doc: crate::doc::Doc = serde_json::from_value(json!({"id": "old", "title": "Old", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "as_of": "2026-01-01T00:00:00Z", "stale_after": "1h", "children": [
+                {"type": "row", "id": "r", "text": "from a dead agent"}]}]}))
+        .unwrap();
+        st.put(doc, None).unwrap();
+        let mut pn = Pane::open(&st, "old", &[], &Config::default(), "tty", false, true).unwrap();
+        pn.reload(0.0);
+        let lv = &mut pn.tabs[0];
+        assert!(!frame(lv, 60).0.contains("from a dead agent"), "folded by itself");
+        lv.toggle_fold("s", None, false);
+        assert_eq!(lv.view.folds.get("s"), Some(&false));
+        frame(lv, 60);
+        assert!(lv.scene.order.iter().any(|i| i == "r"), "its row is listed again (it eases in): {:?}", lv.scene.order);
     }
 
     /// A board bound to two datasets, in a pane: a plot, a line of text and a table.

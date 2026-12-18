@@ -468,6 +468,10 @@ pub struct Scene {
     expired_key: u64,
     expired_seen: u64,
     expired: HashMap<String, usize>,
+    /// The board's stale blocks this frame (doc.rs `staleness`, on the board as drawn): their grey
+    /// look and age, the counts in their sections' headers and the status bar, and the default
+    /// fold of a stale section (`folded`).
+    staleness: crate::doc::Staleness,
     /// What an action on a row came to, by block id: (the note, whether it is a warning). The
     /// app sets it after an action's key and clears it (app.rs `Sent`).
     pub sent: HashMap<String, (String, bool)>,
@@ -599,6 +603,7 @@ impl Scene {
             expired_key: 0,
             expired_seen: 0,
             expired: HashMap::new(),
+            staleness: Default::default(),
             sent: HashMap::new(),
             recap: None,
             stopped: false,
@@ -747,13 +752,80 @@ impl Scene {
         self.anchor = v.anchor.clone().map(|a| (a, v.anchor_off));
     }
 
+    /// Is block `b` folded in this view? The reader's own choice (`View::folds`), else its
+    /// default (`components::starts_folded`: a section's `folded` field or its work all
+    /// finished, a node's `folded` field), or for a section, stale (`staleness`). The one answer the list, the box rows and the fold key read, so
+    /// a toggle never disagrees with what is drawn.
+    pub fn folded(&self, view: &View, state: &State, b: &Block) -> bool {
+        Self::fold_of(view, state, &self.staleness.sections, b)
+    }
+
+    /// A stale block's note: `◷ <age>` of its `as_of` at `wall`, or `◷ no as_of` where it has
+    /// none the pane can read. None for a block that is not stale, and for a section, whose
+    /// header says it instead.
+    fn stale_note(&self, b: &Block, wall: f64) -> Option<String> {
+        if b.kind == "section" {
+            return None;
+        }
+        self.staleness.at.get(&b.id).map(|at| match at {
+            Some(t) => format!("◷ {}", components::age_short(wall - t)),
+            None => "◷ no as_of".to_string(),
+        })
+    }
+
+    /// The cells block `b` gives up at its right end for a note: its own note's width and a
+    /// blank. A table and its rows give up the widest of theirs, so their columns stay in line.
+    fn stale_reserve(&self, doc: &Doc, b: &Block, wall: f64) -> u16 {
+        let of = |x: &Block| self.stale_note(x, wall).map(|n| width(&n) as u16 + 1).unwrap_or(0);
+        let table = match b.kind.as_str() {
+            "table" => Some(b),
+            "tr" => doc.parent_of(&b.id).filter(|t| t.kind == "table"),
+            _ => None,
+        };
+        match table {
+            Some(t) => t.children.iter().map(of).fold(of(t), u16::max),
+            None => of(b),
+        }
+    }
+
+    /// How many stale blocks that are not containers a section holds, its tables' rows included
+    /// and a section inside it not (that one's header counts its own): its `◷ N stale`.
+    fn stale_count(&self, b: &Block) -> usize {
+        fn go(bs: &[Block], at: &HashMap<String, Option<f64>>) -> usize {
+            bs.iter()
+                .filter(|c| !matches!(c.kind.as_str(), "section" | "tabs"))
+                .map(|c| usize::from(c.children.is_empty() && at.contains_key(&c.id)) + go(&c.children, at))
+                .sum()
+        }
+        go(&b.children, &self.staleness.at)
+    }
+
+    /// A stale section's age: of the youngest `as_of` in it, itself included; `no as_of` when
+    /// none in it can be read.
+    fn section_age(&self, b: &Block, wall: f64) -> String {
+        let mut young: Option<f64> = None;
+        walk(std::slice::from_ref(b), &mut |x, _, _| {
+            if let Some(Some(t)) = self.staleness.at.get(&x.id) {
+                young = Some(young.map_or(*t, |y| y.max(*t)));
+            }
+        });
+        young.map(|t| components::age_short(wall - t)).unwrap_or_else(|| "no as_of".into())
+    }
+
+    /// `folded`, for the walks that cannot borrow the scene.
+    fn fold_of(view: &View, state: &State, stale: &HashSet<String>, b: &Block) -> bool {
+        view.folds.get(&b.id).copied().unwrap_or_else(|| components::starts_folded(state, b) || (b.kind == "section" && stale.contains(&b.id)))
+    }
+
     // the frame's inputs, passed straight through from its one caller; a struct for them would be built once and taken apart once
     #[allow(clippy::too_many_arguments)]
     fn flatten(&mut self, doc: &Doc, view: &View, state: &State, now: f64, m: Motion, first_frame: bool, delivered: u64) -> Vec<Item> {
         let t = self.retained.timings;
         // which blocks are logically visible (not inside a folded section)
         let mut logical: HashSet<String> = HashSet::new();
-        fn vis_walk(bs: &[Block], view: &View, state: &State, hidden: bool, out: &mut HashSet<String>) {
+        // a recursive walk: all but the blocks and `hidden` pass unchanged down the tree, as in `go` below
+        #[allow(clippy::too_many_arguments)]
+        fn vis_walk(bs: &[Block], view: &View, state: &State, stale: &HashSet<String>, hidden: bool, out: &mut HashSet<String>) {
             for b in bs {
                 if !hidden {
                     out.insert(b.id.clone());
@@ -762,15 +834,15 @@ impl Scene {
                 // section on show has its content in the list
                 if b.kind == "tabs" {
                     if let Some(on) = subtab_active(b, view) {
-                        vis_walk(&on.children, view, state, hidden, out);
+                        vis_walk(&on.children, view, state, stale, hidden, out);
                     }
                     continue;
                 }
-                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| components::starts_folded(state, b));
-                vis_walk(&b.children, view, state, hidden || folded, out);
+                let folded = Scene::fold_of(view, state, stale, b);
+                vis_walk(&b.children, view, state, stale, hidden || folded, out);
             }
         }
-        vis_walk(&doc.blocks, view, state, false, &mut logical);
+        vis_walk(&doc.blocks, view, state, &self.staleness.sections, false, &mut logical);
         // a graph lays out at most depmap::MAX_ROWS of its nodes: the rest leave the list, and
         // its last row counts them
         walk(&doc.blocks, &mut |b, _, _| {
@@ -849,6 +921,7 @@ impl Scene {
             level: usize,
             view: &View,
             state: &State,
+            stale: &HashSet<String>,
             logical: &HashSet<String>,
             vis: &HashMap<String, Tween<f32>>,
             now: f64,
@@ -864,11 +937,11 @@ impl Scene {
                     // the strip is the item; the section on show contributes its children only
                     out.push(Item { id: b.id.clone(), kind: Kind::Block { depth, folded: false, level: 0, gap: false }, focusable: true });
                     if let Some(on) = subtab_active(b, view) {
-                        go(&on.children, depth + 1, 0, view, state, logical, vis, now, m, out);
+                        go(&on.children, depth + 1, 0, view, state, stale, logical, vis, now, m, out);
                     }
                     continue;
                 }
-                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| components::starts_folded(state, b));
+                let folded = Scene::fold_of(view, state, stale, b);
                 let bullet = b.kind == "bullet";
                 out.push(Item {
                     id: b.id.clone(),
@@ -883,10 +956,10 @@ impl Scene {
                 });
                 // a table's rows in the order the reader sorted them (or the board declares)
                 match Some(b).filter(|b| b.kind == "table").and_then(|b| components::table_order(b, &view.sorts)) {
-                    Some(order) => {
-                        order.iter().for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, logical, vis, now, m, out))
-                    }
-                    None => go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, logical, vis, now, m, out),
+                    Some(order) => order
+                        .iter()
+                        .for_each(|&i| go(std::slice::from_ref(&b.children[i]), depth + 1, 0, view, state, stale, logical, vis, now, m, out)),
+                    None => go(&b.children, depth + 1, if bullet { level + 1 } else { 0 }, view, state, stale, logical, vis, now, m, out),
                 }
                 if b.kind == "section" && components::boxed(b) {
                     out.push(Item { id: format!("~end-{}", b.id), kind: Kind::BoxEnd(b.id.clone()), focusable: false });
@@ -897,7 +970,7 @@ impl Scene {
                 }
             }
         }
-        go(&doc.blocks, 0, 0, view, state, &logical, vis, now, m, &mut items);
+        go(&doc.blocks, 0, 0, view, state, &self.staleness.sections, &logical, vis, now, m, &mut items);
         // ghosts of removed blocks, after their old predecessor
         for (gi, gh) in self.ghosts.iter().enumerate() {
             // no predecessor: it was the first block. A predecessor that isn't listed (folded away
@@ -1016,6 +1089,12 @@ impl Scene {
         // the next block to expire goes on time, with no key pressed
         if let Some(at) = crate::doc::next_expiry(&inp.doc.blocks, inp.wall) {
             wake.at(now + (at - inp.wall));
+        }
+        // what is stale on the board as drawn, and the next block to turn stale, on time: a
+        // block is stale once the clock is past its moment, so the wake lands just after it
+        self.staleness = crate::doc::staleness(inp.doc, inp.wall);
+        if let Some(at) = self.staleness.next {
+            wake.at(now + (at - inp.wall) + 0.001);
         }
         let first_frame = self.visible_last.is_empty() && self.item_pos.is_empty();
         self.set_doc(inp.doc, inp.state, now, m);
@@ -1200,8 +1279,12 @@ impl Scene {
         // what the item above was: none (this is the first), a folded box's bottom row, or
         // anything else drawn
         let mut prev_folded_end: Option<bool> = None;
+        let stale_sections = self.staleness.sections.clone();
         let is_folded = |sid: &str| {
-            inp.view.folds.get(sid).copied().unwrap_or_else(|| inp.doc.find(sid).map(|b| components::starts_folded(inp.state, b)).unwrap_or(false))
+            inp.doc
+                .find(sid)
+                .map(|b| Scene::fold_of(inp.view, inp.state, &stale_sections, b))
+                .unwrap_or_else(|| inp.view.folds.get(sid).copied().unwrap_or(false))
         };
         for it in &items {
             // the boxes around this item: each one's id, first and last column; then the
@@ -1232,6 +1315,7 @@ impl Scene {
             if self.show_ids
                 || self.sent.contains_key(&it.id)
                 || self.stale_data.contains_key(&it.id)
+                || self.staleness.at.contains_key(&it.id)
                 || self.stale.iter().any(|(pre, _)| crate::store::owns(pre, &it.id))
             {
                 cx.plots = Default::default();
@@ -1251,9 +1335,19 @@ impl Scene {
                         bb = b.clone();
                         bb.children.truncate(b.children.len());
                         bb.f.insert("_folded".into(), (*folded).into());
-                        bb.f.insert("_gap".into(), (box_gap && !*folded && components::boxed(b)).into());
+                        // a box folded only because it went stale keeps the gap it had open: going
+                        // old must not pull it up against the row above
+                        let stale_fold = *folded && !Scene::fold_of(inp.view, inp.state, &HashSet::new(), b);
+                        bb.f.insert("_gap".into(), (box_gap && (!*folded || stale_fold) && components::boxed(b)).into());
                         if let Some(n) = self.expired.get(&b.id) {
                             bb.f.insert("_expired".into(), (*n).into());
+                        }
+                        let n = self.stale_count(b);
+                        if n > 0 {
+                            bb.f.insert("_stale".into(), n.into());
+                        }
+                        if self.staleness.sections.contains(&b.id) {
+                            bb.f.insert("_stale_section".into(), self.section_age(b, inp.wall).into());
                         }
                         &bb
                     } else if b.kind == "bullet" {
@@ -1313,7 +1407,38 @@ impl Scene {
                     } else {
                         b
                     };
-                    let d = components::draw(&cx, b, cw, depth.saturating_sub(base), first_top || first_in_box);
+                    // stale: drawn still, narrower by its note (a table and its rows by the widest
+                    // of theirs, so their columns stay in line), then widened back, cut to one
+                    // line unless it has the focus, and greyed (`components::dim`)
+                    let stale = self.staleness.at.contains_key(&b.id) || self.staleness.sections.contains(&b.id);
+                    if stale {
+                        cx.m = Motion { on: false, ..cx.m };
+                    }
+                    let reserve = self.stale_reserve(inp.doc, b, inp.wall);
+                    let mut d = components::draw(&cx, b, cw.saturating_sub(reserve), depth.saturating_sub(base), first_top || first_in_box);
+                    if reserve > 0 {
+                        if let Some(src) = d.grid.take() {
+                            let mut gg = Grid::new(cw, src.h);
+                            let a = gg.area();
+                            Pen::new(&mut gg, a, p.bg0, a).g.blit(&src, 0, src.h, 0, 0, a);
+                            d.grid = Some(gg);
+                        }
+                    }
+                    if stale {
+                        let one_line =
+                            matches!(b.kind.as_str(), "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs");
+                        if let Some(g) = d.grid.as_mut() {
+                            if one_line && cx.focused != Some(b.id.as_str()) && g.h > d.lead + 1 {
+                                let mut gg = Grid::new(g.w, d.lead + 1);
+                                let a = gg.area();
+                                gg.blit(g, 0, d.lead + 1, 0, 0, a);
+                                *g = gg;
+                                d.buttons.retain(|bt| bt.1 <= d.lead);
+                            }
+                            components::dim(g, p);
+                        }
+                        d.tick = None;
+                    }
                     if *depth == 0 {
                         first_top = false;
                     }
@@ -1334,6 +1459,10 @@ impl Scene {
                         if folded {
                             buttons.push((left, 0, bw, format!("mg:boxend/{sid}")));
                         }
+                    }
+                    // a stale card's bottom border is as grey as its top
+                    if self.staleness.sections.contains(sid) {
+                        components::dim(&mut gg, p);
                     }
                     components::Drawn { grid: Some(gg), buttons, ..Default::default() }
                 }
@@ -1652,6 +1781,10 @@ impl Scene {
             if let Some(t) = d.tick.filter(|&t| t >= 1.0 || (m.on && on_screen)) {
                 wake.every(now, t);
             }
+            // a stale block on screen, at the pace its age text changes
+            if let Some(Some(t)) = self.staleness.at.get(&it.id).filter(|_| on_screen && matches!(it.kind, Kind::Block { .. })) {
+                wake.every(now, components::age_tick(inp.wall - t));
+            }
             if let Some(r) = &d.ring {
                 r.wake(now, m, &mut wake);
             }
@@ -1874,9 +2007,16 @@ impl Scene {
             }
             // a note at the row's right edge, over whatever sits there: what the person's action
             // on it came to, else that its writer is overdue
-            if sy >= vtop as i32 && sy < vbot as i32 && !it.id.starts_with('~') {
+            // a stale block's age sits on its first content row, in the cells it gave up for it
+            let own = inp.doc.find(&it.id).filter(|_| matches!(it.kind, Kind::Block { .. })).and_then(|b| self.stale_note(b, inp.wall));
+            let ny = if own.is_some() && !self.sent.contains_key(&it.id) { sy + d.lead as i32 } else { sy };
+            if ny >= vtop as i32 && ny < vbot as i32 && !it.id.starts_with('~') {
+                let sy = ny;
                 let note = match self.sent.get(&it.id) {
                     Some((t, warn)) => Some((t.clone(), if *warn { p.yellow } else { p.aqua })),
+                    // the block's own note before its writer's or its dataset's: it is the
+                    // nearer fact, and the cells it gave up are its
+                    None if own.is_some() => own.map(|t| (t, p.grey1)),
                     None => self
                         .stale
                         .iter()
@@ -2289,6 +2429,22 @@ impl Scene {
         }
         if open_q > 0 {
             nuggets.push((format!("{} {open_q} open", icon::QUESTION), LIPGLOSS_STATUS.nugget_a));
+        }
+        // the stale blocks that are not containers (a section, a table with rows), on the tab
+        // on show: what is old on the board, grey like the rows it counts, absent at 0
+        let stale_n = {
+            fn count(bs: &[Block], view: &View, at: &HashMap<String, Option<f64>>) -> usize {
+                bs.iter()
+                    .map(|b| match b.kind.as_str() {
+                        "tabs" => subtab_active(b, view).map(|on| count(&on.children, view, at)).unwrap_or(0),
+                        _ => usize::from(b.children.is_empty() && b.kind != "section" && at.contains_key(&b.id)) + count(&b.children, view, at),
+                    })
+                    .sum()
+            }
+            count(&inp.doc.blocks, inp.view, &self.staleness.at)
+        };
+        if stale_n > 0 {
+            nuggets.push((format!("◷ {stale_n} stale"), Rgb::hex("#4a4a48")));
         }
         // only on a board a consumer's session keeps: a dashboard nobody is linked to has no
         // one to be current
@@ -3725,7 +3881,8 @@ mod tests {
     }
 
     /// Every component draws at any pane width without panicking (unsigned width math
-    /// underflowed at 20-26 columns in debug builds).
+    /// underflowed at 20-26 columns in debug builds). Three of them are stale (an
+    /// `as_of` the pane cannot read): narrowed by their note, grey, one line.
     #[test]
     fn every_kind_at_every_width() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "All", "children": [
@@ -3736,13 +3893,13 @@ mod tests {
             {"type": "todo", "id": "t", "text": "todo", "status": "doing", "note": "n"},
             {"type": "progress", "id": "p", "of": "s"},
             {"type": "timer", "id": "tm", "since": "2026-11-06T10:00:00Z", "label": "l"},
-            {"type": "status", "id": "st", "text": "cargo test", "state": "pass", "result": "ok", "spark": [1, 2, 3, 4, 5], "target": "https://x"},
-            {"type": "question", "id": "q", "text": "which?", "options": ["a", "b"], "default": "a", "why": "why"},
+            {"type": "status", "id": "st", "text": "cargo test", "state": "pass", "result": "ok", "spark": [1, 2, 3, 4, 5], "target": "https://x", "as_of": "yesterday", "stale_after": "1m"},
+            {"type": "question", "id": "q", "text": "which?", "options": ["a", "b"], "default": "a", "why": "why", "as_of": "yesterday", "stale_after": "1m"},
             {"type": "claim", "id": "c", "text": "claim"},
             {"type": "decided", "id": "d", "text": "dec", "by": "author"},
             {"type": "link", "id": "l", "text": "link", "target": "https://example.com"},
             {"type": "image", "id": "im", "path": "/nonexistent.png", "alt": "alt"},
-            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d"},
+            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d", "as_of": "yesterday", "stale_after": "1m"},
             {"type": "graph", "id": "gr", "children": [{"type": "node", "id": "n1", "text": "n1", "note": "a note", "uses": ["n2"], "children": [
                 {"type": "node", "id": "n2", "text": "名前 node", "uses": ["n1", "n2"]}]}, {"type": "node", "id": "n3", "folded": true, "children": [{"type": "node", "id": "n4"}]}]},
             {"type": "graph", "id": "gr2", "empty": "nothing mapped"}]}]}))
@@ -6215,6 +6372,295 @@ mod tests {
         assert_eq!(sc.focus.as_deref(), Some("h3"));
         frame_at(&mut sc, &doc, 161.0, 10061.0, true);
         assert_eq!(sc.focus.as_deref(), Some("h1"), "the focus left with the row: {:?}", sc.order);
+    }
+
+    // ------------------------------------------------------------ stale_after: the look
+
+    /// The plan's board: written at 10:00 and drawn at 10:07. In `tables`, a fresh spinner, a
+    /// pass checked 47 minutes ago and stale after 30, and a failure 12 minutes old and stale
+    /// after 5; `gallery` is a section whose own clock went stale 3 hours ago.
+    fn stale_board() -> Doc {
+        serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "section", "id": "tables", "title": "tables", "children": [
+                {"type": "row", "id": "t-now", "glyph": "spin", "text": "Rewriting the width solver", "as_of": "2026-12-01T10:00:00Z", "stale_after": "10m"},
+                {"type": "status", "id": "t-ci", "text": "specs", "state": "pass", "result": "5 of 5", "as_of": "2026-12-01T09:20:00Z", "stale_after": "30m"},
+                {"type": "row", "id": "t-old", "glyph": "fail", "text": "tools/check --shots failed on a 1 px row", "aside": "exit 3",
+                 "detail": "the run's last lines", "as_of": "2026-12-01T09:55:00Z", "stale_after": "5m", "expires_after": "30m"}]},
+            {"type": "section", "id": "gallery", "title": "gallery", "as_of": "2026-12-01T07:02:00Z", "stale_after": "1h", "children": [
+                {"type": "row", "id": "g-1", "text": "shots of the dead agent"}]}]}))
+        .unwrap()
+    }
+
+    fn ten_07() -> f64 {
+        parse_rfc3339("2026-12-01T10:07:00Z").unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)] // a test's knobs, each one varied by some test below
+    fn stale_frame(sc: &mut Scene, doc: &Doc, view: &View, now: f64, wall: f64, w: u16, focused_pane: bool, motion: &str) -> Frame {
+        let cfg = Config { motion: motion.into(), ..Config::default() };
+        let state = State::default();
+        sc.frame(&Input {
+            doc,
+            state: &state,
+            view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane,
+            mouse: true,
+            project: "p",
+            w,
+            h: 30,
+            activity: &[],
+        })
+    }
+
+    fn row_of(t: &str, what: &str) -> (usize, String) {
+        t.lines().enumerate().find(|(_, l)| l.contains(what)).map(|(y, l)| (y, l.to_string())).unwrap_or_else(|| panic!("{what:?} not in:\n{t}"))
+    }
+
+    /// A stale block is grey, glyphs included, on one line, with its age at the right end of
+    /// its row: `◷ 47m` in the five cells before the row's last, the block drawn that much
+    /// narrower so the note covers nothing (a row keeps its own right margin before it). A
+    /// fresh sibling keeps its colours. At 44 columns, as the plan drew it with the real glyphs
+    /// and a section's indent.
+    #[test]
+    fn a_stale_block_is_grey_one_line_and_says_its_age() {
+        let doc = stale_board();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, false, "off");
+        let t = f.grid.to_text();
+        let (y_ci, ci) = row_of(&t, "specs");
+        assert_eq!(ci, format!("    {}  specs         5 of 5          ◷ 47m", icon::DONE), "{t}");
+        let (y_old, old) = row_of(&t, "tools/check");
+        assert_eq!(old, format!("    {}  tools/check --shots… exit 3   ◷ 12m", icon::BLOCKED), "{t}");
+        assert!(!t.contains("the run's last lines"), "one line: its detail is not drawn:\n{t}");
+        let g = &f.grid;
+        for y in [y_ci, y_old] {
+            for x in 0..44u16 {
+                let c = g.get(x, y as u16).unwrap();
+                assert_eq!(c.style.bg, Some(EVERFOREST.bg0), "({x},{y}) keeps the pane's ground");
+                if c.sym.as_str(&mut [0; 4]) != " " {
+                    assert_eq!(c.style.fg, Some(EVERFOREST.grey1), "({x},{y}) {:?} is not grey", c.sym.as_str(&mut [0; 4]));
+                }
+            }
+            // the note: italic, from column 37 (item grid 36) to 41
+            assert_eq!(g.get(37, y as u16).unwrap().sym.as_str(&mut [0; 4]), "◷");
+            assert!(g.get(37, y as u16).unwrap().style.italic);
+            assert_eq!(g.get(36, y as u16).unwrap().sym.as_str(&mut [0; 4]), " ", "the block's own content ends by column 35");
+        }
+        // the fresh row keeps its colours and its text in full
+        let (y_now, now_row) = row_of(&t, "Rewriting");
+        assert!(now_row.contains("Rewriting the width solver") && !now_row.contains('◷'), "{now_row}");
+        assert_ne!(g.get(2, y_now as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "the spinner keeps its colour");
+        assert_ne!(g.get(5, y_now as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "and its text");
+    }
+
+    /// A stale spinner is still (motion off for it) and asks for no frames of its own: only its
+    /// age's pace, a second at the least.
+    #[test]
+    fn a_stale_spinner_does_not_ask_for_frames() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "row", "id": "r", "glyph": "spin", "text": "an agent that died", "as_of": "2026-12-01T10:00:00Z", "stale_after": "1m"}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let view = View::default();
+        let a = stale_frame(&mut sc, &doc, &view, 1.0, ten_07(), 60, false, "on");
+        let b = stale_frame(&mut sc, &doc, &view, 1.35, ten_07() + 0.35, 60, false, "on");
+        assert_eq!(a.grid.to_text(), b.grid.to_text(), "the glyph does not turn");
+        let ms = b.wake.timeout_ms(1.35);
+        assert!(!(0..1000).contains(&ms), "woke in {ms} ms");
+    }
+
+    /// A fresh section counts its stale rows in its header, `◷ 2 stale` in grey before `+N
+    /// expired`. Short of room, its own note is cut first, then `+N expired`; `◷ N stale` last.
+    #[test]
+    fn a_section_counts_its_stale_rows_before_its_expired() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "section", "id": "hosts", "title": "Hosts east and west", "note": "four hosts", "as_of": "2026-12-01T09:00:00Z", "children": [
+                {"type": "row", "id": "h1", "text": "db1 up", "stale_after": "5m"},
+                {"type": "row", "id": "h2", "text": "db2 up", "stale_after": "5m"},
+                {"type": "row", "id": "h3", "text": "web1 up", "as_of": "2026-12-01T10:06:00Z", "stale_after": "5m"},
+                {"type": "row", "id": "h4", "text": "web2 gone", "expires": "2026-12-01T10:00:00Z"}]}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 62, false, "off");
+        let t = f.grid.to_text();
+        let (y, head) = row_of(&t, "Hosts");
+        let (a, b, c) = (head.find("four"), head.find("◷ 2 stale"), head.find("+1 expired"));
+        assert!(a.is_some() && a < b && b < c, "{head}");
+        let x = width(&head[..b.unwrap()]) as u16;
+        assert_eq!(f.grid.get(x, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "{head}");
+        // narrower: the note goes, then the expired count; the stale count stays
+        let mut sc = Scene::new(&Config::default());
+        let head = row_of(&stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 54, false, "off").grid.to_text(), "Hosts").1;
+        assert!(!head.contains("four") && head.contains("◷ 2 stale") && head.contains("+1 expired"), "{head}");
+        let mut sc = Scene::new(&Config::default());
+        let head = row_of(&stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text(), "Hosts").1;
+        assert!(head.contains("◷ 2 stale") && !head.contains("expired") && !head.contains("four"), "{head}");
+    }
+
+    /// A section whose own clock went stale, or whose children all did, is folded by default to
+    /// its header, grey, saying `◷ stale · <age>` (the youngest `as_of` inside). His own fold
+    /// choice wins, and a fresh write opens it by default again. The fold the scene draws is
+    /// the one `Scene::folded` says, which the fold key reads (app.rs `toggle_fold`).
+    #[test]
+    fn a_section_of_only_stale_rows_folds_until_he_opens_it() {
+        let doc = stale_board();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text();
+        assert!(!t.contains("dead agent"), "{t}");
+        let head = row_of(&t, "gallery").1;
+        assert!(head.ends_with("gallery                  ◷ stale · 3h"), "{head:?}");
+        let g = doc.find("gallery").unwrap();
+        assert!(sc.folded(&View::default(), &State::default(), g));
+        // his choice wins
+        let mut view = View::default();
+        view.folds.insert("gallery".into(), false);
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, &view, 0.0, ten_07(), 44, false, "off").grid.to_text();
+        assert!(t.contains("dead agent"), "{t}");
+        // a fresh write: open by default
+        let mut fresh = doc.clone();
+        fresh.apply(&crate::doc::Op::Set { id: "gallery".into(), field: "as_of".into(), value: json!("2026-12-01T10:06:00Z") }).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &fresh, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text();
+        assert!(t.contains("dead agent") && !row_of(&t, "gallery").1.contains("stale"), "{t}");
+        // no clock of its own, every child stale: folded too, aged by its youngest child
+        let all: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "section", "id": "s", "title": "workers", "children": [
+                {"type": "row", "id": "w1", "text": "worker one", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+                {"type": "row", "id": "w2", "text": "worker two", "as_of": "2026-12-01T09:30:00Z", "stale_after": "5m"}]}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &all, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text();
+        assert!(!t.contains("worker one") && row_of(&t, "workers").1.contains("◷ stale · 37m"), "{t}");
+    }
+
+    /// The pane wakes at the moment a block turns stale, as it does for the next expiry, and
+    /// while a stale block is on screen at the pace its age changes.
+    #[test]
+    fn the_pane_wakes_when_a_block_turns_stale() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "row", "id": "r", "text": "checked at ten", "as_of": "2026-12-01T10:00:00Z", "stale_after": "10m"}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 100.0, ten_07(), 60, false, "off");
+        let at = f.wake.at.expect("a wake");
+        assert!(at > 100.0 + 179.0 && at <= 100.0 + 181.0, "woken at {at}");
+        let f = stale_frame(&mut sc, &doc, &View::default(), 281.0, ten_07() + 181.0, 60, false, "off");
+        assert!(f.grid.to_text().contains("◷ 10m"), "{}", f.grid.to_text());
+        let at = f.wake.at.expect("a wake");
+        assert!(at > 281.0 && at <= 281.0 + 30.0, "its age is looked at again: {at}");
+    }
+
+    /// With the focus a stale row draws in full, as any row does (its whole text, its detail),
+    /// and stays grey.
+    #[test]
+    fn a_focused_stale_row_draws_in_full_and_stays_grey() {
+        let doc = stale_board();
+        let mut sc = Scene::new(&Config::default());
+        sc.focus = Some("t-old".into());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, true, "off");
+        let t = f.grid.to_text();
+        assert!(t.contains("1 px row") && t.contains("the run's last lines"), "{t}");
+        let (y, _) = row_of(&t, "the run's last lines");
+        let x = {
+            let l = t.lines().nth(y).unwrap();
+            width(&l[..l.find("the run").unwrap()]) as u16
+        };
+        assert_eq!(f.grid.get(x, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1));
+        let (y, l) = row_of(&t, "tools/check");
+        assert!(l.contains("◷ 12m"), "{l}");
+        let x = width(&l[..l.find(icon::BLOCKED).unwrap()]) as u16;
+        assert_eq!(f.grid.get(x, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "a stale failure is not red");
+    }
+
+    /// Going stale moves nothing up: a card under a table stands a row apart whether the last
+    /// table row, the card or both are stale. A card folded only because it went stale keeps
+    /// the gap it had open (a folded box otherwise sits tight; the review of the stale pictures
+    /// found its top border flush under the `bench` row).
+    #[test]
+    fn a_stale_card_keeps_the_gap_above_it() {
+        let board = |as_of: &str, card: &str| -> Doc {
+            serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+                {"type": "table", "id": "jobs", "columns": [{"key": "job", "title": "Job"}, {"key": "state", "title": "State", "kind": "pill"}],
+                 "children": [
+                    {"type": "tr", "id": "j-1", "cells": {"job": "nightly", "state": "running"}},
+                    {"type": "tr", "id": "j-2", "cells": {"job": "bench", "state": "failed"}, "as_of": as_of, "stale_after": "20m"}]},
+                {"type": "section", "id": "next", "title": "reviewer", "variant": "card", "as_of": card, "stale_after": "30m", "children": [
+                    {"type": "row", "id": "r-1", "text": "waiting"}]},
+                {"type": "row", "id": "after", "text": "the end"}]}))
+            .unwrap()
+        };
+        let gap = |as_of: &str, card: &str| {
+            let mut sc = Scene::new(&Config::default());
+            let t = stale_frame(&mut sc, &board(as_of, card), &View::default(), 0.0, ten_07(), 60, false, "off").grid.to_text();
+            (row_of(&t, "reviewer").0 - row_of(&t, "bench").0, t)
+        };
+        let (new, old) = ("2026-12-01T10:05:00Z", "2026-12-01T08:40:00Z");
+        let (fresh, tf) = gap(new, new);
+        for (row, card) in [(old, new), (new, old), (old, old)] {
+            let (stale, ts) = gap(row, card);
+            assert!(ts.contains('◷'), "{ts}");
+            assert_eq!(stale, fresh, "row {row}, card {card}; fresh:\n{tf}\nstale:\n{ts}");
+        }
+    }
+
+    /// A stale pill is one quiet grey shape: its caps take the same ground as its middle, and
+    /// that ground keeps no hue of the colour it had (a stale failure does not alarm).
+    #[test]
+    fn a_stale_pill_is_one_neutral_shape() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "table", "id": "jobs", "columns": [{"key": "job", "title": "Job"}, {"key": "state", "title": "State", "kind": "pill"}],
+             "children": [
+                {"type": "tr", "id": "j-2", "cells": {"job": "bench", "state": "failed"}, "as_of": "2026-12-01T09:10:00Z", "stale_after": "20m"}]}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 60, false, "off");
+        let t = f.grid.to_text();
+        let (y, l) = row_of(&t, "bench");
+        let x0 = width(&l[..l.find(vellum::parts::CAP_L).expect("a pill")]) as u16;
+        let x1 = width(&l[..l.find(vellum::parts::CAP_R).unwrap()]) as u16;
+        let g = &f.grid;
+        let mid = g.get(x0 + 1, y as u16).unwrap().style.bg.expect("a pill ground");
+        assert_eq!(g.get(x0, y as u16).unwrap().style.fg, Some(mid), "left cap: {l}");
+        assert_eq!(g.get(x1, y as u16).unwrap().style.fg, Some(mid), "right cap: {l}");
+        let (ground, lab) = (EVERFOREST.bg0.to_oklab(), mid.to_oklab());
+        let chroma = |a: f32, b: f32| (a * a + b * b).sqrt();
+        assert!(chroma(lab.a - ground.a, lab.b - ground.b) < 0.01, "{mid:?} keeps a hue the pane's ground has not");
+        assert_ne!(mid, EVERFOREST.bg0, "the pill still shows");
+    }
+
+    /// The status bar counts the stale blocks that are not containers: `◷ N stale`, absent at 0.
+    #[test]
+    fn the_status_bar_counts_stale_blocks() {
+        let doc = stale_board();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 80, false, "off").grid.to_text();
+        assert!(t.lines().last().unwrap().contains("◷ 3 stale"), "t-ci, t-old and g-1:\n{t}");
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, parse_rfc3339("2026-12-01T07:30:00Z").unwrap(), 80, false, "off").grid.to_text();
+        assert!(!t.lines().last().unwrap().contains("stale"), "{t}");
+    }
+
+    /// A stored `as_of` the pane cannot read (a file edited by hand) is stale at once: unknown
+    /// age is old age.
+    #[test]
+    fn an_unreadable_as_of_is_stale_at_once() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "row", "id": "r", "glyph": "done", "text": "edited by hand", "as_of": "yesterday", "stale_after": "1d"}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 60, false, "off");
+        let t = f.grid.to_text();
+        let (y, l) = row_of(&t, "edited by hand");
+        assert!(l.trim_end().ends_with("◷ no as_of"), "{l}");
+        assert_eq!(f.grid.get(2, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "{l}");
     }
 
     fn frame_with(sc: &mut Scene, doc: &Doc, view: &View, now: f64) -> Frame {
