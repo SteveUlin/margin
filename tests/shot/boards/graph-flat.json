@@ -1,0 +1,14 @@
+{
+  "title": "Who uses grid",
+  "purpose": "Six of vellum's modules side by side, the grid focused",
+  "kind": "dashboard",
+  "blocks": [
+    {"type": "graph", "id": "core", "children": [
+      {"type": "node", "id": "grid", "text": "grid", "note": "cells, diff, the oracle", "uses": ["color", "layout", "style", "text"]},
+      {"type": "node", "id": "color", "text": "color", "note": "RGB, blends, the palette's math"},
+      {"type": "node", "id": "text", "text": "text", "note": "widths, graphemes, truncation"},
+      {"type": "node", "id": "layout", "text": "layout", "note": "Rect and splits"},
+      {"type": "node", "id": "style", "text": "style", "note": "fg, bg, attributes", "uses": ["color"]},
+      {"type": "node", "id": "widgets", "text": "widgets", "note": "rule, table cells, pieces", "uses": ["color", "grid", "layout", "style", "text"]}]}
+  ]
+}

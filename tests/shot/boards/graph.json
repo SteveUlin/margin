@@ -1,0 +1,25 @@
+{
+  "title": "Code map",
+  "purpose": "What holds what in the workspace, and what leans on what",
+  "kind": "dashboard",
+  "blocks": [
+    {"type": "graph", "id": "mods", "children": [
+      {"type": "node", "id": "vellum", "text": "vellum", "folded": true, "children": [
+        {"type": "node", "id": "color", "text": "color", "note": "RGB, blends, the palette's math"},
+        {"type": "node", "id": "text", "text": "text", "note": "widths, graphemes, truncation"},
+        {"type": "node", "id": "layout", "text": "layout", "note": "Rect and splits"},
+        {"type": "node", "id": "style", "text": "style", "note": "fg, bg, attributes", "uses": ["color"]},
+        {"type": "node", "id": "grid", "text": "grid", "note": "cells, diff, the oracle", "uses": ["color", "layout", "style", "text"]},
+        {"type": "node", "id": "widgets", "text": "widgets", "note": "rule, table cells, pieces", "uses": ["color", "grid", "layout", "style", "text"]},
+        {"type": "node", "id": "pen", "text": "pen", "note": "grid + clip + ground as one argument", "uses": ["grid", "widgets"]},
+        {"type": "node", "id": "anim", "text": "anim", "note": "easing, spinners, flashes", "uses": ["color"]},
+        {"type": "node", "id": "parts", "text": "parts", "note": "pill, ramp, status bar", "uses": ["anim", "pen"]},
+        {"type": "node", "id": "timeline", "text": "timeline", "note": "lanes of spans on one time axis", "uses": ["anim", "pen"]},
+        {"type": "node", "id": "meter", "text": "meter", "note": "budgets with soft thresholds", "uses": ["pen", "timeline", "widgets"]}]},
+      {"type": "node", "id": "margin", "text": "margin", "children": [
+        {"type": "node", "id": "components", "text": "components", "note": "draws blocks", "uses": ["scene", "pen", "widgets", "parts"]},
+        {"type": "node", "id": "scene", "text": "scene", "note": "lays out the pane", "uses": ["components", "grid", "pen"]},
+        {"type": "node", "id": "app", "text": "app", "note": "the pane's loop", "uses": ["scene", "store"]},
+        {"type": "node", "id": "store", "text": "store", "note": "files and locks"}]}]}
+  ]
+}
