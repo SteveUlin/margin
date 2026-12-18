@@ -161,6 +161,10 @@ pub const SCHEMA: &[Kind] = &[
         fields: &[("text", Ty::Text, "the span's label: inside its bar when it fits, beside it when not, in full while the span has the focus"), ("lane", Ty::Text, "the lane it is drawn in: an agent, a job, a machine (spans without one share an unnamed lane)"), ("start", Ty::Any, "when it began: RFC 3339 or unix seconds"), ("end", Ty::Any, "when it ended; without one it is still going and its bar grows to now"), ("status", Ty::Enum(crate::timeline::SPAN_STATUSES), "running: a bar up to now with its elapsed time; ok: a bar; failed: a bar that ends in a cross; waiting: a hatched bar, in the color of what needs you; cancelled: a thin line (default: running without an end, ok with one)"), ("detail", Ty::Text, "longer text about the span: under the chart while the span has the focus, and in the detail panel (d)"), ("target", Ty::Text, "URL or mg: token, opened on enter or a double click"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "meter", about: "a budget: what is used of a limit as a bar with its soft thresholds marked, and when it runs out; meters that follow one another line up", children: false, action: "",
         fields: &[("label", Ty::Text, "text at the left: what is metered"), ("used", Ty::Num, "the amount used (default: the sum of segments, or the dataset's newest record)"), ("limit", Ty::Num, "the budget; without one the meter shows the amount alone"), ("unit", Ty::Text, "after the amounts (tok, GB, h); a currency sign goes before each ($)"), ("thresholds", Ty::Nums, "soft limits, in the unit of used: the unfilled bar is tinted from each one on, and the fill takes the next color (yellow, then orange) at each one reached, red at the limit"), ("rate", Ty::Num, "units used a minute, lately: with a limit the meter says when it is full (full in 40m)"), ("history", Ty::Any, "instead of rate: a list of [time, amount] pairs (time: RFC 3339 or unix seconds); the rate is the rise over their newest quarter hour"), ("reset", Ty::Any, "RFC 3339 or unix seconds: when the budget resets (resets in 1h20); a limit that will not be reached before then is not projected"), ("segments", Ty::Any, "list of {label, value, color?}: the bar split by contributor, in this order, with a legend under it; color is a palette name or #rrggbb"), ("data", Ty::Text, "a dataset's name (margin data add): the amount is its newest record and the rate comes from its records' times, read when the pane draws, so a new number needs no write to the board"), ("y", Ty::Text, "with data: the record field holding the amount (default used; a bare-number record is the amount)"), ("x", Ty::Text, "with data: the record field holding its time, RFC 3339 or unix seconds (default t)"), ("now", Ty::Any, "RFC 3339 or unix seconds: count the time to the reset from this moment and not the clock (a record of a finished run)")] },
+    Kind { name: "graph", about: "a map of parts: a tree of node blocks (what holds what), each row with how many parts it uses and is used by; the focused node names them and marks their rows. No edges are drawn", children: true, action: "",
+        fields: &[("empty", Ty::Text, "shown while it has no nodes"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+    Kind { name: "node", about: "one part of a graph, only inside a graph or another node; its children are the parts it contains (a crate's modules, a module's files)", children: true, action: "fold (a node with children: click its mark, or the keys a section folds with); open (enter, when it has a target)",
+        fields: &[("text", Ty::Text, "its name (default: the id)"), ("note", Ty::Text, "dim: what it is, in one column for the whole graph, cut when the pane is narrow"), ("uses", Ty::List, "ids of the nodes of the same graph it depends on; an id that names none is ignored. A folded node counts for everything inside it"), ("folded", Ty::Bool, "starts folded: its children are hidden and its row stands for them"), ("tone", Ty::Enum(TONES), "the name's color"), ("target", Ty::Text, "URL or mg: token, opened on enter"), ("detail", Ty::Text, "longer text about the part, shown in the detail panel (d)"), ("actions", Ty::Any, ACTIONS_NOTE)] },
 ];
 
 /// The fields of the document itself: the envelope a whole-document `margin apply` takes
@@ -717,6 +721,14 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
         ("tr", false) => return Err(format!("{}: a tr belongs inside a table (add it with the table as its parent)", b.id)),
         ("tr", true) => check_cells(b, &check_columns(parent.unwrap())?)?,
         (other, true) => return Err(format!("{}: a table holds only tr rows, not a {other}", b.id)),
+        _ => {}
+    }
+    // a node lives only in a graph or a node, and those hold only nodes, as a tr and its table
+    let in_graph = parent.map(|p| matches!(p.kind.as_str(), "graph" | "node")).unwrap_or(false);
+    match (b.kind.as_str(), in_graph) {
+        ("node", false) => return Err(format!("{}: a node belongs inside a graph or another node (add it with one as its parent)", b.id)),
+        ("node", true) => {}
+        (other, true) => return Err(format!("{}: a graph holds only node blocks, not a {other}", b.id)),
         _ => {}
     }
     if b.kind == "table" {
@@ -1862,5 +1874,46 @@ mod tests {
         assert_eq!(all.matches("expires").count(), 1, "{all}");
         assert!(schema_text(Some("row")).unwrap().contains("expires"), "a single kind's schema names it too");
         assert_eq!(schema_json(None).unwrap()["common"]["expires"]["type"], "text");
+    }
+
+    /// A `graph` holds `node`s, a `node` holds `node`s, and a `node` lives nowhere else, as a
+    /// `tr` lives only in a table.
+    #[test]
+    fn a_graph_holds_nodes_and_a_node_lives_only_in_one() {
+        let block = |v: Value| -> Block { serde_json::from_value(v).unwrap() };
+        let g = block(json!({"type": "graph", "id": "mods", "empty": "no modules", "children": [
+            {"type": "node", "id": "vellum", "text": "vellum", "folded": true, "children": [
+                {"type": "node", "id": "color", "text": "color", "note": "RGB"},
+                {"type": "node", "id": "style", "text": "style", "uses": ["color"], "tone": "blue", "target": "https://x", "detail": "d"}]},
+            {"type": "node", "id": "margin", "text": "margin"}]}));
+        check_block(&g).unwrap();
+        let lone = check_block(&block(json!({"type": "node", "id": "n", "text": "n"}))).unwrap_err();
+        assert!(lone.contains("n:") && lone.contains("inside a graph"), "{lone}");
+        let in_sec = block(json!({"type": "section", "id": "s", "title": "S", "children": [{"type": "node", "id": "n", "text": "n"}]}));
+        assert!(check_block(&in_sec).unwrap_err().contains("inside a graph"));
+        let holds_row = block(json!({"type": "graph", "id": "g", "children": [{"type": "row", "id": "r", "text": "r"}]}));
+        let e = check_block(&holds_row).unwrap_err();
+        assert!(e.contains("r:") && e.contains("only node"), "{e}");
+        let node_holds_row = block(
+            json!({"type": "graph", "id": "g", "children": [{"type": "node", "id": "n", "children": [{"type": "row", "id": "r", "text": "r"}]}]}),
+        );
+        assert!(check_block(&node_holds_row).unwrap_err().contains("only node"));
+        // both kinds are listed by margin schema
+        assert!(schema_text(Some("graph")).unwrap().contains("empty"));
+        assert!(schema_text(Some("node")).unwrap().contains("uses"));
+    }
+
+    /// `uses` is a list of text: anything else is refused, and an id that names no node is
+    /// not, as `after` ignores an id that names no row.
+    #[test]
+    fn uses_is_a_list_of_ids_and_a_missing_one_is_not_refused() {
+        let block = |v: Value| -> Block { serde_json::from_value(v).unwrap() };
+        let g = |uses: Value| block(json!({"type": "graph", "id": "g", "children": [{"type": "node", "id": "a", "uses": uses}]}));
+        check_block(&g(json!(["a", "nowhere"]))).unwrap();
+        check_block(&g(json!([]))).unwrap();
+        let e = check_block(&g(json!("b"))).unwrap_err();
+        assert!(e.contains("a:") && e.contains("uses") && e.contains("list of text"), "{e}");
+        assert!(check_block(&g(json!([1, 2]))).is_err());
+        assert_eq!(coerce("node", "uses", r#"["a","b"]"#), json!(["a", "b"]), "margin set reads a list as JSON");
     }
 }
