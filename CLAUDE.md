@@ -170,8 +170,8 @@ exits 0 only when all passed.
   `tools/gallery_questions.toml` or a stored option picture that is missing. Why in the default
   run: the gallery page is the only place sulin answers from, so a question the file lost is
   one he never sees.
-- **gallery** (with `--gallery`): `tools/gallery --check`, 40 shots and 659 pictures in about
-  60 s (ran 2026-12-17, six shots side by side on luna's 16 cores). It fails on a picture
+- **gallery** (with `--gallery`): `tools/gallery --check`, 48 shots and 667 pictures in about
+  62 s (ran 2026-12-17, six shots side by side on luna's 16 cores). It fails on a picture
   that differs from its golden and on a golden no entry draws any more; a picture nobody
   approved yet only counts in the summary line. Why opt-in: it doubles the gate's run (35 s without it, ran),
   and only a change to what a component draws can move a picture. Why new pictures pass: until a
