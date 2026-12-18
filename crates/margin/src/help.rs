@@ -239,7 +239,7 @@ mod tests {
         let d = topic("dashboards").unwrap();
         for kind in [
             "rule", "table", "tr", "runs", "timeline", "span", "meter", "row", "status", "link", "tabs", "section", "text", "bullet", "todo",
-            "decided", "question", "claim", "graph", "node",
+            "decided", "question", "claim", "graph", "node", "columns",
         ] {
             assert!(d.contains(&format!("**{kind}**")), "dashboards doesn't describe {kind}");
             assert!(crate::doc::SCHEMA.iter().any(|k| k.name == kind), "{kind} is not a component type");
