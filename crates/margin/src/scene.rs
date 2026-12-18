@@ -761,12 +761,19 @@ impl Scene {
     }
 
     /// A stale block's note: `◷ <age>` of its `as_of` at `wall`, or `◷ no as_of` where it has
-    /// none the pane can read. None for a block that is not stale, and for a section, whose
-    /// header says it instead.
+    /// none the pane can read. None for a block that is not stale, for a section, whose header
+    /// says it instead, and for a graph and its nodes (see `stale_age`).
     fn stale_note(&self, b: &Block, wall: f64) -> Option<String> {
-        if b.kind == "section" {
+        if matches!(b.kind.as_str(), "section" | "graph" | "node") {
             return None;
         }
+        self.stale_age(b, wall)
+    }
+
+    /// `◷ <age>` of a stale block, any kind; None for a fresh one. A node draws it in its note
+    /// column (`components::draw_node`, from `_age`): a graph's counts are columns shared by
+    /// all its rows, so neither the graph nor a node gives up cells at its right end.
+    fn stale_age(&self, b: &Block, wall: f64) -> Option<String> {
         self.staleness.at.get(&b.id).map(|at| match at {
             Some(t) => format!("◷ {}", components::age_short(wall - t)),
             None => "◷ no as_of".to_string(),
@@ -1359,6 +1366,9 @@ impl Scene {
                         // a graph's node: its row from the graph's layout
                         bb = b.clone();
                         bb.f.insert("_map".into(), m.clone());
+                        if let Some(age) = self.stale_age(b, inp.wall).filter(|_| b.kind == "node") {
+                            bb.f.insert("_age".into(), age.into());
+                        }
                         &bb
                     } else if let Some(r) = graphs.get(&b.id) {
                         // a todo in a section with `after` edges: its lane cells and node links
@@ -6634,6 +6644,40 @@ mod tests {
         let chroma = |a: f32, b: f32| (a * a + b * b).sqrt();
         assert!(chroma(lab.a - ground.a, lab.b - ground.b) < 0.01, "{mid:?} keeps a hue the pane's ground has not");
         assert_ne!(mid, EVERFOREST.bg0, "the pill still shows");
+    }
+
+    /// A stale node is grey and says its age, and its counts still draw where a fresh node's
+    /// do: the graph's columns are one answer for all its rows, so the node gives up no cells at
+    /// its right end. Its age leads its note column instead (`◷ 47m · its note`), cut with the
+    /// note. A node inherits `as_of` and `stale_after` from its graph like any container's child.
+    #[test]
+    fn a_stale_node_is_grey_and_keeps_its_counts() {
+        let board = |as_of: &str| -> Doc {
+            serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+                {"type": "graph", "id": "g", "as_of": as_of, "stale_after": "30m", "children": [
+                    {"type": "node", "id": "n-a", "text": "alpha", "note": "the first part", "uses": ["n-b"]},
+                    {"type": "node", "id": "n-b", "text": "beta", "note": "the second", "as_of": "2026-12-01T10:05:00Z"}]}]}))
+            .unwrap()
+        };
+        let draw = |as_of: &str| {
+            let mut sc = Scene::new(&Config::default());
+            stale_frame(&mut sc, &board(as_of), &View::default(), 0.0, ten_07(), 60, false, "off")
+        };
+        let (fresh, stale) = (draw("2026-12-01T10:05:00Z"), draw("2026-12-01T09:20:00Z"));
+        let (tf, ts) = (fresh.grid.to_text(), stale.grid.to_text());
+        let (ya, a) = row_of(&ts, "alpha");
+        assert!(a.contains("◷ 47m · the first") && a.contains("→1"), "{ts}");
+        let col = |l: &str| width(&l[..l.find("→1").unwrap()]);
+        assert_eq!(col(&a), col(&row_of(&tf, "alpha").1), "the counts stay put:\nfresh:\n{tf}\nstale:\n{ts}");
+        assert!(!a.trim_end().ends_with("47m"), "no note at the row's right end: {a}");
+        let x = width(&a[..a.find("alpha").unwrap()]) as u16;
+        assert_eq!(stale.grid.get(x, ya as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "{a}");
+        // beta has its own fresh as_of: its colours and its note as they were
+        let (yb, b) = row_of(&ts, "beta");
+        assert!(b.contains("←1") && !b.contains('◷'), "{ts}");
+        let x = width(&b[..b.find("beta").unwrap()]) as u16;
+        assert_ne!(stale.grid.get(x, yb as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "{b}");
+        assert!(ts.lines().last().unwrap().contains("◷ 1 stale"), "{ts}");
     }
 
     /// The status bar counts the stale blocks that are not containers: `◷ N stale`, absent at 0.

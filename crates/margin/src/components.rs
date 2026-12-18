@@ -2619,8 +2619,15 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         _ => names.len() - 1,
     };
     let head = names.len().max(count_y + 1);
+    // a stale node's age (`_age`, set by the scene) leads its note: the graph's columns are
+    // shared by its rows, so it cannot give up cells at the right end as a row does
+    let note = match (b.opt("_age"), b.s("note")) {
+        (Some(age), "") => age.to_string(),
+        (Some(age), n) => format!("{age} · {n}"),
+        (None, n) => n.to_string(),
+    };
     let note_lines = match notes {
-        Some(x) if !b.s("note").is_empty() => fit_lines(b.s("note"), edge.saturating_sub(x.saturating_add(1)) as usize, full),
+        Some(x) if !note.is_empty() => fit_lines(&note, edge.saturating_sub(x.saturating_add(1)) as usize, full),
         _ => Vec::new(),
     };
     let head = head.max(note_lines.len()).max(1);
