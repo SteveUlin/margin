@@ -241,6 +241,33 @@ may die:
 Write `now` only on what you just checked: re-sending an old fact with `now` makes it look
 fresh. To say "checked again, still true", write it again: `margin set <id> as_of now`.
 
+**columns**: two things side by side when they fit. Its children are the cells, in reading order,
+filled left then right, row by row; each row of the grid is as tall as its taller cell, and the
+next starts under it. One field, `min` (8 to 200, default 36): the narrowest a column may be, in
+cells. The pane pairs the cells only where each of its two columns gets at least `min` (half the
+width less two blank cells between them) and there are two cells to pair; anywhere narrower the
+block draws exactly as its children written in its place, so it never squeezes text into a
+column too narrow to read. The recipe for a status page's top in a 44-column pane: short facts
+(a status, a timer, a meter, a one-line row) with `"min": 18`, which pairs them there and halves
+the rows they take. Lists and sections keep the default and stack at 44, pairing from about 76
+cells up ("Running" beside "Waits on you"). A cell is any block but a `table`, `tabs`,
+`timeline`, `diff`, `question`, `graph` or another `columns` (each keeps a header, an entry or
+a side-by-side form of its own; refused anywhere inside, a section's children included), and
+may be a section or a card holding such blocks. The focus, a click, a fold, a stale or expired
+cell work inside a column as anywhere; a drag or a triple click that starts in a column copies
+that column only; a cell that expires is counted on the section around the block.
+
+```json
+{"type": "columns", "id": "glance", "min": 18, "children": [
+  {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+  {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5"},
+  {"type": "row", "id": "prs", "glyph": "you", "text": "2 reviews"},
+  {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}]}
+```
+
+If a value is cut (`2 need…`) at the width the pane has, the cells are not short enough for that
+`min`: raise it, or shorten what the cell says.
+
 **rule**: a dim line, with an optional label at the left. A break between parts.
 
 ```json

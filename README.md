@@ -45,7 +45,9 @@ handler, a script following the log, or a session's hooks can act on.
   A table stripes its rows, keeps its header in view while a long one scrolls, sorts by a column
   (a click on its title, or `s` on a row), takes a totals row, draws a status as a pill and a
   share as a small bar in a cell, and in a pane too narrow for its columns draws each row as a
-  card.
+  card. A `columns` block sets short facts or two sections side by side where each column gets
+  at least its `min` cells (`"min": 18` pairs a status page's facts in a 44-column pane), and
+  draws them one after another anywhere narrower.
 - **Shipped scripts** (`providers/`): a jj change ledger, a monitor of Claude Code sessions, a board
   of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
   tokens they used. Each one's header gives the handler (or owner) registration

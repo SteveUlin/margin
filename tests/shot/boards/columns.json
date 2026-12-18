@@ -1,0 +1,29 @@
+{
+  "title": "Status",
+  "blocks": [
+    {"type": "columns", "id": "glance", "min": 18, "children": [
+      {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+      {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5"},
+      {"type": "row", "id": "prs", "glyph": "you", "text": "2 reviews"},
+      {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}
+    ]},
+    {"type": "columns", "id": "work", "children": [
+      {"type": "section", "id": "run", "title": "Running", "children": [
+        {"type": "row", "id": "r1", "glyph": "spin", "text": "tables: rewriting the width solver"},
+        {"type": "row", "id": "r2", "glyph": "spin", "text": "fold: shooting folded sections"}
+      ]},
+      {"type": "section", "id": "wait", "title": "Waits on you", "children": [
+        {"type": "row", "id": "w1", "glyph": "perm", "text": "tables wants to run tools/gallery"}
+      ]}
+    ]},
+    {"type": "columns", "id": "cards", "children": [
+      {"type": "section", "id": "run-c", "title": "Running", "variant": "card", "children": [
+        {"type": "row", "id": "rc1", "glyph": "spin", "text": "tables: rewriting the width solver"},
+        {"type": "row", "id": "rc2", "glyph": "spin", "text": "fold: shooting folded sections"}
+      ]},
+      {"type": "section", "id": "wait-c", "title": "Waits on you", "variant": "card", "children": [
+        {"type": "row", "id": "wc1", "glyph": "perm", "text": "tables wants to run tools/gallery"}
+      ]}
+    ]}
+  ]
+}
