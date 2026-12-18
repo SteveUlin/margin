@@ -42,6 +42,8 @@ impl Block {
         // children hash separately, so a changed child doesn't mark its whole section changed
         let mut shallow = self.clone();
         shallow.children.clear();
+        // a refresh that only says "still true at a later time" is no change to mark
+        shallow.f.remove("as_of");
         crate::util::fnv64(serde_json::to_string(&shallow).unwrap_or_default().as_bytes())
     }
 }
@@ -181,11 +183,28 @@ pub const DOC_FIELDS: &[(&str, Ty, &str)] = &[
 
 /// The fields every component takes beside its own, as it takes `type` and `id`: checked on
 /// every write like a kind's own (`field_of`) and listed once by `margin schema`.
-pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[(
-    "expires",
-    Ty::Text,
-    "RFC 3339: past it the pane draws neither the block nor its children, and its section says +N expired; the board keeps it (rm removes it)",
-)];
+pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[
+    (
+        "expires",
+        Ty::Text,
+        "RFC 3339: past it the pane draws neither the block nor its children, and its section says +N expired; the board keeps it (rm removes it)",
+    ),
+    (
+        "as_of",
+        Ty::Text,
+        "when what the block says was last known true: RFC 3339, or now (margin stores the time of the write in its place); the blocks inside take it unless they set their own. Alone it does nothing; write it again (set <id> as_of now) to say checked again, still true",
+    ),
+    (
+        "stale_after",
+        Ty::Text,
+        "a length (90s 10m 2h 1d) after as_of: past it the block is stale, drawn grey and on one line with its age (◷ 47m), and a section of nothing but stale blocks folds; needs an as_of on the block or one around it; the blocks inside take it unless they set their own",
+    ),
+    (
+        "expires_after",
+        Ty::Text,
+        "a length after as_of: past it the block expires as at its expires (with both, the earlier wins); needs an as_of; the blocks inside take it unless they set their own",
+    ),
+];
 
 /// Kinds that carry sulin's decisions (tick, pick, strike, verdict): a write that leaves their id
 /// out gets one derived from the text, never from position.
@@ -273,6 +292,12 @@ pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
     match v.as_str() {
         Some(t) if field == "expires" && crate::util::parse_rfc3339(t).is_none() => {
             Err(format!("{} expires {t:?} isn't an RFC 3339 time (2026-12-01T10:30:00Z, or with an offset: +01:00)", k.name))
+        }
+        Some(t) if field == "as_of" && t != "now" && crate::util::parse_rfc3339(t).is_none() => {
+            Err(format!("{} as_of {t:?} isn't an RFC 3339 time (2026-12-01T10:30:00Z) or now (the moment of this write)", k.name))
+        }
+        Some(t) if matches!(field, "stale_after" | "expires_after") && parse_length(t).is_none() => {
+            Err(format!("{} {field} {t:?} isn't a length more than 0 (90s, 10m, 2h, 1d)", k.name))
         }
         _ => Ok(()),
     }
@@ -1056,12 +1081,18 @@ pub fn expires_at(b: &Block) -> Option<f64> {
 /// lost (what a section's header counts as "+N expired"). The store's board is never touched:
 /// the writer owns its data, and a block that expired is still there to `set` or `rm`.
 pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<String, usize>)> {
-    let gone = |b: &Block| expires_at(b).is_some_and(|t| t <= wall);
-    let mut any = false;
-    walk(&d.blocks, &mut |b, _, _| any |= gone(b));
-    if !any {
+    // an `expires_after` needs the `as_of` around the block, so what goes is decided on the
+    // walk that carries the clocks, and pruned by id (ids are unique in a board)
+    let mut ids = std::collections::HashSet::new();
+    walk_clocks(&d.blocks, &mut |b, c| {
+        if c.expiry(b).is_some_and(|t| t <= wall) {
+            ids.insert(b.id.clone());
+        }
+    });
+    if ids.is_empty() {
         return None;
     }
+    let gone = |b: &Block| ids.contains(&b.id);
     fn prune(bs: &mut Vec<Block>, gone: &dyn Fn(&Block) -> bool, parent: &str, lost: &mut std::collections::HashMap<String, usize>) {
         let before = bs.len();
         bs.retain(|b| !gone(b));
@@ -1078,16 +1109,127 @@ pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<S
     Some((out, lost))
 }
 
-/// The earliest `expires` after `wall` among `blocks`: when the pane must draw again for a block
-/// to go on time.
+/// The earliest expiry after `wall` among `blocks` (`expires`, or `as_of` + `expires_after`):
+/// when the pane must draw again for a block to go on time.
 pub fn next_expiry(blocks: &[Block], wall: f64) -> Option<f64> {
     let mut next: Option<f64> = None;
-    walk(blocks, &mut |b, _, _| {
-        if let Some(t) = expires_at(b).filter(|t| *t > wall) {
+    walk_clocks(blocks, &mut |b, c| {
+        if let Some(t) = c.expiry(b).filter(|t| *t > wall) {
             next = Some(next.map_or(t, |n| n.min(t)));
         }
     });
     next
+}
+
+/// A length a block stays true for (`stale_after`, `expires_after`): `util::parse_duration`'s
+/// forms, finite and more than 0.
+fn parse_length(s: &str) -> Option<f64> {
+    crate::util::parse_duration(s).filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// A block's clock: its three freshness fields, each resolved on its own to the nearest value
+/// on the block or a block around it (`Clock::under`, walked down by `walk_clocks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clock {
+    /// None: no `as_of` on the block or around it. `Some(None)`: one that does not parse (a
+    /// file edited by hand, or `now` before the store stamped it).
+    pub as_of: Option<Option<f64>>,
+    pub stale_after: Option<f64>,
+    pub expires_after: Option<f64>,
+}
+
+impl Clock {
+    /// The clock of `b`, inside a block whose clock is `self`.
+    pub fn under(self, b: &Block) -> Clock {
+        let len = |f: &str, up: Option<f64>| match b.opt(f) {
+            Some(s) => parse_length(s),
+            None => up,
+        };
+        Clock {
+            as_of: b.opt("as_of").map(crate::util::parse_rfc3339).or(self.as_of),
+            stale_after: len("stale_after", self.stale_after),
+            expires_after: len("expires_after", self.expires_after),
+        }
+    }
+    /// When `b` (whose clock this is) stops being drawn: its own `expires`, or its `as_of` plus
+    /// `expires_after`, whichever is earlier.
+    pub fn expiry(&self, b: &Block) -> Option<f64> {
+        let after = self.as_of.flatten().zip(self.expires_after).map(|(t, l)| t + l);
+        match (expires_at(b), after) {
+            (Some(a), Some(z)) => Some(a.min(z)),
+            (a, z) => a.or(z),
+        }
+    }
+    /// When the block turns stale: `as_of` plus `stale_after`. A length with no `as_of` the pane
+    /// can read (rule 5: unknown age is old age) turns it stale from the start of time.
+    // read only by `staleness`, which the scene reads from a later change
+    #[allow(dead_code)]
+    fn stale_from(&self) -> Option<f64> {
+        match self.as_of {
+            Some(Some(t)) => self.stale_after.map(|l| t + l),
+            _ if self.stale_after.is_some() || self.expires_after.is_some() => Some(f64::NEG_INFINITY),
+            _ => None,
+        }
+    }
+}
+
+/// `walk`, with each block's clock.
+pub fn walk_clocks<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a Block, Clock)) {
+    fn go<'a>(bs: &'a [Block], up: Clock, f: &mut dyn FnMut(&'a Block, Clock)) {
+        for b in bs {
+            let c = up.under(b);
+            f(b, c);
+            go(&b.children, c, f);
+        }
+    }
+    go(blocks, Clock::default(), f)
+}
+
+/// Which blocks of a board are stale at a moment (`staleness`).
+// the scene reads it from a later change; until then only its tests do
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Staleness {
+    /// Each stale block's `as_of`, by id: None where it has none the pane can read.
+    pub at: std::collections::HashMap<String, Option<f64>>,
+    /// The stale sections: their own clock says so, or they have children and every one is stale.
+    pub sections: std::collections::HashSet<String>,
+    /// The next moment after `wall` a block turns stale.
+    pub next: Option<f64>,
+}
+
+/// The board's stale blocks at `wall`: stale once the clock is past `as_of` + `stale_after`, each
+/// resolved to the nearest value on the block or around it.
+// the scene calls it from a later change; until then only its tests do
+#[allow(dead_code)]
+pub fn staleness(d: &Doc, wall: f64) -> Staleness {
+    fn go(bs: &[Block], up: Clock, wall: f64, out: &mut Staleness) -> Vec<bool> {
+        bs.iter()
+            .map(|b| {
+                let c = up.under(b);
+                let stale = match c.stale_from() {
+                    Some(t) if wall > t => {
+                        out.at.insert(b.id.clone(), c.as_of.flatten());
+                        true
+                    }
+                    Some(t) => {
+                        out.next = Some(out.next.map_or(t, |n| n.min(t)));
+                        false
+                    }
+                    None => false,
+                };
+                let kids = go(&b.children, c, wall, out);
+                if b.kind == "section" && (stale || (!kids.is_empty() && kids.iter().all(|k| *k))) {
+                    out.sections.insert(b.id.clone());
+                    return true;
+                }
+                stale
+            })
+            .collect()
+    }
+    let mut out = Staleness::default();
+    go(&d.blocks, Clock::default(), wall, &mut out);
+    out
 }
 
 pub fn walk<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a Block, Option<&'a Block>, usize)) {
@@ -1374,7 +1516,32 @@ impl Doc {
                 target.insert(at, b);
             }
         }
-        self.normalize()
+        self.normalize()?;
+        // after the op: an `as_of` removed from a section is checked against the rows that relied on it
+        self.check_freshness()
+    }
+
+    /// Rule 3 of `stale_after`: a `stale_after` or `expires_after` that resolves no `as_of` (on
+    /// the block or a block around it) is refused, with the sentence that teaches `now`. Over the
+    /// whole board, because `check_under` sees one parent only.
+    pub fn check_freshness(&self) -> Result<(), String> {
+        let mut err = None;
+        walk_clocks(&self.blocks, &mut |b, c| {
+            if err.is_none() && c.as_of.is_none() {
+                let f = if c.stale_after.is_some() {
+                    "stale_after"
+                } else if c.expires_after.is_some() {
+                    "expires_after"
+                } else {
+                    return;
+                };
+                err = Some(format!(
+                    "{}: {f} needs as_of, the time this was last known true, on the block or one around it: an RFC 3339 time, or \"now\" for the moment of this write",
+                    b.id
+                ));
+            }
+        });
+        err.map_or(Ok(()), Err)
     }
 }
 
@@ -1869,9 +2036,9 @@ mod tests {
         d.apply(&Op::Set { id: "r".into(), field: "expires".into(), value: at }).unwrap();
         assert!(d.apply(&Op::Set { id: "r".into(), field: "expires".into(), value: json!("soon") }).unwrap_err().contains("RFC 3339"));
         assert_eq!(coerce("row", "expires", "2026-12-01T10:30:00Z"), json!("2026-12-01T10:30:00Z"));
-        // said once, as every component's
+        // said once, as every component's (its line; `expires_after` beside it names it too)
         let all = schema_text(None).unwrap();
-        assert_eq!(all.matches("expires").count(), 1, "{all}");
+        assert_eq!(all.matches("\n  expires ").count(), 1, "{all}");
         assert!(schema_text(Some("row")).unwrap().contains("expires"), "a single kind's schema names it too");
         assert_eq!(schema_json(None).unwrap()["common"]["expires"]["type"], "text");
     }
@@ -1915,5 +2082,165 @@ mod tests {
         assert!(e.contains("a:") && e.contains("uses") && e.contains("list of text"), "{e}");
         assert!(check_block(&g(json!([1, 2]))).is_err());
         assert_eq!(coerce("node", "uses", r#"["a","b"]"#), json!(["a", "b"]), "margin set reads a list as JSON");
+    }
+
+    // ------------------------------------------------------------ how long a block stays true
+
+    fn at(t: &str) -> f64 {
+        crate::util::parse_rfc3339(t).unwrap()
+    }
+
+    /// `as_of`, `stale_after` and `expires_after` are fields of every kind, beside `expires`:
+    /// `as_of` is an RFC 3339 time or the word `now`; the two lengths are `util::parse_duration`'s
+    /// forms, more than 0. Each is listed once, as every component's.
+    #[test]
+    fn as_of_stale_after_and_expires_after_are_fields_every_kind_takes() {
+        for k in SCHEMA {
+            for f in ["as_of", "stale_after", "expires_after"] {
+                assert!(field_of(k, f).is_some(), "{} doesn't take {f}", k.name);
+            }
+            assert_eq!(check_field(k, "as_of", &json!("now")), Ok(()), "{}", k.name);
+            assert_eq!(check_field(k, "as_of", &json!("2026-12-01T09:20:00Z")), Ok(()), "{}", k.name);
+            for f in ["stale_after", "expires_after"] {
+                for ok in ["10m", "90s", "2h", "1d"] {
+                    assert_eq!(check_field(k, f, &json!(ok)), Ok(()), "{} {f} {ok}", k.name);
+                }
+            }
+        }
+        let row = kind("row").unwrap();
+        let e = check_field(row, "as_of", &json!("soon")).unwrap_err();
+        assert!(e.contains("as_of") && e.contains("RFC 3339") && e.contains("now"), "{e}");
+        assert!(check_field(row, "as_of", &json!(1796119325)).is_err(), "a number passed as a time");
+        for f in ["stale_after", "expires_after"] {
+            for bad in ["0", "0m", "soon", "-5m", "10 minutes"] {
+                let e = check_field(row, f, &json!(bad)).unwrap_err();
+                assert!(e.contains(f) && e.contains("10m"), "{f} {bad}: {e}");
+            }
+            assert!(check_field(row, f, &json!(600)).is_err(), "{f}: a number is not a length");
+        }
+        let all = schema_text(None).unwrap();
+        for f in ["as_of", "stale_after", "expires_after"] {
+            assert_eq!(all.matches(&format!("\n  {f} ")).count(), 1, "{f}: {all}");
+            assert_eq!(schema_json(None).unwrap()["common"][f]["type"], "text");
+        }
+    }
+
+    /// Each of the three resolves on its own to the nearest value on the block or around it: a
+    /// row takes its section's pair, overrides one half, and a table's `tr` takes what its
+    /// table inherits. Stale is past `as_of` + `stale_after`, strictly; an `as_of` alone does
+    /// nothing; one the pane cannot read is stale at once, with no time.
+    #[test]
+    fn staleness_follows_the_nearest_as_of_and_length() {
+        let d = board(json!({"id": "b", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "as_of": "2026-12-01T09:00:00Z", "stale_after": "1h", "children": [
+                {"type": "row", "id": "a", "text": "both inherited"},
+                {"type": "row", "id": "b", "text": "its own length", "stale_after": "3h"},
+                {"type": "row", "id": "c", "text": "its own time", "as_of": "2026-12-01T09:50:00Z"},
+                {"type": "table", "id": "t", "columns": [{"key": "h"}], "children": [{"type": "tr", "id": "t1", "cells": {"h": "x"}}]}]},
+            {"type": "row", "id": "free", "text": "no clock"},
+            {"type": "row", "id": "alone", "text": "an as_of alone", "as_of": "2026-12-01T00:00:00Z"}]}));
+        let t0 = at("2026-12-01T09:00:00Z");
+        let s = staleness(&d, t0 + 1800.0);
+        assert!(s.at.is_empty() && s.sections.is_empty(), "{s:?}");
+        assert_eq!(s.next, Some(t0 + 3600.0), "the section and what inherits from it turn first");
+        assert!(staleness(&d, t0 + 3600.0).at.is_empty(), "at the moment itself it is not yet stale");
+        let s = staleness(&d, t0 + 5400.0);
+        let mut ids: Vec<&str> = s.at.keys().map(|k| k.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "s", "t", "t1"], "{s:?}");
+        assert_eq!(s.at["t1"], Some(t0), "a table's row takes the as_of its table inherits");
+        assert_eq!(s.next, Some(at("2026-12-01T10:50:00Z")), "c, on its own as_of, turns next");
+        assert!(s.sections.contains("s"), "its own clock says so");
+        // a section with no clock of its own is stale when every child is, and not before
+        let d = board(json!({"id": "b", "blocks": [
+            {"type": "section", "id": "all", "title": "A", "children": [
+                {"type": "row", "id": "x", "text": "x", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+                {"type": "section", "id": "inner", "title": "I", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"}]},
+            {"type": "section", "id": "some", "title": "S", "children": [
+                {"type": "row", "id": "y", "text": "y", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+                {"type": "row", "id": "z", "text": "z"}]},
+            {"type": "section", "id": "empty", "title": "E"},
+            {"type": "row", "id": "bad", "text": "hand-edited", "as_of": "yesterday", "stale_after": "5m"},
+            {"type": "row", "id": "none", "text": "no as_of anywhere", "stale_after": "5m"}]}));
+        let s = staleness(&d, t0 + 60.0);
+        assert_eq!(s.at.get("bad"), Some(&None), "an as_of the pane cannot read is stale at once: {s:?}");
+        assert_eq!(s.at.get("none"), Some(&None), "and so is a length with none around it");
+        assert!(s.sections.is_empty(), "{s:?}");
+        let s = staleness(&d, t0 + 600.0);
+        assert!(s.sections.contains("all") && s.sections.contains("inner"), "{s:?}");
+        assert!(!s.sections.contains("some") && !s.sections.contains("empty"), "{s:?}");
+    }
+
+    /// Rule 3: a `stale_after` or `expires_after` that resolves no `as_of` is refused at write,
+    /// with the sentence that teaches `now`: through add, set, replace, and the removal of an
+    /// `as_of` a child relied on, and through a whole-document put.
+    #[test]
+    fn a_length_with_no_as_of_around_it_is_refused() {
+        let teaches = |e: &str, id: &str, f: &str| {
+            let want = format!(
+                "{id}: {f} needs as_of, the time this was last known true, on the block or one around it: an RFC 3339 time, or \"now\" for the moment of this write"
+            );
+            assert!(e.contains(&want), "{e}");
+        };
+        let block = |v: Value| -> Block { serde_json::from_value(v).unwrap() };
+        let d = board(json!({"id": "b", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "as_of": "now", "children": [
+                {"type": "row", "id": "r", "text": "x", "stale_after": "10m"}]},
+            {"type": "section", "id": "bare", "title": "B"}]}));
+        let row = |id: &str, f: &str| block(json!({"type": "row", "id": id, "text": "y", (f): "10m"}));
+        let add = |parent: &str, b: Block| Op::Add { parent: Some(parent.into()), block: b, before: None, after: None };
+        teaches(&d.clone().apply(&add("bare", row("n", "stale_after"))).unwrap_err(), "n", "stale_after");
+        teaches(&d.clone().apply(&add("bare", row("n", "expires_after"))).unwrap_err(), "n", "expires_after");
+        d.clone().apply(&add("s", row("n", "stale_after"))).unwrap();
+        let set = |id: &str, f: &str, v: Value| Op::Set { id: id.into(), field: f.into(), value: v };
+        teaches(&d.clone().apply(&set("bare", "expires_after", json!("1h"))).unwrap_err(), "bare", "expires_after");
+        teaches(&d.clone().apply(&set("s", "as_of", Value::Null)).unwrap_err(), "r", "stale_after");
+        d.clone().apply(&set("bare", "as_of", json!("2026-12-01T09:00:00Z"))).unwrap();
+        let bare_s =
+            block(json!({"type": "section", "id": "s", "title": "S", "children": [{"type": "row", "id": "r", "text": "x", "stale_after": "10m"}]}));
+        teaches(&d.clone().apply(&Op::Replace { block: bare_s, parent: None }).unwrap_err(), "r", "stale_after");
+        let own = block(json!({"type": "row", "id": "top", "text": "t", "as_of": "now", "stale_after": "10m", "expires_after": "1h"}));
+        d.clone().apply(&Op::Replace { block: own, parent: None }).unwrap();
+        // an as_of alone is accepted and does nothing
+        d.clone().apply(&set("bare", "as_of", json!("now"))).unwrap();
+        // a whole document
+        let st = crate::store::tests::temp_store();
+        let whole = board(json!({"id": "w", "blocks": [{"type": "row", "id": "r", "text": "x", "stale_after": "10m"}]}));
+        teaches(&st.put(whole, None).unwrap_err(), "r", "stale_after");
+        assert!(!st.exists("w"), "nothing was written");
+    }
+
+    /// `expires_after` expires a block as `expires` does, at its inherited `as_of` plus the
+    /// length; with both, the earlier wins, and `next_expiry` sees it.
+    #[test]
+    fn a_block_expires_after_its_as_of_plus_expires_after() {
+        let d = board(json!({"id": "b", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "as_of": "2026-12-01T09:00:00Z", "children": [
+                {"type": "row", "id": "a", "text": "a", "expires_after": "30m"},
+                {"type": "row", "id": "b", "text": "b", "expires_after": "30m", "expires": "2026-12-01T09:10:00Z"},
+                {"type": "row", "id": "c", "text": "c", "expires_after": "1h", "expires": "2026-12-01T09:20:00Z"},
+                {"type": "row", "id": "d", "text": "d", "as_of": "2026-12-01T09:40:00Z", "expires_after": "30m"},
+                {"type": "table", "id": "t", "expires_after": "15m", "columns": [{"key": "h"}], "children": [{"type": "tr", "id": "t1", "cells": {"h": "x"}}]}]}]}));
+        let t0 = at("2026-12-01T09:00:00Z");
+        assert_eq!(next_expiry(&d.blocks, t0), Some(t0 + 600.0), "b's own expires is the earlier");
+        assert!(unexpired(&d, t0).is_none());
+        let (out, lost) = unexpired(&d, t0 + 720.0).unwrap();
+        assert!(out.find("b").is_none() && out.find("a").is_some(), "{:?}", out.ids());
+        assert_eq!(lost["s"], 1);
+        assert_eq!(next_expiry(&out.blocks, t0 + 720.0), Some(t0 + 900.0), "the table, from its section's as_of");
+        let (out, lost) = unexpired(&d, t0 + 35.0 * 60.0).unwrap();
+        assert_eq!(out.ids(), ["s", "d"], "a, b, c and the table with its row are gone");
+        assert_eq!(lost["s"], 4);
+        assert_eq!(next_expiry(&out.blocks, t0 + 35.0 * 60.0), Some(t0 + 70.0 * 60.0));
+    }
+
+    /// A refresh that only moves `as_of` is no change: the hash leaves it out.
+    #[test]
+    fn a_hash_ignores_as_of() {
+        let row = |as_of: &str, len: &str| -> Block {
+            serde_json::from_value(json!({"type": "row", "id": "r", "text": "t", "as_of": as_of, "stale_after": len})).unwrap()
+        };
+        assert_eq!(row("2026-12-01T09:00:00Z", "10m").hash(), row("2026-12-01T10:00:00Z", "10m").hash());
+        assert_ne!(row("2026-12-01T09:00:00Z", "10m").hash(), row("2026-12-01T09:00:00Z", "20m").hash());
     }
 }

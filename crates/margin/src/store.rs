@@ -1426,6 +1426,8 @@ impl Store {
         }
         d.normalize()?;
         d.blocks.iter().try_for_each(crate::doc::check_block)?;
+        // each block is checked alone above; a length needs an as_of from the blocks around it
+        d.check_freshness()?;
         crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys())?;
         // a doc that exists but won't parse is not a missing doc: replacing it would reset the rev
         // and skip archiving what was there
