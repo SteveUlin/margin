@@ -18,6 +18,7 @@ mod consumer;
 mod daemon;
 mod data;
 mod demo;
+mod depmap;
 mod detail;
 mod diffblock;
 mod doc;
