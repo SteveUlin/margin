@@ -303,6 +303,16 @@ pub fn cycle_for(state: &State, b: &Block) -> Option<&'static str> {
 /// A section's fold when sulin hasn't chosen one: the `folded` field, or folded because the work
 /// in it is finished (every todo done or skipped, no open question). A finished thread keeps
 /// its one header line, so the pane shows what's live without the author pruning it.
+/// Whether a block that folds starts folded when the view says nothing: a section as
+/// `default_folded` decides, a graph's node with children by its `folded` field.
+pub fn starts_folded(state: &State, b: &Block) -> bool {
+    match b.kind.as_str() {
+        "section" => default_folded(state, b),
+        "node" => !b.children.is_empty() && b.flag("folded"),
+        _ => false,
+    }
+}
+
 pub fn default_folded(state: &State, b: &Block) -> bool {
     if b.flag("folded") {
         return true;
@@ -2043,6 +2053,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "question" if crate::entry::shape(b).is_some() => crate::entry::draw(cx, b, w),
         "question" => draw_question(cx, b, w),
         "claim" => draw_claim(cx, b, w, ind),
+        "graph" => draw_graph(cx, b, w, ind),
+        // a node's indent is its graph's: the level inside the graph is the row's own business
+        "node" => {
+            let level = b.f.get("_map").and_then(|m| m.pointer("/row/level")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            draw_node(cx, b, w, indent(depth.saturating_sub(1 + level)))
+        }
         "decided" => {
             let who = b.s("by");
             let g = decided_row(cx, ind, &b.id, b.s("text"), None, who == "you" || who == "sulin", b.opt("at"), w);
@@ -2404,6 +2420,223 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         card.put(tx, ty, &truncate(t, lim_here.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot));
     }
     Drawn { grid: Some(g), ring: Some(ring), buttons, tick, ..Default::default() }
+}
+
+/// The legend of a graph's counts, right-aligned with them.
+const GRAPH_LEGEND: &str = "→ uses  ← used by";
+
+/// Where a graph's columns fall in a row `w` wide, the graph indented `ind`: the note column
+/// (None: the room it leaves a note is under 12 cells, so no row draws one) and the counts'
+/// first cell (None: `w` cannot hold the indent, 4 cells of a name and the counts). One answer
+/// for every row of a graph, so the columns stay straight.
+fn graph_cols(c: &crate::depmap::Cols, w: u16, ind: u16) -> (Option<u16>, Option<u16>) {
+    let field = 1 + c.digits as u32;
+    // the cycle slot, `→n`, a blank, `←n`, the blank last cell
+    let rw = if c.cycles { 2 } else { 0 } + field + 1 + field + 1;
+    let counts = (ind as u32 + 4 + 4 + 1 + rw <= w as u32).then(|| w - rw as u16);
+    let edge = counts.unwrap_or(w) as u32;
+    // two cells past the longest name's end, at most half the width; a blank before the counts
+    let nx = (ind as u32 + c.name_end as u32 + 1).min(w as u32 / 2);
+    let notes = (edge.saturating_sub(1 + nx) >= 12).then_some(nx as u16);
+    (notes, counts)
+}
+
+/// `label`, then `names` separated by commas, wrapped to `w` cells in at most three rows; the
+/// names that do not fit end the third row as `… +N`. Later rows hang under the first name.
+fn name_rows(label: &str, names: &[String], w: usize) -> Vec<String> {
+    let w = w.max(1);
+    let hang = if width(label) + 1 + 8 <= w { width(label) + 1 } else { 2.min(w - 1) };
+    // each row: what leads it (the label, or the hang less the blank before a name) and its names
+    let mut rows: Vec<(String, Vec<String>)> = vec![(label.to_string(), Vec::new())];
+    let used = |r: &(String, Vec<String>)| width(&r.0) + r.1.iter().map(|n| 1 + width(n)).sum::<usize>();
+    for (i, n) in names.iter().enumerate() {
+        let piece = if i + 1 < names.len() { format!("{n},") } else { n.clone() };
+        let last = rows.last().unwrap();
+        if used(last) + 1 + width(&piece) > w && !last.1.is_empty() {
+            rows.push((" ".repeat(hang.saturating_sub(1)), Vec::new()));
+        }
+        let r = rows.last_mut().unwrap();
+        let room = w.saturating_sub(used(r) + 1).max(1);
+        r.1.push(truncate(&piece, room).into_owned());
+    }
+    if rows.len() > 3 {
+        rows.truncate(3);
+        loop {
+            let shown: usize = rows.iter().map(|r| r.1.len()).sum();
+            let more = format!("… +{}", names.len() - shown);
+            if used(&rows[2]) + 1 + width(&more) <= w || rows[2].1.is_empty() {
+                rows[2].1.push(more);
+                break;
+            }
+            rows[2].1.pop();
+        }
+    }
+    rows.into_iter().map(|(lead, ns)| if ns.is_empty() { lead } else { format!("{lead} {}", ns.join(" ")) }).collect()
+}
+
+/// A graph block's own row: the legend over its counts, or its `empty` text with no nodes.
+fn draw_graph(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
+    let p = cx.p;
+    let one = |s: &str, x: u16| {
+        let mut g = Grid::new(w, 1);
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, p.bg0, a);
+        pen.put(x, 0, &truncate(s, w.saturating_sub(x.saturating_add(1)) as usize), Style::fg(p.grey1));
+        Drawn { grid: Some(g), ..Default::default() }
+    };
+    if !b.children.iter().any(|c| c.kind == "node") {
+        return b.opt("empty").map(|e| one(e, ind)).unwrap_or_default();
+    }
+    let cols: crate::depmap::Cols =
+        b.f.get("_map").and_then(|m| m.get("cols")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    if w < 34 || !cols.any_uses || graph_cols(&cols, w, ind).1.is_none() {
+        return Drawn::default();
+    }
+    one(GRAPH_LEGEND, w - 1 - width(GRAPH_LEGEND) as u16)
+}
+
+/// One node of a graph: its row from `depmap::layout` (the scene's `_map`), and while it has
+/// the focus in a focused pane, its name and note wrapped and the rows that name what it uses,
+/// what uses it and the cycle it is in.
+fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
+    use crate::depmap::{Conn, Map, Rel, MAX_LEVEL};
+    let p = cx.p;
+    let new = |h: u16| Grid::new(w, h);
+    let Some(m) = b.f.get("_map").and_then(|v| serde_json::from_value::<Map>(v.clone()).ok()) else {
+        // drawn without its graph's layout (a removed node's ghost): its name alone
+        let mut g = new(1);
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, p.bg0, a);
+        let x = ind.saturating_add(4);
+        pen.put(x, 0, &truncate(b.opt("text").unwrap_or(&b.id), w.saturating_sub(x.saturating_add(1)) as usize), Style::fg(p.fg));
+        return Drawn { grid: Some(g), ..Default::default() };
+    };
+    let (r, c) = (&m.row, &m.cols);
+    let (notes, counts) = graph_cols(c, w, ind);
+    let lv = r.level.min(MAX_LEVEL) as u16;
+    let kx = ind.saturating_add(2 + 2 * lv);
+    let nx = kx.saturating_add(2);
+    let full = in_full(cx, b);
+    let edge = counts.unwrap_or(w);
+    let parent = matches!(r.conn, Conn::Open | Conn::Folded);
+    let name_st = if parent { Style::fg(tone(p, b.s("tone"), p.fg)).bold() } else { Style::fg(tone(p, b.s("tone"), p.fg)) };
+    // the name, and a folded parent's count after it: cut, the count keeps its place while
+    // four cells of the name are left; in full, the name wraps and the count follows its end
+    let lim = notes.unwrap_or(edge).saturating_sub(1).saturating_sub(nx) as usize;
+    let count = (r.inside > 0).then(|| r.inside.to_string()).filter(|s| full || lim >= width(s) + 1 + 4);
+    let cw = count.as_ref().map(|s| width(s) + 1).unwrap_or(0);
+    let mut names = if full { wrap(&r.name, lim.max(1)) } else { vec![truncate(&r.name, lim.saturating_sub(cw).max(1)).into_owned()] };
+    if names.is_empty() {
+        names.push(String::new());
+    }
+    let count_y = match (&count, full) {
+        (Some(_), true) if width(names.last().unwrap()) + cw > lim => names.len(),
+        _ => names.len() - 1,
+    };
+    let head = names.len().max(count_y + 1);
+    let note_lines = match notes {
+        Some(x) if !b.s("note").is_empty() => fit_lines(b.s("note"), edge.saturating_sub(x.saturating_add(1)) as usize, full),
+        _ => Vec::new(),
+    };
+    let head = head.max(note_lines.len()).max(1);
+    // the focused row's lists: (the arrow, its colour, the label after it, the rows)
+    let mut lists: Vec<(&str, Rgb, &str, Vec<String>)> = Vec::new();
+    if let Some(f) = r.focus.as_ref().filter(|_| full) {
+        let lw = w.saturating_sub(nx.saturating_add(1)) as usize;
+        if !f.uses.is_empty() {
+            lists.push(("→", p.blue, "uses", name_rows("→ uses", &f.uses, lw)));
+        }
+        if !f.used_by.is_empty() {
+            lists.push(("←", p.orange, "used by", name_rows("← used by", &f.used_by, lw)));
+        }
+        if f.self_use {
+            lists.push(("↻", p.yellow, "uses itself", vec![truncate("↻ uses itself", lw.max(1)).into_owned()]));
+        } else if !f.cycle.is_empty() {
+            let label = if f.cycle_inside { "a cycle inside:" } else { "in a cycle with" };
+            lists.push(("↻", p.yellow, label, name_rows(&format!("↻ {label}"), &f.cycle, lw)));
+        }
+    }
+    let list_rows: usize = lists.iter().map(|l| l.3.len()).sum();
+    let more = m.last && c.more > 0;
+    let h = (head + list_rows + more as usize) as u16;
+    let mut g = new(h);
+    let a = g.area();
+    let mut pen = Pen::new(&mut g, a, p.bg0, a);
+    let line = Style::fg(p.grey0);
+    for y in 0..(head + list_rows) as u16 {
+        for k in r.guides.iter().enumerate().filter(|(_, on)| **on).map(|(k, _)| k) {
+            pen.put(ind.saturating_add(2 + 2 * (k as u16 + 1)), y, "│", line);
+        }
+        // the node's own column runs on under it, to its next sibling or its children
+        if y > 0 && lv >= 1 && (r.later || r.open) {
+            pen.put(kx, y, "│", line);
+        }
+    }
+    match r.mark {
+        Some(Rel::Uses) => pen.put(ind, 0, "→", Style::fg(p.blue)),
+        Some(Rel::UsedBy) => pen.put(ind, 0, "←", Style::fg(p.orange)),
+        Some(Rel::Both) => pen.put(ind, 0, "↔", Style::fg(p.yellow)),
+        None => 0,
+    };
+    let mut buttons = Vec::new();
+    match r.conn {
+        Conn::Open | Conn::Folded => {
+            pen.put(kx, 0, if r.conn == Conn::Open { icon::DOWN } else { icon::RIGHT }, Style::fg(p.grey1).bold());
+            // the fold mark folds, as a section's header does
+            buttons.push((kx, 0, 2, format!("mg:nodefold/{}", b.id)));
+        }
+        Conn::Mid => _ = pen.put(kx, 0, "├", line),
+        Conn::Last => _ = pen.put(kx, 0, "└", line),
+        Conn::Dot => _ = pen.put(kx, 0, "·", line),
+    }
+    let mut end = nx;
+    for (i, l) in names.iter().enumerate() {
+        end = pen.put(nx, i as u16, l, name_st);
+    }
+    if let Some(s) = &count {
+        let (x, y) = if count_y == names.len() { (nx, count_y as u16) } else { (end.saturating_add(1), count_y as u16) };
+        pen.put(x, y, s, Style::fg(p.grey1));
+    }
+    if let Some(x) = notes {
+        for (i, l) in note_lines.iter().enumerate() {
+            pen.put(x, i as u16, l, Style::fg(p.grey1));
+        }
+    }
+    if let Some(x0) = counts {
+        let field = 1 + c.digits as u16;
+        let mut x = x0;
+        if c.cycles {
+            if r.cycle {
+                pen.put(x, 0, "↻", Style::fg(p.yellow));
+            }
+            x += 2;
+        }
+        for (n, arrow, col) in [(r.uses, "→", p.blue), (r.used_by, "←", p.orange)] {
+            if n > 0 {
+                let s = format!("{arrow}{n}");
+                pen.put(x.saturating_add(field.saturating_sub(width(&s) as u16)), 0, &s, Style::fg(col));
+            }
+            x += field + 1;
+        }
+    }
+    let mut y = head as u16;
+    for (arrow, col, label, rows) in &lists {
+        for (i, l) in rows.iter().enumerate() {
+            pen.put(nx, y, l, Style::fg(p.fg));
+            if i == 0 {
+                // the label's arrow in its colour, its words grey, the names in the text's ink
+                pen.put(nx, y, arrow, Style::fg(*col));
+                let room = w.saturating_sub(nx.saturating_add(3)) as usize;
+                pen.put(nx.saturating_add(2), y, &truncate(label, room.min(width(l).saturating_sub(2))), Style::fg(p.grey1));
+            }
+            y += 1;
+        }
+    }
+    if more {
+        let s = format!("… {} more nodes not drawn (fold or split the graph)", c.more);
+        pen.put(ind.saturating_add(2), y, &truncate(&s, w.saturating_sub(ind.saturating_add(3)) as usize), Style::fg(p.grey1));
+    }
+    Drawn { grid: Some(g), buttons, ..Default::default() }
 }
 
 fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
@@ -5847,5 +6080,334 @@ mod variant_tests {
         assert_eq!(inks(&plain, true, true).0, Some(p.purple), "folded and focused: purple");
         // a card at rest stays quiet, for contrast
         assert_eq!(inks(&sec(json!({"variant": "card"})), false, false).0, Some(p.bg3));
+    }
+}
+
+/// The graph block: a tree of node rows with counts, drawn in cells (depmap.rs lays it out).
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+    use crate::depmap;
+    use serde_json::json;
+    use vellum::color::EVERFOREST;
+    use vellum::grid::assert_lines;
+
+    fn names(p: &Palette) -> Vec<(&'static str, Rgb)> {
+        vec![("ground", p.bg0), ("fg", p.fg), ("grey0", p.grey0), ("grey1", p.grey1), ("blue", p.blue), ("orange", p.orange), ("yellow", p.yellow)]
+    }
+
+    /// The graph's own row and each drawn node's rows as the scene draws them at width `w`,
+    /// stacked: each node carries its `_map` from `depmap::layout`, folded as `folds` says (else
+    /// its `folded` field), `focus` focused in a focused pane. The graph sits at depth 0.
+    fn stack(g: &Block, w: u16, folds: &[(&str, bool)], focus: Option<&str>) -> Grid {
+        let fold = |b: &Block| folds.iter().find(|(id, _)| *id == b.id).map(|f| f.1).unwrap_or_else(|| b.flag("folded"));
+        let l = depmap::layout(g, &fold, focus);
+        let maps = l.maps(&g.id);
+        let doc: Doc = serde_json::from_value(json!({"id": "d", "rev": 1, "blocks": [g.clone()]})).unwrap();
+        let state = State::default();
+        let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let cx = Ctx {
+            doc: &doc,
+            state: &state,
+            p: &EVERFOREST,
+            now: 0.0,
+            wall: 0.0,
+            m: Motion { on: false, slow: 1.0 },
+            delivered: 0,
+            flash: &flash,
+            progress: &progress,
+            kitty: false,
+            cell: (10, 20),
+            plots: Default::default(),
+            images: &images,
+            focused: focus,
+            pulse: &pulse,
+            pulse_period: 2.4,
+            pulse_breaths: 0.0,
+            mouse: true,
+            flog: false,
+            entry: None,
+            linked: true,
+            consumer: "Otto",
+            sorts: &NO_SORTS,
+        };
+        let with = |b: &Block| {
+            let mut b = b.clone();
+            if let Some(m) = maps.get(&b.id) {
+                b.f.insert("_map".into(), m.clone());
+            }
+            b
+        };
+        let mut grids = vec![draw(&cx, &with(g), w, 0, false).grid];
+        let mut nodes: HashMap<String, (&Block, usize)> = HashMap::new();
+        crate::doc::walk(&g.children, &mut |b, _, d| {
+            nodes.insert(b.id.clone(), (b, d));
+        });
+        for r in &l.rows {
+            let (b, d) = nodes[&r.id];
+            grids.push(draw(&cx, &with(b), w, d + 1, false).grid);
+        }
+        let h: u16 = grids.iter().map(|g| g.as_ref().map(|g| g.h).unwrap_or(0)).sum();
+        let mut out = Grid::new(w, h);
+        let a = out.area();
+        let mut y = 0i32;
+        for g in grids.iter().flatten() {
+            assert_eq!(g.w, w, "a row is exactly the width it was given");
+            out.blit(g, 0, g.h, 0, y, a);
+            y += g.h as i32;
+        }
+        out
+    }
+
+    fn text(g: &Block, w: u16, folds: &[(&str, bool)], focus: Option<&str>) -> Vec<String> {
+        stack(g, w, folds, focus).to_text().lines().map(|l| l.trim_end().to_string()).collect()
+    }
+
+    /// The column `s` starts at in `l`, in cells (every glyph here is one cell).
+    fn at(l: &str, s: &str) -> Option<usize> {
+        l.find(s).map(|b| l[..b].chars().count())
+    }
+
+    fn graph(nodes: serde_json::Value) -> Block {
+        let b: Block = serde_json::from_value(json!({"type": "graph", "id": "g", "children": nodes})).unwrap();
+        crate::doc::check_block(&b).unwrap();
+        b
+    }
+
+    /// The 44-column picture of the plan (an item grid of 42): `vellum` folded and focused.
+    /// Columns: the relation mark at 1, level-1 connectors at 5 and names at 7, the note column
+    /// at 18, the cycle slot at 34, `→n` at 36-37, `←n` at 39-40, 41 blank.
+    #[test]
+    fn a_node_row_is_guides_name_note_and_counts() {
+        let (right, down) = (icon::RIGHT, icon::DOWN);
+        let g = depmap::fixture();
+        let want = [
+            "                        → uses  ← used by".to_string(),
+            format!("   {right} vellum 11                         ←2"),
+            "     ← used by components, scene".to_string(),
+            format!("   {down} margin"),
+            " ←   ├ components draws blocks    ↻ →4 ←1".to_string(),
+            " ←   ├ scene      lays out the p… ↻ →3 ←2".to_string(),
+            "     ├ app        the pane's loop   →2".to_string(),
+            "     └ store      files and locks      ←1".to_string(),
+        ];
+        assert_eq!(text(&g, 42, &[], Some("vellum")), want);
+        // one row in full colour: the mark, the branch, the name, the note, the cycle, the counts
+        let p = &EVERFOREST;
+        let full = stack(&g, 42, &[], Some("vellum"));
+        let mut row = Grid::new(42, 1);
+        let a = row.area();
+        row.blit(&full, 4, 1, 0, 0, a);
+        assert_lines(
+            &row.to_styled_text(&names(p)),
+            &[
+                " ←   ├ components draws blocks    ↻ →4 ←1",
+                "",
+                "abaaacaddddddddddaeeeeeeeeeeeeaaaafaggabba",
+                "",
+                "a = - on ground",
+                "b = orange on ground",
+                "c = grey0 on ground",
+                "d = fg on ground",
+                "e = grey1 on ground",
+                "f = yellow on ground",
+                "g = blue on ground",
+            ],
+        );
+        // a parent's name is bold, its count grey
+        let vel = full.get(5, 1).unwrap().style;
+        assert!(vel.bold && vel.fg == Some(p.fg), "{vel:?}");
+        assert_eq!(full.get(12, 1).unwrap().style.fg, Some(p.grey1), "the folded parent's count");
+        // a node's tone colours its name
+        let toned = graph(json!([{"type": "node", "id": "a", "text": "alpha", "tone": "red", "uses": ["b"]}, {"type": "node", "id": "b"}]));
+        assert_eq!(stack(&toned, 42, &[], None).get(5, 1).unwrap().style.fg, Some(p.red));
+    }
+
+    /// The focused node draws in full: its name and note wrapped in their columns, then what it
+    /// uses and what uses it, by name, the guides running on beside them. The 80-column
+    /// picture of the plan (an item grid of 78), `vellum` opened and `grid` focused.
+    #[test]
+    fn the_focused_node_names_what_it_uses_and_what_uses_it() {
+        let down = icon::DOWN;
+        let g = depmap::fixture();
+        let got = text(&g, 78, &[("vellum", false)], Some("grid"));
+        let want = [
+            "                                                            → uses  ← used by".to_string(),
+            format!("   {down} vellum"),
+            " →   ├ color      RGB, blends, the palette's math                          ←4".to_string(),
+            " →   ├ text       widths, graphemes, truncation                            ←2".to_string(),
+            " →   ├ layout     Rect and splits                                          ←2".to_string(),
+            " →   ├ style      fg, bg, attributes                                    →1 ←2".to_string(),
+            "     ├ grid       cells, diff, the oracle                               →4 ←3".to_string(),
+            "     │ → uses color, text, layout, style".to_string(),
+            "     │ ← used by widgets, pen, scene".to_string(),
+            " ←   ├ widgets    rule, table cells, pieces                             →5 ←3".to_string(),
+            " ←   ├ pen        grid + clip + ground as one argument                  →2 ←5".to_string(),
+            "     ├ anim       easing, spinners, flashes                             →1 ←2".to_string(),
+            "     ├ parts      pill, ramp, status bar                                →2 ←1".to_string(),
+            "     ├ timeline   lanes of spans on one time axis                       →2 ←1".to_string(),
+            "     └ meter      budgets with soft thresholds                          →3".to_string(),
+            format!("   {down} margin"),
+            "     ├ components draws blocks                                        ↻ →4 ←1".to_string(),
+            " ←   ├ scene      lays out the pane                                   ↻ →3 ←2".to_string(),
+            "     ├ app        the pane's loop                                       →2".to_string(),
+            "     └ store      files and locks                                          ←1".to_string(),
+        ];
+        assert_eq!(got, want);
+        // in a cycle: a third row names it; the other end of the cycle is marked both ways
+        let got = text(&g, 78, &[], Some("scene"));
+        let at = got.iter().position(|l| l.contains("scene      lays")).unwrap();
+        assert_eq!(
+            &got[at + 1..at + 4],
+            ["     │ → uses grid, pen, components", "     │ ← used by components, app", "     │ ↻ in a cycle with components"]
+        );
+        assert!(got.iter().any(|l| l.starts_with(" ↔   ├ components")), "{got:#?}");
+        assert!(got.iter().any(|l| l.starts_with(" →   ├ vellum") || l.starts_with(" →") && l.contains("vellum")), "{got:#?}");
+        // a long list wraps to three rows at most and ends with how many more
+        let mut kids = vec![json!({"type": "node", "id": "hub", "uses": (0..30).map(|i| format!("module{i}")).collect::<Vec<_>>()})];
+        kids.extend((0..30).map(|i| json!({"type": "node", "id": format!("module{i}")})));
+        let got = text(&graph(json!(kids)), 42, &[], Some("hub"));
+        assert!(got[2].starts_with("     → uses module0, module1,"), "{got:#?}");
+        assert!(got[3].starts_with("            module"), "a wrapped list hangs under its first name: {got:#?}");
+        assert!(got[4].ends_with(&format!("… +{}", 30 - got[2..5].join(" ").matches("module").count())), "{got:#?}");
+        assert!(!got[5].contains("module") || got[5].contains("·"), "three rows at most: {got:#?}");
+        // a node that uses itself
+        let got = text(&graph(json!([{"type": "node", "id": "a", "uses": ["a"]}])), 42, &[], Some("a"));
+        assert!(got.iter().any(|l| l.trim_start() == "↻ uses itself"), "{got:#?}");
+        // a long name and note wrap in their columns while focused, and only then
+        let long = graph(json!([
+            {"type": "node", "id": "a", "text": "a rather long module name", "note": "a note that will not fit in its column at all", "uses": ["b"]},
+            {"type": "node", "id": "b", "text": "b"}]));
+        let cut = text(&long, 42, &[], None);
+        let full = text(&long, 42, &[], Some("a"));
+        assert_eq!(cut.len(), 3, "{cut:#?}");
+        assert!(full.len() > 5 && full.iter().all(|l| !l.contains('…')), "{full:#?}");
+    }
+
+    /// The note column is one for the whole graph: two cells past the longest name, at most
+    /// half the width. When that leaves a note fewer than 12 cells, no row draws a note, not
+    /// even one short enough to fit.
+    #[test]
+    fn notes_go_for_the_whole_graph_when_too_narrow_for_one() {
+        let (right, down) = (icon::RIGHT, icon::DOWN);
+        let g = depmap::fixture();
+        let want = [
+            format!("   {right} vellum 11       ←2"),
+            format!("   {down} margin"),
+            "     ├ compone… ↻ →4 ←1".to_string(),
+            "     ├ scene    ↻ →3 ←2".to_string(),
+            "     ├ app        →2".to_string(),
+            "     └ store         ←1".to_string(),
+        ];
+        assert_eq!(text(&g, 24, &[], None), want);
+        // at 30 the column would leave 6 cells: no notes; at 42, 15: notes
+        assert!(!text(&g, 30, &[], None).iter().any(|l| l.contains("draws") || l.contains("files")));
+        assert!(text(&g, 42, &[], None).iter().any(|l| l.contains("files and locks")));
+        // the column stops at half the width, and a name longer than that is cut before it
+        let long = graph(json!([
+            {"type": "node", "id": "a", "text": "a-module-with-a-very-long-name", "note": "first", "uses": ["b"]},
+            {"type": "node", "id": "b", "note": "second"}]));
+        let got = text(&long, 60, &[], None);
+        assert_eq!(at(&got[1], "first"), Some(30), "{got:#?}");
+        assert_eq!(at(&got[2], "second"), Some(30), "{got:#?}");
+        assert!(got[1].contains("a-module-with-a-very-lo…"), "{got:#?}");
+    }
+
+    /// The legend ends where the counts end, whatever their width, and is not drawn under 34
+    /// cells or when no node uses another.
+    #[test]
+    fn the_legend_row_lines_up_with_the_counts() {
+        let g = depmap::fixture();
+        for w in [42u16, 60, 78, 118] {
+            let got = text(&g, w, &[], None);
+            let legend_end = got[0].chars().count();
+            let counts_end = got.iter().skip(1).map(|l| l.chars().count()).max().unwrap();
+            assert_eq!(legend_end, counts_end, "w {w}: {got:#?}");
+            assert_eq!(legend_end, w as usize - 1, "the last cell is blank");
+        }
+        // two-digit counts: the fields widen, the legend still ends with them
+        let mut kids = vec![json!({"type": "node", "id": "hub"})];
+        kids.extend((0..12).map(|i| json!({"type": "node", "id": format!("m{i}"), "uses": ["hub"]})));
+        let got = text(&graph(json!(kids)), 50, &[], None);
+        assert!(got[1].ends_with("←12") && got[0].ends_with("← used by") && got[0].chars().count() == got[1].chars().count(), "{got:#?}");
+        // under 34 cells, and with no uses at all: no legend row
+        assert!(!text(&g, 33, &[], None)[0].contains("uses"));
+        assert_eq!(stack(&g, 33, &[], None).h, 6);
+        let flat = graph(json!([{"type": "node", "id": "a"}, {"type": "node", "id": "b"}]));
+        assert!(!text(&flat, 60, &[], None).join("\n").contains("used by"));
+        // an empty graph says its empty text, in grey
+        let empty: Block = serde_json::from_value(json!({"type": "graph", "id": "g", "empty": "no modules yet"})).unwrap();
+        assert_eq!(text(&empty, 42, &[], None), [" no modules yet"]);
+    }
+
+    /// A name too long for its room is cut with `…`; the counts stay in their columns, focused
+    /// or not.
+    #[test]
+    fn a_long_name_is_cut_and_the_counts_keep_their_place() {
+        let long = graph(json!([
+            {"type": "node", "id": "x", "text": "the_longest_module_name_anyone_ever_wrote", "uses": ["y"]},
+            {"type": "node", "id": "y", "text": "y", "uses": ["x"]}]));
+        for w in [24u16, 42, 44] {
+            for focus in [None, Some("x"), Some("y")] {
+                let got = text(&long, w, &[], focus);
+                let xr = got.iter().find(|l| l.contains("the_lon")).unwrap_or_else(|| panic!("w {w} focus {focus:?}: {got:#?}"));
+                let yr = got.iter().find(|l| l.contains(" y ")).unwrap_or_else(|| panic!("w {w} focus {focus:?}: {got:#?}"));
+                let col = |l: &str, s: &str| l.chars().collect::<Vec<_>>().windows(2).position(|p| p.iter().collect::<String>() == s);
+                assert_eq!(col(xr, "→1"), col(yr, "→1"), "w {w} focus {focus:?}: {got:#?}");
+                assert_eq!(col(xr, "→1"), Some(w as usize - 6), "w {w}: {got:#?}");
+                if focus != Some("x") {
+                    assert!(xr.contains('…'), "{got:#?}");
+                }
+            }
+        }
+        // too narrow for the indent, four cells of name and the counts: the counts go
+        let got = text(&long, 16, &[], None);
+        assert!(got.iter().all(|l| !l.contains('→')), "{got:#?}");
+    }
+
+    /// The conventions, for any input: each row is its width exactly, every cell is on the
+    /// ground (nothing unpainted, nothing on another ground), nothing panics; wide and
+    /// zero-width glyphs in names and notes.
+    #[test]
+    fn fuzz_graph_rows_stay_in_their_width_and_own_their_ground() {
+        let p = &EVERFOREST;
+        let words = ["名前", "e\u{301}x", "🙂ok", "a", "", "modules/with/a/long/path", "x\u{200b}y", "ü"];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n.max(1)
+        };
+        for case in 0..300 {
+            let n = rnd(14) as usize;
+            let mut nodes: Vec<serde_json::Value> = Vec::new();
+            for k in 0..n {
+                let mut node = json!({"type": "node", "id": format!("n{k}"), "text": words[rnd(8) as usize], "note": words[rnd(8) as usize],
+                    "uses": (0..rnd(4)).map(|_| format!("n{}", rnd(n as u64))).collect::<Vec<_>>(), "folded": rnd(4) == 0});
+                // nest about half of them in the node before
+                if rnd(2) == 0 {
+                    if let Some(prev) = nodes.last_mut() {
+                        let mut c = prev.clone();
+                        let kids = c.as_object_mut().unwrap().entry("children").or_insert(json!([]));
+                        kids.as_array_mut().unwrap().push(node.take());
+                        *prev = c;
+                        continue;
+                    }
+                }
+                nodes.push(node);
+            }
+            let g = graph(json!(nodes));
+            let w = rnd(130) as u16;
+            let focus = format!("n{}", rnd(n as u64 + 1));
+            let grid = stack(&g, w, &[], Some(&focus));
+            assert_eq!(grid.w, w, "case {case}");
+            for y in 0..grid.h {
+                for x in 0..grid.w {
+                    let c = grid.get(x, y).unwrap();
+                    assert_eq!(c.style.bg, Some(p.bg0), "case {case} w {w} cell {x},{y} is off the ground:\n{}", grid.to_text());
+                }
+            }
+        }
     }
 }

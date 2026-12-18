@@ -8,9 +8,6 @@
 //! starts folded still says what leans on what. Pure and clock-free: the scene calls `layout`
 //! once per graph per frame and hands each node its row; components.rs draws it.
 
-// nothing outside the tests calls it until the drawing lands in the next change, which removes this
-#![allow(dead_code)]
-
 use crate::doc::Block;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -60,6 +57,8 @@ pub struct Focus {
     pub cycle: Vec<String>,
     /// the cycle is the node using itself
     pub self_use: bool,
+    /// `cycle` names the members of a cycle wholly inside the set, not nodes outside it
+    pub cycle_inside: bool,
 }
 
 /// One drawn node.
@@ -106,6 +105,49 @@ pub struct Layout {
     pub any_uses: bool,
     /// rows past `MAX_ROWS`, not laid out
     pub more: usize,
+}
+
+/// What every row of one graph lines up by: the graph-wide part of a `Layout`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cols {
+    pub name_end: usize,
+    pub digits: usize,
+    pub cycles: bool,
+    pub any_uses: bool,
+    /// rows laid out
+    pub rows: usize,
+    pub more: usize,
+}
+
+/// One node's row as the scene hands it to the drawing (the block's `_map` field).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Map {
+    pub row: Row,
+    pub cols: Cols,
+    /// the last row laid out: it ends with the count of the rows that were not
+    pub last: bool,
+}
+
+impl Layout {
+    pub fn cols(&self) -> Cols {
+        Cols { name_end: self.name_end, digits: self.digits, cycles: self.cycles, any_uses: self.any_uses, rows: self.rows.len(), more: self.more }
+    }
+
+    /// Each drawn node's `_map` by its id, and the graph's own (`{"cols": …}`) under `graph_id`.
+    pub fn maps(&self, graph_id: &str) -> HashMap<String, serde_json::Value> {
+        let cols = self.cols();
+        let mut out: HashMap<String, serde_json::Value> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let m = Map { row: r.clone(), cols, last: i + 1 == self.rows.len() };
+                (r.id.clone(), serde_json::to_value(m).unwrap_or_default())
+            })
+            .collect();
+        out.insert(graph_id.to_string(), serde_json::json!({ "cols": cols }));
+        out
+    }
 }
 
 struct N<'a> {
@@ -283,6 +325,7 @@ pub fn layout(graph: &Block, folded: &dyn Fn(&Block) -> bool, focus: Option<&str
             Focus {
                 uses: names(reach(i, &out)),
                 used_by: names(reach(i, &inc)),
+                cycle_inside: outside.is_empty() && !self_use && !all.is_empty(),
                 cycle: names(if outside.is_empty() && !self_use { all } else { outside }),
                 self_use,
             }

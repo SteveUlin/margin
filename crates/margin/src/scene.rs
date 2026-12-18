@@ -766,11 +766,27 @@ impl Scene {
                     }
                     continue;
                 }
-                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| b.kind == "section" && components::default_folded(state, b));
+                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| components::starts_folded(state, b));
                 vis_walk(&b.children, view, state, hidden || folded, out);
             }
         }
         vis_walk(&doc.blocks, view, state, false, &mut logical);
+        // a graph lays out at most depmap::MAX_ROWS of its nodes: the rest leave the list, and
+        // its last row counts them
+        walk(&doc.blocks, &mut |b, _, _| {
+            if b.kind == "graph" && logical.contains(&b.id) {
+                let fold = |n: &Block| view.folds.get(&n.id).copied().unwrap_or_else(|| components::starts_folded(state, n));
+                let l = crate::depmap::layout(b, &fold, None);
+                if l.more > 0 {
+                    let kept: HashSet<&str> = l.rows.iter().map(|r| r.id.as_str()).collect();
+                    walk(&b.children, &mut |n, _, _| {
+                        if !kept.contains(n.id.as_str()) {
+                            logical.remove(&n.id);
+                        }
+                    });
+                }
+            }
+        });
         // a tab of a tabs component was switched: the content swaps, nothing eases
         let switched = self.subtabs_last != view.subtabs;
         if switched {
@@ -852,16 +868,17 @@ impl Scene {
                     }
                     continue;
                 }
-                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| b.kind == "section" && components::default_folded(state, b));
+                let folded = view.folds.get(&b.id).copied().unwrap_or_else(|| components::starts_folded(state, b));
                 let bullet = b.kind == "bullet";
                 out.push(Item {
                     id: b.id.clone(),
                     kind: Kind::Block { depth, folded, level, gap: bullet && level == 0 && i > 0 && !b.children.is_empty() },
                     // (a table's own item is its header: its rows, `tr`, take the focus; a timeline's item is its chart: its spans take it)
+                    // (a graph's item is its legend: its nodes take the focus)
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
                     focusable: !matches!(
                         b.kind.as_str(),
-                        "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter"
+                        "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter" | "graph"
                     ) || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
                 });
                 // a table's rows in the order the reader sorted them (or the board declares)
@@ -1167,6 +1184,15 @@ impl Scene {
                 graphs.extend(crate::graph::layout_linked(&nodes));
             }
         });
+        // each graph block laid out once (depmap.rs): every drawn node's row, and the graph's
+        // own columns, by id; the focus marks only while it draws in full
+        let mut maps: HashMap<String, serde_json::Value> = HashMap::new();
+        walk(&inp.doc.blocks, &mut |b, _, _| {
+            if b.kind == "graph" {
+                let fold = |n: &Block| inp.view.folds.get(&n.id).copied().unwrap_or_else(|| components::starts_folded(inp.state, n));
+                maps.extend(crate::depmap::layout(b, &fold, in_full.as_deref()).maps(&b.id));
+            }
+        });
         // where each item inside a bordered section sits in the item grid: its first column and
         // its width (the box's inside less a blank cell each side)
         let mut insets: HashMap<String, (u16, u16)> = HashMap::new();
@@ -1175,7 +1201,7 @@ impl Scene {
         // anything else drawn
         let mut prev_folded_end: Option<bool> = None;
         let is_folded = |sid: &str| {
-            inp.view.folds.get(sid).copied().unwrap_or_else(|| inp.doc.find(sid).map(|b| components::default_folded(inp.state, b)).unwrap_or(false))
+            inp.view.folds.get(sid).copied().unwrap_or_else(|| inp.doc.find(sid).map(|b| components::starts_folded(inp.state, b)).unwrap_or(false))
         };
         for it in &items {
             // the boxes around this item: each one's id, first and last column; then the
@@ -1234,6 +1260,11 @@ impl Scene {
                         bb = b.clone();
                         bb.f.insert("_level".into(), (*level).into());
                         bb.f.insert("_gap".into(), (*gap).into());
+                        &bb
+                    } else if let Some(m) = maps.get(&b.id).filter(|_| matches!(b.kind.as_str(), "graph" | "node")) {
+                        // a graph's node: its row from the graph's layout
+                        bb = b.clone();
+                        bb.f.insert("_map".into(), m.clone());
                         &bb
                     } else if let Some(r) = graphs.get(&b.id) {
                         // a todo in a section with `after` edges: its lane cells and node links
@@ -3711,7 +3742,10 @@ mod tests {
             {"type": "decided", "id": "d", "text": "dec", "by": "author"},
             {"type": "link", "id": "l", "text": "link", "target": "https://example.com"},
             {"type": "image", "id": "im", "path": "/nonexistent.png", "alt": "alt"},
-            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d"}]}]}))
+            {"type": "row", "id": "r", "text": "row", "glyph": "spin", "tag": "t", "detail": "d"},
+            {"type": "graph", "id": "gr", "children": [{"type": "node", "id": "n1", "text": "n1", "note": "a note", "uses": ["n2"], "children": [
+                {"type": "node", "id": "n2", "text": "名前 node", "uses": ["n1", "n2"]}]}, {"type": "node", "id": "n3", "folded": true, "children": [{"type": "node", "id": "n4"}]}]},
+            {"type": "graph", "id": "gr2", "empty": "nothing mapped"}]}]}))
         .unwrap();
         for w in 1..48 {
             let mut sc = Scene::new(&Config::default());
@@ -6497,5 +6531,80 @@ mod tests {
         let t = sc.frame(&inp).grid.to_text();
         assert!(t.contains("row 0") && t.contains("row 2") && !t.contains("row 5"), "the table is cut by the view's end: {t}");
         assert!(!t.lines().any(|l| l.split_whitespace().next() == Some("15")), "and its totals are not held over its rows: {t}");
+    }
+
+    /// A graph's frame at width 60 with `view`, the pane focused.
+    fn graph_frame(sc: &mut Scene, doc: &Doc, view: &View, now: f64) -> String {
+        let cfg = Config { motion: "off".into(), ..Config::default() };
+        let state = State::default();
+        let inp = Input {
+            doc,
+            state: &state,
+            view,
+            delivered: 0,
+            unread: 0,
+            now,
+            wall: 0.0,
+            cfg: &cfg,
+            kitty: false,
+            cell: (10, 20),
+            focused_pane: true,
+            mouse: true,
+            project: "p",
+            w: 60,
+            h: 40,
+            activity: &[],
+        };
+        sc.frame(&inp).grid.to_text()
+    }
+
+    fn graph_doc() -> Doc {
+        serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [crate::depmap::fixture()]})).unwrap()
+    }
+
+    /// A node with children folds as a section does: folded (its `folded` field, then the
+    /// view's fold), its children leave the list and its row counts them; open, they come back
+    /// and take the focus in turn. The graph itself never takes the focus.
+    #[test]
+    fn a_node_folds_and_its_children_leave_the_list() {
+        let doc = graph_doc();
+        let mut sc = Scene::new(&Config::default());
+        let mut view = View::default();
+        let t = graph_frame(&mut sc, &doc, &view, 0.0);
+        assert_eq!(sc.focusable, ["vellum", "margin", "components", "scene", "app", "store"], "{t}");
+        assert!(t.contains("vellum 11") && !t.contains("cells, diff"), "{t}");
+        view.folds.insert("vellum".into(), false);
+        let t = graph_frame(&mut sc, &doc, &view, 1.0);
+        assert_eq!(sc.focusable.len(), 17, "{t}");
+        assert!(sc.focusable.contains(&"grid".to_string()) && !t.contains("vellum 11") && t.contains("cells, diff, the oracle"), "{t}");
+        view.folds.insert("margin".into(), true);
+        let t = graph_frame(&mut sc, &doc, &view, 2.0);
+        assert!(!sc.focusable.contains(&"scene".to_string()) && t.contains("margin 4"), "{t}");
+        // folded, margin stands for its four: grid is used by margin's scene, so margin counts it
+        let row = |t: &str, s: &str| t.lines().find(|l| l.contains(s)).unwrap_or_else(|| panic!("no {s}:\n{t}")).to_string();
+        assert!(row(&t, " grid ").contains("←3"), "{t}");
+    }
+
+    /// The focus moves node to node as it does row to row, and each node it lands on names
+    /// what it uses and what uses it and marks their rows.
+    #[test]
+    fn the_focus_moves_node_to_node() {
+        let doc = graph_doc();
+        let mut sc = Scene::new(&Config::default());
+        let view = View::default();
+        let row = |t: &str, s: &str| t.lines().find(|l| l.contains(s)).unwrap_or_else(|| panic!("no {s}:\n{t}")).to_string();
+        let t = graph_frame(&mut sc, &doc, &view, 0.0);
+        assert_eq!(sc.focus.as_deref(), Some("vellum"));
+        assert!(row(&t, "vellum 11").contains('▌') && t.contains("← used by components, scene"), "{t}");
+        assert!(row(&t, "components").contains('←') && row(&t, "store").chars().filter(|c| *c == '←').count() == 1, "{t}");
+        sc.move_focus(1);
+        let t = graph_frame(&mut sc, &doc, &view, 1.0);
+        assert_eq!(sc.focus.as_deref(), Some("margin"));
+        assert!(!t.contains("used by components") && t.matches("→ uses").count() == 1, "margin itself uses nothing, only the legend says uses: {t}");
+        sc.move_focus(1);
+        let t = graph_frame(&mut sc, &doc, &view, 2.0);
+        assert_eq!(sc.focus.as_deref(), Some("components"));
+        assert!(t.contains("→ uses widgets, pen, parts, scene") && t.contains("← used by scene") && t.contains("↻ in a cycle with scene"), "{t}");
+        assert!(row(&t, "vellum 11").contains('→') && row(&t, "scene ").contains('↔'), "{t}");
     }
 }

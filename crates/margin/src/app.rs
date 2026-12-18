@@ -133,6 +133,11 @@ const COPIED_SECS: f64 = 1.5;
 const DOUBLE_CLICK_OPENS_ROWS: bool = false;
 
 /// The cells a selection may cover: all but the gutter and the right margin, which are not text.
+/// Does this block fold: a section, or a graph's node that holds others.
+fn folds(b: Option<&crate::doc::Block>) -> bool {
+    b.is_some_and(|b| b.kind == "section" || (b.kind == "node" && !b.children.is_empty()))
+}
+
 fn text_clip(g: &Grid) -> vellum::layout::Rect {
     vellum::layout::Rect::new(1, 0, g.w.saturating_sub(2), g.h)
 }
@@ -1002,7 +1007,7 @@ impl Live {
                     }
                 }
             }
-            Act::FoldClose | Act::FoldOpen | Act::FoldToggle if kind == "section" => {
+            Act::FoldClose | Act::FoldOpen | Act::FoldToggle if folds(fb.as_ref()) => {
                 let want = match act {
                     Act::FoldClose => Some(true),
                     Act::FoldOpen => Some(false),
@@ -1013,7 +1018,7 @@ impl Live {
             Act::FoldAll | Act::UnfoldAll => {
                 let mut ids = Vec::new();
                 crate::doc::walk(&self.doc.blocks, &mut |b, _, _| {
-                    if b.kind == "section" {
+                    if folds(Some(b)) {
                         ids.push(b.id.clone());
                     }
                 });
@@ -1035,6 +1040,8 @@ impl Live {
             }
             Act::Activate => match kind.as_str() {
                 "section" => self.toggle_fold(&focus.clone().unwrap(), None, true),
+                // a graph's node with children folds as a section does
+                "node" if folds(fb.as_ref()) => self.toggle_fold(&focus.clone().unwrap(), None, true),
                 // a question answered by typing: enter opens its field
                 "question" if fb.as_ref().and_then(crate::entry::shape).is_some() => self.type_into(&focus.clone().unwrap()),
                 // open is an action like any other: the event goes out, a handler opens it
@@ -1261,8 +1268,8 @@ impl Live {
     /// Fold (`Some(true)`), unfold (`Some(false)`) or toggle (`None`) a section in this pane's
     /// view. `log` records it as a passive event; a fold that arrived as an event isn't re-logged.
     fn toggle_fold(&mut self, id: &str, want: Option<bool>, log: bool) {
-        let Some(b) = self.doc.find(id).filter(|b| b.kind == "section") else { return };
-        let cur = self.view.folds.get(id).copied().unwrap_or_else(|| crate::components::default_folded(&self.state, b));
+        let Some(b) = self.doc.find(id).filter(|b| folds(Some(b))) else { return };
+        let cur = self.view.folds.get(id).copied().unwrap_or_else(|| crate::components::starts_folded(&self.state, b));
         let next = want.unwrap_or(!cur);
         if next != cur {
             self.view.folds.insert(id.to_string(), next);
@@ -1385,6 +1392,12 @@ impl Live {
             }
             self.scene.goto(&id);
             self.scene.flash(&id, now);
+            return;
+        }
+        // a graph node's fold mark: it folds or opens, and the node takes the focus
+        if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:nodefold/")).map(String::from) {
+            self.toggle_fold(&id, None, true);
+            self.scene.focus = Some(id);
             return;
         }
         // the bottom border of a folded bordered section: the loop's second row opens it
