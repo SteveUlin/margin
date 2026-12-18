@@ -225,6 +225,17 @@ progress, an incident, a host's last check), so stale ones clear themselves:
 {"type": "rule", "id": "waiting", "text": "Waiting on you"}
 ```
 
+**graph** and **node**: a map of parts, such as a code base's crates and modules: a tree of
+`node` blocks (a node's children are the parts it contains), each row with `→n`, how many parts
+it uses (`uses`: ids of other nodes), and `←n`, how many use it. Focus a node and it names both;
+the rows they sit in are marked. No edges are drawn. `margin help graphs`, "A graph block".
+
+```json
+{"type": "graph", "id": "mods", "children": [
+  {"type": "node", "id": "grid", "text": "grid", "note": "cells, diff", "uses": ["style"]},
+  {"type": "node", "id": "style", "text": "style", "note": "fg, bg, attributes"}]}
+```
+
 **table** and **tr**: a header and aligned columns; each row is a child block of type `tr` with
 its own id.
 

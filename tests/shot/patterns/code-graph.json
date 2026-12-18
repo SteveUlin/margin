@@ -1,45 +1,34 @@
 {
-  "title": "vellum modules",
-  "purpose": "Which module of crates/vellum uses which: a row follows the rows it uses",
-  "hints": ["d  what the module is for"],
+  "title": "Code map",
+  "purpose": "Where each module lives, and what breaks if you touch it: ←n counts its users",
+  "hints": ["enter  fold a part", "j/k  name what a module uses and what uses it"],
   "blocks": [
-    {"type": "table", "id": "mod",
-     "columns": [
-       {"key": "g", "kind": "graph"},
-       {"key": "name", "title": "Module", "kind": "id"},
-       {"key": "what", "title": "What it is"},
-       {"key": "loc", "title": "Lines", "kind": "num", "optional": true}
-     ], "children": [
-      {"type": "tr", "id": "m-color", "cells": {"name": "color", "what": "RGB, blends, the palette's math", "loc": 267}},
-      {"type": "tr", "id": "m-text", "cells": {"name": "text", "what": "widths, graphemes, truncation", "loc": 460}},
-      {"type": "tr", "id": "m-layout", "cells": {"name": "layout", "what": "`Rect` and splits", "loc": 151}},
-      {"type": "tr", "id": "m-style", "after": ["m-color"], "cells": {"name": "style", "what": "fg, bg, attributes", "loc": 187}},
-      {"type": "tr", "id": "m-grid", "after": ["m-color", "m-layout", "m-style", "m-text"], "cells": {"name": "grid", "what": "cells, `diff`, the oracle", "loc": 1205}},
-      {"type": "tr", "id": "m-widgets", "after": ["m-color", "m-grid", "m-layout", "m-style", "m-text"], "cells": {"name": "widgets", "what": "rule, table cells, pieces", "loc": 912}},
-      {"type": "tr", "id": "m-pen", "after": ["m-grid", "m-widgets"], "cells": {"name": "pen", "what": "grid + clip + ground as one argument", "loc": 123}},
-      {"type": "tr", "id": "m-anim", "after": ["m-color"], "cells": {"name": "anim", "what": "easing, spinners, flashes", "loc": 466}},
-      {"type": "tr", "id": "m-parts", "after": ["m-anim", "m-pen"], "cells": {"name": "parts", "what": "pill, ramp, status bar", "loc": 913}},
-      {"type": "tr", "id": "m-timeline", "after": ["m-anim", "m-pen"], "cells": {"name": "timeline", "what": "lanes of spans on one time axis, with a line at now", "loc": 1391}},
-      {"type": "tr", "id": "m-meter", "after": ["m-pen", "m-timeline", "m-widgets"], "cells": {"name": "meter", "what": "budgets with soft thresholds", "loc": 1064}}
-    ]},
+    {"type": "graph", "id": "mods", "children": [
+      {"type": "node", "id": "vellum", "text": "vellum", "children": [
+        {"type": "node", "id": "color", "text": "color", "note": "RGB, blends, the palette's math"},
+        {"type": "node", "id": "text", "text": "text", "note": "widths, graphemes, truncation"},
+        {"type": "node", "id": "layout", "text": "layout", "note": "Rect and splits"},
+        {"type": "node", "id": "style", "text": "style", "note": "fg, bg, attributes", "uses": ["color"]},
+        {"type": "node", "id": "grid", "text": "grid", "note": "cells, diff, the oracle", "uses": ["color", "layout", "style", "text"]},
+        {"type": "node", "id": "widgets", "text": "widgets", "note": "rule, table cells, pieces", "uses": ["color", "grid", "layout", "style", "text"]},
+        {"type": "node", "id": "pen", "text": "pen", "note": "grid + clip + ground as one argument", "uses": ["grid", "widgets"]},
+        {"type": "node", "id": "anim", "text": "anim", "note": "easing, spinners, flashes", "uses": ["color"]},
+        {"type": "node", "id": "parts", "text": "parts", "note": "pill, ramp, status bar", "uses": ["anim", "pen"]},
+        {"type": "node", "id": "timeline", "text": "timeline", "note": "lanes of spans on one time axis", "uses": ["anim", "pen"]},
+        {"type": "node", "id": "meter", "text": "meter", "note": "budgets with soft thresholds", "uses": ["pen", "timeline", "widgets"]}]},
+      {"type": "node", "id": "margin", "text": "margin", "children": [
+        {"type": "node", "id": "components", "text": "components", "note": "draws blocks", "uses": ["scene", "pen", "widgets", "parts"]},
+        {"type": "node", "id": "scene", "text": "scene", "note": "lays out the pane", "uses": ["components", "grid", "pen"]},
+        {"type": "node", "id": "app", "text": "app", "note": "the pane's loop", "uses": ["scene", "store"]},
+        {"type": "node", "id": "store", "text": "store", "note": "files and locks"}]}]},
 
-    {"type": "section", "id": "steps", "title": "The same links between todos", "note": "the node is a status glyph", "children": [
-      {"type": "todo", "id": "s-color", "text": "color", "status": "done"},
-      {"type": "todo", "id": "s-style", "text": "style", "status": "done", "after": ["s-color"]},
-      {"type": "todo", "id": "s-grid", "text": "grid", "status": "done", "after": ["s-color", "s-style"]},
-      {"type": "todo", "id": "s-widgets", "text": "widgets", "status": "doing", "after": ["s-grid", "s-style"]},
-      {"type": "todo", "id": "s-pen", "text": "pen", "after": ["s-grid", "s-widgets"]}
-    ]},
-
-    {"type": "section", "id": "hard", "title": "What a list of rows cannot say", "note": "a cycle, a link upward, a long name", "children": [
-      {"type": "table", "id": "cyc",
-       "columns": [{"key": "g", "kind": "graph"}, {"key": "name", "title": "Module", "kind": "id"}, {"key": "what", "title": "Note"}],
+    {"type": "section", "id": "stack", "title": "Stacked pull requests", "note": "lanes: a row follows the rows it names", "children": [
+      {"type": "table", "id": "prs",
+       "columns": [{"key": "g", "kind": "graph"}, {"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}],
        "children": [
-        {"type": "tr", "id": "c-app", "after": ["c-scene", "c-store"], "cells": {"name": "app", "what": "names two rows below it"}},
-        {"type": "tr", "id": "c-scene", "after": ["c-components"], "cells": {"name": "scene", "what": "uses components"}},
-        {"type": "tr", "id": "c-components", "after": ["c-scene"], "cells": {"name": "components", "what": "and components uses scene: a cycle"}},
-        {"type": "tr", "id": "c-store", "cells": {"name": "store::registry::owner_prefix_index", "what": "a long name beside the lanes"}},
-        {"type": "tr", "id": "c-self", "after": ["c-self", "c-gone"], "cells": {"name": "util", "what": "names itself and a row that is not here"}}
+        {"type": "tr", "id": "pr-3", "after": ["pr-2"], "cells": {"pr": "#3", "title": "Draw the graph block"}},
+        {"type": "tr", "id": "pr-2", "after": ["pr-1"], "cells": {"pr": "#2", "title": "Lay out the nodes"}},
+        {"type": "tr", "id": "pr-1", "cells": {"pr": "#1", "title": "Add the graph and node kinds"}}
       ]}
     ]}
   ]

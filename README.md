@@ -18,7 +18,7 @@ handler, a script following the log, or a session's hooks can act on.
 - **Boards.** `margin new` creates one, `margin add/set/rm/move` and `margin apply` change it,
   and every write is checked against a schema (`margin schema`). Plan steps, questions with
   options, claims you can strike, sections, text, tables, run strips, name badges, plots,
-  timelines, budget meters.
+  timelines, budget meters, code maps (a tree of parts with what each uses and is used by).
 - **A pane that only reads.** `margin view` watches the store and redraws; tabs show several
   boards (`margin view plan reviews`, `margin tab`); a detail panel shows the focused row in
   full. It runs nothing and opens nothing by itself.

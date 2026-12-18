@@ -3,6 +3,9 @@
 No component draws a diagram yet. This is the style for any diagram you type by hand (in a fence
 of a `margin doc`, in chat, in a commit message), so that every one reads the same way.
 
+A map of code (crates, modules, what uses what) is not a diagram to type: use a `graph` block
+(`margin help graphs`, "A graph block"), which draws it as a tree with counts at any width.
+
 - **Prefer a tree, a numbered flow or a table** when the shape allows; draw boxes only when the
   thing has edges a list cannot show.
 - **Fit the pane you write for.** A diagram wider than its pane wraps, and a wrapped diagram is

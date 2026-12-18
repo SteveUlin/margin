@@ -1,4 +1,4 @@
-# graphs: links between rows drawn as lanes (`after`); {{user}}'s steps (`owner`); steps that rest on claims (`rests_on`)
+# graphs: links between rows drawn as lanes (`after`); a map of parts with what uses what (the `graph` block); {{user}}'s steps (`owner`); steps that rest on claims (`rests_on`)
 
 **A row can name the rows it follows.** `"after": "id"` or `"after": ["id", "id"]` on a row names
 other rows of the same list, and the pane draws each link as a lane beside the rows. What a link
@@ -50,3 +50,39 @@ route around it: say "your step: t4", work on what doesn't depend on it, and pic
 claim's id; when {{user}} strikes A1, every open step resting on it turns red, and the strike
 reaches you with those steps listed. Re-plan them before doing them. State the assumption as a
 claim and link it whenever a step only makes sense if the claim holds.
+
+## A graph block
+
+**For a map of parts, use a `graph` block, not lanes**: a code base's crates, modules and files,
+and which uses which. Lanes cannot draw a link upward or a cycle, and a wide map at 44 columns
+becomes lines nobody can trace. A graph block draws no edges: it is a tree of what holds what,
+each row with two counts, and the focused part names its links.
+
+```json
+{"type": "graph", "id": "mods", "children": [
+  {"type": "node", "id": "vellum", "text": "vellum", "folded": true, "children": [
+    {"type": "node", "id": "color", "text": "color", "note": "RGB, blends, the palette's math"},
+    {"type": "node", "id": "style", "text": "style", "note": "fg, bg, attributes", "uses": ["color"]}]},
+  {"type": "node", "id": "margin", "text": "margin", "children": [
+    {"type": "node", "id": "components", "text": "components", "note": "draws blocks", "uses": ["scene", "style"]},
+    {"type": "node", "id": "scene", "text": "scene", "note": "lays out the pane", "uses": ["components"]}]}]}
+```
+
+- A `graph` holds only `node` blocks, and a `node` lives only in a graph or another node. Node
+  fields: `text` (its name, default the id), `note` (dim: what it is), `uses` (ids of nodes of the
+  same graph; an id that names none is ignored, as `after` does), `folded`, `tone`, `target`,
+  `detail`, `actions`. The graph takes `empty` and `actions`.
+- **Each row ends in two counts**: `→n`, the parts it uses, and `←n`, the parts that use it. The
+  biggest `←n` is the part everything leans on, the one riskiest to change. A legend over them
+  says so (from 34 cells).
+- **A folded node stands for everything inside it**: its counts are the parts outside it that
+  its members use, or that use a member, and its name is followed by how many it holds. A tree
+  that starts folded still says what leans on what.
+- **The focused node names its links**: a row `→ uses …` and a row `← used by …`, in document
+  order, three rows at most each; the rows those parts sit in are marked `→`, `←`, or `↔` for
+  both, at their left, or the folded row that holds them.
+- **A cycle** (two parts that use each other, or one that uses itself) marks its rows `↻`, and
+  the focused one says who it is in the cycle with.
+- Notes share one column; when the pane is too narrow to give them 12 cells, none is drawn. The
+  counts go last. At most 500 rows are drawn; a last row says how many more there are.
+- A node with children folds like a section: a click on its mark, enter, or the fold keys.

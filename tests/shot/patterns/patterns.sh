@@ -7,7 +7,7 @@
 #
 # pr-review.json    one pull request: findings, each with what is wrong, a diff and the comment to post
 # status.json       a status page for the person managing the AI: now, waits on you, next, worth knowing
-# code-graph.json   which module uses which, as lanes beside a table's rows and a section's todos
+# code-graph.json   which module uses which, as a graph block (a tree with counts), and stacked PRs as lanes
 #
 # For each fixture: NAME-100.png and NAME-44.png as the board opens, NAME-100-end.png and
 # NAME-44-end.png with the focus moved to the last row (G), which is also how a focused row looks.
