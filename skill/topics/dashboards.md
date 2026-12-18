@@ -203,7 +203,8 @@ margin hints reviews "enter  open the pull request" "merge queue freezes Fri 3pm
 
 ## Components
 
-Every block takes `type` and `id`, and `expires` (below). `margin schema` prints every field;
+Every block takes `type` and `id`, and `expires`, `as_of`, `stale_after` and `expires_after`
+(below). `margin schema` prints every field;
 these are the ones a dashboard uses. `tone` values: `green ok yellow warn red bad orange changed blue claude aqua purple
 you grey dim fg`.
 
@@ -218,6 +219,27 @@ progress, an incident, a host's last check), so stale ones clear themselves:
 ```json
 {"type": "row", "id": "web1", "text": "web1 deploying", "glyph": "spin", "expires": "2026-12-01T10:30:00Z"}
 ```
+
+**A block can say how long it stays true: `as_of`, `stale_after`, `expires_after`**, on any
+kind. `as_of` is when what the block says was last known true: an RFC 3339 time, or `now`,
+which margin replaces with the time of the write before it stores the block. `stale_after` is a
+length (`90s`, `10m`, `2h`, `1d`): once the clock passes `as_of` plus it, the block is stale,
+still drawn but grey (a red cross and a green tick alike), still and on one line, with its age
+at the right end (`◷ 47m`); its section's header counts it (`◷ 2 stale`, before `+N expired`),
+a section whose blocks are all stale folds itself to one grey row (`◷ stale · 3h`), and the
+status bar says `◷ N stale`. `expires_after` is a length after `as_of` past which the block
+expires exactly as at `expires` (with both, the earlier wins). Each of the three is taken from
+the nearest block around it that sets it, so one pair on a section covers its rows. A length
+with no `as_of` on the block or around it is refused. The recipe for a fact from a writer that
+may die:
+
+```json
+{"type": "section", "id": "agent-3", "title": "agent 3", "as_of": "now", "stale_after": "10m", "expires_after": "1h", "children": [
+  {"type": "row", "id": "agent-3-step", "glyph": "spin", "text": "running the tests"}]}
+```
+
+Write `now` only on what you just checked: re-sending an old fact with `now` makes it look
+fresh. To say "checked again, still true", write it again: `margin set <id> as_of now`.
 
 **rule**: a dim line, with an optional label at the left. A break between parts.
 
