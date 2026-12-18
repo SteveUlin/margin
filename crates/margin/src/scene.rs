@@ -105,8 +105,8 @@ struct CellOf {
     idx: usize,
     /// The item is the cell's own block (its first row), not one inside it.
     root: bool,
-    /// The block may pair: nothing in it the plan stacks (rule 3 for a board edited by hand,
-    /// and a bordered section until cards pair).
+    /// The block may pair: nothing in it that rule 3 refuses (a board edited by hand may hold
+    /// one; that block stacks).
     ok: bool,
 }
 
@@ -980,12 +980,9 @@ impl Scene {
                     cells_in(&b.children, depth + 1, view, out);
                     continue;
                 }
-                // a board edited by hand may hold what rule 3 refuses: that block stacks. So does
-                // one holding a bordered section, until cards pair
+                // a board edited by hand may hold what rule 3 refuses: that block stacks
                 let mut ok = true;
-                walk(&b.children, &mut |x, _, _| {
-                    ok &= !crate::doc::NOT_IN_COLUMNS.contains(&x.kind.as_str()) && !(x.kind == "section" && components::boxed(x));
-                });
+                walk(&b.children, &mut |x, _, _| ok &= !crate::doc::NOT_IN_COLUMNS.contains(&x.kind.as_str()));
                 let min =
                     b.num("min").map(|m| m.clamp(crate::doc::COLUMNS_MIN.0, crate::doc::COLUMNS_MIN.1) as u16).unwrap_or(crate::doc::COLUMNS_MIN.2);
                 for (idx, c) in b.children.iter().enumerate() {
@@ -1481,6 +1478,17 @@ impl Scene {
             // line up, and the row takes the blank row above it a section there would have had
             // (rule 6)
             let cell_first = track.is_some() && cell.as_ref().is_some_and(|c| c.root);
+            // an open box stands a row apart from whatever is drawn above it, except right
+            // under its parent's header (the header leads into it), after a folded box (folded
+            // boxes stack tight, and the folded one ends in its own border) and as the first
+            // item of the board
+            let under_parent = inp
+                .doc
+                .find(&prev_id)
+                .map(|pb| pb.kind == "section" && crate::doc::cells_of(&pb.children).iter().any(|c| c.id == it.id))
+                .unwrap_or(false);
+            let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
+            let open_gap = after_folded == Some(false) && !under_parent;
             let mut item_y = y;
             if let (Some(t), Some(c)) = (&track, &cell) {
                 let row = c.idx / 2;
@@ -1490,10 +1498,15 @@ impl Scene {
                     }
                     let first = row == 0 && (first_top || first_in_box);
                     let roots = inp.doc.find(&c.col).map(|b| &b.children[(2 * row).min(b.children.len())..(2 * row + 2).min(b.children.len())]);
-                    let gap = roots
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|b| b.kind == "section" && !first && b.s("variant") != "quiet" && !(c.depth > t.base && is_folded(&b.id)));
+                    // a card there would stand a row apart (`open_gap`) unless folded, as folded
+                    // cards stack tight; a plain header unless first, quiet, or a folded nested one
+                    let gap = roots.unwrap_or(&[]).iter().any(|b| match b.kind.as_str() {
+                        "section" if components::boxed(b) => {
+                            open_gap && (!is_folded(&b.id) || !Scene::fold_of(inp.view, inp.state, &HashSet::new(), b))
+                        }
+                        "section" => !first && b.s("variant") != "quiet" && !(c.depth > t.base && is_folded(&b.id)),
+                        _ => false,
+                    });
                     y += gap as i32;
                     open = Some(Open { col: c.col.clone(), row, end: [y, y], spans: t.spans, outer: t.outer.clone() });
                 }
@@ -1505,17 +1518,7 @@ impl Scene {
             if let Some(t) = &track {
                 tracks.insert(it.id.clone(), t.spans[t.side]);
             }
-            // an open box stands a row apart from whatever is drawn above it, except right
-            // under its parent's header (the header leads into it), after a folded box (folded
-            // boxes stack tight, and the folded one ends in its own border) and as the first
-            // item of the board
-            let under_parent = inp
-                .doc
-                .find(&prev_id)
-                .map(|pb| pb.kind == "section" && crate::doc::cells_of(&pb.children).iter().any(|c| c.id == it.id))
-                .unwrap_or(false);
-            let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
-            let box_gap = after_folded == Some(false) && !under_parent && !cell_first;
+            let box_gap = open_gap && !cell_first;
             prev_id.clone_from(&it.id);
             if boxed {
                 insets.insert(it.id.clone(), (ox, cw));
@@ -7807,7 +7810,7 @@ mod tests {
                 if from > 0 || !sc.tracks.values().any(|&(f2, _)| f2 > to) {
                     continue;
                 }
-                let x0 = sc.insets[id].0 + sc.insets[id].1;
+                let x0 = to;
                 for r in 0..h as i32 {
                     let y = sc.view_top as i32 + y0 + r - sc.scroll;
                     if y < sc.view_top as i32 || y >= (sc.view_top + sc.view_h) as i32 {
@@ -7825,5 +7828,54 @@ mod tests {
             }
         }
         assert!(paired > 500, "the boards paired: {paired} items in columns");
+    }
+
+    /// Two cards as the cells of a `columns` block: each a closed box in its own column, its
+    /// four sides drawn, the shorter one closing under its last row while the taller runs on;
+    /// and each folds to its two rows in its column while the other holds still.
+    #[test]
+    fn two_cards_side_by_side_each_close_on_four_sides() {
+        let doc = cols_doc(json!({"id": "k", "rev": 1, "title": "k", "blocks": [
+            {"type": "row", "id": "lead", "text": "before"},
+            {"type": "columns", "id": "c", "children": [
+                {"type": "section", "id": "A", "title": "Running", "variant": "card", "children": [
+                    {"type": "row", "id": "a1", "text": "tables: rewriting the width solver"},
+                    {"type": "row", "id": "a2", "text": "fold: shooting folded sections"}]},
+                {"type": "section", "id": "B", "title": "Waits on you", "variant": "card", "children": [
+                    {"type": "row", "id": "b1", "text": "tables wants to run tools/gallery"}]}]},
+            {"type": "row", "id": "T", "text": "after"}]}));
+        // the box of card `id`: its corners' columns, its top and bottom rows; and that its sides
+        // stand on every row between
+        let check = |sc: &Scene, g: &Grid, id: &str, from: u16, to: u16| -> (u16, u16) {
+            let top = screen_y(sc, id) + sc.item_pos[id].1 - 1;
+            let bottom = screen_y(sc, &format!("~end-{id}"));
+            let left = (from..to).find(|&x| sym_at(g, x, top) == "╭").unwrap_or_else(|| panic!("{id}: no top-left corner\n{}", g.to_text()));
+            let right = (from..to).rev().find(|&x| sym_at(g, x, top) == "╮").unwrap_or_else(|| panic!("{id}: no top-right corner\n{}", g.to_text()));
+            assert_eq!((sym_at(g, left, bottom), sym_at(g, right, bottom)), ("╰".into(), "╯".into()), "{id}\n{}", g.to_text());
+            for y in top + 1..bottom {
+                assert_eq!((sym_at(g, left, y), sym_at(g, right, y)), ("│".into(), "│".into()), "{id} row {y}\n{}", g.to_text());
+            }
+            (top, bottom)
+        };
+        let mut sc = Scene::new(&Config::default());
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 80, 40);
+        assert_eq!(sc.insets.get("A").map(|i| i.0), Some(0), "{}", f.grid.to_text());
+        assert_eq!(sc.insets.get("B").map(|i| i.0), Some(40));
+        let (at, ab) = check(&sc, &f.grid, "A", 1, 1 + 38);
+        let (bt, bb) = check(&sc, &f.grid, "B", 1 + 40, 79);
+        assert_eq!(at, bt, "both top borders on one line");
+        assert!(bb < ab, "the shorter card closes under its own last row");
+        assert_eq!(sc.item_pos["T"].0, sc.item_pos["~end-A"].0 + 1, "the next block under the taller");
+        assert_eq!(sc.item_pos["A"].0, sc.item_pos["lead"].0 + 1 + 1, "an open box stands a row apart from the row above it");
+        // folded, A is its two borders in its column; B holds still
+        let mut view = View::default();
+        view.folds.insert("A".into(), true);
+        let b = (sc.item_pos["B"], sc.item_pos["b1"]);
+        let mut sc = Scene::new(&Config::default());
+        let f = cols_frame(&mut sc, &doc, &view, 0.0, 80, 40);
+        let (at, ab) = check(&sc, &f.grid, "A", 1, 1 + 38);
+        assert_eq!(ab, at + 1, "folded: two rows\n{}", f.grid.to_text());
+        assert_eq!((sc.item_pos["B"], sc.item_pos["b1"]), b, "B held still");
+        check(&sc, &f.grid, "B", 1 + 40, 79);
     }
 }
