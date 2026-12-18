@@ -908,6 +908,18 @@ fn cursor_key(name: &str) -> String {
     }
 }
 
+/// Put `at` (the write's time) in place of every `"as_of": "now"` in `bs` and their children:
+/// what `now` means is the moment the block reached disk, and no stored file holds the word.
+/// The two functions that write a board's blocks (`save_doc_locked`, `write_owned`) call it.
+fn stamp_now(bs: &mut [crate::doc::Block], at: &str) {
+    for b in bs {
+        if b.f.get("as_of").and_then(|v| v.as_str()) == Some("now") {
+            b.f.insert("as_of".into(), Value::String(at.to_string()));
+        }
+        stamp_now(&mut b.children, at);
+    }
+}
+
 /// A session id as a file name (the same mapping link.rs, wake.rs and recap.rs use).
 fn session_key(session: &str) -> String {
     session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
@@ -1160,7 +1172,10 @@ impl Store {
     /// the write that must be on disk before doc.json gives up the same rows.
     fn write_owned(&self, a: &str, c: &Claim, o: &Owned, durable: bool) -> Result<(), String> {
         let p = self.owned_path(a, c);
-        let data = serde_json::to_string_pretty(o).unwrap();
+        // `as_of: now` is the moment of this write, never a word on disk
+        let mut o = o.clone();
+        o.blocks.iter_mut().for_each(|e| stamp_now(std::slice::from_mut(&mut e.block), &self.stamp()));
+        let data = serde_json::to_string_pretty(&o).unwrap();
         if durable { write_durable(&p, data.as_bytes()) } else { write_atomic(&p, data.as_bytes()) }.map_err(|e| format!("{}: {e}", p.display()))
     }
 
@@ -1340,6 +1355,7 @@ impl Store {
         d.rev = old.map(|o| o.rev).unwrap_or(0) + 1;
         d.updated = self.stamp();
         d.by = by.to_string();
+        stamp_now(&mut d.blocks, &d.updated);
         d.owned.clear();
         if let (true, Ok(s)) = (by == "claude", std::env::var("CLAUDE_CODE_SESSION_ID")) {
             if !d.sessions.contains(&s) {
@@ -3246,6 +3262,59 @@ pub mod tests {
         s.add_owner(owner("queue", "dash", "q")).unwrap();
         s.add_owner(owner("ci", "dash", "ci")).unwrap();
         s
+    }
+
+    /// `"as_of": "now"` is the moment of the write: the store stamps its clock in its place
+    /// wherever blocks reach disk, on every write path (a whole document, a patch's add and set,
+    /// an owner's write, a handler's), so no stored file holds the word.
+    #[test]
+    fn now_is_stamped_on_every_write_path() {
+        let mut s = dash();
+        let t = "2026-12-01T09:20:00Z";
+        s.now = crate::util::parse_rfc3339(t);
+        let fresh: Doc = serde_json::from_value(json!({"id": "fresh", "title": "F", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "as_of": "now", "stale_after": "10m", "children": [
+                {"type": "row", "id": "r", "text": "r", "as_of": "now"}]}]}))
+        .unwrap();
+        s.put(fresh, None).unwrap();
+        s.patch("dash", &line(json!({"type": "row", "id": "p-1", "text": "added", "parent": "top", "as_of": "now", "stale_after": "10m"})), None)
+            .unwrap();
+        s.patch("dash", &[Op::Set { id: "intro".into(), field: "as_of".into(), value: json!("now") }], None).unwrap();
+        s.apply_as(
+            "dash",
+            "queue",
+            &line(json!({"type": "tr", "id": "q-1", "parent": "jobs", "cells": {"name": "x"}, "as_of": "now", "expires_after": "1h"})),
+        )
+        .unwrap();
+        let w = Writer::Named { by: "handler:fetch".into(), owns: "f".into() };
+        let (_, errs) =
+            s.handler_commit("dash", &[line(json!({"type": "row", "id": "f-1", "text": "fetched", "parent": "top", "as_of": "now"}))], &w, &[], None);
+        assert_eq!(errs, Vec::<String>::new());
+        let d = s.load("dash").unwrap();
+        for id in ["intro", "p-1", "q-1", "f-1"] {
+            assert_eq!(d.find(id).unwrap().s("as_of"), t, "{id}");
+        }
+        let f = s.load("fresh").unwrap();
+        for id in ["s", "r"] {
+            assert_eq!(f.find(id).unwrap().s("as_of"), t, "{id}");
+        }
+        fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    files(&p, out)
+                } else {
+                    out.push(p)
+                }
+            }
+        }
+        let mut all = Vec::new();
+        files(&s.dir(), &mut all);
+        assert!(all.len() > 3, "{all:?}");
+        for p in all {
+            let text = fs::read_to_string(&p).unwrap_or_default();
+            assert!(!text.contains("\"as_of\": \"now\"") && !text.contains("\"as_of\":\"now\""), "{}:\n{text}", p.display());
+        }
     }
 
     /// An owner's write lands in the owner's file and nowhere else: doc.json keeps its bytes,
