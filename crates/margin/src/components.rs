@@ -2209,6 +2209,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "span" => crate::timeline::draw_span(),
         "meter" => crate::meter::draw(cx, b, w, ind),
         "diff" => crate::diffblock::draw(cx, b, w, ind),
+        // no row of its own: the scene lays out its cells (scene.rs, `Scene::flatten`); a caller
+        // that asks anyway gets nothing to draw
+        "columns" => Drawn::default(),
         k => {
             let mut g = Grid::new(w, 1);
             let a = g.area();

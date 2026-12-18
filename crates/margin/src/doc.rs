@@ -167,6 +167,8 @@ pub const SCHEMA: &[Kind] = &[
         fields: &[("empty", Ty::Text, "shown while it has no nodes"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "node", about: "one part of a graph, only inside a graph or another node; its children are the parts it contains (a crate's modules, a module's files)", children: true, action: "fold (a node with children: click its mark, or the keys a section folds with); open (enter, when it has a target)",
         fields: &[("text", Ty::Text, "its name (default: the id)"), ("note", Ty::Text, "dim: what it is, in one column for the whole graph, cut when the pane is narrow"), ("uses", Ty::List, "ids of the nodes of the same graph it depends on; an id that names none is ignored. A folded node counts for everything inside it"), ("folded", Ty::Bool, "starts folded: its children are hidden and its row stands for them"), ("tone", Ty::Enum(TONES), "the name's color"), ("target", Ty::Text, "URL or mg: token, opened on enter"), ("detail", Ty::Text, "longer text about the part, shown in the detail panel (d)"), ("actions", Ty::Any, ACTIONS_NOTE)] },
+    Kind { name: "columns", about: "two columns side by side: its children are the cells, in reading order, filled left then right, row by row (each row as tall as its taller cell). Side by side only where each column can be at least min cells wide and it has two cells; otherwise it draws exactly as its children written in its place. A cell is a text bullet todo progress timer status claim decided link row rule runs plot meter code or image block, or a section holding those; a table tabs timeline diff question graph or columns anywhere inside it is refused", children: true, action: "",
+        fields: &[("min", Ty::Num, "the narrowest a column may be, in cells: 8 to 200 (default 36). Short facts (a status, a timer, a one-line row) still read at 18, which pairs them in a 44-column pane; lists and sections keep the default, and stack there")] },
 ];
 
 /// The fields of the document itself: the envelope a whole-document `margin apply` takes
@@ -772,10 +774,44 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
             check_runs(v, &format!("{}: runs values", b.id))?;
         }
     }
+    if b.kind == "columns" {
+        check_columns_block(b)?;
+    }
     crate::timeline::check(b, parent)?;
     crate::meter::check(b)?;
     check_binding(b)?;
     b.children.iter().try_for_each(|c| check_under(c, Some(b)))
+}
+
+/// The kinds a `columns` block refuses anywhere inside it: each keeps a held header, a typed
+/// entry sized to the pane, or a side-by-side form of its own, none of which fits a column.
+pub const NOT_IN_COLUMNS: &[&str] = &["table", "tabs", "timeline", "diff", "question", "graph", "columns"];
+
+/// The smallest and largest `min` a `columns` block takes, and the one it has unwritten.
+pub const COLUMNS_MIN: (f64, f64, u16) = (8.0, 200.0, 36);
+
+/// A `columns` block: its `min` in range, and no kind of `NOT_IN_COLUMNS` among its
+/// descendants. Called by `check_under` on the block, and for the whole board after every op
+/// (`Doc::check_columns`), since an op that adds under a section inside the block shows
+/// `check_under` that section only.
+fn check_columns_block(b: &Block) -> Result<(), String> {
+    if let Some(v) = b.f.get("min").filter(|v| !v.is_null()) {
+        let (lo, hi, _) = COLUMNS_MIN;
+        let ok = v.as_f64().is_some_and(|n| n.fract() == 0.0 && (lo..=hi).contains(&n));
+        if !ok {
+            return Err(format!("{}: columns min {v}: a whole number of cells from {lo} to {hi}", b.id));
+        }
+    }
+    let mut err = None;
+    walk(&b.children, &mut |c, _, _| {
+        if err.is_none() && NOT_IN_COLUMNS.contains(&c.kind.as_str()) {
+            err = Some(format!(
+                "{}: a {} can't be inside columns {:?}: it keeps a header, an entry or a side-by-side form of its own; put it before or after the columns block",
+                c.id, c.kind, b.id
+            ));
+        }
+    });
+    err.map_or(Ok(()), Err)
 }
 
 /// A component's binding to a dataset (data.rs): the name is a dataset's name, and the fields
@@ -1093,14 +1129,16 @@ pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<S
         return None;
     }
     let gone = |b: &Block| ids.contains(&b.id);
+    // `parent`: the block that counts what this list loses. A `columns` block has no header to
+    // say so, so the block around it counts its cells (rule 11)
     fn prune(bs: &mut Vec<Block>, gone: &dyn Fn(&Block) -> bool, parent: &str, lost: &mut std::collections::HashMap<String, usize>) {
         let before = bs.len();
         bs.retain(|b| !gone(b));
         if bs.len() < before && !parent.is_empty() {
-            lost.insert(parent.to_string(), before - bs.len());
+            *lost.entry(parent.to_string()).or_default() += before - bs.len();
         }
         for b in bs.iter_mut() {
-            let id = b.id.clone();
+            let id = if b.kind == "columns" { parent.to_string() } else { b.id.clone() };
             prune(&mut b.children, gone, &id, lost);
         }
     }
@@ -1511,8 +1549,22 @@ impl Doc {
             }
         }
         self.normalize()?;
+        // after the op, over the whole board: what a `columns` block holds, wherever the op put it
+        self.check_columns()?;
         // after the op: an `as_of` removed from a section is checked against the rows that relied on it
         self.check_freshness()
+    }
+
+    /// Rule 3 of `columns` over the whole board: an op that adds or moves a block under a
+    /// section inside a `columns` block shows `check_under` the section only.
+    pub fn check_columns(&self) -> Result<(), String> {
+        let mut err = None;
+        walk(&self.blocks, &mut |b, _, _| {
+            if err.is_none() && b.kind == "columns" {
+                err = check_columns_block(b).err();
+            }
+        });
+        err.map_or(Ok(()), Err)
     }
 
     /// Rule 3 of `stale_after`: a `stale_after` or `expires_after` that resolves no `as_of` (on
@@ -2236,5 +2288,106 @@ mod tests {
         };
         assert_eq!(row("2026-12-01T09:00:00Z", "10m").hash(), row("2026-12-01T10:00:00Z", "10m").hash());
         assert_ne!(row("2026-12-01T09:00:00Z", "10m").hash(), row("2026-12-01T09:00:00Z", "20m").hash());
+    }
+
+    // ------------------------------------------------------------ columns
+
+    fn columns(min: Value, cells: Value) -> Block {
+        let mut v = json!({"type": "columns", "id": "cols", "children": cells});
+        if !min.is_null() {
+            v["min"] = min;
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// A `columns` block holds cells, any kind of rule 3, and one field, `min`: a number from
+    /// 8 to 200, the narrowest a column may be. `margin schema` lists it.
+    #[test]
+    fn columns_take_cells_and_a_least_width() {
+        let cells = json!([
+            {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+            {"type": "row", "id": "prs", "glyph": "you", "text": "PRs", "aside": "2 need you"},
+            {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"},
+            {"type": "section", "id": "run", "title": "Running", "children": [{"type": "row", "id": "r1", "text": "a"}]}]);
+        check_block(&columns(Value::Null, cells.clone())).unwrap();
+        for ok in [json!(8), json!(18), json!(36), json!(200)] {
+            check_block(&columns(ok.clone(), cells.clone())).unwrap_or_else(|e| panic!("min {ok}: {e}"));
+        }
+        for bad in [json!(7), json!(201), json!(0), json!(-3), json!(18.5)] {
+            let e = check_block(&columns(bad.clone(), cells.clone())).unwrap_err();
+            assert!(e.contains("cols:") && e.contains("min") && e.contains("8") && e.contains("200"), "min {bad}: {e}");
+        }
+        assert!(check_block(&columns(json!("18"), cells.clone())).unwrap_err().contains("must be number"));
+        check_block(&columns(Value::Null, json!([]))).unwrap();
+        let s = schema_text(Some("columns")).unwrap();
+        assert!(s.contains("min") && s.contains("36"), "{s}");
+    }
+
+    /// Rule 3: a table (and a tabs, a timeline, a diff, a question, a graph, another columns)
+    /// is refused anywhere inside `columns`, its kind named, on every path a write takes: a whole
+    /// document, an add into the block, an add into a section inside it, a move into it, and a
+    /// replace of a section inside it.
+    #[test]
+    fn a_table_anywhere_inside_columns_is_refused_on_every_write_path() {
+        let block = |v: Value| -> Block { serde_json::from_value(v).unwrap() };
+        let table = || json!({"type": "table", "id": "tb", "columns": [{"key": "a"}]});
+        let refused = [
+            table(),
+            json!({"type": "tabs", "id": "tb", "children": [{"type": "section", "id": "s9", "title": "x"}]}),
+            json!({"type": "timeline", "id": "tb"}),
+            json!({"type": "diff", "id": "tb", "path": "a.rs", "text": "-a\n+b"}),
+            json!({"type": "question", "id": "tb", "text": "?", "options": ["a", "b"]}),
+            json!({"type": "graph", "id": "tb"}),
+            json!({"type": "columns", "id": "tb"}),
+        ];
+        // a whole document: directly a cell, and inside a section that is a cell
+        for k in &refused {
+            let kind = k["type"].as_str().unwrap();
+            let direct = check_block(&columns(Value::Null, json!([k]))).unwrap_err();
+            assert!(direct.contains("tb:") && direct.contains(kind) && direct.contains("columns"), "{kind}: {direct}");
+            let nested = check_block(&columns(Value::Null, json!([{"type": "section", "id": "s", "title": "S", "children": [k]}]))).unwrap_err();
+            assert!(nested.contains(kind) && nested.contains("columns"), "{kind} in a section: {nested}");
+        }
+        let mut d: Doc = serde_json::from_value(json!({"id": "b", "title": "t", "blocks": [
+            {"type": "columns", "id": "cols", "children": [
+                {"type": "section", "id": "s", "title": "S", "children": [{"type": "row", "id": "r", "text": "r"}]}]},
+            {"type": "section", "id": "out", "title": "Out", "children": [table()]}]}))
+        .unwrap();
+        d.normalize().unwrap();
+        let t = || block(json!({"type": "table", "id": "t2", "columns": [{"key": "a"}]}));
+        // add into the block
+        let e = d.clone().apply(&Op::Add { parent: Some("cols".into()), block: t(), before: None, after: None }).unwrap_err();
+        assert!(e.contains("table") && e.contains("columns"), "{e}");
+        // add into a section inside it
+        let e = d.clone().apply(&Op::Add { parent: Some("s".into()), block: t(), before: None, after: None }).unwrap_err();
+        assert!(e.contains("table") && e.contains("columns"), "{e}");
+        // move into it: by parent, and beside a block inside it
+        let e = d.clone().apply(&Op::Move { id: "tb".into(), before: None, after: None, parent: Some("s".into()) }).unwrap_err();
+        assert!(e.contains("table") && e.contains("columns"), "{e}");
+        let e = d.clone().apply(&Op::Move { id: "tb".into(), before: Some("r".into()), after: None, parent: None }).unwrap_err();
+        assert!(e.contains("table") && e.contains("columns"), "{e}");
+        // replace the section inside it with one that holds a table
+        let s = block(json!({"type": "section", "id": "s", "title": "S", "children": [{"type": "table", "id": "t2", "columns": [{"key": "a"}]}]}));
+        let e = d.clone().apply(&Op::Replace { block: s, parent: None }).unwrap_err();
+        assert!(e.contains("table") && e.contains("columns"), "{e}");
+        // a section holding a table moved in whole is refused too; what may be a cell lands
+        assert!(d.clone().apply(&Op::Move { id: "out".into(), before: None, after: None, parent: Some("cols".into()) }).is_err());
+        d.apply(&Op::Add { parent: Some("s".into()), block: todo("t5"), before: None, after: None }).unwrap();
+    }
+
+    /// Rule 11: a cell that expires is counted on the nearest section around its `columns`
+    /// block, which has no header to say so.
+    #[test]
+    fn a_cell_that_expires_is_counted_on_the_section_around_its_columns() {
+        let d: Doc = serde_json::from_value(json!({"id": "b", "title": "t", "blocks": [
+            {"type": "section", "id": "s", "title": "S", "children": [
+                {"type": "columns", "id": "cols", "children": [
+                    {"type": "row", "id": "a", "text": "a", "expires": "2026-12-01T09:00:00Z"},
+                    {"type": "row", "id": "b", "text": "b"}]}]}]}))
+        .unwrap();
+        let (out, lost) = unexpired(&d, at("2026-12-01T10:00:00Z")).unwrap();
+        assert_eq!(out.ids(), ["s", "cols", "b"]);
+        assert_eq!(lost.get("s"), Some(&1), "{lost:?}");
+        assert!(!lost.contains_key("cols"));
     }
 }
