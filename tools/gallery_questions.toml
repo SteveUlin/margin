@@ -251,3 +251,23 @@ key = "b"
 label = "Hide it, and count it in its section's header"
 note = "A cleaner page, but stale and expired become one state, and what the writer last said is gone from sight. Pictured with the expired count's words."
 pictures = ["tests/shot/questions/Q9.b.margin.board--stale--wide.png", "tests/shot/questions/Q9.b.margin.board--stale--narrow.png"]
+
+[[question]]
+id = "Q10"
+ask = "Two columns in a narrow pane: only when the author says the content is short, with min, or always from 44 columns up?"
+why = "Every columns block in a pane of 44 to 75 columns; a wide pane pairs either way."
+applied = "a"
+status = "open"
+where = "crates/margin/src/doc.rs: COLUMNS_MIN (the default min, 36); scene.rs: Scene::frame, the columns track"
+
+[[question.option]]
+key = "a"
+label = "Only when the author sets a small min (default 36 cells a column)"
+note = "Short facts pair in a narrow pane; sections and cards stack there, their text whole."
+pictures = ["margin.board--columns--narrow", "margin.board--columns--wide"]
+
+[[question.option]]
+key = "b"
+label = "Always from 44 columns up (default 21 cells a column)"
+note = "More fits in view, but rows of ordinary length end in an ellipsis. Pictured with the default min at 21."
+pictures = ["tests/shot/questions/Q10.b.margin.board--columns--narrow.png"]
