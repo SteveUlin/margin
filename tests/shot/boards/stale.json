@@ -1,0 +1,27 @@
+{
+  "title": "Agent watch",
+  "purpose": "What the workers last said, and how old each fact is",
+  "blocks": [
+    {"type": "section", "id": "tables", "title": "tables", "children": [
+      {"type": "row", "id": "t-now", "glyph": "spin", "text": "Rewriting the width solver", "as_of": "now", "stale_after": "10m"},
+      {"type": "status", "id": "t-ci", "text": "specs", "state": "pass", "result": "5 of 5", "as_of": "2026-12-01T09:20:00Z", "stale_after": "30m"},
+      {"type": "row", "id": "t-old", "glyph": "fail", "text": "tools/check --shots failed on a 1 px row", "aside": "exit 3",
+       "as_of": "2026-12-01T09:55:00Z", "stale_after": "5m", "expires_after": "30m"}
+    ]},
+    {"type": "section", "id": "gallery", "title": "gallery", "as_of": "2026-12-01T07:02:00Z", "stale_after": "1h", "children": [
+      {"type": "row", "id": "g-1", "glyph": "spin", "text": "Shooting the gallery pages"}
+    ]},
+    {"type": "section", "id": "build", "title": "build", "note": "checked just now", "as_of": "now", "stale_after": "1h", "children": [
+      {"type": "status", "id": "b-fmt", "text": "fmt", "state": "pass", "result": "ok"},
+      {"type": "status", "id": "b-clippy", "text": "clippy", "state": "fail", "result": "2 warnings"}
+    ]},
+    {"type": "table", "id": "jobs", "columns": [{"key": "job", "title": "Job"}, {"key": "state", "title": "State", "kind": "pill"}, {"key": "took", "title": "Took", "align": "right"}],
+     "children": [
+      {"type": "tr", "id": "j-1", "cells": {"job": "nightly shots", "state": "running", "took": "4m"}, "as_of": "now", "stale_after": "15m"},
+      {"type": "tr", "id": "j-2", "cells": {"job": "bench", "state": "failed", "took": "12m"}, "as_of": "2026-12-01T09:10:00Z", "stale_after": "20m"}
+    ]},
+    {"type": "section", "id": "reviewer", "title": "reviewer", "variant": "card", "as_of": "2026-12-01T08:40:00Z", "stale_after": "30m", "children": [
+      {"type": "row", "id": "r-1", "glyph": "you", "text": "Waiting on the reviewer's verdict"}
+    ]}
+  ]
+}
