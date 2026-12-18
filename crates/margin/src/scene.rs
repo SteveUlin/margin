@@ -85,6 +85,29 @@ enum Kind {
     AgentGroup(usize),
     AgentRow(usize, usize),
     Orphan(String),
+    /// The rows beside a side-by-side `columns` block's shorter cell, inside the boxes around
+    /// the block: their sides only, so a card around the block stays closed.
+    Pad,
+}
+
+/// Two blank cells between the columns of a `columns` block, and nothing in them (rule 5).
+const COLUMNS_GAP: u16 = 2;
+
+/// Which cell of which `columns` block an item belongs to (`Scene::flatten`).
+#[derive(Clone, Debug)]
+struct CellOf {
+    /// The `columns` block's id, its depth, its `min`, and how many cells it draws.
+    col: String,
+    depth: usize,
+    min: u16,
+    n: usize,
+    /// The cell's place among them: row `idx / 2`, left when even.
+    idx: usize,
+    /// The item is the cell's own block (its first row), not one inside it.
+    root: bool,
+    /// The block may pair: nothing in it the plan stacks (rule 3 for a board edited by hand,
+    /// and a bordered section until cards pair).
+    ok: bool,
 }
 
 #[derive(Clone)]
@@ -99,7 +122,14 @@ struct Item {
 /// box's inside less a blank cell each side), the depth that box's content starts at, and each
 /// box's id with its first and last column.
 fn box_place(chain: &[(String, usize)], iw: u16) -> (u16, u16, usize, Vec<(&str, u16, u16)>) {
-    let (mut ox, mut cw, mut base) = (0u16, iw, 0usize);
+    box_place_in(chain, 0, iw, 0)
+}
+
+/// `box_place` from a start rectangle: the boxes of `chain` nest inside columns `[ox, ox + cw)`,
+/// whose content starts at depth `base`. A column of a `columns` block is such a start: the
+/// boxes outside the block place it, the boxes inside its cell continue from the column.
+fn box_place_in(chain: &[(String, usize)], ox: u16, cw: u16, base: usize) -> (u16, u16, usize, Vec<(&str, u16, u16)>) {
+    let (mut ox, mut cw, mut base) = (ox, cw, base);
     let mut around = Vec::new();
     for (sid, sdepth) in chain {
         let (bx, bw) = components::section_box(cw, sdepth.saturating_sub(base));
@@ -487,6 +517,15 @@ pub struct Scene {
     /// The bordered sections each listed block sits in (and each box's own bottom row, under
     /// `~end-<id>`), outermost first, each with its depth: what `flatten` found this frame.
     boxes: HashMap<String, Vec<(String, usize)>>,
+    /// Where each item inside a bordered section or a column of a `columns` block sits in the
+    /// item grid this frame: its first column and its width. An item not listed spans the grid.
+    insets: HashMap<String, (u16, u16)>,
+    /// The columns an item of a side-by-side `columns` block may paint this frame, in the item
+    /// grid: `[from, to)`, its column with the boxes around the block. Not listed: the whole row.
+    tracks: HashMap<String, (u16, u16)>,
+    /// The cell of a `columns` block each listed block sits in (and a bordered section's bottom
+    /// row inside one, under `~end-<id>`): what `flatten` found this frame.
+    cells: HashMap<String, CellOf>,
     /// Finished subagents sulin opened again (a finished tracker collapses to its result).
     pub agents_open: HashSet<String>,
     /// Toasts to draw, each with how much of its time is left (toast.rs; the app runs the clock).
@@ -611,6 +650,9 @@ impl Scene {
             agents_title: String::new(),
             agents_folded: None,
             boxes: HashMap::new(),
+            insets: HashMap::new(),
+            tracks: HashMap::new(),
+            cells: HashMap::new(),
             agents_open: HashSet::new(),
             toasts: Vec::new(),
             item_pos: HashMap::new(),
@@ -924,6 +966,42 @@ impl Scene {
         }
         boxed_in(&doc.blocks, 0, view, &mut Vec::new(), &mut boxes);
         self.boxes = boxes;
+        // the cell of a `columns` block each block sits in: every block of a cell, the cell's
+        // own block first, at the depth the block has (it adds none)
+        fn cells_in(bs: &[Block], depth: usize, view: &View, out: &mut HashMap<String, CellOf>) {
+            for b in bs {
+                if b.kind == "tabs" {
+                    if let Some(on) = subtab_active(b, view) {
+                        cells_in(&on.children, depth + 1, view, out);
+                    }
+                    continue;
+                }
+                if b.kind != "columns" {
+                    cells_in(&b.children, depth + 1, view, out);
+                    continue;
+                }
+                // a board edited by hand may hold what rule 3 refuses: that block stacks. So does
+                // one holding a bordered section, until cards pair
+                let mut ok = true;
+                walk(&b.children, &mut |x, _, _| {
+                    ok &= !crate::doc::NOT_IN_COLUMNS.contains(&x.kind.as_str()) && !(x.kind == "section" && components::boxed(x));
+                });
+                let min =
+                    b.num("min").map(|m| m.clamp(crate::doc::COLUMNS_MIN.0, crate::doc::COLUMNS_MIN.1) as u16).unwrap_or(crate::doc::COLUMNS_MIN.2);
+                for (idx, c) in b.children.iter().enumerate() {
+                    let cell = |root: bool| CellOf { col: b.id.clone(), depth, min, n: b.children.len(), idx, root, ok };
+                    walk(std::slice::from_ref(c), &mut |x, _, _| {
+                        out.insert(x.id.clone(), cell(x.id == c.id));
+                        if x.kind == "section" && components::boxed(x) {
+                            out.insert(format!("~end-{}", x.id), cell(false));
+                        }
+                    });
+                }
+            }
+        }
+        let mut cells = HashMap::new();
+        cells_in(&doc.blocks, 0, view, &mut cells);
+        self.cells = cells;
         // a recursive walk: all but the blocks, depth and level pass unchanged down the tree,
         // and a struct for them would be built once and only ever read here
         #[allow(clippy::too_many_arguments)]
@@ -1018,6 +1096,10 @@ impl Scene {
             }
             if !chain.is_empty() {
                 self.boxes.insert(gh.block.id.clone(), chain);
+            }
+            // a removed block collapses in the column of the block before it
+            if let Some(c) = gh.after.as_ref().and_then(|a| self.cells.get(a)).filter(|c| c.depth <= gh.depth) {
+                self.cells.insert(gh.block.id.clone(), CellOf { root: false, ..c.clone() });
             }
             // ghosts that share a predecessor (a section and its children) keep their old order
             while at < items.len() && matches!(items[at].kind, Kind::Ghost(j) if j < gi) {
@@ -1307,14 +1389,122 @@ impl Scene {
                 .map(|b| Scene::fold_of(inp.view, inp.state, &stale_sections, b))
                 .unwrap_or_else(|| inp.view.folds.get(sid).copied().unwrap_or(false))
         };
+        // a side-by-side row of a `columns` block being stacked: the block and the row, where
+        // each column ends so far, the columns each side may paint, and the boxes around the
+        // block with their first and last columns (the rows beside a shorter cell get their sides)
+        struct Open {
+            col: String,
+            row: usize,
+            end: [i32; 2],
+            spans: [(u16, u16); 2],
+            outer: Vec<(String, u16, u16)>,
+        }
+        let mut open: Option<Open> = None;
+        let mut tracks: HashMap<String, (u16, u16)> = HashMap::new();
+        let focus_now = self.focus.clone();
+        // a row of the grid ends under its taller cell; beside the shorter one, inside a card
+        // around the block, a filler row each carries the card's sides down
+        let close = |o: Open, drawn: &mut Vec<(Item, components::Drawn, i32, u16)>, tracks: &mut HashMap<String, (u16, u16)>| -> i32 {
+            let end = o.end[0].max(o.end[1]);
+            for side in 0..2 {
+                let short = (end - o.end[side]) as u16;
+                if short == 0 || o.outer.is_empty() {
+                    continue;
+                }
+                let mut gg = Grid::new(iw, short);
+                let a = gg.area();
+                let mut pen = Pen::new(&mut gg, a, p.bg0, a);
+                for (sid, left, right) in &o.outer {
+                    if let Some(sb) = inp.doc.find(sid) {
+                        let ring = components::section_ring(p, sb, inp.focused_pane && focus_now.as_deref() == Some(sid.as_str()));
+                        let look = components::section_look(p, sb, 0, true, "", &ring);
+                        for y in 0..short {
+                            parts::section_row(&mut pen, *left, y, (right + 1).saturating_sub(*left), &look, 1, 3, now, m);
+                        }
+                    }
+                }
+                let id = format!("~pad-{}-{}-{side}", o.col, o.row);
+                tracks.insert(id.clone(), o.spans[side]);
+                drawn.push((
+                    Item { id, kind: Kind::Pad, focusable: false },
+                    components::Drawn { grid: Some(gg), ..Default::default() },
+                    o.end[side],
+                    short,
+                ));
+            }
+            end
+        };
         for it in &items {
+            // the cell of a `columns` block the item sits in, and whether that block is side by
+            // side (rule 1): its two columns split the width the block has, which the boxes
+            // outside it decide; the boxes inside the cell then nest inside the item's column
+            let cell = self.cells.get(&it.id).cloned();
+            let chain: &[(String, usize)] = self.boxes.get(&it.id).map(|c| c.as_slice()).unwrap_or(&[]);
+            struct Track {
+                k: usize,
+                x: u16,
+                w: u16,
+                base: usize,
+                side: usize,
+                spans: [(u16, u16); 2],
+                outer: Vec<(String, u16, u16)>,
+            }
+            let track = cell.as_ref().filter(|c| c.ok && c.n >= 2).and_then(|c| {
+                let k = chain.iter().position(|(_, d)| *d >= c.depth).unwrap_or(chain.len());
+                let (ox0, cw0, base0, around0) = box_place(&chain[..k], iw);
+                let wl = cw0.saturating_sub(COLUMNS_GAP) / 2;
+                if wl < c.min {
+                    return None;
+                }
+                let (rx, wr) = (ox0 + wl + COLUMNS_GAP, cw0.saturating_sub(COLUMNS_GAP + wl));
+                let side = c.idx % 2;
+                let (x, w) = if side == 0 { (ox0, wl) } else { (rx, wr) };
+                let outer = around0.iter().map(|(s, l, r)| (s.to_string(), *l, *r)).collect();
+                Some(Track { k, x, w, base: base0, side, spans: [(0, ox0 + wl), (rx, iw)], outer })
+            });
             // the boxes around this item: each one's id, first and last column; then the
             // item's own place inside the innermost, and the depth that box's content starts at
-            let (ox, cw, base, mut around) = box_place(self.boxes.get(&it.id).map(|c| c.as_slice()).unwrap_or(&[]), iw);
-            let boxed = !around.is_empty();
+            let (ox, cw, base, mut around) = match &track {
+                Some(t) => {
+                    let (_, _, _, mut outer) = box_place(&chain[..t.k], iw);
+                    let (ox, cw, base, inner) = box_place_in(&chain[t.k..], t.x, t.w, t.base);
+                    outer.extend(inner);
+                    (ox, cw, base, outer)
+                }
+                None => box_place(chain, iw),
+            };
+            let boxed = !around.is_empty() || track.is_some();
             // a box's own bottom row spans the box: it is not inside it
             let own_end = if matches!(it.kind, Kind::BoxEnd(_)) { around.pop() } else { None };
             let first_in_box = around.last().map(|(sid, _, _)| *sid == prev_id).unwrap_or(false);
+            // the cell's own block, side by side, is drawn as a first block is: the two tops
+            // line up, and the row takes the blank row above it a section there would have had
+            // (rule 6)
+            let cell_first = track.is_some() && cell.as_ref().is_some_and(|c| c.root);
+            let mut item_y = y;
+            if let (Some(t), Some(c)) = (&track, &cell) {
+                let row = c.idx / 2;
+                if !open.as_ref().is_some_and(|o| o.col == c.col && o.row == row) {
+                    if let Some(o) = open.take() {
+                        y = close(o, &mut drawn, &mut tracks);
+                    }
+                    let first = row == 0 && (first_top || first_in_box);
+                    let roots = inp.doc.find(&c.col).map(|b| &b.children[(2 * row).min(b.children.len())..(2 * row + 2).min(b.children.len())]);
+                    let gap = roots
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|b| b.kind == "section" && !first && b.s("variant") != "quiet" && !(c.depth > t.base && is_folded(&b.id)));
+                    y += gap as i32;
+                    open = Some(Open { col: c.col.clone(), row, end: [y, y], spans: t.spans, outer: t.outer.clone() });
+                }
+                item_y = open.as_ref().map(|o| o.end[t.side]).unwrap_or(y);
+            } else if let Some(o) = open.take() {
+                y = close(o, &mut drawn, &mut tracks);
+                item_y = y;
+            }
+            if let Some(t) = &track {
+                tracks.insert(it.id.clone(), t.spans[t.side]);
+            }
             // an open box stands a row apart from whatever is drawn above it, except right
             // under its parent's header (the header leads into it), after a folded box (folded
             // boxes stack tight, and the folded one ends in its own border) and as the first
@@ -1325,7 +1515,7 @@ impl Scene {
                 .map(|pb| pb.kind == "section" && crate::doc::cells_of(&pb.children).iter().any(|c| c.id == it.id))
                 .unwrap_or(false);
             let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
-            let box_gap = after_folded == Some(false) && !under_parent;
+            let box_gap = after_folded == Some(false) && !under_parent && !cell_first;
             prev_id.clone_from(&it.id);
             if boxed {
                 insets.insert(it.id.clone(), (ox, cw));
@@ -1443,7 +1633,8 @@ impl Scene {
                         cx.m = Motion { on: false, ..cx.m };
                     }
                     let reserve = self.stale_reserve(inp.doc, b, inp.wall);
-                    let mut d = components::draw(&cx, b, cw.saturating_sub(reserve), depth.saturating_sub(base), first_top || first_in_box);
+                    let mut d =
+                        components::draw(&cx, b, cw.saturating_sub(reserve), depth.saturating_sub(base), first_top || first_in_box || cell_first);
                     if reserve > 0 {
                         if let Some(src) = d.grid.take() {
                             let mut gg = Grid::new(cw, src.h);
@@ -1745,6 +1936,8 @@ impl Scene {
                     pen.put(3, 0, &format!("{id}  {} {}", d.kind, d.value), Style::fg(p.grey1));
                     components::Drawn { grid: Some(gg), ..Default::default() }
                 }
+                // (filler rows are made by `close`, never listed)
+                Kind::Pad => components::Drawn::default(),
             };
             // inside a bordered section: the block was drawn at the box's inner width; set it in
             // a row of the item grid's width, between the sides of every box around it
@@ -1800,12 +1993,12 @@ impl Scene {
             // a ghost's node is leaving; placing it would re-create it as present and the removed
             // block would never finish collapsing
             if !matches!(it.kind, Kind::Ghost(_)) {
-                self.retained.place(&it.id, y, moved, now, m);
+                self.retained.place(&it.id, item_y, moved, now, m);
             }
-            new_pos.insert(it.id.clone(), (y, rows));
+            new_pos.insert(it.id.clone(), (item_y, rows));
             // sub-second ticks are spinner frames: none with motion off (the pane woke 10x/s for
             // a still glyph), and none for a block scrolled out of view. Clock ticks (>= 1 s) stay
-            let on_screen = y + rows as i32 > self.scroll && y < self.scroll + self.view_h as i32;
+            let on_screen = item_y + rows as i32 > self.scroll && item_y < self.scroll + self.view_h as i32;
             if let Some(t) = d.tick.filter(|&t| t >= 1.0 || (m.on && on_screen)) {
                 wake.every(now, t);
             }
@@ -1816,9 +2009,17 @@ impl Scene {
             if let Some(r) = &d.ring {
                 r.wake(now, m, &mut wake);
             }
-            drawn.push((it.clone(), d, y, rows));
-            y += rows as i32;
+            drawn.push((it.clone(), d, item_y, rows));
+            match (&track, open.as_mut()) {
+                (Some(t), Some(o)) => o.end[t.side] = item_y + rows as i32,
+                _ => y = item_y + rows as i32,
+            }
         }
+        if let Some(o) = open.take() {
+            y = close(o, &mut drawn, &mut tracks);
+        }
+        self.insets = insets;
+        self.tracks = tracks;
         self.moved.clear();
         self.vis.retain(|_, v| !v.done(now, m) || v.to > 0.5);
         self.item_pos = new_pos;
@@ -1976,7 +2177,15 @@ impl Scene {
             let Some(src) = &d.grid else { continue };
             let off = self.retained.get(&it.id).map(|n| n.offset.value(now, m)).unwrap_or(0.0).round() as i32;
             let sy = vtop as i32 + *iy + off - self.scroll;
-            pen.g.blit(src, 0, *rows, ix, sy, clip);
+            // an item of a side-by-side `columns` block paints its own column only: its row is the
+            // item grid's width, and must not reach the other column (nor the two cells between)
+            let (cut, mark_x) = match self.tracks.get(&it.id) {
+                Some(&(from, to)) => {
+                    (clip.intersect(Rect::new(ix + from, clip.y, to.saturating_sub(from), clip.h)), if from > 0 { ix + from - 1 } else { gx })
+                }
+                None => (clip, gx),
+            };
+            pen.g.blit(src, 0, *rows, ix, sy, cut);
             for (bx, by, bw, tok) in &d.buttons {
                 let yy = sy + *by as i32;
                 if *by < *rows && yy >= vtop as i32 && yy < vbot as i32 {
@@ -1985,7 +2194,7 @@ impl Scene {
             }
             // inside a bordered section the row is the box's inside: the tint, the caret and the
             // notes at its right edge stay between the box's sides
-            let (rx, rw) = insets.get(&it.id).map(|&(ox, cw)| (ix + ox, cw)).unwrap_or((ix, iw));
+            let (rx, rw) = self.insets.get(&it.id).map(|&(ox, cw)| (ix + ox, cw)).unwrap_or((ix, iw));
             let is_focus = focus_on && self.focus.as_deref() == Some(it.id.as_str());
             // a card's focus is its ring, and so is a bordered section's
             let is_card = inp
@@ -2028,7 +2237,7 @@ impl Scene {
                     for r in 0..*rows {
                         let yy = sy + r as i32;
                         if yy >= vtop as i32 && yy < vbot as i32 {
-                            pen.put(gx, yy as u16, "▎", Style::fg(col));
+                            pen.put(mark_x, yy as u16, "▎", Style::fg(col));
                         }
                     }
                 }
@@ -2076,7 +2285,7 @@ impl Scene {
                 let yy = sy;
                 if yy >= vtop as i32 && yy < vbot as i32 {
                     let gl = note_glyph(nd.value["r"].as_str().unwrap_or(""));
-                    pen.put(gx, yy as u16, gl, Style::fg(p.purple).bold());
+                    pen.put(mark_x, yy as u16, gl, Style::fg(p.purple).bold());
                 }
             }
             if let Some(picture) = d.picture.take() {
@@ -2866,16 +3075,18 @@ impl Scene {
 
     fn set_anchor_from_scroll(&mut self) {
         // the topmost item whose span covers the scroll line
-        let mut best: Option<(&String, i32)> = None;
+        // (of two side by side, the left one: a `columns` block's cells share their top)
+        let mut best: Option<(&String, i32, u16)> = None;
         for (id, &(y, h)) in &self.item_pos {
             if id.starts_with('~') || h == 0 {
                 continue;
             }
-            if y <= self.scroll && self.scroll < y + h as i32 && best.map(|(_, by)| y > by).unwrap_or(true) {
-                best = Some((id, y));
+            let x = self.insets.get(id).map(|i| i.0).unwrap_or(0);
+            if y <= self.scroll && self.scroll < y + h as i32 && best.map(|(_, by, bx)| y > by || (y == by && x < bx)).unwrap_or(true) {
+                best = Some((id, y, x));
             }
         }
-        self.anchor = best.map(|(id, y)| (id.clone(), self.scroll - y));
+        self.anchor = best.map(|(id, y, _)| (id.clone(), self.scroll - y));
     }
 
     /// The token of the overlay (a toast) covering (x, y), if one does.
@@ -2903,7 +3114,7 @@ impl Scene {
         if self.in_detail(x, y) || x >= self.list_w.max(1) {
             return None;
         }
-        self.item_at(y)
+        self.item_in(Some(x), y)
     }
 
     /// Scroll the detail panel by `d` lines (`J` / `K`, the wheel over it).
@@ -2911,8 +3122,17 @@ impl Scene {
         self.detail_scroll = (self.detail_scroll as i32 + d).clamp(0, self.detail_max as i32) as usize;
     }
 
-    /// The block drawn at screen row `y`, if any (ghosts and the rule excluded).
+    /// The block drawn at screen row `y`, if any (ghosts and the rule excluded). The pointer asks
+    /// `row_at`, which knows the column too; the tests ask by row.
+    #[cfg(test)]
     pub fn item_at(&self, y: u16) -> Option<&str> {
+        self.item_in(None, y)
+    }
+
+    /// The block drawn at screen row `y` and, when `x` is given, in the column of a `columns`
+    /// block that holds `x` (the two cells between the columns are no block's). Without `x`, of
+    /// two blocks side by side the left one.
+    fn item_in(&self, x: Option<u16>, y: u16) -> Option<&str> {
         // a row under a toast isn't the block he's pointing at
         if y < self.view_top || y >= self.view_top + self.view_h || self.overlays.iter().any(|(r, _)| y >= r.y && y < r.bottom()) {
             return None;
@@ -2925,8 +3145,13 @@ impl Scene {
         self.item_pos
             .iter()
             .filter(|(id, &(iy, h))| !id.starts_with('~') && h > 0 && iy <= cy && cy < iy + h as i32)
+            // the item grid starts one cell into the pane (the gutter)
+            .filter(|(id, _)| match (x, self.tracks.get(*id)) {
+                (Some(x), Some(&(from, to))) => x > from && x <= to,
+                _ => true,
+            })
+            .min_by_key(|(id, _)| self.insets.get(*id).map(|i| i.0).unwrap_or(0))
             .map(|(id, _)| id.as_str())
-            .next()
     }
 
     pub fn scroll_by(&mut self, d: i32) {
@@ -7224,5 +7449,372 @@ mod tests {
                 assert_eq!(a.focus, b.focus, "pane {w}");
             }
         }
+    }
+
+    fn cols_doc(v: serde_json::Value) -> Doc {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// Where item `id` starts on the screen this frame.
+    fn screen_y(sc: &Scene, id: &str) -> u16 {
+        (sc.view_top as i32 + sc.item_pos[id].0 - sc.scroll) as u16
+    }
+
+    /// The first cell of row `y` where `s` begins, cell by cell.
+    fn col_of(g: &Grid, y: u16, s: &str) -> Option<u16> {
+        let sym = |x: u16| g.get(x, y).map(|c| c.sym.as_str(&mut [0; 4]).to_string()).unwrap_or_default();
+        let want: Vec<String> = s.chars().map(String::from).collect();
+        (0..g.w).find(|&x| want.iter().enumerate().all(|(i, ch)| sym(x + i as u16) == *ch))
+    }
+
+    fn sym_at(g: &Grid, x: u16, y: u16) -> String {
+        g.get(x, y).map(|c| c.sym.as_str(&mut [0; 4]).to_string()).unwrap_or_default()
+    }
+
+    /// Rules 1 and 4: at item grids of 42, 78 and 118 with `min` 18 the left column starts at 0
+    /// and is `(W - 2) / 2` wide, the right starts two cells after it and takes the rest; cells
+    /// 2r and 2r + 1 start on one line, and the next row under them. `work` (the default 36)
+    /// pairs from 78 up and stacks at 42.
+    #[test]
+    fn two_cells_share_a_row_and_start_on_one_line() {
+        let doc = cols_doc(columns_board());
+        for (w, wl, rx) in [(44u16, 20u16, 22u16), (80, 38, 40), (120, 58, 60)] {
+            let mut sc = Scene::new(&Config::default());
+            let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, w, 40);
+            let wr = w - 2 - rx;
+            assert_eq!(sc.insets.get("ci"), Some(&(0, wl)), "pane {w}");
+            assert_eq!(sc.insets.get("dep"), Some(&(rx, wr)), "pane {w}");
+            assert_eq!(sc.insets.get("prs"), Some(&(0, wl)), "pane {w}");
+            assert_eq!(sc.insets.get("frz"), Some(&(rx, wr)), "pane {w}");
+            let (ci, dep) = (sc.item_pos["ci"], sc.item_pos["dep"]);
+            assert_eq!(ci.0, dep.0, "pane {w}: one top line");
+            assert_eq!(sc.item_pos["prs"].0, sc.item_pos["frz"].0, "pane {w}");
+            assert_eq!(sc.item_pos["prs"].0, ci.0 + ci.1.max(dep.1) as i32, "pane {w}: the next row under the taller");
+            let y = screen_y(&sc, "ci");
+            assert!(col_of(&f.grid, y, "CI").is_some_and(|x| x < 1 + wl), "pane {w}");
+            assert!(col_of(&f.grid, y, "deploy").is_some_and(|x| x > rx), "pane {w}: past the gutter and the left column");
+            if w >= 80 {
+                assert_eq!(sc.insets.get("run"), Some(&(0, wl)), "pane {w}");
+                assert_eq!(sc.insets.get("wait"), Some(&(rx, wr)), "pane {w}");
+                assert_eq!(sc.item_pos["run"].0, sc.item_pos["wait"].0, "pane {w}");
+            } else {
+                assert!(!sc.insets.contains_key("run") && !sc.insets.contains_key("wait"), "pane {w}: work stacks");
+                assert!(sc.item_pos["wait"].0 > sc.item_pos["r2"].0, "pane {w}");
+            }
+        }
+    }
+
+    /// A board to measure rows by: a row, then a `columns` block whose first cell is a section
+    /// of two rows, then a row after it.
+    fn tall_cells() -> Doc {
+        cols_doc(json!({"id": "t", "rev": 1, "title": "t", "blocks": [
+            {"type": "row", "id": "lead", "text": "before"},
+            {"type": "columns", "id": "c", "min": 8, "children": [
+                {"type": "section", "id": "A", "title": "A", "children": [
+                    {"type": "row", "id": "a1", "text": "one"}, {"type": "row", "id": "a2", "text": "two"}]},
+                {"type": "row", "id": "B", "text": "bee"},
+                {"type": "row", "id": "C", "text": "sea"},
+                {"type": "row", "id": "D", "text": "dee"}]},
+            {"type": "row", "id": "T", "text": "after"}]}))
+    }
+
+    /// Rules 4 and 6: a row of the grid is as tall as its taller cell and the next starts under
+    /// it; a row that holds a section gets the one blank row above it the section would have had,
+    /// and the cells' first lines are level under it.
+    #[test]
+    fn the_row_is_as_tall_as_its_taller_cell_and_the_next_starts_under_it() {
+        let doc = tall_cells();
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &View::default(), 0.0, 60, 40);
+        let p = |id: &str| sc.item_pos[id];
+        let lead_end = p("lead").0 + p("lead").1 as i32;
+        assert_eq!(p("A").0, lead_end + 1, "one blank row above the row with the section");
+        assert_eq!(p("B").0, p("A").0, "both first lines level");
+        assert_eq!(p("A").1, 1, "the header's own blank row went above the whole row");
+        let end = p("a2").0 + p("a2").1 as i32;
+        assert_eq!((p("C").0, p("D").0), (end, end), "the next row under the taller cell");
+        assert_eq!(p("T").0, p("C").0 + p("C").1.max(p("D").1) as i32);
+        assert_eq!(sc.total_h, p("T").0 + p("T").1 as i32);
+    }
+
+    /// Rule 7: the focus moves in document order with the keys it has: down the left cell, then
+    /// to the top of the right cell, then the next row.
+    #[test]
+    fn the_focus_goes_down_the_left_cell_then_the_right() {
+        let doc = tall_cells();
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &View::default(), 0.0, 60, 40);
+        assert_eq!(sc.focusable, ["lead", "A", "a1", "a2", "B", "C", "D", "T"]);
+        let mut seen = Vec::new();
+        for i in 0..8 {
+            seen.push(sc.focus.clone().unwrap());
+            sc.move_focus(1);
+            cols_frame(&mut sc, &doc, &View::default(), 1.0 + i as f64, 60, 40);
+        }
+        assert_eq!(seen, ["lead", "A", "a1", "a2", "B", "C", "D", "T"]);
+    }
+
+    /// Rule 7: a click takes the block under the pointer in its column; the gap is no block's.
+    #[test]
+    fn a_click_in_the_right_column_takes_the_right_block() {
+        let doc = cols_doc(columns_board());
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 40);
+        let y = screen_y(&sc, "ci");
+        assert_eq!(sc.row_at(1 + 3, y), Some("ci"));
+        assert_eq!(sc.row_at(1 + 19, y), Some("ci"));
+        assert_eq!(sc.row_at(1 + 22, y), Some("dep"));
+        assert_eq!(sc.row_at(1 + 30, y), Some("dep"));
+        assert_eq!(sc.row_at(1 + 20, y), None, "the gap");
+        assert_eq!(sc.item_at(y), Some("ci"), "by row alone: the left one");
+        let y = screen_y(&sc, "frz");
+        assert_eq!(sc.row_at(1 + 25, y), Some("frz"));
+    }
+
+    /// Rule 7: the focus tint and its bar cover the focused block's column only.
+    #[test]
+    fn the_focus_tint_stays_in_its_column() {
+        let doc = cols_doc(columns_board());
+        let p = &EVERFOREST;
+        for (start, id, from, to) in [(0, "ci", 1u16, 21u16), (1, "dep", 23, 43)] {
+            let mut sc = Scene::new(&Config::default());
+            cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 40);
+            for _ in 0..start {
+                sc.move_focus(1);
+            }
+            let f = cols_frame(&mut sc, &doc, &View::default(), 1.0, 44, 40);
+            assert_eq!(sc.focus.as_deref(), Some(id));
+            let y = screen_y(&sc, id);
+            assert_eq!(sym_at(&f.grid, from, y), "▌", "{id}: the bar at its column's left");
+            for x in 0..44 {
+                let tinted = f.grid.get(x, y).is_some_and(|c| c.style.bg == Some(p.bg1));
+                assert_eq!(tinted, (from..to).contains(&x), "{id}: cell {x}\n{}", f.grid.to_styled_text(&[("bg1", p.bg1)]));
+            }
+        }
+    }
+
+    /// Rule 7: the focused block draws in full inside its column; its row of the grid grows and
+    /// the cell beside it holds still.
+    #[test]
+    fn a_focused_row_wraps_inside_its_column_and_the_other_cell_holds_still() {
+        let doc = cols_doc(json!({"id": "w", "rev": 1, "title": "w", "blocks": [
+            {"type": "columns", "id": "c", "min": 18, "children": [
+                {"type": "row", "id": "L", "text": "a long line that cannot fit in twenty cells at all"},
+                {"type": "row", "id": "R", "text": "short"}]},
+            {"type": "row", "id": "T", "text": "after"}]}));
+        let mut sc = Scene::new(&Config::default());
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 40);
+        assert_eq!(sc.focus.as_deref(), Some("L"));
+        let (l, r) = (sc.item_pos["L"], sc.item_pos["R"]);
+        assert!(l.1 > 1, "in full, wrapped");
+        assert_eq!(sc.item_pos["T"].0, l.0 + l.1 as i32, "the row grew to the taller cell");
+        let y0 = screen_y(&sc, "L");
+        for y in y0..y0 + l.1 {
+            for x in 21..44 {
+                let s = sym_at(&f.grid, x, y);
+                assert!(y == screen_y(&sc, "R") || s == " ", "L's row {y} reached cell {x}: {s:?}\n{}", f.grid.to_text());
+            }
+        }
+        sc.move_focus(1);
+        cols_frame(&mut sc, &doc, &View::default(), 1.0, 44, 40);
+        assert_eq!(sc.focus.as_deref(), Some("R"));
+        assert_eq!(sc.item_pos["R"], r, "R held still");
+        assert_eq!(sc.item_pos["L"].1, 1);
+    }
+
+    /// Rule 9: a right-column item's change bar is drawn in the gap cell just left of its column,
+    /// not in the pane's gutter.
+    #[test]
+    fn a_right_column_change_bar_sits_in_the_gap() {
+        let d1 = cols_doc(columns_board());
+        let mut d2 = d1.clone();
+        d2.rev = 2;
+        d2.apply(&crate::doc::Op::Set { id: "dep".into(), field: "result".into(), value: json!("3/5") }).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &d1, &View::default(), 0.0, 44, 40);
+        let f = cols_frame(&mut sc, &d2, &View::default(), 1.0, 44, 40);
+        let y = screen_y(&sc, "dep");
+        assert_eq!(sym_at(&f.grid, 1 + 22 - 1, y), "▎", "{}", f.grid.to_text());
+        assert_ne!(sym_at(&f.grid, 0, y), "▎", "not in the gutter, where ci's would be");
+    }
+
+    /// Rule 11: a cell that expires leaves and the cells after it move up one place; a block left
+    /// with one cell draws it at full width.
+    #[test]
+    fn a_cell_that_expires_moves_the_rest_up_and_one_cell_takes_the_width() {
+        let mut v = columns_board();
+        v["blocks"][0]["children"][0]["expires"] = json!("2026-12-01T10:00:00Z");
+        v["blocks"][2]["children"][0]["children"][1]["expires"] = json!("2026-12-01T10:00:00Z");
+        let doc = cols_doc(v);
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 40);
+        assert!(!sc.item_pos.contains_key("ci"));
+        assert_eq!(sc.insets.get("dep"), Some(&(0, 20)), "dep is the first cell now");
+        assert_eq!(sc.insets.get("prs"), Some(&(22, 20)));
+        assert_eq!(sc.insets.get("frz"), Some(&(0, 20)), "an odd last cell: the left column");
+        assert_eq!(sc.item_pos["dep"].0, sc.item_pos["prs"].0);
+        assert!(!sc.insets.contains_key("t1"), "one cell left: full width");
+    }
+
+    /// A section in a cell folds alone: the cell beside it holds still.
+    #[test]
+    fn a_section_in_a_cell_folds_alone() {
+        let doc = cols_doc(columns_board());
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &View::default(), 0.0, 80, 40);
+        let (wait, w1) = (sc.item_pos["wait"], sc.item_pos["w1"]);
+        let mut view = View::default();
+        view.folds.insert("run".into(), true);
+        let mut sc = Scene::new(&Config::default());
+        cols_frame(&mut sc, &doc, &view, 0.0, 80, 40);
+        assert!(!sc.item_pos.contains_key("r1"), "folded away");
+        assert_eq!((sc.item_pos["wait"], sc.item_pos["w1"]), (wait, w1), "the right cell held still");
+        assert_eq!(sc.insets.get("run"), Some(&(0, 38)));
+    }
+
+    /// A stale block's note ends inside its column: the cells it gave up are its column's.
+    #[test]
+    fn a_stale_note_ends_inside_its_column() {
+        let mut v = columns_board();
+        v["blocks"][0]["children"][0]["as_of"] = json!("2026-12-01T10:00:00Z");
+        v["blocks"][0]["children"][0]["stale_after"] = json!("5m");
+        let doc = cols_doc(v);
+        let mut sc = Scene::new(&Config::default());
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 40);
+        let y = screen_y(&sc, "ci");
+        let at = col_of(&f.grid, y, "◷ 7m").expect("the note");
+        assert!(at + 4 <= 1 + 20, "the note ends inside the left column: {at}\n{}", f.grid.to_text());
+        assert!(col_of(&f.grid, y, "deploy").is_some(), "the right cell still shows");
+        for x in 21..23 {
+            assert_eq!(sym_at(&f.grid, x, y), " ", "gap cell {x}");
+        }
+    }
+
+    /// A `columns` block inside a card splits the card's inside: both columns between its
+    /// sides, and the sides closed on every row of the grid, beside the shorter cell too.
+    #[test]
+    fn columns_inside_a_card_split_the_cards_inside() {
+        let doc = cols_doc(json!({"id": "k", "rev": 1, "title": "k", "blocks": [
+            {"type": "section", "id": "card", "title": "Card", "border": true, "children": [
+                {"type": "columns", "id": "c", "min": 8, "children": [
+                    {"type": "text", "id": "a", "text": "a paragraph long enough to wrap over several lines in half a card"},
+                    {"type": "row", "id": "b", "text": "short"}]}]},
+            {"type": "row", "id": "T", "text": "after"}]}));
+        let mut sc = Scene::new(&Config::default());
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 60, 40);
+        let top = screen_y(&sc, "card") + sc.item_pos["card"].1 - 1;
+        let bottom = screen_y(&sc, "~end-card");
+        let left = (0..60).find(|&x| sym_at(&f.grid, x, top) == "╭").expect("top-left corner");
+        let right = (0..60).rev().find(|&x| sym_at(&f.grid, x, top) == "╮").expect("top-right corner");
+        let (a, b) = (sc.insets["a"], sc.insets["b"]);
+        assert!(1 + a.0 > left && 1 + b.0 + b.1 <= right, "{a:?} {b:?} inside {left}..{right}");
+        assert_eq!(a.0 + a.1 + 2, b.0, "two cells between the columns");
+        assert!(sc.item_pos["a"].1 > sc.item_pos["b"].1, "the left cell is the taller");
+        for y in top + 1..bottom {
+            assert_eq!((sym_at(&f.grid, left, y), sym_at(&f.grid, right, y)), ("│".into(), "│".into()), "row {y}\n{}", f.grid.to_text());
+        }
+        assert_eq!(sym_at(&f.grid, left, bottom), "╰");
+    }
+
+    /// The guarantees over random boards with `columns` at pane widths 20 to 140: no panic, no
+    /// two items paint one cell (items that share rows have disjoint columns), the list is as
+    /// tall as its lowest end, and the two cells between columns hold nothing.
+    #[test]
+    fn fuzz_columns_never_overlap_and_the_list_ends_at_the_lowest_end() {
+        let p = &EVERFOREST;
+        let mut seed: u64 = 0x05ee_dc01;
+        let mut rnd = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n.max(1)
+        };
+        let mut paired = 0;
+        let words = ["ok", "deploy", "a much longer line of text that runs on", "CI", "fold: shooting folded sections"];
+        for case in 0..300 {
+            let id = std::cell::Cell::new(0);
+            let next = |pre: &str| {
+                id.set(id.get() + 1);
+                format!("{pre}{}", id.get())
+            };
+            let leaf = |rnd: &mut dyn FnMut(u64) -> u64| -> serde_json::Value {
+                let t = words[rnd(words.len() as u64) as usize];
+                match rnd(5) {
+                    0 => json!({"type": "status", "id": next("s"), "text": t, "state": "pass", "result": "412 ok"}),
+                    1 => json!({"type": "todo", "id": next("t"), "text": t}),
+                    2 => json!({"type": "text", "id": next("x"), "text": t}),
+                    3 => {
+                        json!({"type": "row", "id": next("r"), "text": t, "expires": if rnd(4) == 0 { "2026-12-01T10:00:00Z" } else { "2026-12-02T10:00:00Z" }})
+                    }
+                    _ => json!({"type": "row", "id": next("r"), "glyph": "spin", "text": t, "aside": "2 need you"}),
+                }
+            };
+            let mut blocks = Vec::new();
+            for _ in 0..1 + rnd(3) {
+                let mut cells = Vec::new();
+                for _ in 0..rnd(6) {
+                    cells.push(if rnd(3) == 0 {
+                        let kids: Vec<_> = (0..rnd(3)).map(|_| leaf(&mut rnd)).collect();
+                        let (title, variant) = (words[rnd(5) as usize], ["card", "quiet", "emphasis", ""][rnd(4) as usize]);
+                        json!({"type": "section", "id": next("S"), "title": title, "variant": variant, "children": kids})
+                    } else {
+                        leaf(&mut rnd)
+                    });
+                }
+                let cols = json!({"type": "columns", "id": next("c"), "min": 8 + rnd(40), "children": cells});
+                blocks.push(match rnd(3) {
+                    0 => json!({"type": "section", "id": next("O"), "title": "outer", "border": rnd(2) == 0, "children": [leaf(&mut rnd), cols]}),
+                    _ => cols,
+                });
+                blocks.push(leaf(&mut rnd));
+            }
+            let doc = cols_doc(json!({"id": "f", "rev": 1, "title": "f", "blocks": blocks}));
+            let w = 20 + rnd(121) as u16;
+            let mut sc = Scene::new(&Config::default());
+            let mut f = cols_frame(&mut sc, &doc, &View::default(), 0.0, w, 60);
+            for k in 0..rnd(4) {
+                sc.move_focus(1 + rnd(3) as i32);
+                f = cols_frame(&mut sc, &doc, &View::default(), 1.0 + k as f64, w, 60);
+            }
+            let iw = sc.list_w.saturating_sub(2);
+            let span = |id: &str| sc.tracks.get(id).copied().unwrap_or((0, iw));
+            let live: Vec<(&String, &(i32, u16))> = sc.item_pos.iter().filter(|(_, (_, h))| *h > 0).collect();
+            for (i, (a, (ay, ah))) in live.iter().enumerate() {
+                for (b, (by, bh)) in &live[i + 1..] {
+                    if ay < &(by + *bh as i32) && by < &(ay + *ah as i32) {
+                        let (sa, sb) = (span(a), span(b));
+                        assert!(
+                            sa.1 <= sb.0 || sb.1 <= sa.0,
+                            "case {case} pane {w}: {a} {sa:?} and {b} {sb:?} share rows and columns\n{}",
+                            f.grid.to_text()
+                        );
+                    }
+                }
+            }
+            paired += sc.tracks.len();
+            let lowest = sc.item_pos.values().map(|(y, h)| y + *h as i32).max().unwrap_or(0);
+            assert_eq!(sc.total_h, lowest, "case {case} pane {w}");
+            // the two cells right of a left column hold nothing but the ground
+            for (id, &(from, to)) in sc.tracks.iter().filter(|(id, _)| !id.starts_with('~')) {
+                let (y0, h) = sc.item_pos[id];
+                if from > 0 || !sc.tracks.values().any(|&(f2, _)| f2 > to) {
+                    continue;
+                }
+                let x0 = sc.insets[id].0 + sc.insets[id].1;
+                for r in 0..h as i32 {
+                    let y = sc.view_top as i32 + y0 + r - sc.scroll;
+                    if y < sc.view_top as i32 || y >= (sc.view_top + sc.view_h) as i32 {
+                        continue;
+                    }
+                    for x in 1 + x0..1 + x0 + COLUMNS_GAP {
+                        let c = f.grid.get(x, y as u16).unwrap();
+                        assert!(
+                            c.sym.as_str(&mut [0; 4]) == " " && c.style.bg == Some(p.bg0),
+                            "case {case} pane {w}: {id} painted the gap at {x},{y}\n{}",
+                            f.grid.to_text()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(paired > 500, "the boards paired: {paired} items in columns");
     }
 }
