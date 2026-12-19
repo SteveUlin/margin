@@ -1,0 +1,29 @@
+{
+  "title": "Watches",
+  "purpose": "Rows the daemon keeps current: a check runs on a timer, no session in the loop",
+  "blocks": [
+    {"type": "table", "id": "w",
+     "columns": [
+      {"key": "state", "title": "", "kind": "state"},
+      {"key": "text", "title": "What"},
+      {"key": "result", "title": "Now"},
+      {"key": "since", "title": "Since", "kind": "age", "align": "right"}
+     ],
+     "children": [
+      {"type": "tr", "id": "ci-16234567890", "cells": {"state": "spin", "text": "CI run 16234567890", "result": "3/5 jobs", "since": "2026-12-01T10:01:10Z"},
+       "target": "https://github.com/SteveUlin/margin/actions/runs/16234567890", "as_of": "2026-12-01T10:06:40Z", "stale_after": "3m"},
+      {"type": "tr", "id": "unit-nginx", "cells": {"state": "done", "text": "nginx.service", "result": "active (running)", "since": "2026-12-01T06:12:00Z"},
+       "as_of": "2026-12-01T10:06:50Z", "stale_after": "45s"},
+      {"type": "tr", "id": "file-ready", "cells": {"state": "done", "text": "/srv/app/ready", "result": "exists, 4 KB", "since": "2026-12-01T09:31:00Z"},
+       "as_of": "2026-12-01T09:48:00Z", "stale_after": "30s"},
+      {"type": "tr", "id": "ci-16234500012", "cells": {"state": "fail", "text": "CI run 16234500012", "result": "failure", "since": "2026-12-01T09:52:00Z"},
+       "target": "https://github.com/SteveUlin/margin/actions/runs/16234500012", "detail": "failed jobs: tests, clippy", "as_of": "2026-12-01T10:03:30Z"},
+      {"type": "tr", "id": "pr-412", "cells": {"state": "fail", "text": "PR #412 margin", "result": "watch failed: exit 2: gh: not logged in", "since": "2026-12-01T10:02:00Z"},
+       "as_of": "2026-12-01T10:02:30Z"}
+     ]},
+    {"type": "row", "id": "unit-backup", "glyph": "spin", "text": "backup.service", "aside": "activating (start)", "since": "2026-12-01T10:05:00Z",
+     "as_of": "2026-12-01T10:06:50Z", "stale_after": "45s"},
+    {"type": "row", "id": "file-export", "glyph": "done", "text": "/srv/data/export.csv", "aside": "exists, 2.1 MB", "since": "2026-12-01T09:40:00Z",
+     "as_of": "2026-12-01T10:06:55Z", "stale_after": "30s"}
+  ]
+}
