@@ -4497,8 +4497,42 @@ mod stale_live_tests {
             self.t = until;
             self.clock();
         }
+        /// The terminal sends `bytes`; the pane takes them and draws.
+        fn send(&mut self, bytes: &str) {
+            self.clock();
+            self.lp.woke(&mut self.app, Polled { input: bytes.as_bytes().to_vec(), resized: None, ready: vec![] }, self.t);
+            assert!(self.lp.frame(&mut self.app, self.t).is_none());
+            self.frames.push(self.t);
+        }
+        /// Something wrote the board (`margin set`, an owner's `apply --as`): the pane's inotify fd
+        /// is readable, and the pane draws when it asks to.
+        fn files_changed(&mut self) {
+            self.clock();
+            let fd = self.app.ino.fd;
+            assert!(
+                self.lp.woke(&mut self.app, Polled { input: vec![], resized: None, ready: vec![fd] }, self.t),
+                "a board's change is drawn at once"
+            );
+            assert!(self.lp.frame(&mut self.app, self.t).is_none());
+            self.frames.push(self.t);
+        }
+        fn focus(&self) -> Option<String> {
+            self.app.pn.tabs[self.app.pn.active].scene.focus.clone()
+        }
         fn screen(&self) -> String {
             crate::components::plain_text(&self.lp.screen().shown().unwrap().to_text())
+        }
+        /// The ink of the first cell of `needle` on screen (no wide glyph before it on its line).
+        fn ink(&self, needle: &str) -> Option<vellum::color::Rgb> {
+            let g = self.lp.screen().shown().unwrap();
+            let text = g.to_text();
+            let (y, l) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
+            let x = l[..l.find(needle).unwrap()].chars().count();
+            g.get(x as u16, y as u16).unwrap().style.fg
+        }
+        /// The lines on screen that hold any of `needles`.
+        fn lines_of(&self, needles: &[&str]) -> usize {
+            self.screen().lines().filter(|l| needles.iter().any(|n| l.contains(n))).count()
         }
         /// The line on screen that holds `needle`.
         fn line(&self, needle: &str) -> String {
@@ -4533,5 +4567,173 @@ mod stale_live_tests {
         s.sleep_until(1801.0 + 30.0);
         assert!(s.line("workers").contains("◷ stale · 2h"), "{}", s.screen());
         assert!(s.frames.len() <= 1830 / 30 + 2, "a frame per age tick, no more: {:?}", s.frames);
+    }
+
+    /// Two workers that report every 10m, in a section; a note that expires after 20m; a todo
+    /// with no clock. Written at T0.
+    fn workers() -> serde_json::Value {
+        json!({"id": "live", "title": "live", "blocks": [
+            {"type": "section", "id": "s", "title": "workers", "children": [
+                {"type": "row", "id": "w1", "text": "worker one", "as_of": T0, "stale_after": "10m"},
+                {"type": "row", "id": "w2", "text": "worker two", "as_of": T0, "stale_after": "10m"}]},
+            {"type": "row", "id": "solo", "text": "one-off note", "as_of": T0, "expires_after": "20m"},
+            {"type": "todo", "id": "t", "text": "plain todo"}]})
+    }
+
+    /// A pane left open redraws by itself the moment its rows turn stale and the moment a block
+    /// expires, and in between asks for no more frames than its ages need.
+    #[test]
+    fn the_pane_redraws_when_a_block_turns_stale_and_when_it_expires() {
+        // t = 1 is T0 + 1m: the rows go stale at t = 541, the note goes at t = 1141
+        let mut s = stage(workers(), t0() + 60.0, t0() + 60.0);
+        s.sleep_until(540.0);
+        assert!(s.screen().contains("worker one") && !s.screen().contains("stale"), "{}", s.screen());
+        let at = s.wake().unwrap();
+        assert!((541.0..541.01).contains(&at), "woken just after the rows' moment: {at}");
+        s.sleep_until(541.01);
+        assert!(!s.screen().contains("worker one") && s.line("workers").contains("◷ stale · 10m"), "folded, with no key pressed:\n{}", s.screen());
+        assert!(s.line("MARGIN").contains("◷ 2 stale"), "{}", s.screen());
+        s.sleep_until(1140.99);
+        assert!(s.screen().contains("one-off note") && !s.screen().contains("expired"), "{}", s.screen());
+        assert!(s.wake().is_some_and(|at| at <= 1141.0), "woken for the expiry: {:?}", s.wake());
+        s.sleep_until(1141.0);
+        assert!(!s.screen().contains("one-off note") && s.line("MARGIN").contains("+1 expired"), "gone, with no key pressed:\n{}", s.screen());
+        // the frames: the title's age (each second for its first minute, then each minute), the
+        // stale header's (each 30 s), the two moments; nothing that spins
+        let late = s.frames.iter().filter(|t| **t > 61.0).count();
+        assert!(late <= 1080 / 60 + 1080 / 30 + 4, "{late} frames in 18 minutes: {:?}", s.frames);
+        assert!(s.frames.windows(2).all(|w| w[1] - w[0] >= 0.001), "{:?}", s.frames);
+    }
+
+    /// What has the focus when it goes stale or expires: a row folded away under its section by
+    /// staleness gives the focus to the section; a row that expires gives it to the block before
+    /// it; a section that expires with the focus inside leaves a board with nothing to focus,
+    /// where the keys still do nothing harmful. A fresh write to a row of the folded section
+    /// opens it again.
+    #[test]
+    fn the_focus_survives_what_goes_stale_or_expires_under_it() {
+        let mut s = stage(workers(), t0() + 60.0, t0() + 60.0);
+        s.send("j");
+        assert_eq!(s.focus().as_deref(), Some("w1"));
+        s.sleep_until(542.0);
+        assert_eq!(s.focus().as_deref(), Some("s"), "{}", s.screen());
+        s.send("j");
+        assert_eq!(s.focus().as_deref(), Some("solo"), "j steps over the folded rows");
+        s.sleep_until(1142.0);
+        assert_eq!(s.focus().as_deref(), Some("s"), "{}", s.screen());
+        s.send("j");
+        assert_eq!(s.focus().as_deref(), Some("t"));
+        s.st.patch("live", &[crate::doc::Op::Set { id: "w2".into(), field: "as_of".into(), value: json!("now") }], None).unwrap();
+        s.files_changed();
+        assert!(s.screen().contains("worker one") && s.screen().contains("worker two"), "the section opens:\n{}", s.screen());
+        assert!(
+            s.line("workers").contains("◷ 1 stale") && s.line("worker one").contains('◷') && !s.line("worker two").contains('◷'),
+            "{}",
+            s.screen()
+        );
+        assert_eq!(s.focus().as_deref(), Some("t"), "and the focus stays where he put it");
+
+        let mut s = stage(
+            json!({"id": "live", "title": "live", "blocks": [
+                {"type": "section", "id": "s", "title": "workers", "as_of": T0, "expires_after": "10m", "children": [
+                    {"type": "row", "id": "w1", "text": "worker one"},
+                    {"type": "row", "id": "w2", "text": "worker two"}]}]}),
+            t0() + 60.0,
+            t0() + 60.0,
+        );
+        s.send("jj");
+        assert_eq!(s.focus().as_deref(), Some("w2"));
+        s.sleep_until(542.0);
+        assert_eq!(s.focus(), None);
+        assert!(!s.screen().contains("worker") && s.line("MARGIN").contains("+1 expired"), "{}", s.screen());
+        for k in ["j", "k", "za", "\r", " ", "x"] {
+            s.send(k);
+        }
+        assert_eq!(s.focus(), None);
+    }
+
+    /// A fresh write (`margin set … as_of=now`) to a stale row while the pane is open brings it
+    /// back as it was: its colour, its full height, its section open, and a new wake for when
+    /// it goes stale again.
+    #[test]
+    fn a_fresh_write_brings_a_stale_row_back_in_colour_and_in_full() {
+        let long = "the long report that wraps onto a second line at sixty columns, surely";
+        let mut s = stage(
+            json!({"id": "live", "title": "live", "blocks": [
+                {"type": "todo", "id": "long", "text": long, "as_of": T0, "stale_after": "10m"},
+                {"type": "section", "id": "s", "title": "workers", "children": [
+                    {"type": "row", "id": "w1", "text": "worker one", "as_of": T0, "stale_after": "10m"}]}]}),
+            t0() + 60.0,
+            t0() + 60.0,
+        );
+        // the focus on the section: a focused stale row draws in full (scene.rs)
+        s.send("j");
+        assert_eq!(s.focus().as_deref(), Some("s"));
+        let fresh = s.ink("the long report");
+        assert!(fresh.is_some() && fresh != Some(vellum::color::EVERFOREST.grey1));
+        assert_eq!(s.lines_of(&["the long report", "surely"]), 2, "{}", s.screen());
+        s.sleep_until(700.0);
+        assert_eq!(s.ink("the long report"), Some(vellum::color::EVERFOREST.grey1));
+        assert!(s.line("the long report").contains('…') && s.lines_of(&["the long report", "surely"]) == 1, "cut to one line:\n{}", s.screen());
+        assert!(!s.screen().contains("worker one"), "{}", s.screen());
+        for id in ["long", "w1"] {
+            s.st.patch("live", &[crate::doc::Op::Set { id: id.into(), field: "as_of".into(), value: json!("now") }], None).unwrap();
+        }
+        s.files_changed();
+        assert_eq!(s.ink("the long report"), fresh, "its colour back");
+        assert_eq!(s.lines_of(&["the long report", "surely"]), 2, "its full height back:\n{}", s.screen());
+        assert!(s.screen().contains("worker one") && !s.screen().contains('◷'), "{}", s.screen());
+        // written at t = 700 (T0 + 759): stale again 10m on
+        s.sleep_until(1299.0);
+        assert!(!s.screen().contains('◷'), "{}", s.screen());
+        s.sleep_until(1301.0);
+        assert!(s.line("the long report").contains("◷ 10m"), "{}", s.screen());
+    }
+
+    /// An owner's rows that it has stopped writing (`--expect-every`) are marked as before,
+    /// beside a row whose own `as_of` went stale: each mark comes at its own moment with no key
+    /// pressed, neither hides the other, and the owner's next write clears only its own.
+    #[test]
+    fn owner_staleness_and_as_of_staleness_side_by_side() {
+        let now = crate::util::epoch_now().floor();
+        let mut s = stage(
+            json!({"id": "live", "title": "live", "blocks": [
+                {"type": "row", "id": "r", "text": "checked by hand", "as_of": "now", "stale_after": "5m"},
+                {"type": "section", "id": "f", "title": "feed", "children": []}]}),
+            now,
+            now,
+        );
+        s.st.add_owner(crate::owner::Owner {
+            name: "feed".into(),
+            board: "live".into(),
+            owns: "f".into(),
+            expect_every: Some(60.0),
+            added: crate::util::rfc3339(now),
+            last_write: String::new(),
+        })
+        .unwrap();
+        // the owner's last write is its file's mtime: kept on the test's clock
+        let write = |s: &mut Stage| {
+            let ops = crate::doc::parse_line(&json!({"type": "row", "id": "f-1", "parent": "f", "text": "feed row"}).to_string()).unwrap();
+            s.st.apply_as("live", "feed", &ops).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(s.base + s.t);
+            std::fs::File::options().write(true).open(s.st.art("live").join("owned/owner.feed.json")).unwrap().set_modified(at).unwrap();
+            s.files_changed();
+        };
+        write(&mut s);
+        assert!(!s.screen().contains('◷'), "{}", s.screen());
+        // written at t = 1: overdue after t = 61, woken half a second on
+        s.sleep_until(61.5);
+        assert!(
+            s.line("feed").contains("◷ stale · last updated 1m ago, expected every 1m") && s.line("feed row").contains("◷ stale"),
+            "{}",
+            s.screen()
+        );
+        assert!(!s.line("checked by hand").contains('◷'), "{}", s.screen());
+        s.sleep_until(302.0);
+        assert!(s.line("checked by hand").contains("◷ 5m") && s.line("feed row").contains("◷ stale"), "{}", s.screen());
+        write(&mut s);
+        assert!(!s.line("feed").contains('◷') && !s.line("feed row").contains('◷'), "{}", s.screen());
+        assert!(s.line("checked by hand").contains("◷ 5m"), "{}", s.screen());
     }
 }
