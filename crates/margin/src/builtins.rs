@@ -1,4 +1,4 @@
-//! Built-in watcher sources: `unit`, `file`, `gh-run`, `gh-pr`.
+//! Built-in watcher sources: `unit`, `file`, `gh-run`, `gh-pr`, `port`, `pid`, `tail`, `df`.
 //!
 //! Each one answers for one watched row with one read-only look at one thing, and speaks the
 //! source protocol (`margin help watches`): one flat JSON object on stdout with `state`
@@ -59,6 +59,38 @@ pub const ALL: &[Builtin] = &[
         min_every: 30.0,
         timeout: 20.0,
     },
+    Builtin {
+        name: "port",
+        args: "[HOST:]PORT",
+        about: "whether something accepts TCP connections there (a dev server is up); HOST defaults to localhost",
+        every: 10.0,
+        min_every: 2.0,
+        timeout: 10.0,
+    },
+    Builtin {
+        name: "pid",
+        args: "PID",
+        about: "a process, until it exits (a long build or a background job); reads /proc",
+        every: 10.0,
+        min_every: 2.0,
+        timeout: 10.0,
+    },
+    Builtin {
+        name: "tail",
+        args: "/abs/path [DONE_TEXT [FAIL_TEXT]]",
+        about: "a log's last line; finished ok when it holds DONE_TEXT, failed when it holds FAIL_TEXT",
+        every: 5.0,
+        min_every: 1.0,
+        timeout: 10.0,
+    },
+    Builtin {
+        name: "df",
+        args: "/abs/mount [PCT]",
+        about: "how full a filesystem is; fail at PCT percent used (default 90)",
+        every: 300.0,
+        min_every: 10.0,
+        timeout: 10.0,
+    },
 ];
 
 pub fn get(name: &str) -> Option<&'static Builtin> {
@@ -118,7 +150,13 @@ pub fn check_args(name: &str, args: &[String]) -> Result<(), String> {
     let usage = |what: String| format!("{what}; usage: {} {}", b.name, b.args);
     let count = |lo: usize, hi: usize| -> Result<(), String> {
         if args.len() < lo || args.len() > hi {
-            let want = if lo == hi { format!("{lo}") } else { format!("{lo} or {hi}") };
+            let want = if lo == hi {
+                format!("{lo}")
+            } else if hi == lo + 1 {
+                format!("{lo} or {hi}")
+            } else {
+                format!("{lo} to {hi}")
+            };
             return Err(usage(format!("{name} takes {want} parameters, got {}", args.len())));
         }
         Ok(())
@@ -135,13 +173,7 @@ pub fn check_args(name: &str, args: &[String]) -> Result<(), String> {
         }
         "file" => {
             count(1, 1)?;
-            let p = &args[0];
-            if p.chars().any(char::is_control) {
-                return Err(usage("the path holds a control character".into()));
-            }
-            if !p.starts_with('/') {
-                return Err(usage(format!("the path must be absolute (start with /), not {:?}", one_line(p))));
-            }
+            abs_path(&args[0]).map_err(usage)?;
         }
         "gh-run" | "gh-pr" => {
             count(2, 2)?;
@@ -152,9 +184,68 @@ pub fn check_args(name: &str, args: &[String]) -> Result<(), String> {
                 return Err(usage(format!("{what} is digits only, not {:?}", one_line(id))));
             }
         }
+        "port" => {
+            count(1, 1)?;
+            host_port(&args[0]).map_err(usage)?;
+        }
+        "pid" => {
+            count(1, 1)?;
+            let p = &args[0];
+            if p.is_empty() || p.len() > 10 || !p.bytes().all(|c| c.is_ascii_digit()) || p.parse::<u32>().map_or(true, |n| n == 0) {
+                return Err(usage(format!("the pid is a whole number above 0, not {:?}", one_line(p))));
+            }
+        }
+        "tail" | "df" => {
+            if name == "tail" {
+                count(1, 3)?
+            } else {
+                count(1, 2)?
+            };
+            abs_path(&args[0]).map_err(usage)?;
+            if name == "tail" {
+                if let Some(t) = args[1..].iter().find(|t| t.is_empty() || t.chars().any(char::is_control)) {
+                    return Err(usage(format!("DONE_TEXT and FAIL_TEXT are non-empty, on one line, not {:?}", one_line(t))));
+                }
+            } else if let Some(p) = args.get(1) {
+                if p.parse::<u8>().map_or(true, |n| n == 0 || n > 100) {
+                    return Err(usage(format!("PCT is a whole number from 1 to 100, not {:?}", one_line(p))));
+                }
+            }
+        }
         _ => unreachable!("every built-in in ALL is matched"),
     }
     Ok(())
+}
+
+/// An absolute path on one line: what `file`, `tail` and `df` take.
+fn abs_path(p: &str) -> Result<(), String> {
+    if p.chars().any(char::is_control) {
+        return Err("the path holds a control character".into());
+    }
+    if !p.starts_with('/') {
+        return Err(format!("the path must be absolute (start with /), not {:?}", one_line(p)));
+    }
+    Ok(())
+}
+
+/// `[HOST:]PORT`, split: a host of letters, digits, `.` and `-` (or an IPv6 address in
+/// brackets), never starting with `-`; a port from 1 to 65535. No host is `localhost`.
+pub fn host_port(s: &str) -> Result<(String, u16), String> {
+    let bad = || format!("the address is [HOST:]PORT (localhost:8080, 8080, [::1]:5432), not {:?}", one_line(s));
+    let (host, port) = match s.rsplit_once(':') {
+        None => ("localhost", s),
+        Some((h, p)) => (h, p),
+    };
+    let port: u16 = port.parse().ok().filter(|p| *p > 0 && !port.starts_with('+')).ok_or_else(bad)?;
+    let host_ok = if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        !inner.is_empty() && inner.chars().all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    } else {
+        !host.is_empty() && host.len() <= 253 && !host.starts_with('-') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    };
+    if !host_ok {
+        return Err(bad());
+    }
+    Ok((host.to_string(), port))
 }
 
 /// systemd's unit-name characters (`[A-Za-z0-9:_.@\-\\]`, at most 255), never a leading `-` or
@@ -233,6 +324,15 @@ pub fn answer(name: &str, args: &[String], call: Call, stat: Stat) -> Answer {
         "file" => file(arg(0), stat),
         "gh-run" => gh_run(arg(0), arg(1), call),
         "gh-pr" => gh_pr(arg(0), arg(1), call),
+        // These four read the machine directly (a socket, /proc, a file, statvfs); each is a
+        // pure function of what it read, and the tests hand that in.
+        "port" => match host_port(arg(0)) {
+            Ok((h, p)) => port(arg(0), real_connect(&h, p)),
+            Err(e) => Answer::Broken(e),
+        },
+        "pid" => pid(arg(0), arg(0).parse().ok().and_then(real_proc)),
+        "tail" => tail(arg(0), args.get(1).map(String::as_str), args.get(2).map(String::as_str), real_tail(arg(0))),
+        "df" => disk(arg(0), args.get(1).and_then(|p| p.parse().ok()).unwrap_or(90), real_statvfs(arg(0))),
         _ => Answer::Broken(format!("no built-in source {:?}", one_line(name))),
     }
 }
@@ -364,6 +464,264 @@ pub fn fmt_size(n: u64) -> String {
         }
     }
     unreachable!("the loop returns at EB")
+}
+
+// ---- port ----
+
+/// What one knock on a TCP port found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Knock {
+    /// Some address of the host accepted the connection.
+    Open,
+    /// Refused: nothing listens there.
+    Refused,
+    /// No answer within the connect timeout (a firewall that drops, a host that is down).
+    NoAnswer,
+    /// The host name did not resolve, or another network error: cannot tell right now.
+    Trouble(String),
+}
+
+/// How long one address may take to accept.
+const KNOCK: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn real_connect(host: &str, port: u16) -> Knock {
+    use std::io::ErrorKind;
+    use std::net::{TcpStream, ToSocketAddrs};
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    let addrs: Vec<_> = match (h, port).to_socket_addrs() {
+        Ok(a) => a.collect(),
+        Err(e) => return Knock::Trouble(format!("cannot resolve {h}: {e}")),
+    };
+    // `localhost` is ::1 and 127.0.0.1; a server bound to one of them refuses on the other, so
+    // every address is tried and the best answer wins (open, then refused, then silence).
+    let mut best = Knock::Trouble(format!("{h} has no address"));
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, KNOCK) {
+            Ok(_) => return Knock::Open,
+            Err(e) if e.kind() == ErrorKind::ConnectionRefused => best = Knock::Refused,
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                if best != Knock::Refused {
+                    best = Knock::NoAnswer
+                }
+            }
+            Err(e) => {
+                if matches!(best, Knock::Trouble(_)) {
+                    best = Knock::Trouble(e.to_string())
+                }
+            }
+        }
+    }
+    best
+}
+
+fn port(target: &str, k: Knock) -> Answer {
+    let text = format!("port {target}");
+    match k {
+        Knock::Open => Answer::Now(row("ok", &text, "listening", &[])),
+        Knock::Refused => Answer::Now(row("idle", &text, "closed", &[])),
+        Knock::NoAnswer => Answer::Now(row("idle", &text, "no answer in 3s", &[])),
+        Knock::Trouble(e) => Answer::Later(one_line(&e)),
+    }
+}
+
+// ---- pid ----
+
+/// A process as /proc shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProcInfo {
+    /// The kernel's short name (`/proc/PID/stat`'s second field).
+    pub comm: String,
+    /// The state letter: R S D T t Z X I...
+    pub state: char,
+    /// `/proc/PID/cmdline`, its NULs as spaces; empty for a kernel thread or a zombie.
+    pub cmdline: String,
+    /// When it started, epoch seconds.
+    pub start: Option<f64>,
+}
+
+/// `/proc/PID/stat` read, or none when there is no such process. The name sits in parentheses
+/// and may hold `)` and spaces, so the fields are counted from the last `)` (proc(5)).
+fn real_proc(pid: u32) -> Option<ProcInfo> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (head, rest) = stat.rsplit_once(')')?;
+    let comm = head.split_once('(').map(|(_, c)| c.to_string()).unwrap_or_default();
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let state = fields.first().and_then(|s| s.chars().next()).unwrap_or('?');
+    // starttime is field 22, in clock ticks since boot; the state is field 3, so index 19 here.
+    let ticks: Option<f64> = fields.get(19).and_then(|t| t.parse().ok());
+    let btime: Option<f64> =
+        std::fs::read_to_string("/proc/stat").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("btime ").and_then(|v| v.trim().parse().ok())));
+    // SAFETY: sysconf reads a constant and has no preconditions.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    let start = match (ticks, btime) {
+        (Some(t), Some(b)) if hz > 0.0 => Some(b + t / hz),
+        _ => None,
+    };
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|b| String::from_utf8_lossy(&b).split('\0').filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    Some(ProcInfo { comm, state, cmdline, start })
+}
+
+/// Running until it is gone. Gone is final, and `idle`, not `ok`: margin is not its parent and
+/// cannot read its exit status, so it never claims the job went well.
+fn pid(id: &str, p: Option<ProcInfo>) -> Answer {
+    let gone = || Answer::Final(row("idle", &format!("pid {id}"), "exited", &[]));
+    let Some(p) = p else { return gone() };
+    if matches!(p.state, 'Z' | 'X' | 'x') {
+        return gone();
+    }
+    let text = if p.cmdline.is_empty() { p.comm.clone() } else { p.cmdline.clone() };
+    let text = if text.trim().is_empty() { format!("pid {id}") } else { one_line(&text) };
+    let (state, result) = match p.state {
+        'T' | 't' => ("waiting", format!("stopped · pid {id}")),
+        _ => ("running", format!("pid {id}")),
+    };
+    Answer::Now(row(state, &text, &result, &[("since", p.start.and_then(stamp))]))
+}
+
+// ---- tail ----
+
+/// The lines `tail` keeps: the last result, the detail, and where DONE_TEXT and FAIL_TEXT are
+/// looked for.
+pub const TAIL_LINES: usize = 20;
+/// How much of the file's end one check reads.
+const TAIL_BYTES: u64 = 64 * 1024;
+
+/// A log's last lines and when it last changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tail {
+    pub lines: Vec<String>,
+    pub mtime: Option<f64>,
+}
+
+/// The last non-empty lines of `bytes`, oldest first: colour codes out, and of a line a
+/// progress bar redrew with `\r` only what it showed last.
+pub fn last_lines(bytes: &[u8], n: usize) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out: Vec<String> = Vec::new();
+    for line in text.split('\n').rev() {
+        let shown = line.trim_end_matches('\r').rsplit('\r').next().unwrap_or("");
+        let clean = strip_csi(shown);
+        let clean: String = clean.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+        let clean = clean.trim_end();
+        if !clean.trim().is_empty() {
+            out.push(clean.to_string());
+            if out.len() == n {
+                break;
+            }
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// Text without its CSI escapes (`ESC [ … final`), the colours a build writes to a log.
+fn strip_csi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' && it.peek() == Some(&'[') {
+            it.next();
+            for d in it.by_ref() {
+                if ('@'..='~').contains(&d) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn real_tail(path: &str) -> Result<Option<Tail>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let m = f.metadata().map_err(|e| e.to_string())?;
+    if m.is_dir() {
+        return Err("it is a directory".into());
+    }
+    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64());
+    let from = m.len().saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(TAIL_BYTES).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    // A read that starts mid-file drops its first, partial line.
+    let buf = if from > 0 { buf.splitn(2, |b| *b == b'\n').nth(1).unwrap_or(&[]).to_vec() } else { buf };
+    Ok(Some(Tail { lines: last_lines(&buf, TAIL_LINES), mtime }))
+}
+
+/// The last line as the result. With DONE_TEXT the log is `running` until one of its last
+/// lines holds it (final, `ok`); FAIL_TEXT ends it as `fail` and wins over DONE_TEXT, because a
+/// test runner prints its summary line on failure too (`test result: FAILED`).
+fn tail(path: &str, done: Option<&str>, fail: Option<&str>, t: Result<Option<Tail>, String>) -> Answer {
+    let t = match t {
+        Err(e) => return Answer::Broken(format!("cannot read {}: {}", one_line(path), one_line(&e))),
+        Ok(None) => return Answer::Now(row("idle", path, "missing", &[])),
+        Ok(Some(t)) => t,
+    };
+    let last = t.lines.last().map(String::as_str).unwrap_or("(empty)");
+    let detail = (t.lines.len() > 1).then(|| t.lines.join("\n"));
+    let more = [("since", t.mtime.and_then(stamp)), ("detail", detail)];
+    let holds = |needle: Option<&str>| needle.is_some_and(|n| t.lines.iter().any(|l| l.contains(n)));
+    if holds(fail) {
+        return Answer::Final(row("fail", path, last, &more));
+    }
+    if holds(done) {
+        return Answer::Final(row("ok", path, last, &more));
+    }
+    let state = if done.is_some() || fail.is_some() { "running" } else { "ok" };
+    Answer::Now(row(state, path, last, &more))
+}
+
+// ---- disk ----
+
+/// A filesystem's size as `df` counts it, in bytes: used (blocks less free blocks) and what an
+/// unprivileged user may still write (available blocks), whose sum is less than the size by the
+/// root reserve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fs {
+    pub used: u64,
+    pub avail: u64,
+}
+
+fn real_statvfs(path: &str) -> Result<Option<Fs>, String> {
+    let c = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
+    // SAFETY: a zeroed statvfs is a valid out-parameter; `c` is a NUL-terminated path.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.kind() == std::io::ErrorKind::NotFound { Ok(None) } else { Err(e.to_string()) };
+    }
+    let fr = s.f_frsize as u64;
+    Ok(Some(Fs { used: (s.f_blocks as u64).saturating_sub(s.f_bfree as u64).saturating_mul(fr), avail: (s.f_bavail as u64).saturating_mul(fr) }))
+}
+
+/// Percent used, rounded up as `df` rounds it (a disk at 89.1% reads 90%).
+pub fn used_pct(f: Fs) -> u64 {
+    let total = f.used as u128 + f.avail as u128;
+    if total == 0 {
+        return 0;
+    }
+    (f.used as u128 * 100).div_ceil(total) as u64
+}
+
+fn disk(path: &str, limit: u8, f: Result<Option<Fs>, String>) -> Answer {
+    let text = format!("disk {path}");
+    match f {
+        Err(e) => Answer::Broken(format!("cannot statvfs {}: {}", one_line(path), one_line(&e))),
+        Ok(None) => Answer::Now(row("idle", &text, "missing", &[])),
+        Ok(Some(f)) => {
+            let pct = used_pct(f);
+            let state = if pct >= limit as u64 { "fail" } else { "ok" };
+            Answer::Now(row(state, &text, &format!("{pct}% used · {} free", fmt_size(f.avail)), &[]))
+        }
+    }
 }
 
 // ---- gh ----
@@ -648,7 +1006,7 @@ mod tests {
     #[test]
     fn the_four_builtins_with_their_defaults_and_floors() {
         let names: Vec<&str> = ALL.iter().map(|b| b.name).collect();
-        assert_eq!(names, ["unit", "file", "gh-run", "gh-pr"]);
+        assert_eq!(names, ["unit", "file", "gh-run", "gh-pr", "port", "pid", "tail", "df"]);
         let u = get("unit").unwrap();
         assert_eq!((u.every, u.min_every, u.timeout), (15.0, 5.0, 20.0));
         let f = get("file").unwrap();
@@ -696,7 +1054,7 @@ mod tests {
             assert!(!e.contains('\n'), "{e:?}");
         }
         let e = check_args("cmd", &s(&["rm"])).unwrap_err();
-        assert!(e.contains("unit, file, gh-run, gh-pr"), "{e}");
+        assert!(e.contains("unit, file, gh-run, gh-pr, port, pid, tail, df"), "{e}");
     }
 
     #[test]
@@ -1139,5 +1497,181 @@ mod tests {
     fn run_refuses_bad_parameters_before_calling_anything() {
         assert_eq!(run("gh-run", &s(&["--help", "1"])), 2);
         assert_eq!(run("nope", &s(&[])), 2);
+    }
+
+    // ---- port, pid, tail, disk ----
+
+    #[test]
+    fn the_machine_sources_refuse_wrong_shapes_with_the_usage_line() {
+        for (name, args, says) in [
+            ("port", &[][..], "1"),
+            ("port", &["http://localhost:80"][..], "[HOST:]PORT"),
+            ("port", &["localhost:0"][..], "[HOST:]PORT"),
+            ("port", &["localhost:65536"][..], "[HOST:]PORT"),
+            ("port", &["localhost:+80"][..], "[HOST:]PORT"),
+            ("port", &["-oProxy:22"][..], "[HOST:]PORT"),
+            ("port", &["a b:22"][..], "[HOST:]PORT"),
+            ("port", &["[]:22"][..], "[HOST:]PORT"),
+            ("pid", &["0"][..], "above 0"),
+            ("pid", &["-1"][..], "above 0"),
+            ("pid", &["12a"][..], "above 0"),
+            ("pid", &["99999999999"][..], "above 0"),
+            ("tail", &["log.txt"][..], "absolute"),
+            ("tail", &["/tmp/log", ""][..], "non-empty"),
+            ("tail", &["/tmp/log", "ok", "a\nb"][..], "one line"),
+            ("tail", &["/tmp/log", "a", "b", "c"][..], "1 to 3"),
+            ("df", &["home"][..], "absolute"),
+            ("df", &["/", "0"][..], "1 to 100"),
+            ("df", &["/", "101"][..], "1 to 100"),
+            ("df", &["/", "9x"][..], "1 to 100"),
+        ] {
+            let b = get(name).unwrap();
+            let usage = format!("usage: {} {}", b.name, b.args);
+            let e = check_args(name, &s(args)).expect_err(&format!("{name} {args:?} was accepted"));
+            assert!(e.contains(says), "{name} {args:?}: {e:?} does not say {says:?}");
+            assert!(e.ends_with(&usage), "{name} {args:?}: {e:?} does not end with {usage:?}");
+        }
+        for (name, args) in [
+            ("port", &["8080"][..]),
+            ("port", &["localhost:5173"][..]),
+            ("port", &["db.internal:5432"][..]),
+            ("port", &["[::1]:5432"][..]),
+            ("port", &["127.0.0.1:22"][..]),
+            ("pid", &["1"][..]),
+            ("tail", &["/tmp/build.log"][..]),
+            ("tail", &["/tmp/build.log", "test result: ok", "FAILED"][..]),
+            ("df", &["/"][..]),
+            ("df", &["/home", "95"][..]),
+        ] {
+            assert_eq!(check_args(name, &s(args)), Ok(()), "{name} {args:?}");
+        }
+        assert_eq!(host_port("8080"), Ok(("localhost".into(), 8080)));
+        assert_eq!(host_port("[::1]:5432"), Ok(("[::1]".into(), 5432)));
+    }
+
+    #[test]
+    fn port_says_listening_closed_or_silent_and_trouble_is_later() {
+        let a = port("localhost:8080", Knock::Open);
+        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("ok", "port localhost:8080", "listening"));
+        assert_eq!(a.exit(), 0);
+        let a = port("8080", Knock::Refused);
+        assert_eq!((field(&a, "state"), field(&a, "result")), ("idle", "closed"));
+        let a = port("8080", Knock::NoAnswer);
+        assert_eq!((field(&a, "state"), field(&a, "result")), ("idle", "no answer in 3s"));
+        assert_eq!(port("nohost:1", Knock::Trouble("cannot resolve nohost: failed\nlookup".into())), Answer::Later("lookup".into()));
+    }
+
+    #[test]
+    fn port_knocks_on_a_real_listener_and_on_a_closed_port() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        assert_eq!(real_connect("127.0.0.1", p), Knock::Open);
+        // `localhost` resolves to ::1 too, which refuses: the open address still wins.
+        assert_eq!(real_connect("localhost", p), Knock::Open);
+        drop(l);
+        // a port freed a moment ago may be taken by another test running beside this one (seen
+        // once in the gate, 2026-12-20): a fresh one until it refuses, five tries at most
+        let closed = (0..5).map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+        let knocks: Vec<Knock> = std::iter::once(p).chain(closed).map(|p| real_connect("127.0.0.1", p)).collect();
+        assert!(knocks.contains(&Knock::Refused), "{knocks:?}");
+        assert!(knocks.iter().all(|k| matches!(k, Knock::Refused | Knock::Open)), "{knocks:?}");
+    }
+
+    #[test]
+    fn pid_runs_until_the_process_is_gone_and_never_claims_it_went_well() {
+        let p = |state: char, cmdline: &str| ProcInfo { comm: "cargo".into(), state, cmdline: cmdline.into(), start: Some(1_797_000_000.0) };
+        let a = pid("42", Some(p('R', "cargo build --release")));
+        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("running", "cargo build --release", "pid 42"));
+        assert_eq!(field(&a, "since"), "2026-12-11T14:40:00Z");
+        assert_eq!(a.exit(), 0);
+        let a = pid("42", Some(p('S', "")));
+        assert_eq!(field(&a, "text"), "cargo", "a kernel thread has no cmdline: its name");
+        let a = pid("42", Some(p('T', "vim")));
+        assert_eq!((field(&a, "state"), field(&a, "result")), ("waiting", "stopped · pid 42"));
+        for gone in [None, Some(p('Z', "")), Some(p('X', ""))] {
+            let a = pid("42", gone);
+            assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("idle", "pid 42", "exited"));
+            assert_eq!(a.exit(), 10, "gone is final");
+        }
+    }
+
+    #[test]
+    fn pid_reads_this_process_from_proc() {
+        let me = real_proc(std::process::id()).expect("this process is in /proc");
+        assert!(!me.cmdline.is_empty() && me.state != 'Z', "{me:?}");
+        let started = me.start.expect("a start time");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        assert!(started <= now + 1.0 && started > now - 86_400.0 * 365.0, "start {started} vs now {now}");
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let id = child.id();
+        child.wait().unwrap();
+        assert_eq!(real_proc(id), None, "a reaped child is gone");
+    }
+
+    #[test]
+    fn last_lines_keep_what_a_terminal_would_show_last() {
+        let log = b"compiling a\n\x1b[32mcompiling b\x1b[0m\n\n  0%\r 50%\r100%\r\nwarning:\tunused\n";
+        assert_eq!(last_lines(log, 20), ["compiling a", "compiling b", "100%", "warning: unused"]);
+        assert_eq!(last_lines(log, 2), ["100%", "warning: unused"]);
+        assert_eq!(last_lines(b"", 5), Vec::<String>::new());
+        assert_eq!(last_lines(b"\xff\xfe broken utf8", 5), ["\u{fffd}\u{fffd} broken utf8"]);
+    }
+
+    #[test]
+    fn tail_reports_the_last_line_and_finishes_on_its_texts() {
+        let t = |lines: &[&str]| Ok(Some(Tail { lines: lines.iter().map(|l| l.to_string()).collect(), mtime: Some(1_797_000_000.0) }));
+        let a = tail("/tmp/b.log", None, None, t(&["Compiling x", "Compiling y"]));
+        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("ok", "/tmp/b.log", "Compiling y"));
+        assert_eq!(field(&a, "detail"), "Compiling x\nCompiling y");
+        assert_eq!(a.exit(), 0);
+        let a = tail("/tmp/b.log", Some("test result: ok"), Some("FAILED"), t(&["running 3 tests", "test a ... ok"]));
+        assert_eq!((field(&a, "state"), a.exit()), ("running", 0), "waiting for its text");
+        let a = tail("/tmp/b.log", Some("test result: ok"), Some("FAILED"), t(&["test a ... ok", "test result: ok. 3 passed"]));
+        assert_eq!((field(&a, "state"), a.exit()), ("ok", 10));
+        let summary = ["test b ... FAILED", "test result: FAILED. 2 passed; 1 failed", "error: test failed, to rerun pass `--lib`"];
+        let a = tail("/tmp/b.log", Some("test result:"), Some("FAILED"), t(&summary));
+        assert_eq!((field(&a, "state"), field(&a, "result"), a.exit()), ("fail", "error: test failed, to rerun pass `--lib`", 10));
+        let a = tail("/tmp/b.log", None, None, t(&[]));
+        assert_eq!(field(&a, "result"), "(empty)");
+        let a = tail("/tmp/none.log", Some("done"), None, Ok(None));
+        assert_eq!((field(&a, "state"), field(&a, "result"), a.exit()), ("idle", "missing", 0));
+        assert!(matches!(tail("/tmp", None, None, Err("it is a directory".into())), Answer::Broken(_)));
+    }
+
+    #[test]
+    fn tail_reads_only_the_end_of_a_long_file() {
+        let dir = std::env::temp_dir().join(format!("margin-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("long.log");
+        let mut body = String::new();
+        for i in 0..20_000 {
+            body.push_str(&format!("line {i}\n"));
+        }
+        std::fs::write(&p, &body).unwrap();
+        let t = real_tail(p.to_str().unwrap()).unwrap().unwrap();
+        assert_eq!(t.lines.len(), TAIL_LINES);
+        assert_eq!(t.lines.last().unwrap(), "line 19999");
+        assert_eq!(t.lines[0], "line 19980");
+        assert!(t.mtime.is_some());
+        assert_eq!(real_tail(dir.join("none").to_str().unwrap()), Ok(None));
+        assert!(real_tail(dir.to_str().unwrap()).is_err(), "a directory is no log");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn disk_fails_at_its_limit_and_rounds_up_as_df_does() {
+        assert_eq!(used_pct(Fs { used: 891, avail: 109 }), 90);
+        assert_eq!(used_pct(Fs { used: 0, avail: 0 }), 0);
+        assert_eq!(used_pct(Fs { used: u64::MAX, avail: u64::MAX }), 50);
+        let a = disk("/", 90, Ok(Some(Fs { used: 73_000_000_000, avail: 27_000_000_000 })));
+        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("ok", "disk /", "73% used · 27 GB free"));
+        let a = disk("/", 90, Ok(Some(Fs { used: 891, avail: 109 })));
+        assert_eq!(field(&a, "state"), "fail");
+        let a = disk("/", 95, Ok(Some(Fs { used: 891, avail: 109 })));
+        assert_eq!(field(&a, "state"), "ok", "the limit is the row's");
+        assert_eq!(field(&disk("/gone", 90, Ok(None)), "result"), "missing");
+        let root = real_statvfs("/").unwrap().expect("/ is mounted");
+        assert!(root.used + root.avail > 0, "{root:?}");
+        assert_eq!(real_statvfs("/no/such/mount/here"), Ok(None));
     }
 }

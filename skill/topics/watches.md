@@ -1,4 +1,4 @@
-# watches: a row that keeps itself current: a CI run, a pull request, a unit or a file, checked by the daemon on a timer
+# watches: a row that keeps itself current: a CI run, a pull request, a unit, a file, a process, a port, a log or a disk, checked by the daemon on a timer
 
 A watched row is one row whose state margin's daemon asks a *source* for, again and again, until
 the thing finishes. You add it with one command and spend no more tokens on it: no polling by a
@@ -92,8 +92,19 @@ as any source, and they only read. Each checks its parameters by shape (a unit n
 | `file` | `/abs/path` | `stat`: exists, size, mtime as `since` | never |
 | `gh-run` | `OWNER/REPO RUN_ID` | `gh run view --json`, one API call | the run completed |
 | `gh-pr` | `OWNER/REPO NUMBER` | `gh pr view --json … statusCheckRollup`, one call | merged or closed |
+| `port` | `[HOST:]PORT` | a TCP connect (3 s): `listening` is `ok`, `closed` and no answer are `idle` | never (`--until ok`: when a server is up) |
+| `pid` | `PID` | reads `/proc/PID`: its command line, `running`, `since` its start | it exits (`idle`, `exited`: margin cannot see its exit status) |
+| `tail` | `/abs/path [DONE_TEXT [FAIL_TEXT]]` | the log's last line as `result`, its last 20 lines as `detail` | one of the last 20 lines holds DONE_TEXT (`ok`) or FAIL_TEXT (`fail`, wins) |
+| `df` | `/abs/mount [PCT]` | `statvfs`: `73% used · 27 GB free`, `fail` at PCT (90) | never |
 
-Defaults: `unit` every 15 s (floor 5 s), `file` 10 s (2 s), `gh-run` and `gh-pr` 1 m (floor 30 s).
+Defaults: `unit` every 15 s (floor 5 s), `file` 10 s (2 s), `gh-run` and `gh-pr` 1 m (floor 30 s),
+`port` and `pid` 10 s (2 s), `tail` 5 s (1 s), `df` 5 m (10 s).
+
+```sh
+margin watch add plan build pid 41233 --text "release build"        # a background job, until it exits
+margin watch add plan tests tail /tmp/test.log "test result: ok" FAILED --every 2s
+margin watch add plan web port 5173 --until ok                      # the dev server is up
+```
 The `gh` sources need `gh` installed and logged in; without it the row fails as `watch failed:
 gh: not logged in`, and a network error or a rate limit is not counted as a failure.
 

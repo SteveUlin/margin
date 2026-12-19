@@ -174,7 +174,8 @@ impl Registry {
         Ok(())
     }
     pub fn remove(&mut self, name: &str) -> Result<Source, String> {
-        if crate::builtins::get(name).is_some() {
+        // a registration a newer built-in shadows (the built-in wins in `resolve`) can still go
+        if crate::builtins::get(name).is_some() && self.get(name).is_none() {
             return Err(format!("{name:?} is built in: it cannot be removed"));
         }
         let i = self.sources.iter().position(|s| s.name == name).ok_or_else(|| missing(name))?;
@@ -593,6 +594,16 @@ pub mod tests {
         assert!(p(&[&"z".repeat(256)]).is_ok());
         assert!(p(&["1"; 9]).unwrap_err().contains("at most 8"));
         assert!(p(&["1"; 8]).is_ok());
+    }
+
+    /// A registration made before a built-in of its name was added is shadowed (`resolve` takes
+    /// the built-in) and can still be removed; the built-in itself cannot.
+    #[test]
+    fn a_registration_a_newer_built_in_shadows_can_be_removed() {
+        let mut r = Registry { sources: vec![script("df", "true")] };
+        assert!(resolve(Path::new("/nonexistent-home"), "df").unwrap().builtin);
+        assert_eq!(r.remove("df").unwrap().name, "df");
+        assert!(r.remove("df").unwrap_err().contains("built in"));
     }
 
     /// The registry: a name that exists or a built-in's is refused, a built-in cannot be removed,
