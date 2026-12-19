@@ -440,7 +440,10 @@ struct Slot {
 /// compressed transmission, replacing an id in place, placing again to move, and a source
 /// rectangle all work in both. Placing again without taking the placement off first left the
 /// old one on screen under Zellij (ran 2026-12-17: a scrolled image block and a scrolled plot
-/// both trailed their old places), so a move takes it off.
+/// both trailed their old places), so a move takes it off. New pixels sent under the id at a new
+/// place need no such step: the transmit dropped the old placement under Zellij too (ran
+/// 2026-12-18: an image refitted and moved down two rows by the detail panel opening and
+/// closing, whole and scrolled part-way out, left no second copy).
 #[derive(Debug, Default)]
 pub struct Layer {
     slots: Vec<Slot>,
@@ -713,11 +716,12 @@ mod layer_oracle {
     type Showing = (u16, u16, u16, u16, (u32, u32, u32, u32));
 
     /// A terminal that knows the sequences [`Layer`] emits and nothing else: CUP, and the kitty
-    /// graphics commands transmit-and-place, place, delete-image and delete-placement, with the keys `kitty_put`
-    /// writes. It follows kitty's rules where terminals differ (sending an id again drops that
-    /// id's placements; erasing the screen frees the pictures), and it panics on a sequence it
-    /// does not know, on a placement of pixels it does not hold, and on a picture that leaves
-    /// the screen, so a change to what `Layer` emits fails here first.
+    /// graphics commands transmit-and-place, place, delete-image and delete-placement, with the
+    /// keys `kitty_put` writes. It follows kitty's rules where terminals differ (sending an id
+    /// again drops that id's placements, which Zellij 0.46.1 does too for `a=T`, ran
+    /// 2026-12-18; erasing the screen frees the pictures), and it panics on a sequence it does
+    /// not know, on a placement of pixels it does not hold, and on a picture that leaves the
+    /// screen, so a change to what `Layer` emits fails here first.
     struct Kt {
         w: u16,
         h: u16,
@@ -999,6 +1003,15 @@ mod layer_oracle {
                     wants[i].version = wants[i].version.wrapping_add(1 + rng.below(2) as u8);
                 }
                 6 => clip = Rect::new(rng.below(4) as u16, rng.below(4) as u16, w - 4 - rng.below(8) as u16, h - 4 - rng.below(6) as u16),
+                // new pixels at a new place in one frame: a picture refitted to a slot that also
+                // moved (a panel opening beside the list)
+                7 if !wants.is_empty() => {
+                    let i = rng.below(wants.len() as u64) as usize;
+                    let want = &mut wants[i];
+                    want.version = want.version.wrapping_add(1);
+                    want.cols = 1 + rng.below(12) as u16;
+                    want.y += rng.below(5) as i32 - 2;
+                }
                 _ => {}
             }
             let repainted = rng.below(25) == 0;
