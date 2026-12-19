@@ -1,0 +1,37 @@
+# a line a preprocessor left: ignored
+/* every construct `margin graph import --from dot` reads,
+   with the node list it must make in crates/margin/src/import.rs's tests */
+STRICT DiGraph "the plan" {
+  // defaults and graph attributes: read and ignored
+  graph [rankdir=LR, fontsize=10];
+  node [shape=box; style=filled]
+  edge [color=grey]
+  rankdir = TB
+  label = "not a node's label"
+
+  // node statements: a label, a quoted id with escapes, a numeral, an HTML id and label
+  cli [label="the CLI", color=blue]
+  "store \"v2\"\\x" [label="the\nstore"]
+  -1.5
+  <<b>html</b>>
+  render [label=<<i>draws</i>>]
+
+  // edges: a chain, an undirected one, ports, attributes
+  cli -> render -> scene [weight=2];
+  scene -- "store \"v2\"\\x"
+  cli:out:ne -> -1.5:sw
+  a, b; c -> c
+
+  // a named subgraph and an anonymous block: their nodes and edges are read
+  subgraph cluster_io {
+    label = "io";
+    io_read -> io_write
+    subgraph inner { deep }
+  }
+  { rank=same; cli; extra }
+
+  // an edge group on either side
+  {left1 left2} -> scene
+  render -> {right1; right2}
+  "a b" ; "" ; Ünïcode
+}

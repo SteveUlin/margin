@@ -165,6 +165,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("owner", s(&["add", "w", "--board", "a", "--owns", "ow"]), "", true),
         ("owner", s(&["ls"]), "", true),
         ("owner", s(&["rm", "w"]), "", true),
+        ("graph", s(&["import", "a", "deps", "--from", "dot"]), "digraph { x -> y }", true),
         ("data", s(&["add", "nums", "--cap", "100"]), "", true),
         ("data", s(&["append", "nums", "3.5"]), "", true),
         ("data", s(&["put", "nums"]), "[1, 2, {\"v\": 3}]", true),
@@ -343,6 +344,7 @@ fn only_new_creates_and_every_write_refuses_a_missing_artifact() {
         (vec!["claude", "propose", "paln", "t1", "tick", "done"], ""),
         (vec!["diff", "paln", "d1", "--old", "/nonexistent-a", "--new", "/nonexistent-b"], ""),
         (vec!["toast", "paln", "hello"], ""),
+        (vec!["graph", "import", "paln", "deps", "--from", "dot"], "digraph { x -> y }"),
     ];
     for (argv, stdin) in &walk {
         let (ok, out) = run(argv, stdin);
@@ -2071,4 +2073,58 @@ fn version_is_printed_by_both_spellings() {
     let (ok2, b) = run(&["version"], "");
     assert!(ok1 && ok2 && a == b, "{a:?} {b:?}");
     assert!(a.starts_with(&format!("margin {} (", env!("CARGO_PKG_VERSION"))) && a.trim_end().ends_with(')'), "{a:?}");
+}
+
+/// `margin graph import` end to end on a temp store: this repo's `cargo metadata` makes a graph
+/// whose rows name the crates, a second import of it changes nothing (same revision, stderr
+/// says so), and a DOT import over the same id replaces the nodes and keeps the graph's own
+/// `empty` and `actions`. A refusal (not cargo metadata, too many nodes) writes nothing.
+#[test]
+fn graph_import_from_cargo_then_dot_end_to_end() {
+    let decoy = temp("graph-decoy");
+    let home = temp("graph-home");
+    let meta = include_str!("fixtures/cargo-metadata.json");
+    let run = |argv: &[&str], stdin: &str| coded(&decoy, &home, argv, stdin);
+    let (code, out, err) = run(&["new", "plan"], "");
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, err) = run(&["graph", "import", "plan", "deps", "--from", "cargo"], meta);
+    assert_eq!((code, out.trim()), (0, "plan rev 2"), "{err}");
+    assert_eq!(err.trim(), "plan/deps: 2 nodes, 1 edge; 51 external crates not shown (--external direct or all shows them)");
+    let (_, frame, _) = run(&["render", "plan", "--width", "60"], "");
+    assert!(frame.contains("margin") && frame.contains("vellum"), "{frame}");
+    let (code, out, err) = run(&["graph", "import", "plan", "deps", "--from", "cargo", "--json"], meta);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(out.trim()).unwrap(), serde_json::json!({"v": 1, "artifact": "plan", "rev": 2}));
+    assert!(err.trim().ends_with("; no change"), "{err}");
+    // the graph's own fields, then DOT over it
+    for kv in ["empty=no parts yet", r#"actions=[{"key":"e","name":"edit"}]"#] {
+        let (code, _, err) = run(&["set", "plan", "deps", kv], "");
+        assert_eq!(code, 0, "{err}");
+    }
+    let (code, _, err) = run(&["graph", "import", "plan", "deps", "--from", "dot"], "digraph {\n  cli -> store\n  cli [label=\"the CLI\"]\n}\n");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err.trim(), "plan/deps: 2 nodes, 1 edge");
+    let (_, shown, _) = run(&["show", "plan", "deps", "--json"], "");
+    let g: serde_json::Value = serde_json::from_str(&shown).unwrap_or_else(|e| panic!("{e}: {shown}"));
+    let g = if g.get("block").is_some() { g["block"].clone() } else { g };
+    assert_eq!(g["empty"], "no parts yet", "{g}");
+    assert_eq!(g["actions"][0]["name"], "edit", "{g}");
+    let ids: Vec<&str> = g["children"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["deps-cli", "deps-store"]);
+    assert_eq!(g["children"][0]["text"], "the CLI");
+    // refusals: exit 1, nothing written
+    let (_, before, _) = run(&["show", "plan", "--json"], "");
+    let (code, _, err) = run(&["graph", "import", "plan", "deps", "--from", "cargo"], "{}");
+    assert!(code == 1 && err.contains("not cargo metadata"), "{code} {err}");
+    let many: String = (0..501).map(|i| format!("n{i}; ")).collect();
+    let (code, _, err) = run(&["graph", "import", "plan", "deps", "--from", "dot"], &format!("digraph {{ {many} }}"));
+    assert!(code == 1 && err.contains("501 nodes"), "{code} {err}");
+    let (code, _, err) = run(&["graph", "import", "plan", "deps", "--from", "dot"], "digraph {\n a ->\n");
+    assert!(code == 1 && err.contains("line 3"), "{code} {err}");
+    let (code, _, err) = run(&["graph", "import", "nope", "deps", "--from", "dot"], "digraph {}");
+    assert!(code == 3 && err.contains("no board \"nope\""), "{code} {err}");
+    let (_, after, _) = run(&["show", "plan", "--json"], "");
+    assert_eq!(before, after);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&decoy);
 }

@@ -1,0 +1,99 @@
+{
+  "packages": [
+    {
+      "name": "vellum",
+      "version": "0.1.0",
+      "id": "path+file:///src/margin/crates/vellum#0.1.0",
+      "source": null,
+      "dependencies": [
+        {
+          "name": "libc",
+          "req": "^0.2",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "miniz_oxide",
+          "req": "^0.8",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "png",
+          "req": "^0.17",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "unicode-normalization",
+          "req": "^0.1",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "unicode-segmentation",
+          "req": "^1",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "unicode-width",
+          "req": "^0.2",
+          "kind": null,
+          "optional": false
+        }
+      ]
+    },
+    {
+      "name": "margin",
+      "version": "0.1.0",
+      "id": "path+file:///src/margin/crates/margin#0.1.0",
+      "source": null,
+      "dependencies": [
+        {
+          "name": "libc",
+          "req": "^0.2",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "serde",
+          "req": "^1",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "serde_json",
+          "req": "^1",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "syntect",
+          "req": "^5.3",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "two-face",
+          "req": "^0.5",
+          "kind": null,
+          "optional": false
+        },
+        {
+          "name": "vellum",
+          "req": "*",
+          "kind": null,
+          "optional": false
+        }
+      ]
+    }
+  ],
+  "workspace_members": [
+    "path+file:///src/margin/crates/vellum#0.1.0",
+    "path+file:///src/margin/crates/margin#0.1.0"
+  ],
+  "resolve": null,
+  "workspace_root": "/src/margin",
+  "version": 1
+}

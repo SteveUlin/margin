@@ -86,3 +86,34 @@ each row with two counts, and the focused part names its links.
 - Notes share one column; when the pane is too narrow to give them 12 cells, none is drawn. The
   counts go last. At most 500 rows are drawn; a last row says how many more there are.
 - A node with children folds like a section: a click on its mark, enter, or the fold keys.
+
+## From real data
+
+**A dependency tool already knows the graph: import it rather than write the nodes.** `margin
+graph import` reads `cargo metadata` or DOT on stdin and writes the graph block's nodes in one
+write, checked as `margin apply` is:
+
+```sh
+cargo metadata --format-version 1 | margin graph import plan deps --from cargo
+cargo metadata --format-version 1 | margin graph import plan deps --from cargo --external direct
+bazel query 'deps(//app)' --output graph | margin graph import plan deps --from dot --in arch
+```
+
+- The graph `deps` is created (top level, or under `--in`), or its nodes are replaced: its own
+  `empty` and `actions` and its place stay. An id that is another kind of block is refused.
+- Node ids are `deps-<name>` (letters, digits, `-` and `_` kept, anything else one `-`; a clash
+  takes `-2`). The same input makes the same board: run it again from a script and nothing
+  changes, not even the revision.
+- **cargo**: a node per workspace crate, its version as the note; `uses` its normal and build
+  dependencies (`--dev` adds dev ones). By default the workspace's own crates only, since a
+  few hundred registry crates bury its shape; `--external direct` adds the crates they name,
+  `--external all` everything they lead to, inside one folded node `deps-external`.
+- **dot**: a node per DOT node, its `label` as text (else its id); `a -> b` (or `a -- b`) is
+  "a uses b". Chains, `{a b} -> c`, subgraphs and clusters (their nodes and edges are read; the
+  grouping is not), quoted and HTML ids, and comments are taken. Every other attribute, default
+  statements (`node [shape=box]`) and ports (`a:p` is `a`) are read and ignored.
+- stderr says what it made and what it left out: `plan/deps: 12 nodes, 14 edges (ignored: 9
+  attributes, 1 subgraph)`, or `41 external crates not shown`. Input that is not cargo metadata
+  or DOT is refused with what was missing or the line; nothing is written.
+- More than 500 nodes is refused, since a graph lays out 500 rows and a cut would draw a graph
+  that is not the input: narrow it with `--external`, or filter the DOT first.

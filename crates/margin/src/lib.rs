@@ -51,6 +51,7 @@ mod handler;
 mod help;
 mod highlight;
 mod host;
+mod import;
 mod kinds;
 mod mdoc;
 mod meter;

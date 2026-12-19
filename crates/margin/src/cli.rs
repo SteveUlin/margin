@@ -40,6 +40,7 @@ boards: creating and changing are different commands, for a board and inside one
   margin ask <board> <id> <question> [--lines N] [--placeholder P] | --fields '[{…}]'   an answer typed in the pane; a form
   margin doc <board> <id> [--title T] < notes.md         long-form markdown as a section
   margin diff <board> <id> --old A --new B | --rev R [--to R2] <file>   one file's change as a structural diff to approve or reject
+  margin graph import <board> <id> --from cargo|dot [--external none|direct|all] [--dev] [--in P] < input   a graph block from real data
   margin toast <board> <text> [--at ID] [--level ok|info|warn|error]   a message that goes away
   margin show <board> [<id>] [--json]    margin ls [--json]    margin gc    margin doctor [--fix]
 
@@ -192,6 +193,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "watch", help: WATCH_HELP, flags: &[], max_pos: None },
     Cmd { name: "handle", help: "margin handle open\n  a ready-made handler command: reads events on stdin (one JSON object per line) and opens each\n  event's value.target: a URL with the configured opener (config key opener; default xdg-open, or\n  `opener` over ssh), an mg: token by applying it, mg:open/<board> by showing that board.\n  With $MARGIN_DRY_OPEN=FILE it appends each target to FILE and opens nothing. A target that fails\n  to open is reported on stderr and the run still exits 0 (a retry would open the others twice)\n  The pane never opens anything itself: enter, or a double click on a table row (one click on a\n  link or status row), appends the event <board>.open for a row with a target, and this is the handler for it. Register it once per project:\n    margin handler add open --on '*.open' -- margin handle open\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "data", help: DATA_HELP, flags: &["--cap", "--file", "--owner", "--expect-every", "--as", "--last", "--json"], max_pos: Some(3) },
+    Cmd { name: "graph", help: GRAPH_HELP, flags: &["--from", "--external", "--dev", "--in", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
     Cmd { name: "demo", help: "margin demo\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\n", flags: &[], max_pos: Some(0) },
     Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\nmargin claude init --undo [--claude-dir DIR] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n  --undo        remove what init wrote, and nothing else: margin's hook entries leave\n                <claude-dir>/settings.json (every other hook and key stays; the file as it was\n                is kept as settings.json.undo.bak) and <claude-dir>/skills/margin/SKILL.md goes,\n                with its directory when that is then empty. margin's own config stays\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run", "--undo"], max_pos: Some(0) },
@@ -504,6 +506,34 @@ pub(crate) const DATA_HELP: &str = "datasets: values a board displays, kept outs
   revision, no change bar, no unseen count
 ";
 
+pub(crate) const GRAPH_HELP: &str =
+    "margin graph import <board> <id> --from cargo [--external none|direct|all] [--dev] [--in PARENT] [--json] < metadata
+margin graph import <board> <id> --from dot [--in PARENT] [--json] < graph.dot
+  a graph block's nodes from real data, in one write: what a dependency tool already knows
+    cargo metadata --format-version 1 | margin graph import plan deps --from cargo
+    bazel query 'deps(//app)' --output graph | margin graph import plan deps --from dot
+  The graph <id> is created (at the top level, or under --in PARENT), or, when it exists, its
+  nodes are replaced and its own fields (empty, actions) and its place stay. An <id> that is
+  another kind of block is refused, and so is a board that does not exist (margin new). All or
+  nothing, through the checks margin apply makes; an input that changed nothing is no new revision.
+  Node ids are <id>-<name>: the name's letters, digits, - and _ kept, anything else one -, cut to
+  64 bytes; a clash takes -2, -3 in input order. Prints `<board> rev N` (--json: as apply --json),
+  and on stderr what it made: plan/deps: 12 nodes, 14 edges (ignored: 9 attributes, 1 subgraph)
+  --from cargo   a node per workspace crate, sorted by name, its version as the note; uses: its
+                 normal and build dependencies (from resolve, or by name with cargo metadata --no-deps)
+  --external     none (default): the workspace's own crates; direct: also the crates they name,
+                 inside one folded node <id>-external; all: every crate they lead to
+  --dev          count dev-dependencies too
+  --from dot     a node per DOT node in the order first named, its label (else its id) as text;
+                 an edge a -> b or a -- b is \"a uses b\". Chains, {a b} -> c groups, subgraphs
+                 (their nodes and edges; the grouping is ignored), quoted and HTML ids, comments.
+                 Every attribute but a node's label, default statements and ports are read and
+                 ignored, and counted. Input that is not DOT is an error with its line
+  --in PARENT    where a new graph goes (a section's id); a graph that exists stays where it is
+  More than 500 nodes is refused: a graph lays out 500 rows. Narrow it (--external direct or
+  none; filter the DOT). margin help graphs, \"From real data\"
+";
+
 const RENDER_HELP: &str = "margin render <board> [<board>...] [--width W] [--height H] [--section ID]... [--focus ID] [--focused] [--mouse]
               [--detail] [--tab ART] [--ansi] [--at SECS] [--now TIME] [--motion on|off] [--pane P]
   one frame to stdout, with no pane and no terminal: what the pane would draw
@@ -603,6 +633,7 @@ const BOOL_FLAGS: &[&str] = &[
     "--quiet",
     "--keep-row",
     "--seq",
+    "--dev",
 ];
 
 impl Args {
@@ -1640,6 +1671,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "daemon" => daemon_cmd(a)?,
         "owner" => owner_cmd(a)?,
         "data" => data_cmd(a)?,
+        "graph" => graph_cmd(a)?,
         "handle" => match a.pos(0, "open")? {
             "open" => handle_open(&stdin(), &cfg)?,
             other => return Err(format!("no built-in handler {other:?}: margin handle open")),
@@ -2769,6 +2801,50 @@ fn source_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// `margin graph import …`: a graph block's nodes from `cargo metadata` or DOT on stdin
+/// (import.rs reads it and writes it). The board and the id are checked before stdin is read, so
+/// a missing board is the usual exit-3 message whatever was piped in.
+fn graph_cmd(a: &Args) -> Result<(), String> {
+    use crate::import;
+    let sub = a.pos(0, "import")?;
+    if sub != "import" {
+        return Err(format!("no subcommand {sub:?}: margin graph import (margin graph --help)"));
+    }
+    let (art, id) = (a.pos(1, "board")?, a.pos(2, "id")?);
+    for f in ["--from", "--external", "--in"] {
+        if a.has(f) && a.get(f).is_none() {
+            return Err(format!("{f} needs a value"));
+        }
+    }
+    let from = a.get("--from").ok_or("--from cargo or --from dot: what stdin holds")?;
+    if from == "dot" {
+        if let Some(f) = ["--external", "--dev"].into_iter().find(|f| a.has(f)) {
+            return Err(format!("{f} is for --from cargo"));
+        }
+    }
+    let external = import::External::parse(a.get("--external").unwrap_or("none"))?;
+    let st = store(a);
+    let doc = st.load(art)?;
+    if let Some(b) = doc.find(id).filter(|b| b.kind != "graph") {
+        return Err(format!("{id} is a {} on {art}, not a graph: import into another id, or remove it first (margin rm {art} {id})", b.kind));
+    }
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        return Err(format!("stdin is a terminal: pipe the {from} input in (margin graph --help)"));
+    }
+    let mut raw = Vec::new();
+    std::io::stdin().read_to_end(&mut raw).map_err(|e| format!("stdin: {e}"))?;
+    let input = String::from_utf8(raw).map_err(|_| "stdin is not UTF-8 text".to_string())?;
+    let read = match from {
+        "cargo" => import::cargo(&input, external, a.has("--dev"))?,
+        "dot" => import::dot(&input)?,
+        other => return Err(format!("--from {other:?}: cargo or dot")),
+    };
+    let (rev, moved) = import::write(&st, art, id, a.get("--in"), &read)?;
+    eprintln!("{}{}", read.summary(art, id), if moved { "" } else { "; no change" });
+    report(art, rev, a);
+    Ok(())
+}
+
 /// `margin data …`: the registry of datasets, and their records.
 fn data_cmd(a: &Args) -> Result<(), String> {
     use data::{Dataset, Registry};
@@ -3777,6 +3853,39 @@ mod tests {
         }
         // the write's default author inside a session is the adapter's, and said in its help
         assert!(CLAUDE_HELP.contains("logged as by claude") && CLAUDE_ONLY.iter().all(|c| CLAUDE_CMDS.contains(c)));
+    }
+
+    /// `graph import`'s switch takes no value: `--dev` before a positional leaves it a positional
+    /// (a switch missing from `BOOL_FLAGS` swallows the next word), and the flags with values
+    /// keep theirs. Its help and the overview name it, and its refusals come before stdin is read.
+    #[test]
+    fn graph_import_reads_its_flags_and_refuses_before_reading() {
+        let a = args(&["import", "--dev", "plan", "deps", "--from", "cargo", "--external", "direct", "--in", "s", "--json"]);
+        assert_eq!(a.pos, ["import", "plan", "deps"]);
+        assert!(a.has("--dev") && a.has("--json"));
+        assert_eq!((a.get("--from"), a.get("--external"), a.get("--in")), (Some("cargo"), Some("direct"), Some("s")));
+        let spec = CMDS.iter().find(|c| c.name == "graph").unwrap();
+        for f in spec.flags {
+            assert!(GRAPH_HELP.contains(f), "margin graph --help doesn't explain {f}");
+        }
+        assert!(HELP.contains("margin graph import") && GRAPH_HELP.contains("margin help graphs"));
+        let (st, f) = tmp_store("graph");
+        mk("plan", &f);
+        go("add", &["plan", "-", "text", "note", "x"], &f).unwrap();
+        for (argv, says) in [
+            (vec!["import", "nope", "deps", "--from", "dot"], "no board \"nope\""),
+            (vec!["import", "plan", "note", "--from", "dot"], "note is a text on plan, not a graph"),
+            (vec!["import", "plan", "deps"], "--from cargo or --from dot"),
+            (vec!["import", "plan", "deps", "--from", "dot", "--dev"], "--dev is for --from cargo"),
+            (vec!["import", "plan", "deps", "--from", "cargo", "--external", "some"], "none, direct or all"),
+            (vec!["export", "plan", "deps"], "no subcommand \"export\""),
+            (vec!["import", "plan"], "missing <id>"),
+        ] {
+            let e = go("graph", &argv, &f).unwrap_err();
+            assert!(e.contains(says), "{argv:?}: {e}");
+        }
+        assert_eq!(exit_code(&go("graph", &["import", "nope", "deps", "--from", "dot"], &f).unwrap_err()), 3);
+        let _ = std::fs::remove_dir_all(&st.home);
     }
 
     /// The help Claude reads names no one: every command's help goes out through `who::say`.
