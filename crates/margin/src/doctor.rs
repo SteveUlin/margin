@@ -297,6 +297,31 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
             out.push(Finding { what: format!("board {}: {w}", d.id), fix: Fix::Note });
         }
     }
+    // blocks of kinds this binary does not know (another margin binary registered them): drawn as
+    // a warning row and carried by every write, but this binary cannot draw or change them.
+    // `tail` and `feed` are kinds margin had and draws what is left of (components.rs)
+    for d in &docs {
+        let mut kinds: Vec<(&str, Vec<&str>)> = Vec::new();
+        crate::doc::walk(&d.blocks, &mut |b, _, _| {
+            if crate::doc::kind(&b.kind).is_none() && !matches!(b.kind.as_str(), "tail" | "feed") {
+                match kinds.iter_mut().find(|(k, _)| *k == b.kind) {
+                    Some((_, ids)) => ids.push(&b.id),
+                    None => kinds.push((&b.kind, vec![&b.id])),
+                }
+            }
+        });
+        if !kinds.is_empty() {
+            let each: Vec<String> = kinds.iter().map(|(k, ids)| format!("{k} ({})", ids.join(" "))).collect();
+            out.push(Finding {
+                what: format!(
+                    "board {}: holds kinds this margin was not built with: {}; it draws them as a warning row and keeps them as they are, and the binary that registered them draws and changes them",
+                    d.id,
+                    each.join(", ")
+                ),
+                fix: Fix::Note,
+            });
+        }
+    }
     // one writer per file: what of a board's owned files is not where it should be
     for d in &docs {
         let i = st.inspect(&d.id);
@@ -651,6 +676,26 @@ mod tests {
         let report = run_text(&st, true);
         assert!(report.contains("note  ") && report.contains("who.json does not parse") && report.contains("hashed badges"), "{report}");
         assert_eq!(std::fs::read_to_string(st.dir().join("who.json")).unwrap(), "{nope", "--fix leaves it");
+        std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// A board holding blocks of kinds this binary was not built with is named once, with each
+    /// kind and the ids of its blocks; a board without any says nothing of it.
+    #[test]
+    fn boards_with_kinds_this_margin_does_not_know_are_named() {
+        let st = temp_store();
+        st.put(crate::store::tests::plan(), None).unwrap();
+        assert!(!run_text(&st, false).contains("not built with"), "{}", run_text(&st, false));
+        // written as another binary would have stored it: no write path here accepts the kinds
+        let d = serde_json::json!({"id": "odd", "v": 1, "rev": 1, "blocks": [
+            {"type": "burndown", "id": "bd"},
+            {"type": "section", "id": "s", "children": [{"type": "burndown", "id": "bd2"}, {"type": "gauge", "id": "g"}, {"type": "text", "id": "t", "text": "x"}]}]});
+        std::fs::create_dir_all(st.art("odd")).unwrap();
+        std::fs::write(st.doc_path("odd"), d.to_string()).unwrap();
+        let report = run_text(&st, false);
+        let lines: Vec<&str> = report.lines().filter(|l| l.contains("not built with")).collect();
+        assert_eq!(lines.len(), 1, "{report}");
+        assert!(lines[0].contains("board odd: holds kinds this margin was not built with: burndown (bd bd2), gauge (g);"), "{report}");
         std::fs::remove_dir_all(&st.home).ok();
     }
 

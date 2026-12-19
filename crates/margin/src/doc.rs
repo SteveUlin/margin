@@ -232,6 +232,11 @@ pub fn kind(name: &str) -> Option<&'static Kind> {
     SCHEMA.iter().find(|k| k.name == name)
 }
 
+/// Every kind this binary knows, in `margin schema`'s order.
+pub fn kind_names() -> Vec<&'static str> {
+    SCHEMA.iter().map(|k| k.name).collect()
+}
+
 fn lev(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
@@ -716,10 +721,53 @@ pub fn check_block(b: &Block) -> Result<(), String> {
 /// level). The parent matters to a table: a `tr` lives only in one, and its cells are checked
 /// against that table's columns.
 pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
-    let k = kind(&b.kind).ok_or_else(|| {
-        let names: Vec<&str> = SCHEMA.iter().map(|k| k.name).collect();
-        format!("unknown component type {:?}{} (known: {})", b.kind, did_you_mean(&b.kind, names.iter().copied()), names.join(", "))
-    })?;
+    check_in(b, parent, None)
+}
+
+/// `check_under` for a write to a board stored as `stored`: a block of a kind this binary does
+/// not know passes when `stored` holds it exactly so (same id, kind, fields and children),
+/// because it is carried, not changed. The write paths that have the stored board check through
+/// this (`Doc::apply`, with the board as it was before the op; `Store::put_locked`).
+pub fn check_kept(b: &Block, parent: Option<&Block>, stored: &Doc) -> Result<(), String> {
+    check_in(b, parent, Some(stored))
+}
+
+/// What a change to a stored block of a kind this binary does not know is refused with.
+pub fn unknown_change(b: &Block) -> String {
+    format!(
+        "{}: this margin does not know the kind {:?}, so it cannot check a change to it; use the binary that registered it (the block is kept as it is)",
+        b.id, b.kind
+    )
+}
+
+/// What a new block of a kind this binary does not know is refused with: a typo's nearest kind,
+/// else where such a kind comes from, then every kind it knows.
+fn unknown_type(b: &Block) -> String {
+    let names = kind_names();
+    let near = did_you_mean(&b.kind, names.iter().copied());
+    let whence = if near.is_empty() { "; a kind another margin binary registers is written with that binary" } else { "" };
+    format!("unknown component type {:?}{near} (known: {}){whence}", b.kind, names.join(", "))
+}
+
+/// A block of a kind this binary does not know: carried when `stored` holds it as it is, else
+/// refused (as a change when `stored` has a block of that kind under its id, else as a new
+/// block, which a typo is). Its place is still checked (a table and a graph hold their own rows
+/// only); its fields and children are not read, since nothing here knows what they mean.
+fn check_unknown(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Result<(), String> {
+    match stored.and_then(|d| d.find(&b.id)) {
+        Some(s) if s == b => {}
+        Some(s) if s.kind == b.kind => return Err(unknown_change(b)),
+        _ => return Err(unknown_type(b)),
+    }
+    match parent.map(|p| p.kind.as_str()) {
+        Some("table") => Err(format!("{}: a table holds only tr rows, not a {}", b.id, b.kind)),
+        Some("graph" | "node") => Err(format!("{}: a graph holds only node blocks, not a {}", b.id, b.kind)),
+        _ => Ok(()),
+    }
+}
+
+fn check_in(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Result<(), String> {
+    let Some(k) = kind(&b.kind) else { return check_unknown(b, parent, stored) };
     for (f, v) in &b.f {
         check_field(k, f, v).map_err(|e| format!("{}: {e}", b.id))?;
     }
@@ -780,7 +828,7 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
     crate::timeline::check(b, parent)?;
     crate::meter::check(b)?;
     check_binding(b)?;
-    b.children.iter().try_for_each(|c| check_under(c, Some(b)))
+    b.children.iter().try_for_each(|c| check_in(c, Some(b), stored))
 }
 
 /// The kinds a `columns` block refuses anywhere inside it: each keeps a held header, a typed
@@ -895,7 +943,7 @@ fn check_binding(b: &Block) -> Result<(), String> {
 
 fn pick(only: Option<&str>) -> Result<Vec<&'static Kind>, String> {
     match only {
-        Some(n) => Ok(vec![kind(n).ok_or_else(|| format!("unknown type {n:?}{}", did_you_mean(n, SCHEMA.iter().map(|k| k.name))))?]),
+        Some(n) => Ok(vec![kind(n).ok_or_else(|| format!("unknown type {n:?}{}", did_you_mean(n, kind_names())))?]),
         None => Ok(SCHEMA.iter().collect()),
     }
 }
@@ -1493,7 +1541,7 @@ impl Doc {
         match op {
             Op::Title { value } => self.title = value.clone(),
             Op::Add { parent, block, before, after } => {
-                check_under(block, parent.as_ref().and_then(|p| self.find(p)))?;
+                check_kept(block, parent.as_ref().and_then(|p| self.find(p)), self)?;
                 let mut block = block.clone();
                 if !block.id.is_empty() && self.find(&block.id).is_some() {
                     return Err(format!("id {:?} already exists; use set to change it", block.id));
@@ -1518,9 +1566,9 @@ impl Doc {
                     "id" | "type" | "children" => return Err(format!("field {field:?} can't be set; rm and add instead")),
                     _ => {}
                 }
-                if let Some(k) = kind(&b.kind) {
-                    check_field(k, field, value).map_err(|e| format!("{id}: {e}"))?;
-                }
+                // a kind this binary does not know: nothing here can check the field
+                let k = kind(&b.kind).ok_or_else(|| unknown_change(b))?;
+                check_field(k, field, value).map_err(|e| format!("{id}: {e}"))?;
                 // fields whose value is checked against the block's surroundings (a row's cells
                 // against its table's columns, a table's columns against its rows): check the
                 // block as it would be, before it changes
@@ -1542,7 +1590,7 @@ impl Doc {
             Op::Replace { block, parent } => {
                 // in place it keeps its parent; new, it lands in `parent`
                 let under = if self.find(&block.id).is_some() { self.parent_of(&block.id) } else { parent.as_ref().and_then(|p| self.find(p)) };
-                check_under(block, under)?;
+                check_kept(block, under, self)?;
                 if block.id.is_empty() {
                     return Err("replace needs the component's id".into());
                 }
@@ -1569,7 +1617,7 @@ impl Doc {
                         None => before.as_ref().or(after.as_ref()).and_then(|s| self.parent_of(s)),
                     };
                     if b.kind == "tr" || to.map(|t| t.kind == "table").unwrap_or(false) {
-                        check_under(b, to)?;
+                        check_kept(b, to, self)?;
                     }
                 }
                 let list = Self::list_of(&mut self.blocks, id).ok_or_else(|| format!("no component {id:?}"))?;

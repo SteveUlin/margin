@@ -1461,7 +1461,14 @@ impl Store {
             return Err(format!("document version {}: this margin reads v 1", d.v));
         }
         d.normalize()?;
-        d.blocks.iter().try_for_each(crate::doc::check_block)?;
+        // against the board as stored (composed: an owner's rows come back in a whole document
+        // too), so a block of a kind this binary does not know is carried when it is sent back
+        // as it is; a new board has none to carry
+        let stored = if self.doc_path(&d.id).exists() { self.load(&d.id).ok() } else { None };
+        match &stored {
+            Some(s) => d.blocks.iter().try_for_each(|b| crate::doc::check_kept(b, None, s))?,
+            None => d.blocks.iter().try_for_each(crate::doc::check_block)?,
+        }
         // each block is checked alone above; a length needs an as_of from the blocks around it
         d.check_freshness()?;
         crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys())?;
@@ -4287,5 +4294,202 @@ pub mod tests {
         }
         assert!(accepted > 50 && refused > 50 && warned > 20, "the cases reach all three: {accepted} accepted, {refused} refused, {warned} warned");
         fs::remove_dir_all(&s.home).ok();
+    }
+}
+
+/// A board that holds a block of a kind this binary does not know (one another margin binary
+/// registered): the block is carried through every write that leaves it as stored, and any write
+/// that creates or changes one is refused, because nothing here can check it.
+#[cfg(test)]
+mod unknown_kind_tests {
+    use super::tests::temp_store;
+    use super::*;
+    use serde_json::json;
+
+    /// The message every refused change to a stored unknown-kind block gives.
+    fn kept_msg(id: &str, kind: &str) -> String {
+        format!("{id}: this margin does not know the kind \"{kind}\", so it cannot check a change to it; use the binary that registered it (the block is kept as it is)")
+    }
+
+    /// A stored board with a `burndown` block at the top and another inside a section. No kind
+    /// is registered in a unit test, so the file is written directly: no write path of this
+    /// binary could store it (the seam a stored board from another binary arrives through).
+    fn stored() -> Store {
+        let s = temp_store();
+        let d = json!({"id": "plan", "title": "P", "v": 1, "rev": 3, "blocks": [
+            {"type": "text", "id": "intro", "text": "hello"},
+            {"type": "burndown", "id": "bd", "values": [40, 36, 30], "total": 40, "label": "sprint"},
+            {"type": "section", "id": "s", "title": "S", "children": [
+                {"type": "todo", "id": "t1", "text": "one"},
+                {"type": "burndown", "id": "bd2", "values": [], "children": [{"type": "x-thing", "id": "deep"}]},
+                {"type": "todo", "id": "t2", "text": "two"}]}]});
+        fs::create_dir_all(s.art("plan")).unwrap();
+        write_atomic(&s.doc_path("plan"), serde_json::to_string_pretty(&d).unwrap().as_bytes()).unwrap();
+        s
+    }
+
+    fn block_json(s: &Store, id: &str) -> String {
+        serde_json::to_string(s.load("plan").unwrap().find(id).unwrap()).unwrap()
+    }
+
+    fn line(v: Value) -> Vec<Op> {
+        crate::doc::parse_line(&v.to_string()).unwrap()
+    }
+
+    #[test]
+    fn a_write_that_leaves_an_unknown_block_as_stored_passes() {
+        let s = stored();
+        let (bd, bd2) = (block_json(&s, "bd"), block_json(&s, "bd2"));
+        // set on a neighbour
+        s.patch("plan", &[Op::Set { id: "t1".into(), field: "note".into(), value: json!("n") }], None).unwrap();
+        // move of the block, and of a neighbour past it
+        s.patch("plan", &[Op::Move { id: "bd".into(), before: None, after: None, parent: Some("s".into()) }], None).unwrap();
+        s.patch("plan", &[Op::Move { id: "t2".into(), before: Some("bd2".into()), after: None, parent: None }], None).unwrap();
+        s.patch("plan", &[Op::Move { id: "bd".into(), before: Some("intro".into()), after: None, parent: None }], None).unwrap();
+        // an add beside it, and an upsert of a neighbour
+        s.patch("plan", &line(json!({"type": "todo", "id": "t3", "text": "three", "parent": "s"})), None).unwrap();
+        // the unknown block itself sent back unchanged as an upsert
+        let same: Block = serde_json::from_str(&bd).unwrap();
+        s.patch("plan", &[Op::Replace { block: same, parent: None }], None).unwrap();
+        // the section holding one, sent back unchanged
+        let sec = s.load("plan").unwrap().find("s").unwrap().clone();
+        s.patch("plan", &[Op::Replace { block: sec, parent: None }], None).unwrap();
+        // a whole-document apply that includes both unchanged, with a neighbour changed
+        let mut d = s.load("plan").unwrap();
+        d.blocks[1].f.insert("text".into(), json!("hello again"));
+        let base = d.rev;
+        s.replace(d, Some(base)).unwrap();
+        assert_eq!((block_json(&s, "bd"), block_json(&s, "bd2")), (bd.clone(), bd2.clone()), "both kept byte for byte");
+        // rm of a neighbour, then of the block
+        s.patch("plan", &[Op::Rm { id: "t1".into() }], None).unwrap();
+        assert_eq!(block_json(&s, "bd2"), bd2);
+        s.patch("plan", &[Op::Rm { id: "bd2".into() }], None).unwrap();
+        assert!(s.load("plan").unwrap().find("bd2").is_none());
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// An owner's whole state sent with `--replace` writes only its own rows; the layout's
+    /// unknown block beside them is untouched.
+    #[test]
+    fn an_owners_replace_of_other_rows_passes() {
+        let s = stored();
+        let o = crate::owner::Owner {
+            name: "q".into(),
+            board: "plan".into(),
+            owns: "q".into(),
+            expect_every: None,
+            added: "2026-11-10T10:00:00Z".into(),
+            last_write: String::new(),
+        };
+        s.add_owner(o).unwrap();
+        let bd = block_json(&s, "bd");
+        s.apply_as_replacing("plan", "q", &line(json!({"type": "row", "id": "q-1", "text": "queued", "parent": "s"}))).unwrap();
+        s.apply_as_replacing("plan", "q", &line(json!({"type": "row", "id": "q-2", "text": "next", "parent": "s"}))).unwrap();
+        let d = s.load("plan").unwrap();
+        assert!(d.find("q-2").is_some() && d.find("q-1").is_none());
+        assert_eq!(block_json(&s, "bd"), bd);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    #[test]
+    fn a_write_that_creates_or_changes_an_unknown_block_is_refused() {
+        let s = stored();
+        let before = fs::read_to_string(s.doc_path("plan")).unwrap();
+        // a set on it, of its own field or a common one
+        for (field, value) in [("total", json!(50)), ("as_of", json!("now")), ("label", Value::Null)] {
+            let e = s.patch("plan", &[Op::Set { id: "bd".into(), field: field.into(), value }], None).unwrap_err();
+            assert_eq!(e, kept_msg("bd", "burndown"), "{field}");
+        }
+        // an upsert with other fields, nested ones included
+        let e = s.patch("plan", &line(json!({"type": "burndown", "id": "bd", "values": [1]})), None).unwrap_err();
+        assert_eq!(e, kept_msg("bd", "burndown"));
+        let mut sec = s.load("plan").unwrap().find("s").unwrap().clone();
+        sec.children[1].f.insert("total".into(), json!(9));
+        let e = s.patch("plan", &[Op::Replace { block: sec, parent: None }], None).unwrap_err();
+        assert_eq!(e, kept_msg("bd2", "burndown"));
+        // a whole document with one changed
+        let mut d = s.load("plan").unwrap();
+        d.blocks[1].f.insert("total".into(), json!(41));
+        let base = d.rev;
+        assert_eq!(s.replace(d, Some(base)).unwrap_err(), kept_msg("bd", "burndown"));
+        // a whole document that gives the id to a block of the kind with other content
+        let mut d = s.load("plan").unwrap();
+        d.blocks[1].children = vec![serde_json::from_value(json!({"type": "text", "id": "kid", "text": "x"})).unwrap()];
+        assert_eq!(s.replace(d, None).unwrap_err(), kept_msg("bd", "burndown"));
+        // creating one: under another id, as an add, and in a new board (`margin new`)
+        let e = s.patch("plan", &line(json!({"type": "burndown", "id": "bd9", "values": [1]})), None).unwrap_err();
+        assert!(e.starts_with("unknown component type \"burndown\""), "{e}");
+        assert!(e.contains("another margin binary"), "a kind with no near name says where kinds come from: {e}");
+        let add =
+            Op::Add { parent: None, block: serde_json::from_value(json!({"type": "burndown", "id": "bd8"})).unwrap(), before: None, after: None };
+        assert!(s.patch("plan", &[add], None).unwrap_err().starts_with("unknown component type"));
+        let fresh: Doc = serde_json::from_value(json!({"id": "fresh", "blocks": [{"type": "burndown", "id": "bd", "values": [1]}]})).unwrap();
+        assert!(s.create(fresh).unwrap_err().starts_with("unknown component type \"burndown\""));
+        // a block of another kind under the stored id is a new block, not a change of this one
+        let e = s.patch("plan", &line(json!({"type": "stauts", "id": "bd"})), None).unwrap_err();
+        assert!(e.contains("did you mean"), "a typo keeps its did-you-mean: {e}");
+        // a typo of a built-in, anywhere, keeps the message it had
+        let e = s.patch("plan", &line(json!({"type": "stauts", "id": "st"})), None).unwrap_err();
+        assert!(e.starts_with("unknown component type \"stauts\" (did you mean status?) (known: section, tabs, text"), "{e}");
+        // nothing above was written
+        assert_eq!(fs::read_to_string(s.doc_path("plan")).unwrap(), before);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// Random ops on the neighbours of unknown blocks (top level and nested in sections) never
+    /// change those blocks: serialized, they are equal byte for byte after every round.
+    #[test]
+    fn fuzz_unknown_blocks_survive_ops_on_their_neighbours() {
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for case in 0..30 {
+            let s = stored();
+            let unknown = ["bd", "bd2"];
+            let kept = |s: &Store| unknown.map(|id| s.load("plan").unwrap().find(id).map(|b| serde_json::to_string(b).unwrap()));
+            let want = kept(&s);
+            let mut n = 0;
+            for step in 0..25 {
+                let d = s.load("plan").unwrap();
+                let ids: Vec<String> = d.ids().into_iter().filter(|i| !unknown.contains(&i.as_str()) && i != "deep").collect();
+                let all: Vec<String> = d.ids().into_iter().filter(|i| i != "deep").collect();
+                let pick = |v: &[String], r: u64| v[(r % v.len().max(1) as u64) as usize].clone();
+                let id = pick(&ids, rnd(1000));
+                let anyid = pick(&all, rnd(1000));
+                n += 1;
+                let op = match rnd(7) {
+                    0 => Op::Set {
+                        id: id.clone(),
+                        field: if d.find(&id).unwrap().kind == "section" { "title" } else { "text" }.into(),
+                        value: json!(format!("v{step}")),
+                    },
+                    1 => Op::Add {
+                        parent: if rnd(2) == 0 { Some("s".into()) } else { None },
+                        block: serde_json::from_value(json!({"type": "todo", "id": format!("n{case}-{step}"), "text": "new"})).unwrap(),
+                        before: None,
+                        after: None,
+                    },
+                    2 => Op::Move { id: anyid.clone(), before: Some(pick(&all, rnd(1000))), after: None, parent: None },
+                    3 => Op::Move { id: anyid.clone(), before: None, after: None, parent: Some("s".into()) },
+                    4 if id != "s" => Op::Rm { id: id.clone() },
+                    5 => Op::Replace { block: d.find(&anyid).unwrap().clone(), parent: None },
+                    _ => Op::Title { value: format!("t{step}") },
+                };
+                // a refused op (a move into itself, an id gone) is fine; what is stored must be kept
+                let _ = s.patch("plan", &[op], None);
+                if rnd(4) == 0 {
+                    let d = s.load("plan").unwrap();
+                    let base = d.rev;
+                    s.replace(d, Some(base)).unwrap_or_else(|e| panic!("case {case} step {step}: a whole document sent back unchanged: {e}"));
+                }
+                assert_eq!(kept(&s), want, "case {case} step {step}");
+            }
+            assert!(n > 0);
+            fs::remove_dir_all(&s.home).ok();
+        }
     }
 }

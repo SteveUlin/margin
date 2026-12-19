@@ -2250,11 +2250,16 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         // no row of its own: the scene lays out its cells (scene.rs, `Scene::flatten`); a caller
         // that asks anyway gets nothing to draw
         "columns" => Drawn::default(),
+        // a kind this binary does not know (another margin binary registered it, doc.rs
+        // `check_kept` carries it): one row in the warning ink, as a `warn` text is, since the
+        // board is fine and only this binary cannot draw it. Its fields are in the detail panel
         k => {
             let mut g = Grid::new(w, 1);
             let a = g.area();
             let mut pen = Pen::new(&mut g, a, g0, a);
-            pen.put(ind, 0, &format!("{} unknown component {k}", icon::WARN), Style::fg(p.red));
+            pen.put(ind, 0, icon::WARN, Style::fg(p.yellow).bold());
+            let text = format!("{k} {} · a kind this margin was not built with", b.id);
+            pen.put(ind + TX, 0, &truncate(&text, w.saturating_sub(ind + TX + 1) as usize), Style::fg(p.yellow));
             Drawn { grid: Some(g), ..Default::default() }
         }
     }
@@ -5360,6 +5365,34 @@ mod dash_tests {
         assert_eq!(order("st"), "abcd", "approved, merged, odd, then the empty cell");
         assert_eq!(order("rev desc"), "abcd");
         assert_eq!(order("rev"), "cbad", "the emptiest first, no bar last");
+    }
+
+    /// A block of a kind this binary does not know (another margin binary registered it) is one
+    /// row in the warning ink: the glyph, then its kind and id, then what it is, on the row's
+    /// ground to the grid's edge. Wide it ends early; at its natural width it fills the row but
+    /// the last cell; too narrow it is cut with `…`, the row still exactly the grid's width.
+    #[test]
+    fn a_block_of_a_kind_this_margin_does_not_know_is_one_warning_row() {
+        let p = &EVERFOREST;
+        // not checked: no write path of this binary accepts the kind (doc.rs `check_under`)
+        let d: Doc = serde_json::from_value(json!({"id": "dash", "blocks": [{"type": "burndown", "id": "bd", "values": [3, 2]}]})).unwrap();
+        let text = "burndown bd · a kind this margin was not built with";
+        let natural = 1 + TX + width(text) as u16 + 1;
+        let names = [("ground", p.bg0), ("yellow", p.yellow)];
+        let legend = ["a = - on ground", "b = yellow on ground bold", "c = yellow on ground"];
+        for (w, shown) in
+            [(natural + 14, text.to_string()), (natural, text.to_string()), (30, format!("{}…", text.chars().take(24).collect::<String>()))]
+        {
+            let (_, drawn) = render_at(&d, w, false, 0.0);
+            let g = drawn["bd"].grid.as_ref().unwrap();
+            assert_eq!((g.w, g.h), (w, 1));
+            let n = width(&shown);
+            let map = format!("abaa{}{}", "c".repeat(n), "a".repeat(w as usize - 4 - n));
+            let first = format!(" {}  {shown}", icon::WARN);
+            let mut want = vec![first.as_str(), "", map.as_str(), ""];
+            want.extend(legend);
+            vellum::grid::assert_lines(&g.to_styled_text(&names), &want);
+        }
     }
 }
 
