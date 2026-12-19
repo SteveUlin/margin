@@ -735,6 +735,7 @@ mod tests {
             pulse_breaths: 0.0,
             mouse: true,
             flog: false,
+            cut: false,
             entry,
             linked: true,
             consumer: "Otto",

@@ -1632,8 +1632,15 @@ impl Scene {
                     // of theirs, so their columns stay in line), then widened back, cut to one
                     // line unless it has the focus, and greyed (`components::dim`)
                     let stale = self.staleness.at.contains_key(&b.id) || self.staleness.sections.contains(&b.id);
+                    // the kinds that can be one line: drawn in their cut form (`Ctx::cut`: a
+                    // wrapped text keeps its first line and ends in `…`), then cut to their first
+                    // row below, which drops what the cut form does not (a row's detail)
+                    let one_line = stale
+                        && cx.focused != Some(b.id.as_str())
+                        && matches!(b.kind.as_str(), "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs");
                     if stale {
                         cx.m = Motion { on: false, ..cx.m };
+                        cx.cut = one_line;
                     }
                     let reserve = self.stale_reserve(inp.doc, b, inp.wall);
                     let mut d =
@@ -1647,10 +1654,8 @@ impl Scene {
                         }
                     }
                     if stale {
-                        let one_line =
-                            matches!(b.kind.as_str(), "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs");
                         if let Some(g) = d.grid.as_mut() {
-                            if one_line && cx.focused != Some(b.id.as_str()) && g.h > d.lead + 1 {
+                            if one_line && g.h > d.lead + 1 {
                                 let mut gg = Grid::new(g.w, d.lead + 1);
                                 let a = gg.area();
                                 gg.blit(g, 0, d.lead + 1, 0, 0, a);
@@ -2872,6 +2877,7 @@ impl Scene {
             pulse_breaths: inp.cfg.pulse_breaths,
             mouse: inp.mouse,
             flog: inp.cfg.graph_glyphs == "flog",
+            cut: false,
             entry: Some(&self.entry),
             sorts: &inp.view.sorts,
             plots: self.plots,
@@ -3281,6 +3287,7 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
         pulse_breaths: 0.0,
         mouse: false,
         flog: false,
+        cut: false,
         plots: Default::default(),
         entry: None,
     };
@@ -6723,6 +6730,40 @@ mod tests {
         assert!(now_row.contains("Rewriting the width solver") && !now_row.contains('◷'), "{now_row}");
         assert_ne!(g.get(2, y_now as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "the spinner keeps its colour");
         assert_ne!(g.get(5, y_now as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "and its text");
+    }
+
+    /// The last kept cell of a stale row's own text before its age note, or a panic naming the row.
+    fn last_before_note(row: &str) -> char {
+        let at = row.find('◷').unwrap_or_else(|| panic!("no age note in {row:?}"));
+        row[..at].trim_end().chars().last().unwrap_or(' ')
+    }
+
+    /// A stale block cut to one line says so: its one row ends in `…` before the age note, so
+    /// a cut step reads apart from a short one. The same step fresh still wraps with its note.
+    #[test]
+    fn a_stale_wrapped_row_cut_to_one_line_ends_in_an_ellipsis() {
+        let text = "Stale todo that is quite long and wraps onto a second line surely";
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "todo", "id": "b", "text": text, "note": "note here", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+            {"type": "decided", "id": "d", "text": "We decided a long thing that needs more than one line here", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+            {"type": "todo", "id": "f", "text": text, "note": "note here"}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, false, "off");
+        let t = f.grid.to_text();
+        // the step's text ends in `…` right before the note; the decision's before its own mark
+        // (who decided), which keeps its place at the right
+        assert_eq!(last_before_note(&row_of(&t, "b Stale todo").1), '…', "the cut step ends in …:\n{t}");
+        assert!(row_of(&t, "d We decided").1.contains("thing… "), "the cut decision's text ends in …:\n{t}");
+        for what in ["b Stale todo", "d We decided"] {
+            let (y, _) = row_of(&t, what);
+            let next = t.lines().nth(y + 1).unwrap_or("");
+            assert!(!next.contains("surely") && !next.contains("line here"), "{what}: one row only:\n{t}");
+        }
+        // the fresh step draws as before: wrapped, its note kept
+        let (y, _) = row_of(&t, "f Stale todo");
+        let rest: String = t.lines().skip(y).take(3).collect::<Vec<_>>().join("\n");
+        assert!(rest.contains("surely") && rest.contains("note here") && !rest.contains('…'), "{t}");
     }
 
     /// A stale spinner is still (motion off for it) and asks for no frames of its own: only its

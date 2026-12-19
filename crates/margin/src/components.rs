@@ -258,6 +258,10 @@ pub struct Ctx<'a> {
     pub mouse: bool,
     /// Draw graphs in Flog symbols (config graph_glyphs = "flog"), else box-drawing.
     pub flog: bool,
+    /// The block is drawn cut to one line (a stale one without the focus, `Scene::frame`): a
+    /// kind that wraps its text keeps the first line and ends it in `…` when anything was
+    /// dropped, so a cut row reads apart from a short one, and drops the rows under its text.
+    pub cut: bool,
     /// What sulin is typing into the cards that take text (entry.rs); `None` where nothing can
     /// be typed (a render, a test).
     pub entry: Option<&'a crate::entry::Entry>,
@@ -1185,6 +1189,21 @@ fn truncate_runs(runs: Vec<(String, Span)>, max: usize) -> Vec<(String, Span)> {
     out
 }
 
+/// A block's styled text wrapped to `room`, or, cut (`Ctx::cut`), its first line only, ending in
+/// `…` when the text took more: the line is wrapped one cell narrower so the `…` fits.
+fn text_lines(cx: &Ctx, runs: &[(String, Span)], room: usize) -> Vec<Vec<(String, Span)>> {
+    let lines = wrap_runs(runs, room.max(1));
+    if !cx.cut || lines.len() <= 1 {
+        return lines;
+    }
+    if room < 2 {
+        return vec![vec![("…".into(), Span::Plain)]];
+    }
+    let mut first = wrap_runs(runs, room - 1).swap_remove(0);
+    first.push(("…".into(), Span::Plain));
+    vec![first]
+}
+
 /// A block's parent and the sibling drawn just above it, when the doc holds it.
 fn family<'a>(cx: &'a Ctx, b: &Block) -> (Option<&'a Block>, Option<&'a Block>) {
     let par = cx.doc.parent_of(&b.id);
@@ -1886,7 +1905,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let right_w = ctl_w + show_tok as u16 + took_w + (took_w > 0 && ctl_w == 1) as u16;
             let text_room = w.saturating_sub(tx + 1 + right_w) as usize;
             let lines = {
-                let mut l = wrap_runs(&markup(b.s("text")), text_room.max(1));
+                let mut l = text_lines(cx, &markup(b.s("text")), text_room);
                 l.truncate(TODO_ROWS as usize - 4);
                 if l.is_empty() {
                     vec![vec![]]
@@ -1975,7 +1994,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                         pen.put(x + 1, ly, "·", Style::fg(p.grey0));
                         pen.put(x + 3, ly, &truncate(aside, room), Style::fg(note_ink));
                     }
-                } else {
+                } else if !cx.cut {
+                    // (cut to one line, a note that does not fit beside the text is dropped
+                    // with the rest: the text's `…` already says the row holds more)
                     for l in wrap(aside, w.saturating_sub(tx + 2) as usize).iter().take(3) {
                         pen.put(tx, used, l, Style::fg(note_ink));
                         used += 1;
@@ -2263,7 +2284,7 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     // decided rows and answered questions beside each other share one id column
     let tx = ind + TX + id_column(cx, id, &["decided", "question"], false) + 1;
     let room = w.saturating_sub(tx + 1 + rw) as usize;
-    let lines = wrap_runs(&markup(text), room.max(1));
+    let lines = text_lines(cx, &markup(text), room);
     let last_w = lines.last().map(|l| l.iter().map(|(s, _)| width(s)).sum::<usize>()).unwrap_or(0);
     let ans_w = answer.map(|(a, _)| width(a) + 3).unwrap_or(0);
     let ans_below = ans_w > 0 && last_w + ans_w > room;
@@ -4333,6 +4354,7 @@ mod dash_tests {
             pulse_breaths: 0.0,
             mouse,
             flog: false,
+            cut: false,
             entry: None,
             linked: true,
             consumer: "Otto",
@@ -5399,6 +5421,7 @@ mod note_tests {
             pulse_breaths: 0.0,
             mouse: true,
             flog: false,
+            cut: false,
             entry: None,
             linked: true,
             consumer: "Otto",
@@ -6133,6 +6156,7 @@ mod variant_tests {
             pulse_breaths: 0.0,
             mouse: true,
             flog: false,
+            cut: false,
             entry: None,
             linked: true,
             consumer: "Otto",
@@ -6281,6 +6305,7 @@ mod graph_tests {
             pulse_breaths: 0.0,
             mouse: true,
             flog: false,
+            cut: false,
             entry: None,
             linked: true,
             consumer: "Otto",

@@ -1,0 +1,11 @@
+{
+  "title": "Stale and cut",
+  "purpose": "Stale blocks with long text, cut to one line, beside a fresh twin",
+  "blocks": [
+    {"type": "section", "id": "steps", "title": "steps", "children": [
+      {"type": "todo", "id": "s1", "text": "Re-shoot the gallery pages after the width solver lands, then compare every board picture against its golden and list what moved", "note": "after s0", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"},
+      {"type": "todo", "id": "s2", "text": "Re-shoot the gallery pages after the width solver lands, then compare every board picture against its golden and list what moved", "note": "after s0"},
+      {"type": "decided", "id": "d1", "text": "Cut a stale row to one line and end its text in an ellipsis, so a cut row reads apart from a short one on every board", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"}
+    ]}
+  ]
+}
