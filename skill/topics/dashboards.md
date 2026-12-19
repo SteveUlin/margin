@@ -37,7 +37,8 @@ watches`).
 ## Recipe
 
 `margin example` lists complete boards (`reviews`, `services`, `tracker`), each with the
-script that fetches its rows and sample data. Start from the nearest one; `margin example <name>` prints the steps.
+source that keeps it current and sample data. Start from the nearest one; `margin example <name>`
+prints the steps.
 
 **(a) Design it.** Decide, before writing JSON:
 
@@ -45,8 +46,9 @@ script that fetches its rows and sample data. Start from the nearest one; `margi
 - Which component per fact (reference below): many items with the same fields → `table`; a few
   items with a sentence each → `row`s; recent outcomes → a `runs` strip or a `runs` column; two
   views of the same data ("Failing" / "All") → `tabs`; a break with a label → `rule`.
-- The ids: one prefix for everything the script writes, with a root block whose id is the prefix
-  itself (`pr`) when it writes one block, or siblings `wk-now`, `wk-next` when it writes several.
+- The ids: the rows a source writes sit under one prefix (`pr-4812`, `wk-OPS-212`), inside
+  containers that are the layout's own (the table `queue`, the sections `now`, `next`); a watched
+  row's id is that row's (`svc-ingest-worker`).
 - What {{user}} should be able to do to a row, as `actions` (below): each is a key, a name and a
   handler somebody registers.
 - Text someone wrote (a description, a note) goes where text wraps: `text`, `bullet`, a row's
@@ -66,12 +68,12 @@ margin new reviews <<'EOF'
  "hints": ["enter  open the pull request", "d  its description"],
  "blocks": [
   {"type": "rule", "id": "waiting", "text": "Waiting on you"},
-  {"type": "table", "id": "pr", "empty": "nothing to review",
+  {"type": "table", "id": "queue", "empty": "nothing to review",
    "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}]}]}
 EOF
 margin render reviews --width 100 --height 40     # one frame as text: check it without a pane
-margin render services --section svc-all          # a `tabs` block's other section (default: its first)
-margin render services --focus svc-db --focused   # the focus on a block; its section comes on show
+margin render plan --section done                 # a `tabs` block's other section (default: its first)
+margin render reviews --focus pr-4812 --focused   # the focus on a block (in a hidden section: it comes on show)
 margin render reviews --now 2026-12-01T10:02:05Z  # at a fixed time: the same output every run (margin help config, "The clock")
 margin show reviews                               # the tree: type, id, text
 ```
@@ -79,50 +81,64 @@ margin show reviews                               # the tree: type, id, text
 - Envelope keys: `title`, `purpose`, `hints`, `kind`, `actions`, `blocks`, nothing else (`margin schema
   document` describes each). It prints `reviews rev 1`.
 - From here on every write is an update, and an update never creates: `margin apply`, `add`,
-  `set`, a handler's run and the rest fail on a name with no board (`no board "reveiws" …:
+  `set`, a watch and the rest fail on a name with no board (`no board "reveiws" …:
   create it with margin new reveiws (did you mean "reviews"?)`). To redo the layout, replace the
   document with `margin apply reviews < doc.json` (a whole document replaces), or start over: `margin rm reviews --yes`, then `new`.
 - A schema error names the block and the field and writes nothing; `margin schema <type>` lists
   a type's fields.
-- The owned block starts empty and its script fills it: the `table` above has no rows. For a
-  script that writes a `tabs` block, the skeleton is the block with its sections, each empty:
-
-```json
-{"type": "tabs", "id": "svc", "children": [
-  {"type": "section", "id": "svc-failing", "title": "Failing", "children": []},
-  {"type": "section", "id": "svc-all", "title": "All", "children": []}]}
-```
-
+- The containers are the layout's and start empty: the `table` above has no rows, and its
+  source fills it. A source that writes into sections names each row's section as its `parent`
+  (`margin example tracker`), so the sections keep the places `new` gave them.
 - The pane's bottom line reads `MARGIN <board> <project>`: the second field is the project
   the board belongs to (`--project`), not a directory.
 
-**(c) Write the script that fetches the rows**: a program that prints `margin apply` input and
-exits 0. For a table that is one line: the table block with all its `tr` children.
-`margin help handlers` has the line grammar and `margin example reviews --script` is a complete
-script; test it by hand with `./script | margin apply reviews`.
+**(c) Write the source**: a program that answers one question, what is the state now, prints
+one JSON object (`{"state": "ok", "text": "review queue", "result": "5 open"}`) and exits 0
+(`margin help watches` has the whole contract). Two shapes, by what the rows are:
 
-**(d) Register it as a handler, and schedule the event outside margin** (register from the
-directory the script's relative paths start at). The board must exist by now: a handler
-updates its board and never creates it.
+- **Fixed things** (services, hosts, queues): one watch a row, the row's parameter naming the
+  thing. The source prints that thing's object; under a table each of its keys fills the column
+  of the same key (`state`, `text`, `owner`, `runs`, `since`), and `detail` and `target` are the
+  row's. `margin example services --script` is one.
+- **A set that changes** (pull requests, work items): one watched summary row. Each check
+  writes the set's rows as their owner, the whole set at once, with `as_of` and `stale_after` on
+  every row, and then prints the summary row's object:
 
 ```sh
-margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./reviews.fetch.sh
-margin emit reviews.refresh       # run it now; `margin handler ls` shows `ran 1s ago · ok`
-margin handler add open --on '*.open' -- margin handle open     # enter on a row opens its target
-crontab -e                        # the schedule: */2 * * * *  /path/to/margin emit reviews.refresh --project <project>
+rows=$(fetch_and_shape)        # a JSON array of rows: {"type": "tr", "id": "pr-4812", "parent": "queue", "as_of": "now", "stale_after": "15m", ...}
+printf '%s\n' "$rows" | "$MARGIN_BIN" apply "$MARGIN_BOARD" --as reviews --replace >/dev/null
+jq -c '{state: "ok", text: "review queue", result: "\(length) open"}' <<<"$rows"
 ```
 
-- `margin help integrate` has the same as a systemd user timer, and on a file change
-  (`watchexec`, `entr`, a path unit). `margin help handlers` has the handler contract.
-- A program that already runs on its own can skip the handler and write its rows itself:
-  `margin owner add fetcher --board reviews --owns pr --expect-every 10m`, then `./fetch |
-  margin apply reviews --as fetcher`. The rows show as stale when it stops writing.
+  `--replace` makes stdin the owner's whole state: a row that left the set leaves the board, and
+  no rows is `[]`. `margin example reviews --script` and `tracker --script` are complete; run one
+  by hand (`./reviews.source.sh reviews.data.json`) to see what a check prints.
+
+**(d) Register it and watch.** Register from the directory the script's relative paths start at.
+The board must exist by now: a watch, like every write, never creates one.
+
+```sh
+margin owner add reviews --board reviews --owns pr        # a set: its rows are the source's to write
+margin source add reviews --every 5m -- ./reviews.source.sh reviews.data.json
+margin watch add reviews sync reviews --after waiting --for never
+margin watch ls                                           # each check: `checked 3s ago · ok 5 open`
+margin handler add open --on '*.open' -- margin handle open     # enter on a row opens its target
+```
+
+- For fixed things, a line a thing: `margin watch add services svc-api svc api --in svc --for
+  never`. No owner: each row belongs to its watch.
+- `--for never` keeps a board's rows for good (a watch's default lifetime is a day). The daemon
+  runs the checks with no pane open and no model; when they stop (the daemon is down, the source
+  keeps failing) the rows grey with their age by themselves.
+- A program that already runs on its own (a CI job, a service of yours) can write its rows
+  itself, as an owner, with no watch: `margin help integrate`.
 - Values that change more often than the layout (a rate, a queue length) go in a dataset, with
   no script at all: "Numbers that change often" below.
 
-From now on the ids `pr` and `pr-…` are read-only for you, and a whole-document `margin apply`
-must carry them through unchanged, so change your own parts by id instead: `margin set reviews
-note1 text="…"`, `margin add reviews - text note2 "…" --after note1`, `margin rm reviews note2`.
+From now on the ids `pr` and `pr-…` are read-only for you (the summary row `sync` is its watch's),
+and a whole-document `margin apply` must carry them through unchanged, so change your own parts
+by id instead: `margin set reviews note1 text="…"`, `margin add reviews - text note2 "…" --after
+note1`, `margin rm reviews note2`.
 
 **(e) Show it.** One pane holds several dashboards as tabs:
 

@@ -421,13 +421,15 @@ fn new_without_a_document_never_waits_on_stdin() {
 }
 
 /// Each bundled example, by the steps `margin example <name>` prints: piped into `margin new`
-/// it creates the board, its script's stored output applies as an update that changes nothing,
-/// the script registers on it as a handler, and a second pipe into `new` is refused.
+/// it creates the board, and a second pipe into `new` is refused; its source and data, taken as
+/// step 2 says and registered by the lines of step 4, keep it current through the daemon's
+/// checks alone (where jq is installed).
 #[test]
 fn the_examples_run_end_to_end_through_new() {
     let decoy = temp("ex-decoy");
     let home = temp("ex-home");
-    let _daemons = Daemons(home.clone());
+    let daemons = Daemons(home.clone());
+    let jq = Command::new("jq").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
     let run = |argv: &[&str], stdin: &str| at(&decoy, &home, argv, stdin);
     let (ok, list) = run(&["example"], "");
     assert!(ok && list.contains("margin example reviews | margin new reviews"), "{list}");
@@ -439,11 +441,6 @@ fn the_examples_run_end_to_end_through_new() {
             steps.contains(&format!("margin example {name} | margin new {name}")) && !steps.contains("| margin apply {name}\n#        margin render"),
             "{steps}"
         );
-        // step 3 before step 1: an update of a board that was never created is refused
-        let fetch_out =
-            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.fetch.out"))).unwrap();
-        let (ok, out) = run(&["apply", name], &fetch_out);
-        assert!(!ok && out.contains(&format!("create it with margin new {name}")), "{out}");
         let (ok, out) = run(&["new", name], &json);
         assert!(ok && out.trim() == format!("{name} rev 1"), "{name}: {out}");
         let (ok, out) = run(&["render", name, "--width", "100", "--height", "40"], "");
@@ -476,30 +473,58 @@ fn the_examples_run_end_to_end_through_new() {
             assert!(ok && !out.contains("no dataset") && out.contains("● p50") && out.contains("● p95") && out.contains("now"), "{out}");
             assert!(run(&["show", name, "--json"], "").1.contains("\"rev\": 1,"), "appends make no revision");
         }
-        let (ok, out) = run(&["apply", name], &fetch_out);
-        assert!(ok && out.trim() == format!("{name} rev 1"), "{name}: the script's output changes nothing: {out}");
         let (ok, out) = run(&["new", name], &json);
         assert!(!ok && out.contains(&format!("{name} already exists (rev 1)")), "{name}: {out}");
-        // the handler line of step 4, as written in the steps (removed at once: nothing needs to
-        // run); the steps name no runner of margin's own
-        assert!(!steps.to_lowercase().contains("feed"), "{steps}");
-        let line =
-            steps.lines().find(|l| l.contains(&format!("margin handler add {name}-refresh"))).unwrap().trim_start_matches(['#', ' ']).to_string();
-        let words: Vec<&str> = line.split_whitespace().skip(1).collect();
-        let (ok, out) = run(&words, "");
-        assert!(ok && out.contains(&format!("(writes {name}, owns ")), "{name}: {line}: {out}");
-        assert!(run(&["handler", "rm", &format!("{name}-refresh")], "").0);
-        // --script prints the script; --feed, the spelling the removed runner had, is refused
+        // the steps name no runner of margin's own, no handler for a refresh and no crontab line
+        assert!(!steps.to_lowercase().contains("feed") && !steps.contains(".refresh") && !steps.contains("* * *"), "{steps}");
+        // --script prints the source; --feed, the spelling the removed runner had, is refused
         let (ok, script) = run(&["example", name, "--script"], "");
         assert!(ok && script.starts_with("#!/usr/bin/env bash") && !script.to_lowercase().contains("feed"), "{name}");
         let (ok, out) = run(&["example", name, "--feed"], "");
         assert!(!ok && out.contains("unknown flag --feed"), "{out}");
+        // step 4 as written: the source and its data beside us, its lines run, and the daemon's
+        // first checks fill the board with nothing else run
+        if !jq {
+            continue;
+        }
+        let file = decoy.join(format!("{name}.source.sh"));
+        std::fs::write(&file, &script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(decoy.join(format!("{name}.data.json")), run(&["example", name, "--data"], "").1).unwrap();
+        let at = steps.find("#   4. ").expect("step 4");
+        let setup: Vec<&str> = steps[at..]
+            .lines()
+            .skip(1)
+            .map(|l| l.trim_start_matches('#').trim())
+            .take_while(|l| !l.starts_with("5. "))
+            .filter(|l| l.starts_with("margin "))
+            .collect();
+        assert!(setup.iter().any(|l| l.starts_with(&format!("margin watch add {name} "))), "{name}: {setup:?}");
+        for line in &setup {
+            let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+            let (ok, out) = run(&words, "");
+            assert!(ok, "{name}: {line}: {out}");
+        }
+        let shown = || run(&["show", name, "--json"], "").1;
+        let (row, says) = match name {
+            "reviews" => ("sync", "\"aside\": \"5 open\""),
+            "tracker" => ("sync", "\"aside\": \"7 items: 3 now, 2 next, 2 waiting\""),
+            _ => ("svc-report-mailer", "\"state\": \"fail\""),
+        };
+        wait_for(&format!("{name}'s first checks"), 30, || run(&["show", name, row, "--json"], "").1.contains(says));
+        if name == "services" {
+            wait_for("every service's row checked", 30, || !shown().contains("checking…"));
+            assert!(shown().contains("\"runs\": ["), "the source's extra keys fill the table's columns");
+        } else {
+            // the rows are the owner's, written with as_of stamped and stale_after
+            let s = shown();
+            assert!(s.contains("\"stale_after\": \"15m\"") && !s.contains("\"as_of\": \"now\""), "{s}");
+        }
     }
     assert_eq!(artifacts(&home), ["reviews", "services", "tracker"]);
-    let t = Instant::now();
-    while home.join("p/daemon.pid").exists() && t.elapsed() < Duration::from_secs(10) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // the watches never end (--for never): stop the daemon they keep up
+    drop(daemons);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
 }
@@ -1253,10 +1278,10 @@ fn daemon_install_writes_a_unit_and_status_says_how_it_comes_back() {
 }
 
 /// The proof, with the real binary, a temp store and nothing of Claude in the environment: the
-/// reviews example is created; its rows are fetched by a handler when `reviews.refresh` is
-/// emitted; an `open` on a row is an event the daemon hands to the registered `open` handler,
-/// which opens that row's URL exactly once. The pane's enter key does what `margin act` does
-/// here. A daemon stopped (cleanly, then by kill -9) loses nothing and repeats nothing.
+/// reviews example is created; its source, registered and watched by the lines its steps print,
+/// keeps its rows current with nothing run by hand; an `open` on a row is an event the daemon
+/// hands to the registered `open` handler, which opens that row's URL exactly once. The pane's
+/// enter key does what `margin act` does here. A daemon stopped (cleanly, then by kill -9) loses nothing and repeats nothing.
 #[test]
 fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     let has = |c: &str| Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
@@ -1270,7 +1295,7 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     // every command carries MARGIN_DRY_OPEN: whichever of them starts the daemon hands it on,
     // and `margin handle open` then records the URL instead of starting a browser
     let run = |argv: &[&str], stdin: &str| {
-        let mut ch = bare(&decoy, &home, argv).env("MARGIN_DRY_OPEN", &opened).spawn().unwrap();
+        let mut ch = bare(&decoy, &home, argv).env("MARGIN_DRY_OPEN", &opened).env("MARGIN_WATCH_MIN_EVERY", "0.1s").spawn().unwrap();
         ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
@@ -1284,35 +1309,45 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     let cursor = |name: &str| std::fs::read_to_string(home.join(format!("p/cursors/handler.{name}"))).ok().and_then(|s| s.trim().parse::<u64>().ok());
     let daemon_pid = || std::fs::read_to_string(home.join("p/daemon.pid")).ok().and_then(|s| s.trim().parse::<i32>().ok());
 
-    // the example's own steps: the board, the script and its data, the two handlers
+    // the example's own steps: the board, the source and its data, the lines that register and
+    // watch it (with intervals a test can wait for), and the open handler
     let (_, board, steps) = run(&["example", "reviews"], "");
     assert_eq!(ok(&["new", "reviews"], &board).trim(), "reviews rev 1");
-    std::fs::write(decoy.join("reviews.fetch.sh"), ok(&["example", "reviews", "--script"], "")).unwrap();
+    std::fs::write(decoy.join("reviews.source.sh"), ok(&["example", "reviews", "--script"], "")).unwrap();
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(decoy.join("reviews.fetch.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(decoy.join("reviews.source.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let data = ok(&["example", "reviews", "--data"], "");
     std::fs::write(decoy.join("reviews.data.json"), &data).unwrap();
     for needle in [
-        "margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./reviews.fetch.sh reviews.data.json",
+        "margin owner add reviews --board reviews --owns pr",
+        "margin source add reviews --every 5m -- ./reviews.source.sh reviews.data.json",
+        "margin watch add reviews sync reviews --after waiting --for never",
         "margin handler add open --on '*.open' -- margin handle open",
     ] {
         let line = steps.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("the steps don't print: {needle}\n{steps}"));
-        let words: Vec<String> = line.trim_start_matches(['#', ' ']).split_whitespace().skip(1).map(|w| w.trim_matches('\'').to_string()).collect();
+        let mut words: Vec<String> =
+            line.trim_start_matches(['#', ' ']).split_whitespace().skip(1).map(|w| w.trim_matches('\'').to_string()).collect();
+        match words[0].as_str() {
+            "source" => words.splice(3..3, ["--min-every".to_string(), "0.1s".to_string()]).for_each(drop),
+            "watch" => words.extend(["--every".to_string(), "0.3s".to_string()]),
+            _ => {}
+        }
         ok(&words.iter().map(String::as_str).collect::<Vec<_>>(), "");
     }
     wait_for("the daemon", 10, || daemon_pid().is_some());
     assert!(ok(&["handler", "ls"], "").contains("daemon: running"));
+    wait_for("the first check", 15, || ok(&["show", "reviews", "sync", "--json"], "").contains("\"aside\": \"5 open\""));
 
-    // a fetch: the data gains a pull request, something outside emits the refresh event, and
-    // the handler's output puts the row on the board
+    // the data gains a pull request: the next check puts its row on the board, as the owner's,
+    // with nothing run by hand
     let mut prs: serde_json::Value = serde_json::from_str(&data).unwrap();
     prs.as_array_mut().unwrap().push(serde_json::json!({"number": 9001, "title": "A new one", "author": "ada", "url": "https://example.com/pulls/9001", "created_at": "2026-11-11T09:00:00Z", "body": "", "ci": []}));
     std::fs::write(decoy.join("reviews.data.json"), prs.to_string()).unwrap();
-    let refresh: u64 = ok(&["emit", "reviews.refresh"], "").trim().parse().unwrap();
-    wait_for("the refresh handler", 15, || cursor("reviews-refresh") == Some(refresh));
+    wait_for("the next check", 15, || ok(&["show", "reviews", "sync", "--json"], "").contains("\"aside\": \"6 open\""));
     let show = ok(&["show", "reviews", "--json"], "");
-    assert!(show.contains("pr-9001") && show.contains("\"by\": \"handler:reviews-refresh\""), "{show}");
-    assert!(opens().is_empty(), "a refresh opens nothing");
+    assert!(show.contains("pr-9001"), "{show}");
+    assert!(std::fs::read_to_string(home.join("p/reviews/owned/owner.reviews.json")).unwrap().contains("pr-9001"), "the owner's row");
+    assert!(opens().is_empty(), "a check opens nothing");
 
     // open the review under the cursor: an event, dispatched to the handler, opened once
     let first: u64 = ok(&["act", "reviews", "pr-4812", "open"], "").trim().parse().unwrap();
@@ -1374,10 +1409,9 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     // a row with nothing to open, and an action nobody declared, are refused where they are asked
     let (code, _, err) = run(&["act", "reviews", "note1", "open"], "");
     assert!(code == 1 && err.contains("has no target to open"), "{err}");
-    for h in ["open", "reviews-refresh"] {
-        ok(&["handler", "rm", h], "");
-    }
-    wait_for("the daemon to leave with its last handler", 10, || daemon_pid().is_none());
+    ok(&["handler", "rm", "open"], "");
+    ok(&["watch", "rm", "reviews", "sync"], "");
+    wait_for("the daemon to leave with its last handler and watch", 10, || daemon_pid().is_none());
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
 }

@@ -1,53 +1,97 @@
 //! `margin example`: complete dashboards to copy from, embedded in the binary.
 //!
 //! Each example is four plain files in `skill/examples/`: the board (`<name>.json`, a whole
-//! document for `margin new`), the script that fetches its rows (`<name>.fetch.sh`, registered as
-//! a handler for a refresh event), a sample of the data the script reads (`<name>.data.json`),
-//! and what the script prints for that sample (`<name>.fetch.out`, which the tests hold the
-//! script to). They are the worked half of
+//! document for `margin new`), the source that keeps it current (`<name>.source.sh`, registered
+//! with `margin source add` and named by watched rows: `margin help watches`), a sample of the
+//! data the source reads (`<name>.data.json`), and what the source prints for that sample, run by
+//! hand (`<name>.source.out`, which the tests hold it to). They are the worked half of
 //! `margin help dashboards`: an AI that has never seen this repository reads one, pipes it into a
 //! store, and changes it into the board it was asked for.
+//!
+//! Two shapes, by what the rows are. Fixed things (services) are one watch a row, the row's
+//! parameter naming the thing. A set that changes (a review queue, a tracker) is one watched
+//! summary row whose source writes the set's rows as their owner (`apply --as OWNER
+//! --replace`) and reports the set in its own row. No example needs a crontab line.
 
 pub struct Example {
     pub name: &'static str,
     /// One line for the list: what the board shows and which components it uses.
     pub about: &'static str,
     pub artifact: &'static str,
-    /// The script that fetches its rows: a handler's command.
+    /// The source: the command `margin source add` registers.
     pub script: &'static str,
     pub data: &'static str,
-    /// The script's output for `data`: the handler's parts of `artifact`, line for line.
-    // only the tests read it: they check the handler's output against its sample board
+    /// What the source prints run by hand on `data` (stderr's lines, then stdout's), with `arg`
+    /// or, when `arg` is empty, once. For a one-watch-a-row source, one line a parameter of
+    /// `setup`'s watches.
+    // only the tests read it: they hold the source to it and the board to its rows
     #[cfg_attr(not(test), allow(dead_code))]
     pub out: &'static str,
-    /// The id prefix the handler owns.
-    pub owns: &'static str,
-    /// More steps, for the parts of the board that no script writes (a plot fed by a dataset).
+    /// What a hand run gives after the data file: a row's parameter, or nothing.
+    pub arg: &'static str,
+    /// The owner of the rows the source writes, as (name, id prefix); None for a source whose
+    /// rows are its watches' own.
+    pub owner: Option<(&'static str, &'static str)>,
+    /// The commands that register it and add its watches, one a line, in order.
+    pub setup: &'static str,
+    /// More steps, for the parts of the board that no source writes (a plot fed by a dataset).
     pub more: &'static str,
 }
 
 macro_rules! example {
-    ($name:literal, $owns:literal, $about:literal) => {
-        example!($name, $owns, $about, "")
-    };
-    ($name:literal, $owns:literal, $about:literal, $more:expr) => {
+    ($name:literal, $about:literal, $arg:literal, $owner:expr, $setup:expr, $more:expr) => {
         Example {
             name: $name,
             about: $about,
             artifact: include_str!(concat!("../../../skill/examples/", $name, ".json")),
-            script: include_str!(concat!("../../../skill/examples/", $name, ".fetch.sh")),
+            script: include_str!(concat!("../../../skill/examples/", $name, ".source.sh")),
             data: include_str!(concat!("../../../skill/examples/", $name, ".data.json")),
-            out: include_str!(concat!("../../../skill/examples/", $name, ".fetch.out")),
-            owns: $owns,
+            out: include_str!(concat!("../../../skill/examples/", $name, ".source.out")),
+            arg: $arg,
+            owner: $owner,
+            setup: $setup,
             more: $more,
         }
     };
 }
 
 pub const EXAMPLES: &[Example] = &[
-    example!("reviews", "pr", "pull requests to review: a table (stack graph, id, author badge, title, CI run strip, age), rules, hints"),
-    example!("services", "svc", "background services: a latency plot fed by a dataset; tabs Failing / All; rows with the error, run strips with a failure count, a table with state glyphs", SERVICES_DATA),
-    example!("tracker", "wk", "a work tracker: sections Now / Next / Waiting (todos, rows, owner badges) kept by a handler, beside a Rules in force section that is yours"),
+    example!(
+        "reviews",
+        "pull requests to review: a table (stack graph, id, author badge, title, CI run strip, age) its source writes, a summary row, rules, hints",
+        "",
+        Some(("reviews", "pr")),
+        "margin owner add reviews --board reviews --owns pr
+margin source add reviews --every 5m -- ./reviews.source.sh reviews.data.json
+margin watch add reviews sync reviews --after waiting --for never
+",
+        ""
+    ),
+    example!(
+        "services",
+        "background services: a latency plot fed by a dataset; a table with one watched row a service (state glyph, owner badge, run strip with a failure count, age)",
+        "ingest-worker",
+        None,
+        "margin source add svc --every 1m -- ./services.source.sh services.data.json
+margin watch add services svc-cert-renew svc cert-renew --in svc --for never
+margin watch add services svc-index-rebuild svc index-rebuild --in svc --for never
+margin watch add services svc-ingest-worker svc ingest-worker --in svc --for never
+margin watch add services svc-nightly-backup svc nightly-backup --in svc --for never
+margin watch add services svc-report-mailer svc report-mailer --in svc --for never
+",
+        SERVICES_DATA
+    ),
+    example!(
+        "tracker",
+        "a work tracker: sections Now / Next / Waiting (todos, rows, owner badges) its source writes, a summary row, beside a Rules in force section that is yours",
+        "",
+        Some(("tracker", "wk")),
+        "margin owner add tracker --board tracker --owns wk
+margin source add tracker --every 5m -- ./tracker.source.sh tracker.data.json
+margin watch add tracker sync tracker --after waiting --for never
+",
+        ""
+    ),
 ];
 
 /// The services example's plot reads the dataset `latency`, which no script of the example
@@ -122,8 +166,8 @@ pub fn list() -> String {
     }
     s += &format!("  {:<9} {}\n", RUNS.name, RUNS.about);
     s += "\n  margin example <name>          the board: a whole document, ready for `margin new <board>`\n";
-    s += "  margin example <name> --script the script that fetches its rows (bash + jq), run as a handler\n";
-    s += "  margin example <name> --data   a sample of the data that script reads\n";
+    s += "  margin example <name> --script the source that keeps it current (bash + jq), run by its watches\n";
+    s += "  margin example <name> --data   a sample of the data that source reads\n";
     s += "  margin example runs --tool     the outside tool of the runs example (it has no --script or --data)\n";
     s += "\n  margin example reviews | margin new reviews && margin render reviews --width 100\n";
     s
@@ -131,41 +175,46 @@ pub fn list() -> String {
 
 impl Example {
     /// What goes to stderr beside the board: the steps from this JSON to a live board kept by
-    /// a handler. On stderr so that `margin example <name> | margin new <art>` pipes clean JSON.
+    /// its watches. On stderr so that `margin example <name> | margin new <board>` pipes clean JSON.
     pub fn notes(&self) -> String {
         let n = self.name;
+        let arg = if self.arg.is_empty() { String::new() } else { format!(" {}", self.arg) };
+        let setup: String = self.setup.lines().map(|l| format!("#        {l}\n")).collect();
+        let how = match self.owner {
+            Some((owner, owns)) => format!(
+                "#      the rows are a set that changes: the owner {owner} writes the ids `{owns}` and `{owns}-...`, and one
+#      watched row, sync, runs the source; each check writes the whole set as that owner and says how
+#      many in its own row. Once it is registered those ids are read-only for you: every other id in
+#      the board is yours to write
+"
+            ),
+            None => "#      the rows are fixed things: one watch a row, its parameter naming the thing. Each row belongs to
+#      its watch (margin set on it is refused until margin watch rm); every other id is yours
+"
+            .to_string(),
+        };
         format!(
             "# {n}: {about}
 # stdout is the board, a whole document: {{title, purpose, hints, blocks}}. From here to a live board:
 #   1. create the board (prints `{n} rev 1`), and look at one frame of it as text
 #        margin example {n} | margin new {n}
 #        margin render {n} --width 100 --height 40
-#   2. take the script that fetches its rows, and the sample data it reads
-#        margin example {n} --script > {n}.fetch.sh && chmod +x {n}.fetch.sh
+#   2. take the source that keeps it current, and the sample data it reads
+#        margin example {n} --script > {n}.source.sh && chmod +x {n}.source.sh
 #        margin example {n} --data > {n}.data.json
-#   3. run the script by hand: its stdout is `margin apply` input, an update (here it changes nothing, so no new rev)
-#        ./{n}.fetch.sh {n}.data.json | margin apply {n}
-#   4. register it as the handler of a refresh event: whenever `{n}.refresh` is appended, margin's daemon
-#      runs it and applies what it prints, with no AI involved
-#        margin handler add {n}-refresh --on {n}.refresh --board {n} --owns {owns} -- ./{n}.fetch.sh {n}.data.json
-#        margin emit {n}.refresh                      # try it: `margin handler ls` shows the run
-#   5. make a row's link open: on a row with a target, enter (or a click on a table row's ›, one
-#      click on a link or status row) appends `{n}.open`, and the pane runs nothing itself. This ready-made handler opens it; register it once per project
+#   3. run it by hand: what one check prints (outside a watch it writes nothing)
+#        ./{n}.source.sh {n}.data.json{arg}
+#   4. register it and watch: margin's daemon then runs it on its interval and writes what it says,
+#      with no AI involved and no crontab line (margin watch ls shows each check)
+{setup}{how}#   5. make a row's link open: on a row with a target, enter (or a click on a table row's ›, one
+#      click on a link or status row) appends `{n}.open`, and the pane runs nothing itself. This
+#      ready-made handler opens it; register it once per project
 #        margin handler add open --on '*.open' -- margin handle open
-#   6. keep it current: a handler has no timer. Whatever runs on a schedule emits the event (from any
-#      directory: --project names the board's project; `margin ls` run beside the board prints nothing
-#      about it, the pane's bottom line does: MARGIN <board> <project>)
-#        cron:           */5 * * * *  margin emit {n}.refresh --project <project>
-#        systemd timer:  a user timer whose service runs the same line (margin help integrate has both units)
-#        a file change:  watchexec -w {n}.data.json -- margin emit {n}.refresh --project <project>
-#   7. show it: its own pane, or a tab of a pane that is already open
+#   6. show it: its own pane, or a tab of a pane that is already open
 #        margin open {n}        |        margin tab <that pane's board> add {n}
-# The handler owns the ids `{owns}` and `{owns}-...`: once it is registered they are read-only for you (test a
-# changed script with `margin handler run {n}-refresh --dry-run`). Every other id in the board is yours to write.
 {more}",
             more = self.more,
             about = self.about,
-            owns = self.owns
         )
     }
 }
@@ -176,10 +225,10 @@ mod tests {
     use crate::doc::parse_line;
     use crate::doc::Doc;
     use crate::store::tests::temp_store;
-    use crate::store::Writer;
+    use serde_json::Value;
 
     fn doc(e: &Example) -> Doc {
-        let mut v: serde_json::Value = serde_json::from_str(e.artifact).unwrap_or_else(|x| panic!("{}.json: {x}", e.name));
+        let mut v: Value = serde_json::from_str(e.artifact).unwrap_or_else(|x| panic!("{}.json: {x}", e.name));
         for k in ["title", "purpose", "hints", "blocks"] {
             assert!(v.get(k).is_some(), "{}.json has no {k:?}", e.name);
         }
@@ -187,11 +236,28 @@ mod tests {
         serde_json::from_value(v).unwrap_or_else(|x| panic!("{}.json: {x}", e.name))
     }
 
-    fn groups(e: &Example, text: &str) -> Vec<Vec<crate::doc::Op>> {
-        text.lines().map(|l| parse_line(l).unwrap_or_else(|x| panic!("{}: {x}", e.name))).filter(|g| !g.is_empty()).collect()
+    /// The watches `setup` adds, as (board, id, source, parameters).
+    fn watches(e: &Example) -> Vec<(String, String, String, Vec<String>)> {
+        e.setup
+            .lines()
+            .filter_map(|l| l.strip_prefix("margin watch add "))
+            .map(|l| {
+                let w: Vec<&str> = l.split_whitespace().take_while(|w| !w.starts_with("--")).collect();
+                (w[0].into(), w[1].into(), w[2].into(), w[3..].iter().map(|s| s.to_string()).collect())
+            })
+            .collect()
     }
 
-    /// The three boards the kit promises, each listed with what it shows.
+    /// A source's protocol object, as the daemon reads it.
+    fn output(e: &Example, line: &str) -> crate::source::Output {
+        match crate::source::parse(line.as_bytes(), "", &crate::source::Exit::Code(0), false) {
+            crate::source::Outcome::Live(o) => o,
+            x => panic!("{}: not a live answer: {x:?}: {line}", e.name),
+        }
+    }
+
+    /// The three boards the kit promises, each listed with what it shows, and steps that keep
+    /// it current with watches: no handler for a refresh, no crontab line.
     #[test]
     fn list_names_every_example() {
         let l = list();
@@ -200,28 +266,45 @@ mod tests {
         }
         for e in EXAMPLES {
             assert!(l.contains(&format!("  {} ", e.name)) && l.contains(e.about), "{}", e.name);
-            assert!(e.notes().contains(&format!("margin example {0} | margin new {0}", e.name)));
-            assert!(e.notes().contains(&format!("--owns {} ", e.owns)));
-            // the steps teach the handler and the outside schedule: margin has no runner of its own
             let notes = e.notes();
+            assert!(notes.contains(&format!("margin example {0} | margin new {0}", e.name)));
+            for line in e.setup.lines() {
+                assert!(notes.contains(&format!("#        {line}\n")), "{}: the steps print {line}", e.name);
+                assert!(
+                    e.script.contains(line) || line.starts_with(&format!("margin watch add {} svc-", e.name)),
+                    "{}: the script's header says {line}",
+                    e.name
+                );
+            }
+            assert!(!watches(e).is_empty() && watches(e).iter().all(|w| w.0 == e.name), "{}", e.name);
             assert!(
-                notes.contains(&format!("margin handler add {0}-refresh --on {0}.refresh --board {0}", e.name))
-                    && notes.contains(&format!("margin emit {}.refresh --project <project>", e.name)),
-                "{notes}"
-            );
-            assert!(
-                !notes.to_lowercase().contains("feed")
-                    && !e.script.to_lowercase().contains("feed")
-                    && e.script.contains(&format!("margin handler add {}-refresh", e.name)),
-                "{}",
+                e.setup.lines().filter(|l| l.starts_with("margin watch add ")).all(|l| l.ends_with(" --for never")),
+                "{}: a board's rows never expire",
                 e.name
             );
+            let low = format!("{notes}{}", e.script).to_lowercase();
+            for gone in ["feed", "crontab -e", "* * *", "cron:", "--on {}.refresh", "handler add {}-refresh"] {
+                assert!(!low.contains(&gone.replace("{}", e.name)), "{}: {gone}", e.name);
+            }
+            assert!(
+                !low.lines().any(|l| l.contains("owner") && l.contains("--expect-every")),
+                "{}: an owner's rows say as_of and stale_after",
+                e.name
+            );
+            match e.owner {
+                Some((name, owns)) => {
+                    assert!(e.setup.starts_with(&format!("margin owner add {name} --board {} --owns {owns}\n", e.name)), "{}", e.name);
+                    assert!(e.script.contains(&format!("\"$MARGIN_BIN\" apply \"$MARGIN_BOARD\" --as {name} --replace")), "{}", e.name);
+                }
+                None => assert!(!e.setup.contains("owner add") && !e.script.contains("apply"), "{}", e.name),
+            }
         }
         assert!(get("nope").is_none());
     }
 
-    /// Each artifact is a whole document the store takes: every block passes the schema
-    /// (`check_block`, on the way through `Store::put`).
+    /// Each board is a whole document the store takes: every block passes the schema
+    /// (`check_block`, on the way through `Store::put`). It holds none of its watches' ids
+    /// (watch add refuses an id the board has).
     #[test]
     fn every_artifact_applies() {
         for e in EXAMPLES {
@@ -229,37 +312,126 @@ mod tests {
             let d = doc(e);
             assert!(!d.purpose.is_empty() && !d.hints.is_empty(), "{}: a dashboard states its purpose and hints", e.name);
             assert!(d.blocks.iter().all(|b| b.kind != "section" || b.s("title") != "Goal"), "{}: purpose stands where a Goal section did", e.name);
+            for (_, id, _, _) in watches(e) {
+                assert!(d.find(&id).is_none(), "{}: the board already has {id}", e.name);
+            }
             st.put(d, None).unwrap_or_else(|x| panic!("{}: {x}", e.name));
             let _ = std::fs::remove_dir_all(&st.home);
         }
     }
 
-    /// The script's sample output is written as its handler (so every id sits inside the prefix
-    /// it owns), into an empty board and onto the example board. Onto the board it changes
-    /// nothing: the board already holds exactly what the script prints.
+    /// The board without `as_of` (the write's time) anywhere.
+    fn timeless(st: &crate::store::Store, name: &str) -> Value {
+        fn strip(v: &mut Value) {
+            match v {
+                Value::Object(m) => {
+                    m.remove("as_of");
+                    m.values_mut().for_each(strip);
+                }
+                Value::Array(a) => a.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let mut v = serde_json::to_value(&st.load(name).unwrap().blocks).unwrap();
+        strip(&mut v);
+        v
+    }
+
+    /// The source's sample output fits the board it keeps. A set's rows are written as their
+    /// owner (so every id sits inside its prefix) onto the example board and change nothing:
+    /// the board already holds exactly those rows. A watch's answer becomes a row with a value
+    /// in every column of its table. The last line (or each, for one watch a row) is the
+    /// protocol object of a live answer.
     #[test]
-    fn every_script_output_applies_as_its_handler() {
+    fn every_source_output_fits_its_board() {
         for e in EXAMPLES {
+            let lines: Vec<&str> = e.out.lines().collect();
+            assert!(!lines.is_empty(), "{}: the source prints nothing", e.name);
             let st = temp_store();
-            let w = Writer::Named { by: format!("handler:{}-refresh", e.name), owns: e.owns.into() };
-            let g = groups(e, e.out);
-            assert!(!g.is_empty(), "{}: the script prints nothing", e.name);
-            st.create(Doc::empty("empty")).unwrap();
-            let (rev, errs) = st.handler_commit("empty", &g, &w, &[], None);
-            assert!(rev.is_some() && errs.is_empty(), "{} into an empty board: {errs:?}", e.name);
             st.put(doc(e), None).unwrap();
-            let (rev, errs) = st.handler_commit(e.name, &g, &w, &[], None);
-            assert!(errs.is_empty(), "{}: {errs:?}", e.name);
-            assert_eq!(rev, None, "{}.json and {}.fetch.out disagree: regenerate the board from the script's output", e.name, e.name);
+            match e.owner {
+                Some((name, owns)) => {
+                    let o = output(e, lines.last().unwrap());
+                    assert!(o.state == "ok" && !o.text.is_empty() && !o.result.is_empty(), "{}: {o:?}", e.name);
+                    let ops: Vec<_> =
+                        lines[..lines.len() - 1].iter().flat_map(|l| parse_line(l).unwrap_or_else(|x| panic!("{}: {x}", e.name))).collect();
+                    assert!(!ops.is_empty(), "{}: no rows", e.name);
+                    crate::owner::edit_registry(&st, |r| {
+                        r.add(crate::owner::Owner {
+                            name: name.into(),
+                            board: e.name.into(),
+                            owns: owns.into(),
+                            expect_every: None,
+                            added: String::new(),
+                            last_write: String::new(),
+                        })
+                    })
+                    .unwrap();
+                    let before = timeless(&st, e.name);
+                    st.apply_as_replacing(e.name, name, &ops).unwrap_or_else(|x| panic!("{}: {x}", e.name));
+                    assert_eq!(
+                        timeless(&st, e.name),
+                        before,
+                        "{}.json and {}.source.out disagree: regenerate the board's rows from the source",
+                        e.name,
+                        e.name
+                    );
+                    // into a board with the containers only, the same rows land
+                    let st2 = temp_store();
+                    let mut bare = doc(e);
+                    fn prune(bs: &mut Vec<crate::doc::Block>, owns: &str) {
+                        bs.retain(|b| !crate::store::owns(owns, &b.id));
+                        bs.iter_mut().for_each(|b| prune(&mut b.children, owns));
+                    }
+                    prune(&mut bare.blocks, owns);
+                    st2.put(bare, None).unwrap();
+                    crate::owner::edit_registry(&st2, |r| {
+                        r.add(crate::owner::Owner {
+                            name: name.into(),
+                            board: e.name.into(),
+                            owns: owns.into(),
+                            expect_every: None,
+                            added: String::new(),
+                            last_write: String::new(),
+                        })
+                    })
+                    .unwrap();
+                    st2.apply_as_replacing(e.name, name, &ops).unwrap_or_else(|x| panic!("{}: {x}", e.name));
+                    assert_eq!(timeless(&st2, e.name), before, "{}: the rows land where the board ships them", e.name);
+                    let _ = std::fs::remove_dir_all(&st2.home);
+                }
+                None => {
+                    let ws = watches(e);
+                    assert_eq!(lines.len(), ws.len(), "{}: one line a watch", e.name);
+                    let d = st.load(e.name).unwrap();
+                    for ((_, id, source, args), line) in ws.iter().zip(&lines) {
+                        let o = output(e, line);
+                        let w: crate::watched::Watch = serde_json::from_value(serde_json::json!({
+                            "board": e.name, "id": id, "source": source, "args": args, "parent": "svc", "state": "live", "added": "", "started": ""
+                        }))
+                        .unwrap();
+                        let place = crate::watched::place_in(&d, Some("svc")).unwrap();
+                        let crate::watched::Place::Table(cols) = &place else { panic!("{}: svc is a table", e.name) };
+                        let b = crate::watched::block_for(&w, &o, &place, &crate::watched::Fresh::default());
+                        for (key, _) in cols {
+                            assert!(b.f["cells"].get(key).is_some(), "{}: {id} has no {key}: {line}", e.name);
+                        }
+                        assert!(b.opt("target").is_some(), "{}: {id} opens nothing", e.name);
+                        d.clone().apply(&crate::doc::Op::Add { parent: Some("svc".into()), block: b, before: None, after: None }).unwrap();
+                    }
+                }
+            }
             let _ = std::fs::remove_dir_all(&st.home);
         }
     }
 
-    /// Where bash and jq are installed, the script run on the sample data prints the stored
-    /// output. (A build sandbox without jq skips the run; the stored output is still held to the
-    /// schema above.)
+    /// Where bash and jq are installed, the source run by hand on the sample data prints the
+    /// stored output (stderr's rows, then stdout's object; for one watch a row, each watch's
+    /// parameter in turn). A missing data file is an error on stderr and a non-zero exit, never
+    /// an empty set. (A build sandbox without jq skips the run; the stored output is still held
+    /// to the board above.)
     #[test]
-    fn every_script_prints_its_stored_output() {
+    fn every_source_prints_its_stored_output() {
         let has = |c: &str| std::process::Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
         if !has("bash") || !has("jq") {
             eprintln!("skipped: bash or jq is not on PATH");
@@ -268,14 +440,36 @@ mod tests {
         for e in EXAMPLES {
             let dir = std::env::temp_dir().join(format!("margin-example-{}-{}", std::process::id(), e.name));
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("fetch.sh"), e.script).unwrap();
+            std::fs::write(dir.join("source.sh"), e.script).unwrap();
             std::fs::write(dir.join("data.json"), e.data).unwrap();
-            let o = std::process::Command::new("bash").arg(dir.join("fetch.sh")).arg(dir.join("data.json")).output().unwrap();
-            assert!(o.status.success(), "{}: {}", e.name, String::from_utf8_lossy(&o.stderr));
-            assert_eq!(String::from_utf8_lossy(&o.stdout), e.out, "{}.fetch.sh no longer prints {}.fetch.out", e.name, e.name);
-            // a missing data file is an error on stderr and a non-zero exit, never an empty board
-            let o = std::process::Command::new("bash").arg(dir.join("fetch.sh")).arg(dir.join("absent.json")).output().unwrap();
+            let run = |data: &str, args: &[String]| {
+                std::process::Command::new("bash")
+                    .arg(dir.join("source.sh"))
+                    .arg(dir.join(data))
+                    .args(args)
+                    .env_remove("MARGIN_BOARD")
+                    .env_remove("MARGIN_WATCH")
+                    .output()
+                    .unwrap()
+            };
+            let params: Vec<Vec<String>> = match e.owner {
+                Some(_) => vec![vec![]],
+                None => watches(e).into_iter().map(|w| w.3).collect(),
+            };
+            let mut got = String::new();
+            for p in &params {
+                let o = run("data.json", p);
+                assert!(o.status.success(), "{} {p:?}: {}", e.name, String::from_utf8_lossy(&o.stderr));
+                got += &String::from_utf8_lossy(&o.stderr);
+                got += &String::from_utf8_lossy(&o.stdout);
+            }
+            assert_eq!(got, e.out, "{}.source.sh no longer prints {}.source.out", e.name, e.name);
+            let o = run("absent.json", &params[0]);
             assert!(!o.status.success() && o.stdout.is_empty() && !o.stderr.is_empty(), "{}", e.name);
+            if e.owner.is_none() {
+                let o = run("data.json", &["no-such-service".to_string()]);
+                assert!(!o.status.success() && o.stdout.is_empty() && !o.stderr.is_empty(), "{}: an unknown parameter is a broken check", e.name);
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -333,7 +527,7 @@ mod tests {
             sc.frame(&inp).grid.to_text()
         };
         let before = frame(&st);
-        assert!(before.contains("no dataset \"latency\" (margin data add latency)") && before.contains("Failing (2)"), "{before}");
+        assert!(before.contains("no dataset \"latency\" (margin data add latency)") && before.contains("no services yet"), "{before}");
         st.data_add(
             "latency",
             crate::data::Dataset { cap: Some(600), expect_every: Some(30.0), added: crate::util::now_rfc3339(), ..Default::default() },

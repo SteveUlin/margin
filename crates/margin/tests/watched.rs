@@ -620,3 +620,39 @@ fn the_daemon_stops_cleanly_and_resumes() {
     t.ok(&["watch", "resume", "plan", "w1"]);
     wait_for("w1 to be checked again", 20, || checks(&t, "w1") > p1);
 }
+
+/// A source may write the store while the daemon waits on its check: the daemon holds no store
+/// lock across a check (it commits the row under the lock afterwards), so a source that writes
+/// a set of rows as their registered owner (`apply --as OWNER --replace`) and then reports one
+/// summary row works, and the watch's own row is not the owner's. This is how the examples keep
+/// a set that changes (a review queue): one watched row, and the rows it writes.
+#[test]
+fn a_source_writes_a_set_of_rows_as_their_owner() {
+    let t = Tmp::new("set-owner");
+    new_board(&t);
+    t.ok(&["owner", "add", "q", "--board", "plan", "--owns", "q"]);
+    let set = t.path("set.json");
+    std::fs::write(&set, r#"[{"type":"tr","id":"q-1","parent":"runs","cells":{"text":"one"},"as_of":"now","stale_after":"1m"},{"type":"tr","id":"q-2","parent":"runs","cells":{"text":"two"},"as_of":"now","stale_after":"1m"}]"#).unwrap();
+    let s = t.script(
+        "set.sh",
+        &format!(
+            r#"set -e; "$MARGIN_BIN" apply "$MARGIN_BOARD" --as q --replace < {0} >/dev/null; n=$(grep -o '"id":"q-' {0} | wc -l); echo "{{\"state\":\"ok\",\"text\":\"the set\",\"result\":\"$n rows\"}}""#,
+            set.display()
+        ),
+    );
+    t.ok(&["source", "add", "set", "--every", "0.3s", "--min-every", "0.1s", "--", &s]);
+    t.ok(&["watch", "add", "plan", "sync", "set", "--in", "now", "--for", "never"]);
+    wait_for("the summary row to say two rows", 20, || show(&t, "sync")["aside"] == "2 rows");
+    let doc = t.json(&["show", "plan", "--json"])["doc"].clone();
+    let runs = doc["blocks"].as_array().unwrap().iter().find(|b| b["id"] == "runs").unwrap().clone();
+    let ids: Vec<&str> = runs["children"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["q-1", "q-2"]);
+    assert!(runs["children"][0]["as_of"].as_str().map(|s| s.ends_with('Z')).unwrap_or(false), "as_of now is stamped: {runs}");
+    // the set changes: the next check removes what left and the summary follows
+    std::fs::write(&set, r#"[{"type":"tr","id":"q-2","parent":"runs","cells":{"text":"two"},"as_of":"now","stale_after":"1m"}]"#).unwrap();
+    wait_for("q-1 to leave", 20, || t.run(&["show", "plan", "q-1"]).0 == 3 && show(&t, "sync")["aside"] == "1 rows");
+    // the rows are the owner's, the summary row the watch's
+    assert!(t.err(&["set", "plan", "q-2", "cells", "{}"]).contains("owner"));
+    assert!(t.err(&["set", "plan", "sync", "text", "x"]).contains("belongs to watch `sync`"));
+    assert_eq!(listed(&t, "sync").unwrap()["fails"], json!(0));
+}

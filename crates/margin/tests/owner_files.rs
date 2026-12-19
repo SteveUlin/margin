@@ -423,41 +423,22 @@ fn removing_a_board_unregisters_what_claimed_it() {
     assert_eq!(t.ok(&["apply", "runs"], r#"{"type":"row","id":"run-1","text":"anyone's now"}"#).trim(), "runs rev 2");
 }
 
-/// Every example still runs end to end: the board is created with its rows in it, its handler
-/// is registered on the prefix (the rows move into the handler's file, in place), the script's
-/// output applied as the handler changes nothing, and the board on screen is the one the
-/// example shipped.
+/// The examples whose source writes a set of rows keep their board when that set's owner is
+/// registered: the board is created with its rows in it, `owner add` takes the rows under the
+/// prefix (into the owner's file, in place), the source's rows written as that owner with
+/// `--replace` change nothing, and the board on screen is the one the example shipped.
 #[test]
-fn every_example_keeps_its_board_when_its_handler_takes_its_rows() {
-    for (name, owns) in [("reviews", "pr"), ("services", "svc"), ("tracker", "wk")] {
+fn every_example_keeps_its_board_when_its_owner_takes_its_rows() {
+    for (name, owns) in [("reviews", "pr"), ("tracker", "wk")] {
         let t = Tmp::new(&format!("example-{name}"));
         let board = t.ok(&["example", name], "");
         let out = t.ok(&["example", name, "--script"], "");
-        assert!(out.contains("jq"), "{name}: the script");
+        assert!(out.contains("jq") && out.contains(&format!("--as {name} --replace")), "{name}: the source");
         assert_eq!(t.ok(&["new", name], &board).trim(), format!("{name} rev 1"));
         let shipped = ids(&t.doc(name));
         let frame = t.ok(&["render", name, "--width", "100", "--height", "40"], "");
-        let fetch_out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.fetch.out"));
-        let sh = format!("cat >/dev/null; cat {}", fetch_out.display());
-        t.ok(
-            &[
-                "handler",
-                "add",
-                &format!("{name}-refresh"),
-                "--on",
-                &format!("{name}.refresh"),
-                "--board",
-                name,
-                "--owns",
-                owns,
-                "--",
-                "sh",
-                "-c",
-                &sh,
-            ],
-            "",
-        );
-        let file = format!("{name}/owned/handler.{name}-refresh.json");
+        t.ok(&["owner", "add", name, "--board", name, "--owns", owns], "");
+        let file = format!("{name}/owned/owner.{name}.json");
         assert!(t.project().join(&file).exists(), "{name}: registering takes the rows under the prefix");
         assert!(
             !ids(&t.json_file(&format!("{name}/doc.json"))).iter().any(|i| i == owns || i.starts_with(&format!("{owns}-"))),
@@ -465,17 +446,20 @@ fn every_example_keeps_its_board_when_its_handler_takes_its_rows() {
         );
         let doc = t.doc(name);
         assert_eq!((ids(&doc), doc["rev"].as_u64()), (shipped.clone(), Some(1)), "{name}: the same board");
-        assert_eq!(
-            t.ok(&["render", name, "--width", "100", "--height", "40"], "").lines().skip(1).collect::<Vec<_>>(),
-            frame.lines().skip(1).collect::<Vec<_>>(),
-            "{name}: the same frame"
-        );
-        let evs = t.root.join("work/evs.jsonl");
-        std::fs::write(&evs, format!("{{\"v\":1,\"seq\":7,\"at\":\"2026-11-10T10:00:00Z\",\"artifact\":\"{name}\",\"id\":\"\",\"kind\":\"{name}.refresh\",\"value\":null,\"by\":\"you\",\"via\":\"emit\"}}\n")).unwrap();
-        let before = t.file(&file);
-        let ran = t.ok(&["handler", "run", &format!("{name}-refresh"), "--events", &evs.display().to_string()], "");
-        assert!(ran.contains(&format!("{name} unchanged")), "{name}: the script prints what the board holds: {ran}");
-        assert_eq!((t.file(&file), ids(&t.doc(name))), (before, shipped), "{name}");
+        let same_frame = |why: &str| {
+            assert_eq!(
+                t.ok(&["render", name, "--width", "100", "--height", "40"], "").lines().skip(1).collect::<Vec<_>>(),
+                frame.lines().skip(1).collect::<Vec<_>>(),
+                "{name}: the same frame {why}"
+            )
+        };
+        same_frame("after owner add");
+        let stored = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skill/examples/{name}.source.out"));
+        let stored = std::fs::read_to_string(stored).unwrap();
+        let rows: Vec<&str> = stored.lines().collect();
+        t.ok(&["apply", name, "--as", name, "--replace"], &rows[..rows.len() - 1].join("\n"));
+        assert_eq!(ids(&t.doc(name)), shipped, "{name}");
+        same_frame("after the source's rows");
         let report = t.ok(&["doctor"], "");
         assert!(!report.contains("owned/") && !report.contains("doc.json"), "{name}: {report}");
     }
