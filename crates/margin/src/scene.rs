@@ -849,15 +849,18 @@ impl Scene {
         go(&b.children, &self.staleness.at)
     }
 
-    /// A stale section's age: of the youngest `as_of` in it, itself included; `no as_of` when
-    /// none in it can be read.
+    /// A stale section's age: from the time its own staleness counts from (`doc::Clock::own`, the
+    /// freshest `as_of` in it) when its own clock made it stale, else from the youngest stale
+    /// `as_of` in it; `no as_of` when none in it can be read.
     fn section_age(&self, b: &Block, wall: f64) -> String {
-        let mut young: Option<f64> = None;
-        walk(std::slice::from_ref(b), &mut |x, _, _| {
-            if let Some(Some(t)) = self.staleness.at.get(&x.id) {
-                young = Some(young.map_or(*t, |y| y.max(*t)));
-            }
-        });
+        let mut young: Option<f64> = self.staleness.at.get(&b.id).copied().flatten();
+        if young.is_none() {
+            walk(std::slice::from_ref(b), &mut |x, _, _| {
+                if let Some(Some(t)) = self.staleness.at.get(&x.id) {
+                    young = Some(young.map_or(*t, |y| y.max(*t)));
+                }
+            });
+        }
         young.map(|t| components::age_short(wall - t)).unwrap_or_else(|| "no as_of".into())
     }
 

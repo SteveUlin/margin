@@ -194,7 +194,7 @@ pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[
     (
         "as_of",
         Ty::Text,
-        "when what the block says was last known true: RFC 3339, or now (margin stores the time of the write in its place); the blocks inside take it unless they set their own. Alone it does nothing; write it again (set <id> as_of now) to say checked again, still true",
+        "when what the block says was last known true: RFC 3339, or now (margin stores the time of the write in its place); the blocks inside take it unless they set their own, and a block with blocks inside is as fresh as the freshest as_of in it. Alone it does nothing; write it again (set <id> as_of now) to say checked again, still true",
     ),
     (
         "stale_after",
@@ -1204,10 +1204,32 @@ impl Clock {
             expires_after: len("expires_after", self.expires_after),
         }
     }
+    /// The clock `b` (whose clock this is) judges its own staleness and `expires_after` by: a
+    /// container is as fresh as the freshest thing in it, so its `as_of` is the latest of its own
+    /// and every readable `as_of` written on a block inside it. The blocks inside still inherit
+    /// `self` (`under`), the section's written `as_of`. Why: a writer that refreshes its rows
+    /// must not have their section folded as stale or expired around them (review 2026-12-18,
+    /// finding 1).
+    pub fn own(self, b: &Block) -> Clock {
+        fn latest(bs: &[Block], acc: Option<f64>) -> Option<f64> {
+            bs.iter().fold(acc, |acc, x| {
+                let mine = x.opt("as_of").and_then(crate::util::parse_rfc3339);
+                let acc = match (acc, mine) {
+                    (Some(a), Some(m)) => Some(a.max(m)),
+                    (a, m) => a.or(m),
+                };
+                latest(&x.children, acc)
+            })
+        }
+        match latest(&b.children, None) {
+            Some(t) => Clock { as_of: Some(Some(self.as_of.flatten().map_or(t, |o| o.max(t)))), ..self },
+            None => self,
+        }
+    }
     /// When `b` (whose clock this is) stops being drawn: its own `expires`, or its `as_of` plus
-    /// `expires_after`, whichever is earlier.
+    /// `expires_after`, whichever is earlier. A container's `as_of` here is its freshest (`own`).
     pub fn expiry(&self, b: &Block) -> Option<f64> {
-        let after = self.as_of.flatten().zip(self.expires_after).map(|(t, l)| t + l);
+        let after = self.own(b).as_of.flatten().zip(self.expires_after).map(|(t, l)| t + l);
         match (expires_at(b), after) {
             (Some(a), Some(z)) => Some(a.min(z)),
             (a, z) => a.or(z),
@@ -1241,7 +1263,8 @@ pub fn walk_clocks<'a>(blocks: &'a [Block], f: &mut dyn FnMut(&'a Block, Clock))
 pub struct Staleness {
     /// Each stale block's `as_of`, by id: None where it has none the pane can read.
     pub at: std::collections::HashMap<String, Option<f64>>,
-    /// The stale sections: their own clock says so, or they have children and every one is stale.
+    /// The stale sections: their own clock says so (counted from the freshest `as_of` in them,
+    /// `Clock::own`), or they have children and every one is stale.
     pub sections: std::collections::HashSet<String>,
     /// The next moment after `wall` a block turns stale.
     pub next: Option<f64>,
@@ -1254,9 +1277,11 @@ pub fn staleness(d: &Doc, wall: f64) -> Staleness {
         bs.iter()
             .map(|b| {
                 let c = up.under(b);
-                let stale = match c.stale_from() {
+                // its own staleness on its freshest as_of; its children inherit the written one
+                let own = c.own(b);
+                let stale = match own.stale_from() {
                     Some(t) if wall > t => {
-                        out.at.insert(b.id.clone(), c.as_of.flatten());
+                        out.at.insert(b.id.clone(), own.as_of.flatten());
                         true
                     }
                     Some(t) => {
@@ -2208,9 +2233,11 @@ mod tests {
         let s = staleness(&d, t0 + 5400.0);
         let mut ids: Vec<&str> = s.at.keys().map(|k| k.as_str()).collect();
         ids.sort();
-        assert_eq!(ids, ["a", "s", "t", "t1"], "{s:?}");
+        assert_eq!(ids, ["a", "t", "t1"], "{s:?}");
         assert_eq!(s.at["t1"], Some(t0), "a table's row takes the as_of its table inherits");
-        assert_eq!(s.next, Some(at("2026-12-01T10:50:00Z")), "c, on its own as_of, turns next");
+        assert_eq!(s.next, Some(at("2026-12-01T10:50:00Z")), "c, on its own as_of, turns next, and s with it");
+        assert!(!s.sections.contains("s"), "s is as fresh as c, the freshest row in it");
+        let s = staleness(&d, at("2026-12-01T10:51:00Z"));
         assert!(s.sections.contains("s"), "its own clock says so");
         // a section with no clock of its own is stale when every child is, and not before
         let d = board(json!({"id": "b", "blocks": [
@@ -2230,6 +2257,50 @@ mod tests {
         let s = staleness(&d, t0 + 600.0);
         assert!(s.sections.contains("all") && s.sections.contains("inner"), "{s:?}");
         assert!(!s.sections.contains("some") && !s.sections.contains("empty"), "{s:?}");
+    }
+
+    /// A container is as fresh as the freshest thing in it: a section's own staleness and its
+    /// own `expires_after` count from the latest of its `as_of` and every `as_of` written inside
+    /// it, so a writer that refreshes its rows keeps the section open. Its rows still inherit the
+    /// section's written `as_of`. (Review 2026-12-18, finding 1: the section folded at 10:15 with
+    /// both rows under a minute old, and expired with a row refreshed 30 s earlier.)
+    #[test]
+    fn a_section_is_as_fresh_as_its_freshest_row() {
+        let ag = |expires_after: Option<&str>, st_as_of: &str| {
+            let mut s = json!({"type": "section", "id": "ag", "title": "agent a", "as_of": "2026-12-01T10:00:00Z", "stale_after": "10m", "children": [
+                {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "5/5", "as_of": "2026-12-01T10:14:00Z"},
+                {"type": "row", "id": "st", "text": "step 9 of 9", "as_of": st_as_of}]});
+            if let Some(l) = expires_after {
+                s["expires_after"] = json!(l);
+            }
+            board(json!({"id": "ag", "blocks": [s]}))
+        };
+        let d = ag(None, "2026-12-01T10:14:30Z");
+        let s = staleness(&d, at("2026-12-01T10:15:00Z"));
+        assert!(s.sections.is_empty(), "a section with fresh rows is not stale: {s:?}");
+        assert!(!s.at.contains_key("ci") && !s.at.contains_key("st") && !s.at.contains_key("ag"), "{s:?}");
+        assert_eq!(s.next, Some(at("2026-12-01T10:24:00Z")), "ci turns first");
+        let s = staleness(&d, at("2026-12-01T10:25:00Z"));
+        assert!(s.sections.contains("ag"), "once every row is stale it is: {s:?}");
+        assert_eq!(s.at["ag"], Some(at("2026-12-01T10:14:30Z")), "its age counts from its freshest row");
+        // a row with no as_of of its own still takes the section's written one
+        let mut d2 = d.clone();
+        d2.blocks[0].children.push(serde_json::from_value(json!({"type": "row", "id": "old", "text": "inherits"})).unwrap());
+        let s = staleness(&d2, at("2026-12-01T10:15:00Z"));
+        assert_eq!(s.at.get("old"), Some(&Some(at("2026-12-01T10:00:00Z"))), "{s:?}");
+        assert!(s.sections.is_empty(), "{s:?}");
+        // expires_after on the section counts from its freshest row too
+        let d = ag(Some("20m"), "2026-12-01T10:21:00Z");
+        assert!(unexpired(&d, at("2026-12-01T10:21:30Z")).is_none(), "a row refreshed 30 s ago keeps its section");
+        assert_eq!(next_expiry(&d.blocks, at("2026-12-01T10:21:30Z")), Some(at("2026-12-01T10:34:00Z")), "ci, on its own as_of, goes first");
+        let (out, _) = unexpired(&d, at("2026-12-01T10:35:00Z")).unwrap();
+        assert_eq!(out.ids(), ["ag", "st"], "the section stays while st is fresh");
+        assert_eq!(next_expiry(&out.blocks, at("2026-12-01T10:35:00Z")), Some(at("2026-12-01T10:41:00Z")));
+        // an explicit expires on a section stays absolute
+        let mut d3 = d.clone();
+        d3.blocks[0].f.insert("expires".into(), json!("2026-12-01T10:05:00Z"));
+        let (out, _) = unexpired(&d3, at("2026-12-01T10:21:30Z")).unwrap();
+        assert!(out.blocks.is_empty(), "{:?}", out.ids());
     }
 
     /// Rule 3: a `stale_after` or `expires_after` that resolves no `as_of` is refused at write,

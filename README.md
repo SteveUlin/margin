@@ -37,7 +37,8 @@ handler, a script following the log, or a session's hooks can act on.
   with `as_of` (when it was last known true, or `now`) and `stale_after` (a length) turns grey,
   one line and aged (`◷ 47m`) once that length has passed, and a section of nothing but stale
   blocks folds to one row; `expires_after` clears it a length after `as_of`. A writer that may
-  die says `"as_of": "now", "stale_after": "10m", "expires_after": "1h"` on what it just checked.
+  die says `"as_of": "now", "stale_after": "10m", "expires_after": "1h"` on what it just checked,
+  and refreshes the block it checked again; a section stays fresh while any row in it is.
   Whoever keeps rows current owns them; nobody else can overwrite them. `margin help integrate`
   has the cron and systemd recipes.
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints

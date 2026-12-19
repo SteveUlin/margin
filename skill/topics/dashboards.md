@@ -239,7 +239,10 @@ may die:
 ```
 
 Write `now` only on what you just checked: re-sending an old fact with `now` makes it look
-fresh. To say "checked again, still true", write it again: `margin set <id> as_of now`.
+fresh. To say "checked again, still true", write it again on the block you checked:
+`margin set <id> as_of now`, the row (`agent-3-step`) when you refresh one row, the section
+when you checked all of it. A section is as fresh as the freshest `as_of` in it: it stays open
+and does not expire while any row in it is fresh, and folds once every row is stale.
 
 **columns**: two things side by side when they fit. Its children are the cells, in reading order,
 filled left then right, row by row; each row of the grid is as tall as its taller cell, and the
