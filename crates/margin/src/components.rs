@@ -2315,7 +2315,10 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
         let tx = right(&mut pen, y, &when, Style::fg(p.grey0), w);
         pen.put(tx.saturating_sub(2), y, gl, Style::fg(gc));
     } else {
-        pen.put(w.saturating_sub(2), y, gl, Style::fg(gc));
+        // the mark ends where `right` text ends: Ghostty draws a Nerd Font icon two cells wide
+        // when a blank follows, so one cell further in keeps the blank a stale row's age note
+        // needs before it
+        pen.put(w.saturating_sub(3), y, gl, Style::fg(gc));
     }
     grid
 }

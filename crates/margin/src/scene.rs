@@ -6850,6 +6850,31 @@ mod tests {
         })
     }
 
+    /// A stale decision's mark (who decided) leaves a blank before its age note, as every other
+    /// stale row does. The mark is a Nerd Font icon, which Ghostty draws two cells wide when a
+    /// blank follows it, so the blank before the note is the second one after the mark. (The
+    /// gallery's stale-cut board, 2026-12-18: the robot touched `◷ 1h` at 104 and at 46.)
+    #[test]
+    fn a_stale_decisions_mark_leaves_a_blank_before_its_age() {
+        let mut board: serde_json::Value = serde_json::from_str(include_str!("../../../tests/shot/boards/stale-cut.json")).unwrap();
+        board["id"] = json!("stale-cut");
+        board["rev"] = json!(1);
+        let doc: Doc = serde_json::from_value(board).unwrap();
+        for w in [104, 46] {
+            let mut sc = Scene::new(&Config::default());
+            let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), w, false, "off");
+            let y = screen_y(&sc, "d1");
+            let note = col_of(&f.grid, y, "◷ 1h").unwrap_or_else(|| panic!("the note at {w}:\n{}", f.grid.to_text()));
+            let mark = col_of(&f.grid, y, icon::ROBOT).expect("the mark");
+            assert_eq!(
+                (mark + 3, sym_at(&f.grid, mark + 1, y), sym_at(&f.grid, mark + 2, y)),
+                (note, " ".into(), " ".into()),
+                "pane {w}:\n{}",
+                f.grid.to_text()
+            );
+        }
+    }
+
     fn row_of(t: &str, what: &str) -> (usize, String) {
         t.lines().enumerate().find(|(_, l)| l.contains(what)).map(|(y, l)| (y, l.to_string())).unwrap_or_else(|| panic!("{what:?} not in:\n{t}"))
     }
