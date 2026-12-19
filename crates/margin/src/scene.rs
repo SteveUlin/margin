@@ -2302,6 +2302,7 @@ impl Scene {
             let ny = if own.is_some() && !self.sent.contains_key(&it.id) { sy + d.lead as i32 } else { sy };
             if ny >= vtop as i32 && ny < vbot as i32 && !it.id.starts_with('~') {
                 let sy = ny;
+                let own_note = own.is_some() && !self.sent.contains_key(&it.id);
                 let note = match self.sent.get(&it.id) {
                     Some((t, warn)) => Some((t.clone(), if *warn { p.yellow } else { p.aqua })),
                     // the block's own note before its writer's or its dataset's: it is the
@@ -2322,6 +2323,15 @@ impl Scene {
                 if let Some((t, col)) = note {
                     let t = truncate(&t, rw.saturating_sub(4) as usize).into_owned();
                     let x = (rx + rw).saturating_sub(width(&t) as u16 + 1);
+                    // a table's own age, and its rows', two cells after the table: at the pane's
+                    // edge it sat a screen away from a narrow table, and the eye could not tie it
+                    // to its row. The table gave up the note's cells, so it fits there whenever
+                    // the table fills the row
+                    let table = own_note && matches!(inp.doc.find(&it.id).map(|b| b.kind.as_str()), Some("table" | "tr"));
+                    let x = match components::table_drawn_w(&it.id).filter(|_| table) {
+                        Some(tw) => x.min(rx.saturating_add(tw).saturating_add(2)),
+                        None => x,
+                    };
                     pen.put(x.saturating_sub(1), sy as u16, " ", Style::default());
                     pen.put(x, sy as u16, &t, Style::fg(col).italic());
                 }
@@ -6863,6 +6873,28 @@ mod tests {
         let (y, _) = row_of(&t, "f Stale todo");
         let rest: String = t.lines().skip(y).take(3).collect::<Vec<_>>().join("\n");
         assert!(rest.contains("surely") && rest.contains("note here") && !rest.contains('…'), "{t}");
+    }
+
+    /// A stale table row's age sits two cells after the table's drawn width, beside the row it
+    /// dates, not at the pane's right edge a screen away from a narrow table. Other kinds keep
+    /// the right edge. (Review 2026-12-18, finding 7: at 104 columns a 28-cell table's
+    /// `◷ 57m` ended at column 102.)
+    #[test]
+    fn a_stale_table_rows_age_sits_just_after_the_table() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "table", "id": "jobs", "columns": [{"key": "job", "title": "Job"}, {"key": "took", "title": "Took", "align": "right"}], "children": [
+                {"type": "tr", "id": "j1", "cells": {"job": "nightly shots", "took": "4m"}, "as_of": "2026-12-01T10:05:00Z", "stale_after": "15m"},
+                {"type": "tr", "id": "j2", "cells": {"job": "bench", "took": "12m"}, "as_of": "2026-12-01T09:10:00Z", "stale_after": "20m"}]},
+            {"type": "row", "id": "r", "text": "a stale row", "as_of": "2026-12-01T09:10:00Z", "stale_after": "20m"}]}))
+        .unwrap();
+        let t = stale_frame(&mut Scene::new(&Config::default()), &doc, &View::default(), 0.0, ten_07(), 104, false, "off").grid.to_text();
+        let (_, fresh) = row_of(&t, "nightly shots");
+        let table_end = width(fresh.trim_end());
+        let (_, bench) = row_of(&t, "bench");
+        let at = width(&bench[..bench.find('◷').unwrap()]);
+        assert_eq!(at, table_end + 2, "two cells after the table's last column:\n{t}");
+        let (_, row) = row_of(&t, "a stale row");
+        assert!(row.trim_end().ends_with("◷ 57m") && width(row.trim_end()) >= 100, "a row keeps the right edge:\n{t}");
     }
 
     /// A stale paragraph, bullet or claim is cut to one line as a stale row is: its text ends in

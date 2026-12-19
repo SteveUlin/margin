@@ -226,13 +226,13 @@ kind. `as_of` is when what the block says was last known true: an RFC 3339 time,
 which margin replaces with the time of the write before it stores the block. `stale_after` is a
 length (`90s`, `10m`, `2h`, `1d`): once the clock passes `as_of` plus it, the block is stale,
 still drawn but grey (a red cross and a green tick alike), still and on one line, with its age
-at the right end (`◷ 47m`); its section's header counts it (`◷ 2 stale`, before `+N expired`),
-a section whose blocks are all stale folds itself to one grey row (`◷ stale · 3h`), and the
-status bar says `◷ N stale`. `expires_after` is a length after `as_of` past which the block
-expires exactly as at `expires` (with both, the earlier wins). Each of the three is taken from
-the nearest block around it that sets it, so one pair on a section covers its rows. A length
-with no `as_of` on the block or around it is refused. The recipe for a fact from a writer that
-may die:
+at the right end (`◷ 47m`; a table row's two cells after the table); its section's header
+counts it (`◷ 2 stale`, before `+N expired`), a section whose blocks are all stale folds
+itself to one grey row (`◷ stale · 3h`), and the status bar says `◷ N stale`.
+`expires_after` is a length after `as_of` past which the block expires exactly as at
+`expires` (with both, the earlier wins). Each of the three is taken from the nearest block
+around it that sets it, so one pair on a section covers its rows. A length with no `as_of` on
+the block or around it is refused. The recipe for a fact from a writer that may die:
 
 ```json
 {"type": "section", "id": "agent-3", "title": "agent 3", "as_of": "now", "stale_after": "10m", "expires_after": "1h", "children": [

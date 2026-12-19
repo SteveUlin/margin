@@ -3779,6 +3779,22 @@ pub fn table_slot_at(id: &str, x: u16) -> Option<(u16, u16)> {
     })
 }
 
+/// The cells table `id`, or the table of row `id`, draws across in the row's grid, from column 0
+/// to its last column's end (the open mark's cells included), from the layout it was last drawn
+/// with: where a note that belongs to the table goes after it. `None` when its rows draw as
+/// cards, which take the whole width, or when it was not drawn.
+pub fn table_drawn_w(id: &str) -> Option<u16> {
+    TABLES.with(|c| {
+        let c = c.borrow();
+        let lay = c.tables.get(id).or_else(|| c.rows.get(id).map(|(l, _)| l))?;
+        if lay.cards.is_some() {
+            return None;
+        }
+        let end = lay.slots.iter().map(|s| s.x.saturating_add(s.w)).max()?;
+        Some(lay.ind.saturating_add(end).saturating_add(if lay.mark { MARK_W } else { 0 }))
+    })
+}
+
 /// Run `f` on the table cache, rebuilt first if the doc, the width or the theme changed.
 fn with_tables<R>(cx: &Ctx, w: u16, f: impl FnOnce(&TableCache) -> R) -> R {
     // a table bound to a dataset gets new rows without a new revision (data.rs `expand`)
