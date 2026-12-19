@@ -2338,10 +2338,12 @@ impl Scene {
             }
             // `i`: the row's id at its right edge, over whatever sits there
             if self.show_ids && sy >= vtop as i32 && sy < vbot as i32 && !it.id.starts_with('~') {
-                let iw_ = width(&it.id) as u16;
-                let x = (rx + rw).saturating_sub(iw_ + 1);
+                // cut to the row as the notes above are: uncut, a long id ran left over the
+                // row's start, and in a `columns` block over the other column
+                let id = truncate(&it.id, rw.saturating_sub(4) as usize);
+                let x = (rx + rw).saturating_sub(width(&id) as u16 + 1);
                 pen.put(x.saturating_sub(1), sy as u16, " ", Style::default());
-                pen.put(x, sy as u16, &it.id, Style::fg(p.grey1).italic());
+                pen.put(x, sy as u16, &id, Style::fg(p.grey1).italic());
             }
             // sulin's open notes on this row: the reaction's glyph in the gutter, over the bar
             if let Some((_, nd)) = crate::store::notes_on(inp.doc, inp.state, &it.id).first() {
@@ -7879,6 +7881,27 @@ mod tests {
         let y = screen_y(&sc, "dep");
         assert_eq!(sym_at(&f.grid, 1 + 22 - 1, y), "▎", "{}", f.grid.to_text());
         assert_ne!(sym_at(&f.grid, 0, y), "▎", "not in the gutter, where ci's would be");
+    }
+
+    /// `i` shows each row's id at its right edge, cut to the row like the other notes there: a
+    /// right cell's id longer than its column ends in `…` inside it, and the left cell's text
+    /// beside it shows. (Ran 2026-12-18: the whole id was written from the row's right edge
+    /// leftwards, over the left column, the gap and the gutter.)
+    #[test]
+    fn an_id_too_long_for_its_column_is_cut_inside_it() {
+        let doc = cols_doc(json!({"id": "t", "rev": 1, "title": "t", "blocks": [
+            {"type": "columns", "id": "c", "min": 8, "children": [
+                {"type": "row", "id": "L", "text": "left text"},
+                {"type": "row", "id": "a-very-long-identifier-for-the-right-cell", "text": "right"}]}]}));
+        let mut sc = Scene::new(&Config::default());
+        sc.show_ids = true;
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 44, 20);
+        let y = screen_y(&sc, "L");
+        assert!(col_of(&f.grid, y, "left text").is_some_and(|x| x < 1 + 20), "{}", f.grid.to_text());
+        let (from, to) = sc.tracks["a-very-long-identifier-for-the-right-cell"];
+        let at = col_of(&f.grid, y, "a-very").expect("the id's start, in its column");
+        assert!(at > from && at < 1 + to, "{at} in {from}..{to}:\n{}", f.grid.to_text());
+        assert!(f.grid.to_text().lines().nth(y as usize).unwrap().trim_end().ends_with('…'), "{}", f.grid.to_text());
     }
 
     /// Rule 11: a cell that expires leaves and the cells after it move up one place; a block left
