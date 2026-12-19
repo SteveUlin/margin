@@ -170,9 +170,20 @@ A watched row makes margin run something on a timer, and a session may add the r
 
 ## Notification
 
-Every change of `state` appends an event, by `watch:<id>`, about the board and the row:
-`watch.changed`, `watch.done` (the final state), `watch.failed` and `watch.expired`. Its `value`
-holds `source`, `args`, `from`, `to`, `text` and `result`.
+A watch appends an event, by `watch:<id>`, about the board and the row, when its state changes
+and when it ends. What each one's `value` holds:
+
+- **`watch.changed`**: the state the source reported moved between two checks. `source`,
+  `args`, `from` and `to` (the two states), `text` (the row's) and `result` (the new one). The
+  first answer after `checking…` appends none: there was no state before it.
+- **`watch.done`**: it finished (exit 10, `done: true`, or a state named by `--until`). The same
+  keys, `to` the final state; `from` is empty when it finished on its first answer.
+- **`watch.failed`**: it gave up after 5 broken runs. The same keys, `to` is `fail` and `result`
+  `watch failed: <reason>`, plus `error`, the reason alone.
+- **`watch.expired`**: its `--for` ran out. `source`, `args`, `state` and `result` (the last the
+  source reported) and `for` (the lifetime, in seconds); no `text`.
+
+Beside the events:
 
 - The row changes with a change bar, and a `fail` puts the `✗` on the board's tab.
 - A toast shows on the board when a watch finishes, turns `fail` or recovers.
