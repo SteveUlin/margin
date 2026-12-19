@@ -575,7 +575,8 @@ mod tests {
     }
 
     /// Random trees, folds, uses (cycles and self-uses included) and focus: nothing panics, and
-    /// every count and mark equals one found by brute force from the blocks themselves.
+    /// every count and mark, the cycle marks and the focused row's cycle list included, equals one
+    /// found by brute force from the blocks themselves (cycles from reachability both ways).
     #[test]
     fn fuzz_counts_match_a_brute_force() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -616,6 +617,20 @@ mod tests {
             let set_of = |r: usize| -> HashSet<usize> { (0..n).filter(|&k| k == r || (folds[r] && has_kids(r) && anc(k).contains(&r))).collect() };
             let id = |k: usize| format!("n{k}");
             let edge = |a: usize, b: usize| uses[a].contains(&id(b));
+            // reach[a][b]: a path of one edge or more leads from a to b (a cycle through a when
+            // a == b); the cycle marks follow from reachability both ways, not from components
+            let mut reach = vec![vec![false; n]; n];
+            for (a, row) in reach.iter_mut().enumerate() {
+                let mut todo: Vec<usize> = (0..n).filter(|&b| edge(a, b)).collect();
+                while let Some(b) = todo.pop() {
+                    if !row[b] {
+                        row[b] = true;
+                        todo.extend((0..n).filter(|&c| edge(b, c)));
+                    }
+                }
+            }
+            let in_cycle = |k: usize| reach[k][k];
+            assert_eq!(l.cycles, (0..n).any(in_cycle), "case {case}: the graph's cycle slot");
             let shown: Vec<usize> = (0..n).filter(|&k| !hidden(k)).collect();
             // preorder of the shown nodes is the rows' order
             assert_eq!(l.rows.len(), shown.len(), "case {case}");
@@ -629,6 +644,24 @@ mod tests {
                 let uses_n = (0..n).filter(|v| !s.contains(v) && s.iter().any(|&m| edge(m, *v))).count();
                 let used_n = (0..n).filter(|u| !s.contains(u) && s.iter().any(|&m| edge(*u, m))).count();
                 assert_eq!((r.uses, r.used_by), (uses_n, used_n), "case {case} row {}", r.id);
+                assert_eq!(r.cycle, s.iter().any(|&m| in_cycle(m)), "case {case} row {}: its cycle mark", r.id);
+                if let Some(f) = &r.focus {
+                    // in a cycle with a member: each reaches the other
+                    let all: Vec<usize> = (0..n).filter(|&v| s.iter().any(|&m| reach[m][v] && reach[v][m])).collect();
+                    let outside: Vec<usize> = all.iter().copied().filter(|v| !s.contains(v)).collect();
+                    let self_use = outside.is_empty() && s.len() == 1 && edge(k, k);
+                    let named = if outside.is_empty() && !self_use { &all } else { &outside };
+                    let want: Vec<String> = named.iter().map(|&v| id(v)).collect();
+                    let mut got = f.cycle.clone();
+                    got.sort_by_key(|g| g[1..].parse::<usize>().unwrap());
+                    assert_eq!(got, want, "case {case} focus {}: the nodes it shares a cycle with", r.id);
+                    assert_eq!(
+                        (f.self_use, f.cycle_inside),
+                        (self_use, outside.is_empty() && !self_use && !all.is_empty()),
+                        "case {case} focus {}",
+                        r.id
+                    );
+                }
                 if let Some(fs) = &fset {
                     if !fs.contains(&k) {
                         let to = s.iter().any(|&m| fs.iter().any(|&f| edge(f, m)));
