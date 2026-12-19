@@ -598,6 +598,8 @@ struct Finished {
 struct Entry {
     /// When its next check is due (epoch seconds).
     due: f64,
+    /// Its interval as the entry was made: the gap a check that could not be applied waits.
+    every: f64,
     running: Option<Running>,
 }
 
@@ -681,7 +683,7 @@ impl Scheduler {
                 // once, one overdue (the daemon was down) within min(interval, 10 s)
                 let s = read_status(&self.st, &w.board, &w.id).filter(|s| s.started == w.started && s.checks > 0);
                 let due = start_due(now, s.map(|s| s.due), iv, &w.board, &w.id);
-                self.entries.insert(k.clone(), Entry { due, running: None });
+                self.entries.insert(k.clone(), Entry { due, every: iv, running: None });
             }
             // what is due, earliest first, within the caps
             let mut due: Vec<(f64, Key)> =
@@ -771,24 +773,43 @@ impl Scheduler {
         Running { source: w.source.clone(), stop, join }
     }
 
+    /// A check came back with nothing to apply: its entry is due an interval from now, with the
+    /// backoff its status knows (`next_due`, as after a check), and the status no longer says it
+    /// is checking.
+    fn hold(&mut self, k: &Key, started: &str) {
+        let s = read_status(&self.st, &k.0, &k.1).filter(|s| s.started == started);
+        let (misses, n) = s.as_ref().map(|s| (s.misses, s.checks)).unwrap_or((0, 0));
+        if let Some(e) = self.entries.get_mut(k) {
+            e.due = next_due(crate::util::epoch_now(), e.every, misses, &k.0, &k.1, n);
+        }
+        if let Some(mut s) = s.filter(|s| !s.running.is_empty()) {
+            s.running.clear();
+            write_status(&self.st, &k.0, &k.1, &s);
+        }
+    }
+
     /// A check came back: apply what it said, and set its next due time.
     fn finished(&mut self, f: Finished) {
         let Some(e) = self.entries.get_mut(&f.key) else { return };
         if let Some(r) = e.running.take() {
             let _ = r.join.join();
         }
+        // nothing to apply it to: a watches.json that won't read (the loop keeps the last good
+        // one, in which the watch is still live), or a watch removed, paused or restarted while
+        // its check ran. The entry waits, or the loop would start the check again at once
+        let current = Registry::load_strict(&self.st.dir())
+            .ok()
+            .and_then(|r| r.get(&f.key.0, &f.key.1).filter(|w| w.started == f.started && w.live()).cloned());
+        let (Some(w), Some(ran)) = (current, f.ran) else {
+            // stopped, or not applied: no outcome, nothing counted
+            self.hold(&f.key, &f.started);
+            return;
+        };
         let st = &self.st;
-        let Ok(reg) = Registry::load_strict(&st.dir()) else { return };
-        let Some(w) = reg.get(&f.key.0, &f.key.1).filter(|w| w.started == f.started && w.live()).cloned() else { return };
         let mut s = read_status(st, &w.board, &w.id)
             .filter(|s| s.started == w.started)
             .unwrap_or_else(|| Status { started: w.started.clone(), ..Status::default() });
         s.running.clear();
-        let Some(ran) = f.ran else {
-            // stopped: no outcome, nothing counted
-            write_status(st, &w.board, &w.id, &s);
-            return;
-        };
         let (iv, timeout) = self.interval_of(&w);
         let log = log(st, &w);
         let lines: Vec<&str> = ran.stderr.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
@@ -1194,6 +1215,44 @@ mod tests {
         assert!(remove(&st, "plan", "ci", true).unwrap_err().starts_with("no watch \"ci\" on plan"));
         assert_eq!(Registry::load(&st.dir()).watches.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["run-1"]);
         assert!(crate::doctor::check(&st, 30).iter().all(|f| !f.what.contains("watch")), "nothing left that doctor finds");
+        std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// A check that came back and cannot be applied (watches.json corrupt; the watch paused, or
+    /// restarted while it ran) is not due again at once: its entry waits an interval from now,
+    /// with the backoff its status knows. Before, the entry kept its past due time and the loop
+    /// started the check again at once, for as long as the file stayed corrupt (read 2026-12-19).
+    #[test]
+    fn a_check_that_cannot_be_applied_waits_an_interval() {
+        let st = temp_store();
+        board(&st);
+        add(&st, &watch("plan", "ci", "s"), &script("s", "true")).unwrap();
+        let path = Registry::path(&st.dir());
+        let good = std::fs::read_to_string(&path).unwrap();
+        let mut sched = Scheduler::new(Store::new(st.home.clone(), st.project.clone()), Arc::new(Stop::default()));
+        let key: Key = ("plan".into(), "ci".into());
+        let ran = || crate::source::Ran { outcome: Outcome::Live(out("ok", "t", "r")), stderr: String::new(), secs: 0.1 };
+        let mut came_back = |started: &str| {
+            sched.entries.insert(key.clone(), Entry { due: 0.0, every: 30.0, running: None });
+            let now = crate::util::epoch_now();
+            sched.finished(Finished { key: key.clone(), started: started.into(), ran: Some(ran()) });
+            sched.entries[&key].due - now
+        };
+        let started = "2026-12-19T08:00:00Z";
+        std::fs::write(&path, "{").unwrap();
+        let gap = came_back(started);
+        assert!((27.0..=33.0).contains(&gap), "watches.json corrupt: due in {gap}");
+        std::fs::write(&path, &good).unwrap();
+        let gap = came_back("2026-12-19T07:00:00Z");
+        assert!((27.0..=33.0).contains(&gap), "restarted while it ran: due in {gap}");
+        write_status(&st, "plan", "ci", &Status { started: started.into(), checks: 4, misses: 3, ..Status::default() });
+        edit_registry(&st, |r| {
+            r.get_mut("plan", "ci").unwrap().paused = true;
+            Ok(())
+        })
+        .unwrap();
+        let gap = came_back(started);
+        assert!((0.9 * backoff(30.0, 3)..=1.1 * backoff(30.0, 3)).contains(&gap), "paused, 3 misses: due in {gap}");
         std::fs::remove_dir_all(&st.home).ok();
     }
 }
