@@ -1436,6 +1436,8 @@ impl Scene {
             row: usize,
             end: [i32; 2],
             spans: [(u16, u16); 2],
+            // each side's last item so far is a folded box's bottom row
+            folded: [bool; 2],
             outer: Vec<(String, u16, u16)>,
         }
         let mut open: Option<Open> = None;
@@ -1529,6 +1531,13 @@ impl Scene {
                 .find(&prev_id)
                 .map(|pb| pb.kind == "section" && crate::doc::cells_of(&pb.children).iter().any(|c| c.id == it.id))
                 .unwrap_or(false);
+            // under a row of cells, what was above is the cell that ends lowest (of two level,
+            // folded only when both are): the cell listed last may be the shorter one
+            let continues = |o: &Open| track.is_some() && cell.as_ref().is_some_and(|c| o.col == c.col && o.row == c.idx / 2);
+            if let Some(o) = open.as_ref().filter(|o| !continues(o)) {
+                let end = o.end[0].max(o.end[1]);
+                prev_folded_end = Some((0..2).all(|s| o.end[s] < end || o.folded[s]));
+            }
             let after_folded = prev_folded_end.replace(matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid)));
             let open_gap = after_folded == Some(false) && !under_parent;
             let mut item_y = y;
@@ -1550,7 +1559,7 @@ impl Scene {
                         _ => false,
                     });
                     y += gap as i32;
-                    open = Some(Open { col: c.col.clone(), row, end: [y, y], spans: t.spans, outer: t.outer.clone() });
+                    open = Some(Open { col: c.col.clone(), row, end: [y, y], folded: [false; 2], spans: t.spans, outer: t.outer.clone() });
                 }
                 item_y = open.as_ref().map(|o| o.end[t.side]).unwrap_or(y);
             } else if let Some(o) = open.take() {
@@ -2064,7 +2073,10 @@ impl Scene {
             }
             drawn.push((it.clone(), d, item_y, rows));
             match (&track, open.as_mut()) {
-                (Some(t), Some(o)) => o.end[t.side] = item_y + rows as i32,
+                (Some(t), Some(o)) => {
+                    o.end[t.side] = item_y + rows as i32;
+                    o.folded[t.side] = matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid));
+                }
                 _ => y = item_y + rows as i32,
             }
         }
@@ -7936,6 +7948,34 @@ mod tests {
         assert!(!sc.item_pos.contains_key("r1"), "folded away");
         assert_eq!((sc.item_pos["wait"], sc.item_pos["w1"]), (wait, w1), "the right cell held still");
         assert_eq!(sc.insets.get("run"), Some(&(0, 38)));
+    }
+
+    /// What comes under a row of cells stands apart from it as from the cell that ends lowest:
+    /// folding the shorter right card of a row leaves the card under the open left one a row
+    /// apart, as it was. (Ran 2026-12-18: it went by the right cell's end, listed last, and
+    /// stacked the next card tight against the open left card's bottom border.) Both folded,
+    /// they stack tight, as folded cards do.
+    #[test]
+    fn the_gap_under_a_row_goes_by_the_cell_that_ends_lowest() {
+        let doc = cols_doc(json!({"id": "t", "rev": 1, "title": "t", "blocks": [
+            {"type": "columns", "id": "c", "min": 8, "children": [
+                {"type": "section", "id": "A", "title": "Alpha", "border": true, "children": [
+                    {"type": "row", "id": "a1", "text": "one"}, {"type": "row", "id": "a2", "text": "two"}]},
+                {"type": "section", "id": "B", "title": "Beta", "border": true, "children": [{"type": "row", "id": "b1", "text": "bee"}]},
+                {"type": "section", "id": "D", "title": "Delta", "border": true, "children": [{"type": "row", "id": "d1", "text": "dee"}]}]},
+            {"type": "section", "id": "G", "title": "Gamma", "border": true, "children": [{"type": "row", "id": "g1", "text": "gee"}]}]}));
+        let gap = |folds: &[&str], under: &str, above: &str| {
+            let mut view = View::default();
+            folds.iter().for_each(|f| _ = view.folds.insert(f.to_string(), true));
+            let mut sc = Scene::new(&Config::default());
+            cols_frame(&mut sc, &doc, &view, 0.0, 60, 40);
+            let end = sc.item_pos[above].0 + sc.item_pos[above].1 as i32;
+            sc.item_pos[under].0 - end
+        };
+        assert_eq!(gap(&[], "D", "~end-A"), 1, "open cards: a row apart");
+        assert_eq!(gap(&["B"], "D", "~end-A"), 1, "the right card folded: still a row apart from the open left one");
+        assert_eq!(gap(&["A"], "D", "~end-B"), 1, "the left card folded: a row apart from the open right one");
+        assert_eq!(gap(&["A", "B"], "D", "~end-A"), 0, "both folded: tight");
     }
 
     /// A stale block's note ends inside its column: the cells it gave up are its column's.
