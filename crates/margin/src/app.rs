@@ -4421,3 +4421,117 @@ mod clock_tests {
         assert_eq!(text, screen());
     }
 }
+
+/// Staleness and expiry over time in a pane left open: the run loop with both clocks in the
+/// test's hands. The loop's clock `t` and the board's wall clock (`Config::now`, `base + t`)
+/// move together, as they do in a real pane, and the pane is woken only at the time it asked
+/// for, as `run` wakes it when nothing else happens.
+#[cfg(test)]
+mod stale_live_tests {
+    use super::*;
+    use vellum::run::Loop;
+    use vellum::term::{Polled, Size};
+
+    const T0: &str = "2026-12-01T10:00:00Z";
+
+    fn t0() -> f64 {
+        crate::util::parse_rfc3339(T0).unwrap()
+    }
+
+    struct Stage {
+        st: Store,
+        app: PaneApp,
+        lp: Loop,
+        /// The wall clock at t = 0.
+        base: f64,
+        t: f64,
+        /// The t of every frame drawn.
+        frames: Vec<f64>,
+    }
+
+    /// `doc` (its id `live`) written at `written`, and a pane on it opened at `wall`.
+    fn stage(doc: serde_json::Value, written: f64, wall: f64) -> Stage {
+        let mut st = crate::store::tests::temp_store();
+        st.now = Some(written);
+        st.put(serde_json::from_value(doc).unwrap(), None).unwrap();
+        let cfg = Config { motion: "off".into(), now: Some(wall), ..Config::default() };
+        let pn = Pane::open(&st, "live", &[], &cfg, "tty", true, true).unwrap();
+        let app = PaneApp::start(pn, cfg, Box::new(crate::host::PlainHost), Reload::from_now(&st.home), None, Reported::default(), 60);
+        let lp = Loop::new(Parser::new(), Size { cols: 60, rows: 20, px_w: 0, px_h: 0 });
+        let mut s = Stage { st, app, lp, base: wall - 1.0, t: 1.0, frames: vec![] };
+        s.clock();
+        assert!(s.lp.frame(&mut s.app, s.t).is_none());
+        s.frames.push(s.t);
+        s
+    }
+
+    impl Stage {
+        /// Every clock to `self.t`: the pane's, its tabs', and the store's the test writes with.
+        fn clock(&mut self) {
+            let w = self.base + self.t;
+            self.st.now = Some(w);
+            self.app.cfg.now = Some(w);
+            for l in &mut self.app.pn.tabs {
+                l.cfg.now = Some(w);
+                l.st.now = Some(w);
+            }
+        }
+        /// When the pane asked to be woken, on the loop's clock (None: not until something happens).
+        fn wake(&self) -> Option<f64> {
+            match self.lp.timeout_ms(self.t) {
+                -1 => None,
+                ms => Some(self.t + ms as f64 / 1000.0),
+            }
+        }
+        /// Leave the pane alone until `until`: each wake it asks for before then is a poll that
+        /// found nothing, and a frame.
+        fn sleep_until(&mut self, until: f64) {
+            while let Some(at) = self.wake().filter(|at| *at <= until) {
+                self.t = at;
+                self.clock();
+                assert!(self.lp.woke(&mut self.app, Polled::default(), self.t));
+                assert!(self.lp.frame(&mut self.app, self.t).is_none());
+                self.frames.push(self.t);
+                assert!(self.frames.len() < 10_000, "the pane spins: {:?}", &self.frames[self.frames.len() - 10..]);
+            }
+            self.t = until;
+            self.clock();
+        }
+        fn screen(&self) -> String {
+            crate::components::plain_text(&self.lp.screen().shown().unwrap().to_text())
+        }
+        /// The line on screen that holds `needle`.
+        fn line(&self, needle: &str) -> String {
+            let text = self.screen();
+            text.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle:?} is not on screen:\n{text}")).to_string()
+        }
+    }
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.st.home).ok();
+        }
+    }
+
+    /// A section folded because every row in it went stale says its age, and the age moves on
+    /// with no key pressed, at the pace a stale row's does. Ran before the fix: the header said
+    /// `◷ stale · 1h` for half an hour after the section was 2h old, until the title's hourly
+    /// tick (its own age, a board written an hour ago) happened to redraw it; a stale row's age
+    /// had a wake of its own, a section stale through its rows had none.
+    #[test]
+    fn a_stale_sections_age_moves_on_by_itself() {
+        let mut s = stage(
+            json!({"id": "live", "title": "live", "blocks": [
+                {"type": "section", "id": "s", "title": "workers", "children": [
+                    {"type": "row", "id": "w1", "text": "worker one", "as_of": T0, "stale_after": "10m"}]},
+                {"type": "todo", "id": "t", "text": "plain todo"}]}),
+            t0() + 1800.0,
+            t0() + 5400.0,
+        );
+        assert!(s.line("workers").contains("◷ stale · 1h"), "{}", s.screen());
+        // the section is 2h old at t = 1801
+        s.sleep_until(1801.0 + 30.0);
+        assert!(s.line("workers").contains("◷ stale · 2h"), "{}", s.screen());
+        assert!(s.frames.len() <= 1830 / 30 + 2, "a frame per age tick, no more: {:?}", s.frames);
+    }
+}

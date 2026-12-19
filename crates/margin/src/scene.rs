@@ -884,6 +884,11 @@ impl Scene {
     /// freshest `as_of` in it) when its own clock made it stale, else from the youngest stale
     /// `as_of` in it; `no as_of` when none in it can be read.
     fn section_age(&self, b: &Block, wall: f64) -> String {
+        self.section_stale_since(b).map(|t| components::age_short(wall - t)).unwrap_or_else(|| "no as_of".into())
+    }
+
+    /// The time a stale section's age counts from (`section_age`), None when none can be read.
+    fn section_stale_since(&self, b: &Block) -> Option<f64> {
         let mut young: Option<f64> = self.staleness.at.get(&b.id).copied().flatten();
         if young.is_none() {
             walk(std::slice::from_ref(b), &mut |x, _, _| {
@@ -892,7 +897,7 @@ impl Scene {
                 }
             });
         }
-        young.map(|t| components::age_short(wall - t)).unwrap_or_else(|| "no as_of".into())
+        young
     }
 
     /// `folded`, for the walks that cannot borrow the scene.
@@ -2076,8 +2081,14 @@ impl Scene {
             if let Some(t) = d.tick.filter(|&t| t >= 1.0 || (m.on && on_screen)) {
                 wake.every(now, t);
             }
-            // a stale block on screen, at the pace its age text changes
-            if let Some(Some(t)) = self.staleness.at.get(&it.id).filter(|_| on_screen && matches!(it.kind, Kind::Block { .. })) {
+            // a stale block on screen, at the pace its age text changes; a section stale through
+            // its rows alone has no `as_of` of its own there, and says the age `section_age` reads
+            let since = match self.staleness.at.get(&it.id) {
+                Some(t) => *t,
+                None if self.staleness.sections.contains(&it.id) => inp.doc.find(&it.id).and_then(|b| self.section_stale_since(b)),
+                None => None,
+            };
+            if let Some(t) = since.filter(|_| on_screen && matches!(it.kind, Kind::Block { .. })) {
                 wake.every(now, components::age_tick(inp.wall - t));
             }
             if let Some(r) = &d.ring {
