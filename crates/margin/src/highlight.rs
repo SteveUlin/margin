@@ -181,6 +181,11 @@ fn role(stack: &[Scope], t: &Tags) -> Role {
     if has(t.string) || has(t.raw) {
         return Role::Str;
     }
+    // a number is one word: its decimal point (scoped as punctuation inside it) and its suffix
+    // take its colour
+    if t.number.iter().any(|n| has(*n)) {
+        return Role::Number;
+    }
     for s in stack.iter().rev() {
         let is = |ps: &[Scope]| ps.iter().any(|p| p.is_prefix_of(*s));
         if is(&t.number) {
@@ -436,6 +441,23 @@ mod tests {
             (role_of(&b, "glob"), role_of(&b, "class_count"), role_of(&lines("bzl", "class = 1\nwhile_ = import_").unwrap(), "class")),
             (Role::Plain, Role::Plain, Role::Plain)
         );
+    }
+
+    /// A number reads as one word in one colour, its decimal point and exponent included: seen
+    /// on the `code` board picture (2026-12-18), where Python's `60.0` and `2.0` drew their
+    /// points grey between two pink digits, because the grammar scopes the point as punctuation
+    /// inside the number.
+    #[test]
+    fn a_number_is_one_colour_point_and_all() {
+        for (label, src, num) in
+            [("python", "cap = 60.0", "60.0"), ("python", "x = 2.5e-3", "2.5e-3"), ("rust", "let x = 2.5;", "2.5"), ("cpp", "double x = 2.5;", "2.5")]
+        {
+            let l = lines(label, src).unwrap();
+            let roles = per_char(&l[0]);
+            let at = src.find(num).unwrap();
+            let got: Vec<Role> = roles[at..at + num.len()].to_vec();
+            assert!(got.iter().all(|r| *r == Role::Number), "{label} {num:?}: {got:?}\n{l:?}");
+        }
     }
 
     #[test]
