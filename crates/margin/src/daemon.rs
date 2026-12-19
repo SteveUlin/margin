@@ -105,12 +105,22 @@ pub fn running(st: &Store) -> Option<u32> {
     Some(0)
 }
 
-/// Start the daemon in the background unless one runs, and return once it is up (its pid) or
-/// found another already there or was not up within `START_WAIT` (None). Detached (setsid),
-/// stdio to the daemon log.
-pub fn ensure(st: &Store) -> Result<Option<u32>, String> {
+/// What `ensure` did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    /// It started the daemon, and the daemon is up: its pid.
+    Started(u32),
+    /// One was already running (before the start, or the one it started found it holding the lock).
+    Running,
+    /// It started one that was not up within `START_WAIT`, or that failed: see the daemon log.
+    NotUp,
+}
+
+/// Start the daemon in the background unless one runs, and return once it is up, found another
+/// already there, or was not up within `START_WAIT`. Detached (setsid), stdio to the daemon log.
+pub fn ensure(st: &Store) -> Result<Start, String> {
     if running(st).is_some() {
-        return Ok(None);
+        return Ok(Start::Running);
     }
     // the pinned build when there is one (pin.rs), else this binary
     let exe = crate::pin::stable_bin(&st.home);
@@ -132,26 +142,35 @@ pub fn ensure(st: &Store) -> Result<Option<u32>, String> {
     // stops it, must see the daemon it was told was started (ran 2026-12-17: the contract test
     // `a_view_event_reaches_only_…` stopped "nothing" and then met the daemon 21 runs in 100).
     // One that left found another holding the lock: that one is running, and this started nothing.
-    Ok(wait_up(&st.dir(), &mut ch, START_WAIT).then(|| ch.id()))
+    //
+    // `wake` waits too, under the store's lock: measured, the wait cannot grow long enough to
+    // matter there (ran 2026-12-18, dev and release builds on luna's 16 cores, `margin emit`
+    // with no daemon running against one with the daemon up, 30 runs each: 6 ms more at the
+    // median idle, 7 to 15 ms under a release build or 128 busy loops, at most about 70 ms).
+    Ok(wait_up(&st.dir(), &mut ch, START_WAIT))
 }
 
-/// How long `ensure` waits for the daemon it started to come up. A start takes a few ms; the
-/// bound only matters on a machine so loaded that waiting longer would not help the caller.
+/// How long `ensure` waits for the daemon it started to come up. A start takes 5 to 15 ms (ran,
+/// above); the bound only matters on a machine so stalled that waiting longer would not help the
+/// caller.
 const START_WAIT: Duration = Duration::from_secs(5);
 
 /// Wait until the daemon `child` is up (its own pid in `dir/daemon.pid`, which `run` writes just
-/// after taking the lock) or has exited (it found the lock taken), for at most `limit`. True
-/// when it is up. Reads only the pid file, never the lock: a probe of the lock (`try_lock`)
-/// while the child starts could take it first and make the child leave as "already running".
-fn wait_up(dir: &std::path::Path, child: &mut std::process::Child, limit: Duration) -> bool {
+/// after taking the lock) or has exited, for at most `limit`. An exit with success is a daemon
+/// that found the lock taken (`run` returns Ok): another runs. Reads only the pid file, never
+/// the lock: a probe of the lock (`try_lock`) while the child starts could take it first and
+/// make the child leave as "already running".
+fn wait_up(dir: &std::path::Path, child: &mut std::process::Child, limit: Duration) -> Start {
     let t = std::time::Instant::now();
     let path = dir.join("daemon.pid");
     loop {
         if std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok()) == Some(child.id()) {
-            return true;
+            return Start::Started(child.id());
         }
-        if !matches!(child.try_wait(), Ok(None)) || t.elapsed() >= limit {
-            return false;
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Start::Running,
+            Ok(None) if t.elapsed() < limit => {}
+            _ => return Start::NotUp,
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -418,7 +437,9 @@ mod tests {
     /// `ensure` returns once the daemon it started is up (its own pid in daemon.pid, written
     /// just after it takes the lock) or gone (another held the lock), never while it is still
     /// starting: a caller that asks `daemon status` next must not read "not running" and then
-    /// see a daemon appear. A stale pid file from an earlier daemon does not count as up.
+    /// see a daemon appear. A stale pid file from an earlier daemon does not count as up. The
+    /// three answers stay apart: a daemon that was not up in time, or that failed, is not
+    /// "another one was already running", so `handler add` can say which it was.
     #[test]
     fn ensure_waits_until_the_daemon_it_started_is_up_or_gone() {
         let dir = std::env::temp_dir().join(format!("margin-daemon-wait-{}", std::process::id()));
@@ -430,21 +451,25 @@ mod tests {
         let _ = std::fs::remove_file(&pid);
         let mut c = sh(r#"sleep 0.3; echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; sleep 5"#);
         let t = std::time::Instant::now();
-        assert!(wait_up(&dir, &mut c, Duration::from_secs(5)), "a daemon that wrote its pid is up");
+        assert_eq!(wait_up(&dir, &mut c, Duration::from_secs(5)), Start::Started(c.id()), "a daemon that wrote its pid is up");
         assert!(t.elapsed() >= Duration::from_millis(250), "it waited for the slow start: {:?}", t.elapsed());
         let _ = c.kill();
         let _ = c.wait();
 
-        // found the lock taken and left: gone, and said at once rather than at the limit
+        // found the lock taken and left: another runs, and said at once rather than at the limit
         let mut c = sh("sleep 0.1; exit 0");
         let t = std::time::Instant::now();
-        assert!(!wait_up(&dir, &mut c, Duration::from_secs(5)), "a daemon that left is not up");
+        assert_eq!(wait_up(&dir, &mut c, Duration::from_secs(5)), Start::Running, "a daemon that left found another running");
         assert!(t.elapsed() < Duration::from_secs(2), "it noticed the exit: {:?}", t.elapsed());
+
+        // failed before it wrote its pid (an error, not the lock taken): not up
+        let mut c = sh("exit 1");
+        assert_eq!(wait_up(&dir, &mut c, Duration::from_secs(5)), Start::NotUp, "a daemon that failed is not another one running");
 
         // an earlier daemon's pid file names another process: not up, until the limit
         std::fs::write(&pid, "999999").unwrap();
         let mut c = sh("sleep 5");
-        assert!(!wait_up(&dir, &mut c, Duration::from_millis(300)), "a stale pid file is not this daemon");
+        assert_eq!(wait_up(&dir, &mut c, Duration::from_millis(300)), Start::NotUp, "a stale pid file is not this daemon");
         let _ = c.kill();
         let _ = c.wait();
         let _ = std::fs::remove_dir_all(&dir);

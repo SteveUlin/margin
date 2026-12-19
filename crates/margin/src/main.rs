@@ -1906,6 +1906,18 @@ fn duration_flag(a: &Args, flag: &str) -> Result<Option<f64>, String> {
     }
 }
 
+/// What a handler command adds to its line about the daemon it made sure of: that it started
+/// one, nothing when one already ran, or that the one it started was not up in time.
+fn start_note(st: &Store, s: &daemon::Start) -> String {
+    match s {
+        daemon::Start::Started(_) => "; daemon started".into(),
+        daemon::Start::Running => String::new(),
+        daemon::Start::NotUp => {
+            format!("; the daemon it started was not up in time (margin daemon status; its log: {})", daemon::log_path(st).display())
+        }
+    }
+}
+
 /// `margin handler …`: the registry of event handlers, their logs, and a run in the foreground.
 fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
     use handler::{edit_registry, Handler, Registry};
@@ -1997,8 +2009,8 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             } else {
                 edit_registry(&st, |r| r.set(h.clone()))?;
             }
-            let started = if h.paused { None } else { daemon::ensure(&st)? };
-            println!("{line}{}", if started.is_some() { "; daemon started" } else { "" });
+            let started = if h.paused { daemon::Start::Running } else { daemon::ensure(&st)? };
+            println!("{line}{}", start_note(&st, &started));
         }
         "rm" => {
             let n = name()?;
@@ -2013,10 +2025,8 @@ fn handler_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
         "pause" | "resume" => {
             let n = name()?;
             edit_registry(&st, |r| r.set_paused(n, sub == "pause"))?;
-            if sub == "resume" {
-                daemon::ensure(&st)?;
-            }
-            println!("{} handler {n}", if sub == "pause" { "paused" } else { "resumed" });
+            let started = if sub == "resume" { daemon::ensure(&st)? } else { daemon::Start::Running };
+            println!("{} handler {n}{}", if sub == "pause" { "paused" } else { "resumed" }, start_note(&st, &started));
         }
         "ls" => {
             let r = Registry::load_strict(&st.dir())?;
