@@ -132,8 +132,8 @@ Work a session can pick up without asking; each starts with step 1 above.
 
 - `parts::status_bar`'s order of giving way (`status_layout`: the dim text, the text to eight
   cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
-  since 2026-12-16, and is a session's choice: question Q3 in `tools/gallery_questions.toml`
-  asks sulin whether the title or the nuggets should survive.
+  since 2026-12-16; sulin answered Q3 in `tools/gallery_questions.toml` on 2026-12-18: the
+  title survives and the nuggets give way first.
 - Done: the pen migration (2026-12-17). `Pen::on(ground)` lends the same grid on another
   ground; every vellum drawer (the widgets, the plots, the timeline, the meters) takes a pen in
   place of `(grid, ground, clip)`; margin's `components.rs`, `detail.rs` (since 2026-12-18), `diffblock.rs`, `tabs.rs` and
