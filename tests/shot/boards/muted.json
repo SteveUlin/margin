@@ -32,9 +32,11 @@
       {"type": "claim", "id": "a2", "text": "The 2.x branch gets no backport"},
       {"type": "decided", "id": "d2", "text": "The changelog stays **hand-written**", "by": "you", "at": "2026-12-01T09:00:00Z"}
     ]},
-    {"type": "text", "id": "n1", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812)."},
-    {"type": "text", "id": "n1m", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812).", "muted": true},
-    {"type": "link", "id": "l1", "text": "Release checklist", "target": "https://example.com/checklist"},
-    {"type": "link", "id": "l1m", "text": "Release checklist", "target": "https://example.com/checklist", "muted": true}
+    {"type": "section", "id": "texts", "title": "Text and links", "note": "each second one muted", "children": [
+      {"type": "text", "id": "n1", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812)."},
+      {"type": "text", "id": "n1m", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812).", "muted": true},
+      {"type": "link", "id": "l1", "text": "Release checklist", "target": "https://example.com/checklist"},
+      {"type": "link", "id": "l1m", "text": "Release checklist", "target": "https://example.com/checklist", "muted": true}
+    ]}
   ]
 }

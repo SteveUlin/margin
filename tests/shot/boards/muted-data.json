@@ -1,6 +1,6 @@
 {
   "title": "Muted data beside normal",
-  "purpose": "Tables, bars, plots, code and boxes: first as they are, then muted",
+  "purpose": "Each pair: first as it is, then muted",
   "blocks": [
     {"type": "table", "id": "prs", "columns": [
       {"key": "pr", "title": "PR", "kind": "id"},
@@ -14,6 +14,7 @@
       {"type": "tr", "id": "pr-415", "cells": {"pr": "#415", "title": "Fix a typo in the help", "state": "merged", "ci": ["ok", "ok"], "share": 1}, "muted": true},
       {"type": "tr", "id": "pr-403", "cells": {"pr": "#403", "title": "Cache the index", "state": "failing", "ci": ["ok", "fail", "fail"], "share": 0.25}}
      ]},
+    {"type": "section", "id": "merged", "title": "Merged", "note": "the table muted whole", "children": [
     {"type": "table", "id": "done", "muted": true, "columns": [
       {"key": "pr", "title": "PR", "kind": "id"},
       {"key": "title", "title": "Title"},
@@ -24,7 +25,9 @@
      "children": [
       {"type": "tr", "id": "pr-398", "cells": {"pr": "#398", "title": "Drop the old cache", "state": "merged", "ci": ["ok", "ok", "ok"], "share": 1}},
       {"type": "tr", "id": "pr-377", "cells": {"pr": "#377", "title": "Docs for the retry", "state": "merged", "ci": ["fail", "ok"], "share": 1}}
-     ]},
+     ]}
+    ]},
+    {"type": "section", "id": "pairs", "title": "Bars, plots and code", "children": [
     {"type": "progress", "id": "p1", "label": "migrated", "value": 0.62},
     {"type": "progress", "id": "p1m", "label": "migrated", "value": 0.62, "muted": true},
     {"type": "timer", "id": "t1", "label": "freeze lifts in", "until": "2026-12-01T12:30:00Z"},
@@ -37,14 +40,13 @@
     {"type": "code", "id": "rsm", "language": "rust", "muted": true, "text": "pub fn backoff(n: u32, max: Duration) -> Duration {\n    Duration::from_secs(1u64 << n).min(max) // capped\n}"},
     {"type": "diff", "id": "df", "path": "src/retry.rs", "language": "Rust", "adds": 1, "dels": 1, "rows": [
       {"l":1,"r":1,"lt":"pub fn backoff(n: u32) -> Duration {","rt":"pub fn backoff(n: u32) -> Duration {","lc":null,"rc":null},
-      {"l":2,"r":null,"lt":"    Duration::from_secs(2u64.pow(n))","rt":null,"lc":null,"rc":null},
-      {"l":null,"r":2,"lt":null,"rt":"    Duration::from_secs(1u64 << n)","lc":null,"rc":null},
+      {"l":2,"r":2,"lt":"    Duration::from_secs(2u64.pow(n))","rt":"    Duration::from_secs(1u64 << n)","lc":[[24,28,"normal"],[28,29,"delimiter"],[29,32,"normal"],[32,33,"delimiter"],[34,35,"delimiter"]],"rc":[[24,28,"normal"],[29,31,"normal"]]},
       {"l":3,"r":3,"lt":"}","rt":"}","lc":null,"rc":null}]},
     {"type": "diff", "id": "dfm", "path": "src/retry.rs", "language": "Rust", "adds": 1, "dels": 1, "muted": true, "rows": [
       {"l":1,"r":1,"lt":"pub fn backoff(n: u32) -> Duration {","rt":"pub fn backoff(n: u32) -> Duration {","lc":null,"rc":null},
-      {"l":2,"r":null,"lt":"    Duration::from_secs(2u64.pow(n))","rt":null,"lc":null,"rc":null},
-      {"l":null,"r":2,"lt":null,"rt":"    Duration::from_secs(1u64 << n)","lc":null,"rc":null},
-      {"l":3,"r":3,"lt":"}","rt":"}","lc":null,"rc":null}]},
+      {"l":2,"r":2,"lt":"    Duration::from_secs(2u64.pow(n))","rt":"    Duration::from_secs(1u64 << n)","lc":[[24,28,"normal"],[28,29,"delimiter"],[29,32,"normal"],[32,33,"delimiter"],[34,35,"delimiter"]],"rc":[[24,28,"normal"],[29,31,"normal"]]},
+      {"l":3,"r":3,"lt":"}","rt":"}","lc":null,"rc":null}]}
+    ]},
     {"type": "section", "id": "box", "title": "Incident", "variant": "card", "children": [
       {"type": "row", "id": "b1", "glyph": "fail", "text": "checkout 502s", "aside": "09:52"},
       {"type": "row", "id": "b2", "glyph": "done", "text": "rolled back", "aside": "09:58"}

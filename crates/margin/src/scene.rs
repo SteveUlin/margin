@@ -6967,6 +6967,51 @@ mod tests {
         assert_eq!(crate::doc::muted(&doc), ["b", "b-1", "b-2"].iter().map(|s| s.to_string()).collect());
     }
 
+    /// A muted card is muted to its border: every row of a muted bordered section (its top
+    /// border with the title, its sides beside each row, its bottom border) and of a muted
+    /// question card is its unmuted twin's row through the mute pass, once, and its border
+    /// cells differ from the twin's. Folded too: the header row and the bottom border.
+    #[test]
+    fn a_muted_card_mutes_its_border_once() {
+        let card = |id: &str, muted: bool| {
+            json!({"type": "section", "id": id, "title": "Incident", "variant": "card", "muted": muted, "children": [
+                {"type": "row", "id": format!("{id}-1"), "glyph": "fail", "text": "checkout 502s", "aside": "09:52"},
+                {"type": "row", "id": format!("{id}-2"), "glyph": "done", "text": "rolled back", "aside": "09:58"}]})
+        };
+        let ask = |id: &str, muted: bool| json!({"type": "question", "id": id, "text": "Ship today?", "options": ["Ship", "Wait"], "muted": muted});
+        let cases: [(&str, Vec<serde_json::Value>, bool); 3] = [
+            ("open card", vec![card("a", false), card("b", true)], false),
+            ("folded card", vec![card("a", false), card("b", true)], true),
+            ("question", vec![ask("qa", false), ask("qb", true)], false),
+        ];
+        for (what, blocks, folded) in cases {
+            let doc: Doc = serde_json::from_value(json!({"id": "x", "rev": 1, "blocks": blocks})).unwrap();
+            let mut view = View::default();
+            if folded {
+                view.folds.insert("a".into(), true);
+                view.folds.insert("b".into(), true);
+            }
+            let mut sc = Scene::new(&Config::default());
+            let f = stale_frame(&mut sc, &doc, &view, 0.0, ten_07(), 60, false, "off");
+            let t = f.grid.to_text();
+            let lines: Vec<&str> = t.lines().collect();
+            let tops: Vec<usize> = (0..lines.len()).filter(|y| lines[*y].contains('╭')).collect();
+            let bots: Vec<usize> = (0..lines.len()).filter(|y| lines[*y].contains('╰')).collect();
+            assert_eq!((tops.len(), bots.len()), (2, 2), "{what}: two cards in\n{t}");
+            let off = tops[1] - tops[0];
+            for y in tops[0]..=bots[0] {
+                let my = (y + off) as u16;
+                // (a question shows its id, `qa` beside `qb`: the same width)
+                assert_eq!(lines[y].replace("qa", "qb"), lines[my as usize], "{what}: the twins' rows match\n{t}");
+                assert_eq!(styles(&f.grid, my as usize), muted_row(&f.grid, y as u16, 0), "{what}: row {y} muted once\n{t}");
+                let edge = lines[y].chars().position(|c| "╭│╰".contains(c)).unwrap_or_else(|| panic!("{what}: no border on row {y}\n{t}"));
+                let x = width(&lines[y].chars().take(edge).collect::<String>()) as u16;
+                let (n, m) = (f.grid.get(x, y as u16).unwrap().style.fg, f.grid.get(x, my).unwrap().style.fg);
+                assert_ne!(n, m, "{what}: the border on row {y} is quieter\n{t}");
+            }
+        }
+    }
+
     /// A block both stale and muted draws as stale: every ink grey.
     #[test]
     fn a_stale_muted_block_draws_as_stale() {
