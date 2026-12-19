@@ -42,6 +42,11 @@ handler, a script following the log, or a session's hooks can act on.
   and refreshes the block it checked again; a section stays fresh while any row in it is.
   Whoever keeps rows current owns them; nobody else can overwrite them. `margin help integrate`
   has the cron and systemd recipes.
+- **Watched rows.** One command makes a row that keeps itself current: the daemon asks a *source*
+  (a unit, a file, a GitHub run or pull request, or a script you register) on a timer, writes the
+  state into the row, and ends and notifies when the thing finishes, with no session in the loop:
+  `margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now`. `margin help watches`
+  has the row contract and how to write a source.
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints
   three complete ones (board, fetch script, sample data); `margin help dashboards` covers the pieces.
   A table stripes its rows, keeps its header in view while a long one scrolls, sorts by a column
@@ -183,6 +188,15 @@ are welcome; expect slow replies.
 
 New fields and kinds are in `margin help dashboards`. This list is what moved on a board that
 uses none of them, newest first.
+
+**2026-12-19**
+
+- Nothing on a board you already have changes.
+- New commands: `margin watch` (a row the daemon keeps current) and `margin source` (the kinds of
+  watcher). A handler still has no timer; only a watched row is scheduled.
+- The daemon now also stays up while a watch is live, not only while a handler is registered,
+  and a command that appends an event starts it in either case.
+- The reference is `margin help watches`.
 
 **2026-12-18**
 
