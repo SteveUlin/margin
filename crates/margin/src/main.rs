@@ -290,14 +290,16 @@ margin events --cursor NAME --commit SEQ
 
 const DAEMON_HELP: &str = "margin daemon [--stay]
   the supervisor for this project, in the foreground: it dispatches appended events to the
-  registered handlers, and nothing else. You rarely start it: registering a handler,
-  or appending an event while one is registered, starts it in the background. With nothing
-  registered it exits (--stay keeps it up). SIGTERM stops it cleanly: running handlers are
-  stopped (not failed), their events stay pending, and the next daemon gives them again
+  registered handlers, and checks each live watched row on its interval (margin help watch);
+  watched rows are the only thing it schedules. You rarely start it: registering a handler or a
+  watch, or appending an event while either is registered, starts it in the background. With no
+  handler and no live watch it exits (--stay keeps it up). SIGTERM stops it cleanly: running
+  handlers are stopped (not failed), their events stay pending, and the next daemon gives them
+  again; checks in flight are killed and every watch stays live (a check only reads)
 margin daemon status [--json]
   is it running, since when and from which binary (and whether that is the pinned build); each
-  handler's state, last run, events still waiting and last error; and how it comes back after a
-  reboot (the unit, or the next command that appends an event)
+  handler's state, last run, events still waiting and last error; how many watches are live; and how it
+  comes back after a reboot (the unit, or the next command that appends an event)
   With a build pinned (margin pin) the daemon follows the pin as panes do: when the pin moves
   it lets the handler runs in flight finish, then re-execs <home>/bin/margin with the same
   arguments; handlers resume from their cursors
@@ -2967,12 +2969,17 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
                     json!({"name": h.name, "on": h.on, "state": state, "pending": handler::pending(&st, h).len(), "cursor": st.cursor(&h.cursor()), "last": s.last_run_text(now), "last_error": if matches!(s.last_outcome.as_str(), "failed" | "skipped") { s.last_error.clone() } else { String::new() }})
                 })
                 .collect();
+            // the watched rows: how many are checked on their schedule, and how many are not
+            let ws = watched::Registry::load_strict(&st.dir())?;
+            let live = ws.watches.iter().filter(|w| w.live()).count();
+            let paused = ws.watches.iter().filter(|w| w.paused).count();
+            let ended = ws.watches.len() - live - paused;
             // which binary it runs, and whether that is the pinned build (null: nothing pinned)
             let (exe, on_pin) = running.filter(|p| *p > 0).map(|p| daemon::binary(&st, p)).unwrap_or((None, None));
             if a.has("--json") {
                 println!(
                     "{}",
-                    json!({"v": 1, "project": st.project, "running": running.is_some(), "pid": running.unwrap_or(0), "since": up.map(util::rfc3339), "binary": exe.as_ref().map(|e| e.display().to_string()), "pinned": on_pin, "unit": {"name": unit, "installed": installed, "enabled": enabled}, "handlers": rows})
+                    json!({"v": 1, "project": st.project, "running": running.is_some(), "pid": running.unwrap_or(0), "since": up.map(util::rfc3339), "binary": exe.as_ref().map(|e| e.display().to_string()), "pinned": on_pin, "unit": {"name": unit, "installed": installed, "enabled": enabled}, "handlers": rows, "watches": {"live": live, "paused": paused, "ended": ended}})
                 );
                 return Ok(());
             }
@@ -3022,6 +3029,9 @@ fn daemon_cmd(a: &Args) -> Result<(), String> {
                     r["pending"],
                     r["last"].as_str().unwrap_or("")
                 );
+            }
+            if !ws.watches.is_empty() {
+                println!("watches: {live} live, {paused} paused, {ended} failed or expired (margin watch ls)");
             }
             Ok(())
         }

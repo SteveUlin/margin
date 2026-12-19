@@ -194,7 +194,8 @@ fn show(t: &Tmp, id: &str) -> Value {
 fn a_watch_is_added_refused_owned_and_removed() {
     let t = Tmp::new("add");
     new_board(&t);
-    let s = t.script("s.sh", r#"echo '{"state":"ok","text":"t","result":"r"}'"#);
+    // a check that takes longer than this test: the rows stay as `add` wrote them
+    let s = t.script("s.sh", r#"sleep 30; echo '{"state":"ok","text":"t","result":"r"}'"#);
     t.ok(&["source", "add", "s", "--every", "1m", "--", &s]);
     let before = t.ok(&["show", "plan", "--json"]);
     for (argv, why, code) in [
@@ -244,4 +245,295 @@ fn a_watch_is_added_refused_owned_and_removed() {
     assert_eq!(show(&t, "ci")["text"], "mine");
     assert_eq!(t.run(&["watch", "rm", "plan", "ci"]).0, 3, "no watch: exit 3");
     assert!(t.err(&["watch", "add", "plan", "y", "s", "--", "rm", "-rf", "/"]).contains("never a command"));
+}
+
+// ------------------------------------------------------------------ the scheduler, end to end
+
+/// The events a watch appended, as (kind, value).
+fn watch_events(t: &Tmp, id: &str) -> Vec<(String, Value)> {
+    t.ok(&["events", "--json", "--all", "--name", "watch.*"])
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["by"] == format!("watch:{id}"))
+        .map(|e| (e["kind"].as_str().unwrap().to_string(), e["value"].clone()))
+        .collect()
+}
+
+/// A watch's entry in `watch ls --json`, if it is registered.
+fn listed(t: &Tmp, id: &str) -> Option<Value> {
+    t.json(&["watch", "ls", "--json"])["watches"].as_array().unwrap().iter().find(|w| w["id"] == id).cloned()
+}
+
+fn checks(t: &Tmp, id: &str) -> u64 {
+    listed(t, id).map(|w| w["checks"].as_u64().unwrap_or(0)).unwrap_or(0)
+}
+
+/// A source whose state and result come from a file the test writes: `printf` of the file's
+/// first line, and its exit status from the second (0 when there is none).
+fn file_source(t: &Tmp, name: &str) -> PathBuf {
+    let f = t.path(&format!("{name}.state"));
+    std::fs::write(&f, r#"{"state":"running","text":"job","result":"started"}"#).unwrap();
+    let s = t.script(&format!("{name}.sh"), &format!(r#"f={}; head -n1 "$f"; exit "$(sed -n 2p "$f" | grep . || echo 0)""#, f.display()));
+    t.ok(&["source", "add", name, "--every", "0.2s", "--min-every", "0.1s", "--", &s]);
+    f
+}
+
+/// The row changes on its own, each write newer than the last; a run that says the same thing
+/// moves only `as_of`: no event, and the block is the same but for it. One change of state is
+/// one `watch.changed`, with from and to. The daemon stays up for the watch alone.
+#[test]
+fn a_row_keeps_itself_current() {
+    let t = Tmp::new("current");
+    new_board(&t);
+    let n = t.path("n");
+    let s = t.script(
+        "count.sh",
+        &format!(r#"n=$(( $(cat {0} 2>/dev/null || echo 0) + 1 )); echo $n > {0}; if [ $n -le 2 ]; then echo "{{\"state\":\"running\",\"result\":\"run $n\"}}"; else echo '{{"state":"ok","result":"steady"}}'; fi"#, n.display()),
+    );
+    t.ok(&["source", "add", "count", "--every", "0.3s", "--min-every", "0.1s", "--", &s]);
+    t.ok(&["watch", "add", "plan", "c", "count", "--in", "now"]);
+    let mut seen: Vec<(String, String)> = Vec::new();
+    wait_for("the row to change twice by itself", 20, || {
+        let b = show(&t, "c");
+        let k = (b["aside"].as_str().unwrap_or("").to_string(), b["as_of"].as_str().unwrap_or("").to_string());
+        if seen.last() != Some(&k) {
+            seen.push(k);
+        }
+        seen.iter().filter(|(a, _)| a == "run 1" || a == "run 2" || a == "steady").count() >= 3
+    });
+    for w in seen.windows(2) {
+        // as_of counts seconds: two writes within one share it
+        assert!(w[1].1 >= w[0].1, "no write carries an older as_of: {seen:?}");
+    }
+    let steady = |b: Value| {
+        let mut b = b;
+        b.as_object_mut().unwrap().remove("as_of");
+        b
+    };
+    let first = show(&t, "c");
+    let events = watch_events(&t, "c");
+    let at = checks(&t, "c");
+    // as_of counts seconds: wait for two more checks and a newer stamp
+    wait_for("two more checks, a second later", 20, || checks(&t, "c") >= at + 2 && show(&t, "c")["as_of"].as_str() > first["as_of"].as_str());
+    let later = show(&t, "c");
+    assert_eq!(steady(later), steady(first.clone()), "the same answer changes nothing but as_of");
+    assert_eq!(watch_events(&t, "c"), events, "and appends no event");
+    let changed: Vec<&Value> = events.iter().filter(|(k, _)| k == "watch.changed").map(|(_, v)| v).collect();
+    assert_eq!(changed.len(), 1, "{events:?}");
+    assert_eq!((changed[0]["from"].clone(), changed[0]["to"].clone(), changed[0]["source"].clone()), (json!("running"), json!("ok"), json!("count")));
+    assert!(t.json(&["daemon", "status", "--json"])["running"] == json!(true), "the daemon stays up for a live watch, with no handler");
+    assert!(first["stale_after"].as_str().is_some());
+}
+
+/// Exit 10: the last state is written with no stale_after (and expires_after with --keep), the
+/// watch leaves the registry, the row is ordinary content, one `watch.done`, a toast; and the
+/// daemon, with nothing left to do, leaves.
+#[test]
+fn a_finished_watch_hands_its_row_to_the_board() {
+    let t = Tmp::new("done");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    t.ok(&["watch", "add", "plan", "j", "job", "--keep", "1h"]);
+    wait_for("the first check", 20, || show(&t, "j")["aside"] == "started");
+    std::fs::write(&f, "{\"state\":\"ok\",\"text\":\"job\",\"result\":\"passed\"}\n10\n").unwrap();
+    wait_for("the watch to finish", 20, || listed(&t, "j").is_none());
+    let b = show(&t, "j");
+    assert_eq!(
+        (b["glyph"].clone(), b["aside"].clone(), b.get("stale_after").cloned(), b["expires_after"].clone()),
+        (json!("done"), json!("passed"), None, json!("1h"))
+    );
+    assert!(!t.home().join("p/plan/owned/watch.j.json").exists());
+    t.ok(&["set", "plan", "j", "text", "mine"]);
+    let ev = watch_events(&t, "j");
+    assert_eq!(ev.iter().filter(|(k, _)| k == "watch.done").count(), 1, "{ev:?}");
+    assert_eq!(ev.iter().find(|(k, _)| k == "watch.done").unwrap().1["to"], "ok");
+    let toasts = std::fs::read_to_string(t.home().join("p/toasts/plan.json")).unwrap_or_default();
+    assert!(toasts.contains("\"at\": \"j\""), "a toast on the row: {toasts}");
+    wait_for("the daemon to leave with its last watch", 20, || t.json(&["daemon", "status", "--json"])["running"] == json!(false));
+}
+
+/// `--until settled` finishes on the first ok; `--for` runs out: expired, with `watch.expired`.
+#[test]
+fn until_and_for_end_a_watch() {
+    let t = Tmp::new("until");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    t.ok(&["watch", "add", "plan", "u", "job", "--until", "settled"]);
+    t.ok(&["watch", "add", "plan", "e", "job", "--for", "1s"]);
+    wait_for("u to see running", 20, || show(&t, "u")["aside"] == "started");
+    std::fs::write(&f, r#"{"state":"ok","text":"job","result":"green"}"#).unwrap();
+    wait_for("u to finish on ok", 20, || listed(&t, "u").is_none());
+    assert_eq!(show(&t, "u")["aside"], "green");
+    wait_for("e to expire", 20, || listed(&t, "e").map(|w| w["state"] == "expired").unwrap_or(false));
+    assert_eq!(watch_events(&t, "e").iter().filter(|(k, _)| k == "watch.expired").count(), 1);
+    // expired: no more checks, and the row stays (it greys by itself)
+    assert!(show(&t, "e")["stale_after"].is_string());
+}
+
+/// Five broken runs in a row: failed, the row says why, one `watch.failed`; resume polls again.
+/// A source that cannot tell (exit 11) any number of times is still live, with no failure.
+#[test]
+fn a_broken_source_gives_up_and_a_later_one_does_not() {
+    let t = Tmp::new("broken");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    std::fs::write(&f, "\n3\n").unwrap();
+    let later = t.script("later.sh", "echo offline >&2; exit 11");
+    t.ok(&["source", "add", "later", "--every", "0.2s", "--min-every", "0.1s", "--", &later]);
+    t.ok(&["watch", "add", "plan", "b", "job", "--every", "0.1s"]);
+    t.ok(&["watch", "add", "plan", "l", "later", "--every", "0.1s"]);
+    wait_for("b to give up", 40, || listed(&t, "b").map(|w| w["state"] == "failed").unwrap_or(false));
+    let b = show(&t, "b");
+    assert_eq!(b["glyph"], "fail");
+    assert!(b["aside"].as_str().unwrap().starts_with("watch failed: exit 3"), "{b}");
+    assert_eq!(watch_events(&t, "b").iter().filter(|(k, _)| k == "watch.failed").count(), 1);
+    let l = listed(&t, "l").unwrap();
+    assert!(l["checks"].as_u64().unwrap() >= 3, "{l}");
+    assert_eq!((l["state"].clone(), l["fails"].clone()), (json!("live"), json!(0)), "exit 11 is never a failure");
+    assert!(watch_events(&t, "l").is_empty());
+    // resume: checked again, and with the source fixed it is live again
+    std::fs::write(&f, r#"{"state":"ok","text":"job","result":"back"}"#).unwrap();
+    t.ok(&["watch", "resume", "plan", "b"]);
+    wait_for("b to be checked again", 20, || show(&t, "b")["aside"] == "back");
+    assert_eq!(listed(&t, "b").unwrap()["state"], "live");
+    let toasts = std::fs::read_to_string(t.home().join("p/toasts/plan.json")).unwrap_or_default();
+    assert!(toasts.contains("\"at\": \"b\""), "it recovered: {toasts}");
+}
+
+/// A change of state appends exactly one `watch.changed`, and a toast when it turns fail;
+/// `--quiet` keeps the event and drops the toast.
+#[test]
+fn a_change_of_state_is_one_event_and_a_toast_unless_quiet() {
+    let t = Tmp::new("change");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    t.ok(&["watch", "add", "plan", "loud", "job"]);
+    t.ok(&["watch", "add", "plan", "hush", "job", "--quiet"]);
+    wait_for("both to see running", 20, || show(&t, "loud")["aside"] == "started" && show(&t, "hush")["aside"] == "started");
+    std::fs::write(&f, r#"{"state":"fail","text":"job","result":"red"}"#).unwrap();
+    wait_for("both to see the failure", 20, || show(&t, "loud")["glyph"] == "fail" && show(&t, "hush")["glyph"] == "fail");
+    let at = checks(&t, "loud");
+    wait_for("more checks of the same", 20, || checks(&t, "loud") >= at + 2);
+    for id in ["loud", "hush"] {
+        let ch: Vec<Value> = watch_events(&t, id).into_iter().filter(|(k, _)| k == "watch.changed").map(|(_, v)| v).collect();
+        assert_eq!(ch.len(), 1, "{id}: {ch:?}");
+        assert_eq!((ch[0]["from"].clone(), ch[0]["to"].clone(), ch[0]["result"].clone()), (json!("running"), json!("fail"), json!("red")));
+    }
+    let toasts = std::fs::read_to_string(t.home().join("p/toasts/plan.json")).unwrap_or_default();
+    assert!(toasts.contains("\"at\": \"loud\"") && !toasts.contains("\"at\": \"hush\""), "{toasts}");
+}
+
+/// The caps: six due watches of one source never run more than 2 at once; nine of three sources
+/// never more than 4.
+#[test]
+fn checks_run_at_most_two_per_source_and_four_at_once() {
+    let t = Tmp::new("caps");
+    new_board(&t);
+    let log = t.path("spans");
+    let s = t.script(
+        "slow.sh",
+        &format!(
+            r#"echo "+ $MARGIN_SOURCE $(date +%s.%N)" >> {0}; sleep 0.4; echo "- $MARGIN_SOURCE $(date +%s.%N)" >> {0}; echo ok"#,
+            log.display()
+        ),
+    );
+    for src in ["a", "b", "c"] {
+        t.ok(&["source", "add", src, "--every", "0.2s", "--min-every", "0.1s", "--", &s]);
+    }
+    for i in 0..6 {
+        t.ok(&["watch", "add", "plan", &format!("a{i}"), "a"]);
+    }
+    for src in ["b", "c"] {
+        for i in 0..3 {
+            t.ok(&["watch", "add", "plan", &format!("{src}{i}"), src]);
+        }
+    }
+    wait_for("each watch to be checked twice", 60, || {
+        let ls = t.json(&["watch", "ls", "--json"]);
+        ls["watches"].as_array().unwrap().iter().all(|w| w["checks"].as_u64().unwrap_or(0) >= 2)
+    });
+    let (mut all, mut per, mut most, mut most_per) = (0i32, std::collections::HashMap::<String, i32>::new(), 0, 0);
+    let text = std::fs::read_to_string(&log).unwrap();
+    let mut marks: Vec<(f64, i32, String)> = text
+        .lines()
+        .map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            (v[2].parse().unwrap(), if v[0] == "+" { 1 } else { -1 }, v[1].to_string())
+        })
+        .collect();
+    // an end and a start at the same instant: the end first
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, d, src) in &marks {
+        all += d;
+        let p = per.entry(src.clone()).or_default();
+        *p += d;
+        most = most.max(all);
+        most_per = most_per.max(*p);
+    }
+    assert!(most <= 4, "{most} at once");
+    assert!(most_per <= 2, "{most_per} of one source at once");
+    assert!(most >= 3, "the caps, not the clock, held them back: {most}");
+}
+
+/// SIGTERM kills a running check's process group and leaves the watch live; a new daemon
+/// resumes it, and its overdue watches are not all checked in the same instant. `margin emit`
+/// starts the daemon for a live watch; pause stops the checks and resume starts them again.
+#[test]
+fn the_daemon_stops_cleanly_and_resumes() {
+    let t = Tmp::new("restart");
+    new_board(&t);
+    let pidf = t.path("child.pid");
+    let starts = t.path("starts");
+    let hang = t.script(
+        "hang.sh",
+        &format!(
+            r#"if [ "$MARGIN_WATCH" = h ]; then sleep 30 & echo $! > {0}; wait; fi; echo "$MARGIN_WATCH $(date +%s.%N)" >> {1}; echo ok"#,
+            pidf.display(),
+            starts.display()
+        ),
+    );
+    t.ok(&["source", "add", "hang", "--every", "0.3s", "--min-every", "0.1s", "--timeout", "1m", "--", &hang]);
+    t.ok(&["watch", "add", "plan", "h", "hang"]);
+    wait_for("the hanging check to start", 20, || std::fs::read_to_string(&pidf).map(|s| s.trim().parse::<u32>().is_ok()).unwrap_or(false));
+    let child: u32 = std::fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
+    let pid = t.json(&["daemon", "status", "--json"])["pid"].as_u64().unwrap();
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    wait_for("the daemon to stop", 20, || t.json(&["daemon", "status", "--json"])["running"] == json!(false));
+    wait_for("the check's own child to go", 10, || !alive(child));
+    assert_eq!(listed(&t, "h").unwrap()["state"], "live", "a stopped check is no failure");
+    assert_eq!(listed(&t, "h").unwrap()["fails"], json!(0));
+    t.ok(&["watch", "rm", "plan", "h"]);
+    // four watches checked once each, then the daemon is gone long enough that all are overdue
+    for id in ["w1", "w2", "w3", "w4"] {
+        t.ok(&["watch", "add", "plan", id, "hang"]);
+    }
+    wait_for("each watch checked", 20, || ["w1", "w2", "w3", "w4"].iter().all(|id| checks(&t, id) >= 1));
+    let pid = t.json(&["daemon", "status", "--json"])["pid"].as_u64().unwrap();
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    wait_for("the daemon to stop", 20, || t.json(&["daemon", "status", "--json"])["running"] == json!(false));
+    // the watches fall overdue while nothing runs them: a second is three intervals
+    let down = Instant::now();
+    wait_for("every watch to be overdue", 20, || down.elapsed() > Duration::from_secs(1));
+    std::fs::write(&starts, "").unwrap();
+    t.ok(&["emit", "anything"]);
+    wait_for("the daemon to come back for the live watches", 20, || t.json(&["daemon", "status", "--json"])["running"] == json!(true));
+    wait_for("each watch checked after the restart", 20, || {
+        let s = std::fs::read_to_string(&starts).unwrap_or_default();
+        ["w1", "w2", "w3", "w4"].iter().all(|id| s.lines().any(|l| l.starts_with(&format!("{id} "))))
+    });
+    let s = std::fs::read_to_string(&starts).unwrap();
+    let firsts: Vec<f64> = ["w1", "w2", "w3", "w4"]
+        .iter()
+        .map(|id| s.lines().find(|l| l.starts_with(&format!("{id} "))).unwrap().split_whitespace().nth(1).unwrap().parse().unwrap())
+        .collect();
+    let spread = firsts.iter().cloned().fold(f64::MIN, f64::max) - firsts.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(spread > 0.03, "not all in the same instant: {firsts:?}");
+    // pause: w1's count stands while w2 goes on (w2 is the clock); resume: it moves again
+    t.ok(&["watch", "pause", "plan", "w1"]);
+    let (p1, p2) = (checks(&t, "w1"), checks(&t, "w2"));
+    wait_for("w2 to be checked three more times", 20, || checks(&t, "w2") >= p2 + 3);
+    assert!(checks(&t, "w1") <= p1 + 1, "paused: at most the check in flight");
+    let p1 = checks(&t, "w1");
+    t.ok(&["watch", "resume", "plan", "w1"]);
+    wait_for("w1 to be checked again", 20, || checks(&t, "w1") > p1);
 }

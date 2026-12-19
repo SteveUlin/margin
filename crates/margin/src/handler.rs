@@ -1,9 +1,10 @@
 //! Handlers: registered commands the daemon runs when an event they asked for is appended.
 //!
 //! A handler is a name, a command and one or more event-name globs (`--on`). It has no timer and
-//! watches no file of its author's: scheduling lives outside margin, and reaches a handler as an event
-//! (`margin emit reviews.refresh` from cron). The pane never runs anything either: a key on a
-//! row appends an event, and whichever handler asked for that name does the work.
+//! watches no file of its author's: a schedule for a handler lives outside margin, and reaches it as
+//! an event (`margin emit reviews.refresh` from cron). Watched rows (watched.rs) are the one thing
+//! the daemon schedules: a row that only reads a status is a watch, not a handler. The pane never
+//! runs anything either: a key on a row appends an event, and whichever handler asked for that name does the work.
 //!
 //! The contract (`margin help handlers` states it for script authors):
 //! - started by argv exec with no shell, in the directory it was registered from;

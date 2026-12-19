@@ -1,16 +1,19 @@
-//! `margin daemon`: the dispatcher for one project store. It hands appended events to the
-//! registered handlers (handler.rs: one worker thread each, fed from the event log through the
-//! handler's cursor), and does nothing else: it has no timer and watches no file but its own
-//! store's. It follows the pinned build (pin.rs): when the pin names another binary than the one
-//! running, it lets the runs in flight finish and execs the pin with the same arguments. A schedule lives outside margin and reaches a handler as an event (`margin emit` from cron or a systemd
-//! timer).
+//! `margin daemon`: the dispatcher and scheduler for one project store. It hands appended events
+//! to the registered handlers (handler.rs: one worker thread each, fed from the event log through
+//! the handler's cursor), and it runs the project's watched rows (watched.rs: one scheduler
+//! thread, which checks each live watch's source on its interval and writes the row). Handlers
+//! have no timer: a schedule for one lives outside margin and reaches it as an event (`margin
+//! emit` from cron or a systemd timer); watched rows are the one thing the daemon schedules. It
+//! follows the pinned build (pin.rs): when the pin names another binary than the one running, it
+//! lets the handler runs in flight finish, stops the checks in flight (a check is a read: it
+//! runs again), and execs the pin with the same arguments.
 //!
 //! One per project, held by `flock` on `<project>/daemon.lock` (a second one exits at once). It
-//! reconciles against handlers.json whenever that file changes (a file watch: watch.rs), not on
+//! reconciles against handlers.json (and the scheduler against watches.json) whenever that file changes (a file watch: watch.rs), not on
 //! a timer: a new handler gets a worker thread, a removed or paused one is stopped, a changed
 //! one restarts. Between changes it sleeps in `poll(2)`, as each worker does on the event log, so
-//! an idle daemon makes no system call. With no unpaused handler left it exits after a short
-//! grace, so nothing runs when nothing is registered (`--stay`, which the installed unit passes,
+//! an idle daemon makes no system call. With no unpaused handler and no live watch left it exits
+//! after a short grace, so nothing runs when nothing is registered (`--stay`, which the installed unit passes,
 //! keeps it up). The CLI starts it on demand (`ensure`), or the systemd user unit that `margin
 //! daemon install` writes runs it.
 //!
@@ -176,14 +179,14 @@ fn wait_up(dir: &std::path::Path, child: &mut std::process::Child, limit: Durati
     }
 }
 
-/// Start the daemon if a handler is registered and none is running: called after an event is
-/// appended, so a key in the pane or a `margin emit` from cron is dispatched without anyone
-/// having started anything. Cheap when there is nothing to do: one small file read.
+/// Start the daemon if a handler or a live watch is registered and none is running: called
+/// after an event is appended, so a key in the pane or a `margin emit` from cron is dispatched
+/// (and the watched rows of a store whose daemon was stopped are checked again) without anyone
+/// having started anything. Cheap when there is nothing to do: two small file reads at most.
 pub fn wake(st: &Store) {
-    if !crate::handler::Registry::path(&st.dir()).exists() {
-        return;
-    }
-    if crate::handler::Registry::load(&st.dir()).handlers.iter().any(|h| !h.paused) {
+    let dir = st.dir();
+    let handler = crate::handler::Registry::path(&dir).exists() && crate::handler::Registry::load(&dir).handlers.iter().any(|h| !h.paused);
+    if handler || crate::watched::any_live(&dir) {
         let _ = ensure(st);
     }
 }
@@ -210,7 +213,8 @@ fn should_move(own: &std::path::Path, target: Option<&std::path::Path>, tried: O
 /// The variable a daemon sets when it execs the pinned build: the target it execed for.
 const PIN_EXEC: &str = "MARGIN_PIN_EXEC";
 
-/// With no unpaused handler left (and no `--stay`), the daemon exits after this many seconds.
+/// With no unpaused handler and no live watch left (and no `--stay`), the daemon exits after
+/// this many seconds.
 const IDLE_GRACE: f64 = 1.5;
 
 /// Held by a worker thread: tells the main loop when the thread ends without having been told
@@ -249,7 +253,9 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
     // on its own, and (as the wait's deadline) the idle exit. Armed before the first read of the
     // registry, so a change between that read and the wait is not missed.
     let ended = Arc::new(Waker::new());
-    let mut watch = Watch::new().dir(&st.dir(), &["handlers.json"]).interrupt(exit_fd()).interrupt(ended.fd());
+    let mut watch = Watch::new().dir(&st.dir(), &["handlers.json", "watches.json"]).interrupt(exit_fd()).interrupt(ended.fd());
+    // the watched rows: their own thread, which stops (and kills its checks) with the daemon
+    let mut sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
     // The pin (pin.rs): its link is replaced in `<home>/bin`; before anything is pinned that
     // directory is not there, and its appearing in the home is the news. Nothing is created.
     let bin = crate::pin::dir(&st.home);
@@ -298,6 +304,11 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
             for (_, w) in handlers.drain() {
                 let _ = w.join.join();
             }
+            // a check is a read: the one in flight is killed, and runs again in the new image
+            if let Some((stop, join)) = sched.take() {
+                stop.stop();
+                let _ = join.join();
+            }
             if exiting() {
                 break;
             }
@@ -312,6 +323,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 own.display()
             );
             tried = Some(target);
+            sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
             ended.drain();
         }
         // reconcile against handlers.json: stop what was removed, paused or changed
@@ -368,7 +380,9 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
         }
         // how long to sleep: until something changes, or until the idle exit is due
         let mut sleep = None;
-        if handlers.is_empty() && !stay {
+        // a watches.json that won't parse counts as live: stay up until it reads again
+        let watching = crate::watched::Registry::load_strict(&st.dir()).map(|r| r.any_live()).unwrap_or(true);
+        if handlers.is_empty() && !watching && !stay {
             let now = crate::util::epoch_now();
             // a short grace absorbs `handler rm x` followed at once by `handler add x`
             let idle = now - *idle_since.get_or_insert(now);
@@ -377,16 +391,26 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 // then checks for a daemon, so either we see its handler here or it sees no
                 // daemon and starts a new one. Without this, an add landing as we exit would
                 // never run.
+                // The scheduler stops first, outside the lock (its writes take that lock): with
+                // no live watch it has nothing in flight, and it starts again if we stay.
+                if let Some((stop, join)) = sched.take() {
+                    stop.stop();
+                    let _ = join.join();
+                }
                 let _l = st.lock().map_err(|e| e.to_string())?;
                 // a registry that won't parse is not "no handlers": stay up until it reads again
-                if crate::handler::Registry::load_strict(&st.dir()).map(|r| r.handlers.iter().all(|h| h.paused)).unwrap_or(false) {
+                // (`watch add` and `watch resume` register under the same lock too)
+                let idle = crate::handler::Registry::load_strict(&st.dir()).map(|r| r.handlers.iter().all(|h| h.paused)).unwrap_or(false)
+                    && crate::watched::Registry::load_strict(&st.dir()).map(|r| !r.any_live()).unwrap_or(false);
+                if idle {
                     let _ = std::fs::remove_file(&pid_path);
                     drop(lock);
-                    eprintln!("{} margin daemon {} down: no handlers left", crate::util::now_rfc3339(), std::process::id());
+                    eprintln!("{} margin daemon {} down: no handler and no live watch left", crate::util::now_rfc3339(), std::process::id());
                     return Ok(());
                 }
+                sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
                 idle_since = None;
-                // a handler was added as the grace ran out (the next pass starts it), or the
+                // a handler or a watch was added as the grace ran out (the next pass starts it), or the
                 // registry does not parse (the next look is a grace away, or when it changes)
                 sleep = Some(Duration::ZERO);
                 if !herr.is_empty() {
@@ -409,6 +433,11 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
     }
     for (_, w) in handlers.drain() {
         let _ = w.join.join();
+    }
+    // the scheduler saw the signal too: it kills its checks and leaves every watch live
+    if let Some((stop, join)) = sched.take() {
+        stop.stop();
+        let _ = join.join();
     }
     let _ = std::fs::remove_file(&pid_path);
     eprintln!("{} margin daemon {} down: signalled", crate::util::now_rfc3339(), std::process::id());

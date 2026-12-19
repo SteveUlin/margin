@@ -15,12 +15,18 @@
 //!   and its row goes back to the board's layout as ordinary content (the path `owner rm` takes).
 
 use crate::doc::{Block, Op};
-use crate::source::{Output, Source};
+use crate::source::{Outcome, Output, Source};
 use crate::store::{Claim, Store};
 use crate::util::valid_id;
+use crate::watch::Waker;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// A watch that does not say how long to live asks for a day. Why a default: a row nobody
 /// removed must not poll forever.
@@ -536,6 +542,447 @@ pub fn remove(st: &Store, board: &str, id: &str, keep_row: bool) -> Result<Watch
     let _ = std::fs::remove_file(log_path(st, board, id));
     let _ = std::fs::remove_file(log_path(st, board, id).with_extension("log.1"));
     Ok(w)
+}
+
+// ------------------------------------------------------------------ the scheduler
+
+/// At most this many checks run at once in one daemon, and at most this many of one source. A
+/// due check over a cap waits until one in flight finishes.
+pub const MAX_RUNNING: usize = 4;
+pub const MAX_PER_SOURCE: usize = 2;
+
+/// Shared between the daemon and its scheduler thread (and between the scheduler and one check):
+/// the stop flag, and the waker that ends a wait when it is raised.
+#[derive(Default)]
+pub struct Stop {
+    flag: AtomicBool,
+    wake: Waker,
+}
+
+impl Stop {
+    pub fn stop(&self) {
+        self.flag.store(true, Ordering::Relaxed);
+        self.wake.wake();
+    }
+    fn stopped(&self) -> bool {
+        self.flag.load(Ordering::Relaxed) || crate::daemon::exiting()
+    }
+}
+
+/// Start the scheduler thread for the project of `st`. `Stop::stop` (or the daemon's exit) ends
+/// it: every check in flight is killed (its process group, TERM then KILL) and every watch stays
+/// `live`, since a check is a read and simply runs again.
+pub fn spawn(st: Store) -> Result<(Arc<Stop>, JoinHandle<()>), String> {
+    let stop = Arc::new(Stop::default());
+    let s2 = stop.clone();
+    let join = std::thread::Builder::new().name("watches".into()).spawn(move || Scheduler::new(st, s2).run()).map_err(|e| e.to_string())?;
+    Ok((stop, join))
+}
+
+type Key = (String, String);
+
+/// One check in flight.
+struct Running {
+    source: String,
+    stop: Arc<Stop>,
+    join: JoinHandle<()>,
+}
+
+/// What a check thread hands back: None when it was stopped (no outcome at all).
+struct Finished {
+    key: Key,
+    started: String,
+    ran: Option<crate::source::Ran>,
+}
+
+struct Entry {
+    /// When its next check is due (epoch seconds).
+    due: f64,
+    running: Option<Running>,
+}
+
+struct Scheduler {
+    st: Store,
+    stop: Arc<Stop>,
+    /// Raised by a check thread as it finishes.
+    done: Arc<Waker>,
+    tx: mpsc::Sender<Finished>,
+    rx: mpsc::Receiver<Finished>,
+    entries: HashMap<Key, Entry>,
+}
+
+impl Scheduler {
+    fn new(st: Store, stop: Arc<Stop>) -> Scheduler {
+        let (tx, rx) = mpsc::channel();
+        Scheduler { st, stop, done: Arc::new(Waker::new()), tx, rx, entries: HashMap::new() }
+    }
+
+    /// Sleep in `poll(2)` until the next due time, a registry change (the project's
+    /// watches.json, the home's sources.json), a finished check or a stop: no tick.
+    fn run(&mut self) {
+        let dir = self.st.dir();
+        // armed before the first read of either registry
+        let mut fw = crate::watch::Watch::new()
+            .dir(&dir, &["watches.json"])
+            .interrupt(crate::daemon::exit_fd())
+            .interrupt(self.stop.wake.fd())
+            .interrupt(self.done.fd());
+        if self.st.home.is_dir() {
+            fw.add_dir(&self.st.home, &["sources.json"]);
+        }
+        if let Some(why) = fw.fallback() {
+            eprintln!(
+                "{} margin daemon: watches: {why}; looking every {} ms instead",
+                crate::util::now_rfc3339(),
+                crate::watch::FALLBACK_TICK.as_millis()
+            );
+        }
+        // a watches.json that won't parse is not "every watch was removed": the last that parsed
+        // stays in force, and the error is said once
+        let (mut reg, mut rerr) = (Registry::default(), String::new());
+        while !self.stop.stopped() {
+            self.done.drain();
+            while let Ok(f) = self.rx.try_recv() {
+                self.finished(f);
+            }
+            match Registry::load_strict(&dir) {
+                Ok(r) => {
+                    reg = r;
+                    rerr.clear();
+                }
+                Err(e) if e != rerr => {
+                    eprintln!("{} margin daemon: {e}; keeping the last good watches ({})", crate::util::now_rfc3339(), reg.watches.len());
+                    rerr = e;
+                }
+                Err(_) => {}
+            }
+            let now = crate::util::epoch_now();
+            // a lifetime that ran out: expired, and looked at again from the registry it wrote
+            let gone: Vec<Watch> = reg.watches.iter().filter(|w| w.live() && w.ends().is_some_and(|e| e <= now)).cloned().collect();
+            if !gone.is_empty() {
+                for w in &gone {
+                    self.drop_entry(&(w.board.clone(), w.id.clone()));
+                    expire(&self.st, w);
+                }
+                continue;
+            }
+            let live: HashMap<Key, &Watch> = reg.watches.iter().filter(|w| w.live()).map(|w| ((w.board.clone(), w.id.clone()), w)).collect();
+            // removed, paused, failed, expired: no more checks, and the one in flight is stopped
+            let dropped: Vec<Key> = self.entries.keys().filter(|k| !live.contains_key(*k)).cloned().collect();
+            for k in dropped {
+                self.drop_entry(&k);
+            }
+            for (k, w) in &live {
+                if self.entries.contains_key(k) {
+                    continue;
+                }
+                let iv = self.interval_of(w).0;
+                // a status from before a resume counts nothing; a watch never checked is due at
+                // once, one overdue (the daemon was down) within min(interval, 10 s)
+                let s = read_status(&self.st, &w.board, &w.id).filter(|s| s.started == w.started && s.checks > 0);
+                let due = start_due(now, s.map(|s| s.due), iv, &w.board, &w.id);
+                self.entries.insert(k.clone(), Entry { due, running: None });
+            }
+            // what is due, earliest first, within the caps
+            let mut due: Vec<(f64, Key)> =
+                self.entries.iter().filter(|(_, e)| e.running.is_none() && e.due <= now).map(|(k, e)| (e.due, k.clone())).collect();
+            due.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, k) in due {
+                if self.entries.values().filter(|e| e.running.is_some()).count() >= MAX_RUNNING {
+                    break;
+                }
+                let w = live[&k];
+                if self.entries.values().filter_map(|e| e.running.as_ref()).filter(|r| r.source == w.source).count() >= MAX_PER_SOURCE {
+                    continue;
+                }
+                let r = self.start(w);
+                if let Some(e) = self.entries.get_mut(&k) {
+                    e.running = Some(r);
+                }
+            }
+            // the deadline: the next due among the waiting, and the next lifetime's end. One due
+            // and held back by a cap has none: a check finishing wakes this
+            let next = self
+                .entries
+                .values()
+                .filter(|e| e.running.is_none() && e.due > now)
+                .map(|e| e.due)
+                .chain(live.values().filter_map(|w| w.ends()))
+                .min_by(|a, b| a.total_cmp(b));
+            fw.wait(next.map(|t| Duration::try_from_secs_f64(t - now).unwrap_or(Duration::ZERO)));
+        }
+        // stopping: every check in flight is killed; the watches stay live
+        for e in self.entries.values() {
+            if let Some(r) = &e.running {
+                r.stop.stop();
+            }
+        }
+        let keys: Vec<Key> = self.entries.keys().cloned().collect();
+        for k in keys {
+            self.drop_entry(&k);
+        }
+    }
+
+    /// Stop the check in flight for `k`, if any, and forget the entry.
+    fn drop_entry(&mut self, k: &Key) {
+        if let Some(r) = self.entries.remove(k).and_then(|e| e.running) {
+            r.stop.stop();
+            let _ = r.join.join();
+            if let Some(mut s) = read_status(&self.st, &k.0, &k.1) {
+                s.running.clear();
+                write_status(&self.st, &k.0, &k.1, &s);
+            }
+        }
+    }
+
+    /// The interval of `w` and its source's timeout (a source that cannot be resolved: the
+    /// interval asked for, else 30 s; the check then says why it is broken).
+    fn interval_of(&self, w: &Watch) -> (f64, f64) {
+        match crate::source::resolve(&self.st.home, &w.source) {
+            Ok(s) => (interval(w.every, &s).0, s.timeout),
+            Err(_) => (w.every.unwrap_or(30.0), 20.0),
+        }
+    }
+
+    /// Start a check of `w` on a thread of its own.
+    fn start(&self, w: &Watch) -> Running {
+        let mut s = read_status(&self.st, &w.board, &w.id)
+            .filter(|s| s.started == w.started)
+            .unwrap_or_else(|| Status { started: w.started.clone(), ..Status::default() });
+        s.running = crate::util::now_rfc3339();
+        write_status(&self.st, &w.board, &w.id, &s);
+        let stop = Arc::new(Stop::default());
+        let ctx = crate::source::Ctx {
+            home: self.st.home.clone(),
+            project: self.st.project.clone(),
+            board: w.board.clone(),
+            watch: w.id.clone(),
+            state: s.state.clone(),
+        };
+        let (w2, stop2, tx, done) = (w.clone(), stop.clone(), self.tx.clone(), self.done.clone());
+        let join = std::thread::spawn(move || {
+            let ran = match crate::source::resolve(&ctx.home, &w2.source) {
+                Err(e) => Some(crate::source::Ran { outcome: Outcome::Broken(e), stderr: String::new(), secs: 0.0 }),
+                Ok(src) => crate::source::run_once(&src, &w2.args, &ctx, None, &[stop2.wake.fd(), crate::daemon::exit_fd()], &|| stop2.stopped()),
+            };
+            let _ = tx.send(Finished { key: (w2.board.clone(), w2.id.clone()), started: w2.started.clone(), ran });
+            done.wake();
+        });
+        Running { source: w.source.clone(), stop, join }
+    }
+
+    /// A check came back: apply what it said, and set its next due time.
+    fn finished(&mut self, f: Finished) {
+        let Some(e) = self.entries.get_mut(&f.key) else { return };
+        if let Some(r) = e.running.take() {
+            let _ = r.join.join();
+        }
+        let st = &self.st;
+        let Ok(reg) = Registry::load_strict(&st.dir()) else { return };
+        let Some(w) = reg.get(&f.key.0, &f.key.1).filter(|w| w.started == f.started && w.live()).cloned() else { return };
+        let mut s = read_status(st, &w.board, &w.id)
+            .filter(|s| s.started == w.started)
+            .unwrap_or_else(|| Status { started: w.started.clone(), ..Status::default() });
+        s.running.clear();
+        let Some(ran) = f.ran else {
+            // stopped: no outcome, nothing counted
+            write_status(st, &w.board, &w.id, &s);
+            return;
+        };
+        let (iv, timeout) = self.interval_of(&w);
+        let log = log(st, &w);
+        let lines: Vec<&str> = ran.stderr.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
+        for l in &lines[lines.len().saturating_sub(20)..] {
+            log.line(&format!("stderr: {}", crate::source::clean(l, 400, false)));
+        }
+        s.checks += 1;
+        s.last_check = crate::util::now_rfc3339();
+        let n = s.checks;
+        let took = format!("{:.1}s", ran.secs);
+        let prev = s.state.clone();
+        let mut broken: Option<String> = None;
+        let mut finished = false;
+        match ran.outcome {
+            o @ (Outcome::Live(_) | Outcome::Done(_)) => {
+                let (o, said_done) = match o {
+                    Outcome::Done(o) => (o, true),
+                    Outcome::Live(o) => (o, false),
+                    _ => unreachable!(),
+                };
+                let done = said_done || w.finishes(&o.state);
+                match apply(st, &w, &o, &prev, done, iv, timeout) {
+                    Ok(()) => {
+                        log.line(&format!(
+                            "check {n}: {} {} · {} ({took}){}",
+                            if done { "done" } else { "live" },
+                            o.state,
+                            o.result,
+                            if done { "; finished: the row is the board's now" } else { "" }
+                        ));
+                        if prev != o.state && !prev.is_empty() && !done {
+                            log.line(&format!("state: {prev} → {}", o.state));
+                        }
+                        let text = row_text(&w, &o);
+                        let level = |state: &str| {
+                            if state == "fail" {
+                                "error"
+                            } else if state == "ok" {
+                                "ok"
+                            } else {
+                                "info"
+                            }
+                        };
+                        let toast = if done {
+                            Some((format!("{text}: {}", o.result), level(&o.state)))
+                        } else if o.state == "fail" && prev != "fail" && !prev.is_empty() {
+                            Some((format!("{text}: {}", o.result), "error"))
+                        } else if prev == "fail" && o.state != "fail" {
+                            Some((format!("{text}: {}", o.result), level(&o.state)))
+                        } else {
+                            None
+                        };
+                        if let (Some((t, lvl)), false) = (toast, w.quiet) {
+                            let _ = crate::toast::send(st, &w.board, &t, lvl, &w.id, None, &w.by());
+                        }
+                        s.fails = 0;
+                        s.misses = 0;
+                        s.state = o.state.clone();
+                        s.result = o.result.clone();
+                        s.last_outcome = if done { "done" } else { "live" }.into();
+                        s.last_error.clear();
+                        finished = done;
+                    }
+                    Err(e) => broken = Some(e),
+                }
+            }
+            Outcome::Later => {
+                s.misses += 1;
+                s.last_outcome = "later".into();
+                log.line(&format!("check {n}: cannot tell right now (exit 11); asked again in {} ({took})", fmt_len(backoff(iv, s.misses).round())));
+            }
+            Outcome::Broken(why) => broken = Some(why),
+        }
+        if let Some(why) = broken {
+            s.fails += 1;
+            s.misses += 1;
+            s.last_outcome = "broken".into();
+            s.last_error = why.clone();
+            if s.fails >= GIVE_UP {
+                log.line(&format!("check {n}: broken: {why}; gave up after {} broken runs in a row", s.fails));
+                give_up(st, &w, &why, &prev, iv);
+            } else {
+                log.line(&format!(
+                    "check {n}: broken: {why} ({} of {GIVE_UP}); again in {} ({took})",
+                    s.fails,
+                    fmt_len(backoff(iv, s.misses).round())
+                ));
+            }
+        }
+        if finished {
+            let _ = std::fs::remove_file(status_path(st, &w.board, &w.id));
+            return;
+        }
+        s.due = next_due(crate::util::epoch_now(), iv, s.misses, &w.board, &w.id, n);
+        if let Some(e) = self.entries.get_mut(&f.key) {
+            e.due = s.due;
+        }
+        write_status(st, &w.board, &w.id, &s);
+    }
+}
+
+/// The row's text: `--text`, else the source's, else `SOURCE ARGS`.
+fn row_text(w: &Watch, o: &Output) -> String {
+    w.text.clone().filter(|t| !t.is_empty()).or_else(|| Some(o.text.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| w.label())
+}
+
+/// What a change of state carries.
+fn change(w: &Watch, o: &Output, from: &str) -> Value {
+    json!({"source": w.source, "args": w.args, "from": from, "to": o.state, "text": row_text(w, o), "result": o.result})
+}
+
+/// Write what a check said into the row, with its events, in one locked step; a finished watch
+/// leaves the registry in the same step and its row is the board's.
+fn apply(st: &Store, w: &Watch, o: &Output, prev: &str, done: bool, iv: f64, timeout: f64) -> Result<(), String> {
+    let d = st.load(&w.board)?;
+    let place = place_in(&d, w.parent.as_deref())?;
+    let fresh = Fresh {
+        as_of: st.stamp(),
+        // a finished state stays true; a live one is true for a few intervals
+        stale_after: (!done).then(|| stale_after(iv, timeout)),
+        expires_after: if done { w.keep } else { None },
+    };
+    let op = Op::Replace { block: block_for(w, o, &place, &fresh), parent: w.parent.clone() };
+    let events: Vec<(&str, Value)> = if done {
+        vec![("watch.done", change(w, o, prev))]
+    } else if !prev.is_empty() && prev != o.state {
+        vec![("watch.changed", change(w, o, prev))]
+    } else {
+        vec![]
+    };
+    st.watch_commit(
+        &w.board,
+        &w.id,
+        &w.started,
+        Some(&op),
+        |r| {
+            if done {
+                let _ = r.remove(&w.board, &w.id);
+            }
+        },
+        &events,
+    )
+}
+
+/// The source gave up: the row says so as a failure (when the board is still there), the watch
+/// stays registered as `failed` until `resume` or `rm`, and `watch.failed` is appended.
+fn give_up(st: &Store, w: &Watch, why: &str, prev: &str, iv: f64) {
+    let o = Output {
+        state: "fail".into(),
+        result: crate::source::clean(&format!("watch failed: {why}"), crate::source::CUT_RESULT, false),
+        ..Output::default()
+    };
+    let op = st.load(&w.board).ok().and_then(|d| {
+        let place = place_in(&d, w.parent.as_deref()).ok()?;
+        let fresh = Fresh { as_of: st.stamp(), stale_after: None, expires_after: None };
+        Some(Op::Replace { block: block_for(w, &o, &place, &fresh), parent: w.parent.clone() })
+    });
+    let mut v = change(w, &o, prev);
+    v["error"] = json!(why);
+    let edit = |r: &mut Registry| {
+        if let Some(x) = r.get_mut(&w.board, &w.id) {
+            x.state = "failed".into();
+            x.reason = crate::source::clean(why, crate::source::CUT_RESULT * 2, false);
+        }
+    };
+    // a row that cannot be written (its board or parent went) still fails the watch
+    let r = st.watch_commit(&w.board, &w.id, &w.started, op.as_ref(), edit, &[("watch.failed", v.clone())]);
+    if r.is_err() && op.is_some() {
+        let _ = st.watch_commit(&w.board, &w.id, &w.started, None, edit, &[("watch.failed", v)]);
+    }
+    if !w.quiet {
+        let _ = crate::toast::send(st, &w.board, &format!("{}: watch failed: {why}", row_text(w, &o)), "error", &w.id, None, &w.by());
+    }
+    let _ = iv;
+}
+
+/// The lifetime (`--for`) ran out: the watch is `expired`, its row is left to grey with its age,
+/// and `watch.expired` is appended.
+fn expire(st: &Store, w: &Watch) {
+    let s = read_status(st, &w.board, &w.id).filter(|s| s.started == w.started).unwrap_or_default();
+    let v = json!({"source": w.source, "args": w.args, "state": s.state, "result": s.result, "for": w.lifetime});
+    let edit = |r: &mut Registry| {
+        if let Some(x) = r.get_mut(&w.board, &w.id) {
+            x.state = "expired".into();
+        }
+    };
+    if st.watch_commit(&w.board, &w.id, &w.started, None, edit, &[("watch.expired", v)]).is_ok() {
+        log(st, w).line(&format!(
+            "expired after {}: no more checks (margin watch resume {} {} starts it over)",
+            fmt_len(w.lifetime.unwrap_or(0.0)),
+            w.board,
+            w.id
+        ));
+    }
 }
 
 #[cfg(test)]

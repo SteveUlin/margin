@@ -1822,6 +1822,48 @@ impl Store {
         }
     }
 
+    /// What a watched row's check commits, under one lock: the row (`op`, on the watch's own
+    /// file), then the registry change `edit` makes (a finished watch leaves it, a failed or an
+    /// expired one changes its state), then the events (by `watch:<id>`, via `watch`, about the
+    /// board, or about nothing when the board is gone). A watch that leaves the registry gives
+    /// its row back to the layout before the registry is saved, the path `owner rm` takes: a
+    /// crash between the two leaves the row in the layout under a claim still registered, which
+    /// the next write to the board settles into the watch's file again, and the watch checks
+    /// again. Nothing is applied when the watch is no longer registered as `started`, live and
+    /// unpaused (removed, paused or resumed while its check ran).
+    pub(crate) fn watch_commit(
+        &self,
+        board: &str,
+        id: &str,
+        started: &str,
+        op: Option<&Op>,
+        edit: impl FnOnce(&mut crate::watched::Registry),
+        events: &[(&str, Value)],
+    ) -> Result<(), String> {
+        let _l = self.lock().map_err(|e| e.to_string())?;
+        let mut reg = crate::watched::Registry::load_strict(&self.dir())?;
+        let w = reg
+            .get(board, id)
+            .filter(|w| w.started == started && w.live())
+            .cloned()
+            .ok_or("the watch was removed, paused or restarted while its check ran: nothing applied")?;
+        if let Some(op) = op {
+            self.watch_write_locked(board, &w.claim(), op)?;
+        }
+        let old = reg.clone();
+        edit(&mut reg);
+        if reg != old {
+            self.claims_going_locked(&old.all_claims(), &reg.all_claims())?;
+            reg.save(&self.dir())?;
+        }
+        let a = if self.exists(board) { board } else { "" };
+        let rev = if a.is_empty() { 0 } else { self.layout(a, false).map(|d| d.rev).unwrap_or(0) };
+        for (kind, value) in events {
+            self.append_event_locked(a, id, kind, value.clone(), &w.by(), "watch", rev)?;
+        }
+        Ok(())
+    }
+
     /// Delete the blocks claim `c` holds on board `a`, under the lock the caller holds, while
     /// the claim is still registered: `margin watch rm` without `--keep-row`. Settled first, so
     /// a row left in doc.json under the claim (an interrupted move) goes too.
