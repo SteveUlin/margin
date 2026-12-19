@@ -2876,13 +2876,22 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         pen.put(rx, 0, &right_s, Style::fg(if fresh { p.fg } else { p.grey1 }));
     }
     let aside = b.s("aside");
-    let aw = if aside.is_empty() { 0 } else { (width(aside) as u16).min(w / 3) };
-    let mut ax = rx.saturating_sub(aw + 2);
-    let mut text_room = ax.saturating_sub(x + 1) as usize;
-    let tcol = tone(p, b.s("text_tone"), p.fg);
     // authored text like a bullet's or a table cell's: `**bold**`, `code` and @[name] render.
     // One line cut with `…`, or wrapped in its column when the row has the focus
     let runs = markup(b.s("text"));
+    let text_w = runs.iter().map(|(s, _)| width(s)).sum::<usize>() as u16;
+    // the aside takes a third of the row, or what the text and a blank after it leave when that
+    // is more: a short text no longer cuts it. With nothing at the right edge it may also take
+    // the two blanks kept before that edge, only where it would otherwise be cut
+    let gap = if right_s.is_empty() { 0 } else { 2 };
+    let left = rx.saturating_sub(x + text_w + 1);
+    let aw = if aside.is_empty() { 0 } else { (width(aside) as u16).min((w / 3).max(left.saturating_sub(gap))) };
+    let mut ax = rx.saturating_sub(aw + 2);
+    if aw > w / 3 && ax < x + text_w + 1 {
+        ax = (x + text_w + 1).min(rx.saturating_sub(aw));
+    }
+    let mut text_room = ax.saturating_sub(x + 1) as usize;
+    let tcol = tone(p, b.s("text_tone"), p.fg);
     // focused, and the text does not fit beside the aside: the aside goes under the text, which
     // takes its room. Wrapping in what the aside left broke words four cells wide at 44 columns
     let under = full && aw > 0 && runs.iter().map(|(s, _)| width(s)).sum::<usize>() > text_room;
@@ -5511,6 +5520,25 @@ mod note_tests {
                 }
             }
         }
+    }
+
+    /// A row's aside takes what its text leaves, not a third of the row: the plan's `columns`
+    /// cell "PRs" / "2 need you" in a 20-cell column (a 44-column pane, `min` 18) drew
+    /// "PRs    2 nee…" with blanks to spare (ran 2026-12-18), and the fixture was reworded to
+    /// hide it. A long text still keeps the old split: the aside gets a third.
+    #[test]
+    fn a_rows_aside_takes_what_a_short_text_leaves() {
+        let d = dash_tests::doc(1, json!([{"type": "row", "id": "r", "glyph": "you", "text": "PRs", "aside": "2 need you"}]));
+        for w in [20u16, 21, 30] {
+            let (_, grids) = frame(&d, w, None);
+            let line = grids["r"].to_text().lines().next().unwrap().replace('\u{a0}', " ");
+            assert!(line.contains("PRs") && line.contains("2 need you"), "at {w}: text and aside whole: {line:?}");
+            assert!(line.find("2 need you").unwrap() > line.find("PRs").unwrap() + 3, "at {w}: a blank between them: {line:?}");
+        }
+        let d = dash_tests::doc(1, json!([{"type": "row", "id": "r", "glyph": "you", "text": "a text long enough to want the whole row", "aside": "2 need you"}]));
+        let (_, grids) = frame(&d, 24, None);
+        let line = grids["r"].to_text().lines().next().unwrap().replace('\u{a0}', " ");
+        assert!(line.trim_end().ends_with("2 need …"), "a long text keeps the aside at a third: {line:?}");
     }
 
     /// A step's note is one step dimmer than the text it follows: on a done or skipped step,

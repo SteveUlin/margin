@@ -261,7 +261,7 @@ that column only; a cell that expires is counted on the section around the block
 {"type": "columns", "id": "glance", "min": 18, "children": [
   {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
   {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5"},
-  {"type": "row", "id": "prs", "glyph": "you", "text": "2 reviews"},
+  {"type": "row", "id": "prs", "glyph": "you", "text": "PRs", "aside": "2 need you"},
   {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}]}
 ```
 
