@@ -3485,12 +3485,11 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
     components::question_resolved(&cx, b)
 }
 
-/// The activity the strip shows: the main session's latest, else a subagent's, plus how many
-/// subagents are active. Activity older than its freshness window is a session that went away.
-/// One toast as a box three rows tall at (x, y), `w` wide: a border in the level's colour, the
-/// glyph and text inside, the row it's about (if any) dim on the right. No countdown on show:
-/// it stays fully lit, then fades into the background over its last moments (sulin didn't like
-/// a draining edge, 2026-11-08).
+/// One toast as a box three rows tall filling `area`: a border in the level's colour (or none),
+/// the glyph and text inside, the row it's about (if any) dim on the right, and its countdown
+/// (`style`, one of `toast::COUNTDOWNS`; an error has none: it waits for a click). Every style
+/// fades into the background over its last fifth; `pen` is clipped to `area`, so nothing it
+/// draws runs past the box in a narrow pane.
 fn draw_toast(pen: &mut Pen, p: &vellum::color::Palette, t: &crate::toast::Toast, left: f32, area: Rect, style: &str, border: &str) {
     let (x, y, w) = (area.x, area.y, area.w);
     if w < 8 {
@@ -3594,6 +3593,8 @@ pub fn note_glyph(r: &str) -> &'static str {
     }
 }
 
+/// The activity the strip shows: the main session's latest, else a subagent's, plus how many
+/// subagents are active. Activity older than its freshness window is a session that went away.
 fn live_activity(acts: &[crate::store::Activity], wall: f64) -> Option<(crate::store::Activity, usize)> {
     let age = |a: &crate::store::Activity| wall - crate::util::parse_rfc3339(&a.since).unwrap_or(0.0);
     // a turn that ended stays "your turn" for an hour; a session silent mid-turn for 15 minutes is gone

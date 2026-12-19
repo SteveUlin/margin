@@ -32,7 +32,7 @@ pub struct Toast {
     /// Who sent it: an author's name, a handler's, or margin.
     #[serde(default)]
     pub by: String,
-    /// How it shows its time running out: number, dots, pie, edge or fade; empty takes the
+    /// How it shows its time running out: bar, number, dots, pie, edge or fade; empty takes the
     /// config's toast_countdown.
     #[serde(default)]
     pub countdown: String,
