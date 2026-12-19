@@ -331,6 +331,16 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
             });
         }
     }
+    // the badge registry (who.json): unread, it fails quietly, every name falling back to the
+    // hash's badge (two names can share one) and no new name being registered
+    if let Some(e) = st.who_problem() {
+        out.push(Finding {
+            what: format!(
+                "who.json does not parse, so every board of the project draws its names with hashed badges (two can share one) and no new name is registered ({e}). Mend the file, or delete it: the names then get new badges in the order the boards next load"
+            ),
+            fix: Fix::Note,
+        });
+    }
     // files margin no longer writes or reads
     old_feeds(st, &mut out);
     for d in &docs {
@@ -626,6 +636,21 @@ mod tests {
         assert_eq!(schedule(60.0, "E"), "cron: * * * * * E");
         assert_eq!(schedule(7200.0, "E"), "cron: 0 */2 * * * E");
         assert_eq!(schedule(10.0, "E"), "a loop or a systemd timer (OnUnitActiveSec=10s): while sleep 10s; do E; done");
+        std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// A who.json that does not parse makes every board draw its names with hashed badges and
+    /// registers no new one, with no word anywhere else: the doctor says so, and `--fix` leaves
+    /// the file (the person decides whether to mend it or let the names be numbered again).
+    #[test]
+    fn a_badge_registry_that_does_not_parse_is_said() {
+        let st = temp_store();
+        st.who_register(&["grace".to_string()]).unwrap();
+        assert!(!run_text(&st, false).contains("who.json"), "a registry that reads says nothing");
+        std::fs::write(st.dir().join("who.json"), "{nope").unwrap();
+        let report = run_text(&st, true);
+        assert!(report.contains("note  ") && report.contains("who.json does not parse") && report.contains("hashed badges"), "{report}");
+        assert_eq!(std::fs::read_to_string(st.dir().join("who.json")).unwrap(), "{nope", "--fix leaves it");
         std::fs::remove_dir_all(&st.home).ok();
     }
 

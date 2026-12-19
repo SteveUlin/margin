@@ -1003,6 +1003,13 @@ impl Store {
         read_json::<WhoRegistry>(&self.who_path()).names
     }
 
+    /// Why the registry cannot be read, if it is there and cannot: `who_names` reads it as empty
+    /// then, so every board draws hashed badges, and `who_register` refuses to add to it. For
+    /// `margin doctor`, the one place that says so.
+    pub fn who_problem(&self) -> Option<String> {
+        read_json_strict::<WhoRegistry>(&self.who_path()).err()
+    }
+
     /// Add the names the registry lacks, lowercased and trimmed, at its end in the order given,
     /// and return the whole list. Under the project's lock, so two panes registering at once
     /// both land; the file is written (temp and rename) only when it grew. A registry that
