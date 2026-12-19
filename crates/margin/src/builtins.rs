@@ -12,9 +12,6 @@
 //! and no network. Parameters are checked by shape first ([`check_args`]) and reach a tool only
 //! after `--` or as a flag's value, never where it could read one as an option.
 
-// The callers (`source.rs`, `margin source builtin`) arrive with the next change in the stack.
-#![allow(dead_code)]
-
 use crate::util::{parse_rfc3339, rfc3339};
 use serde_json::{Map, Value};
 
