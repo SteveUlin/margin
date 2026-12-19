@@ -12,7 +12,7 @@ result-*
 __pycache__/
 *.pyc
 
-# machine-local Claude Code settings (absolute paths); hooks/settings.example.json is the template
+# machine-local Claude Code settings (absolute paths)
 .claude/
 
 # scratch files
