@@ -2072,15 +2072,24 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let state = b.s("state");
             // focused: the command and its result wrap, each in its own column
             let full = in_full(cx, b);
-            let cmd = fit_lines(b.s("text"), status_text_width(w, ind), full);
-            let cmd_w = cmd.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
-            let rx = status_result_x(w, ind, cmd_w);
-            let res_cut = width(b.s("result")) > 14;
+            let mut cmd = fit_lines(b.s("text"), status_text_width(w, ind), full);
+            let cmd_w = |cmd: &[String]| cmd.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
+            let mut rx = status_result_x(w, ind, cmd_w(&cmd));
+            let rw = width(b.s("result"));
+            // a status exists to show its result: under 4 cells of room the command gives its
+            // cells to it first, keeping two of its own (a letter and the `…`)
+            if (w.saturating_sub(rx + 1) as usize) < rw.min(4) {
+                let tw = w.saturating_sub(ind + TX + 2 + 1 + rw.min(14) as u16).max(2);
+                cmd = fit_lines(b.s("text"), tw as usize, full);
+                rx = ind + TX + cmd_w(&cmd) + 2;
+            }
+            let res_cut = rw > 14;
             let tok_w = if cx.mouse || b.opt("target").is_none() { 0 } else { width(&short("open", &b.id, None)) as u16 + 2 };
             let res = if full && res_cut {
                 wrap(b.s("result"), w.saturating_sub(rx + 1 + tok_w).max(1) as usize)
             } else {
-                vec![truncate(b.s("result"), 14).into_owned()]
+                // cut to the room it has, so a cut result ends in `…` instead of at the edge
+                vec![truncate(b.s("result"), 14.min(w.saturating_sub(rx + 1) as usize)).into_owned()]
             };
             let mut g = Grid::new(w, cmd.len().max(res.len()).max(1) as u16);
             let a = g.area();
@@ -5481,6 +5490,27 @@ mod note_tests {
         let rx = s[..s.find("412 passed").unwrap()].chars().count();
         assert_eq!(first_bar("bare"), rx, "no result: the sparkline starts at the result column:\n{text}");
         assert_eq!(first_bar("res"), rx + "p99 80ms".len() + 2, "with a result: two cells after it:\n{text}");
+    }
+
+    /// A status's result is cut to the room it has, ending in `…`, never clipped at the grid's
+    /// edge: in a `columns` cell at 44 columns, stale, "exit 2" read "exit" (ran 2026-12-18).
+    /// Under 4 cells of room the command gives its cells to the result first. The stale reserve
+    /// only narrows the width the row is drawn at, so widths 12 to 20 cover it.
+    #[test]
+    fn a_status_result_is_whole_or_ends_in_an_ellipsis() {
+        for text in ["soak", "a soak test with a long name"] {
+            let d = dash_tests::doc(1, json!([{"type": "status", "id": "s", "text": text, "state": "fail", "result": "exit 2"}]));
+            for w in 12..=20u16 {
+                let (_, grids) = frame(&d, w, None);
+                let line = grids["s"].to_text().lines().next().unwrap().replace('\u{a0}', " ");
+                let line = line.trim_end();
+                let cut = (1..6).any(|k| line.ends_with(&format!(" {}…", &"exit 2"[..k])));
+                assert!(line.ends_with(" exit 2") || cut, "{text:?} at {w}: the result is whole or ends in …: {line:?}");
+                if w >= 18 {
+                    assert!(line.contains("exit 2"), "{text:?} at {w}: room for it whole: {line:?}");
+                }
+            }
+        }
     }
 
     /// A step's note is one step dimmer than the text it follows: on a done or skipped step,
