@@ -1,6 +1,6 @@
 ---
 name: margin
-description: Keep the state of the work in a margin pane beside the chat (Zellij, or any terminal): a plan ticked as you go, questions {{user}} answers with a click or by typing into the card, assumptions they can strike, long-form to review, and standing boards that scripts keep current without you. Invoke when {{user}} asks for margin or for something tracked or kept live beside the chat ("start a margin", "track this", "keep a plan up", "watch the agents"), and whenever a hook line starting `margin:` says a pane is linked to this session or reports what they did in it. On a long task you may offer it once in one line; never start a pane or register a handler unasked.
+description: Keep the state of the work in a margin pane beside the chat (Zellij, or any terminal): a plan ticked as you go, questions {{user}} answers with a click or by typing into the card, assumptions they can strike, long-form to review, and standing boards and watched rows that stay current without you. Invoke when {{user}} asks for margin or for something tracked or kept live beside the chat ("start a margin", "track this", "keep a plan up", "watch the agents"), and whenever a hook line starting `margin:` says a pane is linked to this session or reports what they did in it. On a long task you may offer it once in one line; never start a pane or register a handler or source unasked.
 ---
 
 # margin: the state beside the chat
@@ -50,7 +50,6 @@ One shape for every plan pane, top to bottom, under one pinned `purpose` line (`
 ## The turn loop
 
 ```fish
-margin ls                                  # this project's boards (they outlive sessions)
 margin new plan <<'EOF'                    # create: the only command that makes a board
 {"title": "fix the flake", "purpose": "CI green: the flaky test passes 200 runs", "blocks": [
   {"type": "section", "id": "now", "title": "Now", "children": [
@@ -67,17 +66,16 @@ margin ask plan Q1 "Seed from what?" test-name run-id --suggest test-name --why 
 margin add plan ask claim A1 "CI runs the tests in one process"
 # they picked test-name and left A1 standing: fold both in, remove the cards and the empty section
 margin set plan t2 text="Seed the RNG from the test name" && margin rm plan ask
-margin add plan - section rules title="Rules in force"
-margin add plan rules bullet r1 "1. **Seeds** come from the test name, never the clock"
+margin add plan - section rules title="Rules in force" && margin add plan rules bullet r1 "1. **Seeds** come from the test name, never the clock"
 margin set plan r1 text="1. **Seeds** come from the test name and the shard"    # a rule changed: in place
 margin set plan t2 status=done && margin rm plan t1 && margin rm plan t2        # finished steps leave
-margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm plan next
-margin show plan                           # the pane as text, with {{user}}'s decisions merged in
+margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm plan next && margin show plan   # the pane as text, with {{user}}'s decisions merged in
 ```
 
-1. **One pane per chat.** If a hook line names your pane, use it. Else `margin new` the shape and
-   `margin open <board>` once (outside Zellij it prints a `margin view …` line for {{user}} to
-   run). After that, change the pane or add a tab to it; never open a second one for a new topic.
+1. **One pane per chat.** If a hook line names your pane, use it (`margin ls` lists the project's
+   boards). Else `margin new` the shape and `margin open <board>` once (outside Zellij it prints a
+   `margin view …` line for {{user}} to run). After that, change the pane or add a tab to it; never
+   open a second one for a new topic.
 2. **Each turn begins with the hook's lines.** `margin: your pane is <board> · doing … · N open`
    names the pane linked to your session (`margin claude link <board>` switches it); the other `margin:`
    lines are what {{user}} did in the pane: treat them as their own input.
@@ -103,8 +101,7 @@ margin show plan                           # the pane as text, with {{user}}'s d
   answer waits. The answer arrives as a `margin:` line: fold it into the content it affects and remove
   the card. You decide everything else; a decision that keeps governing the work becomes a bullet in
   Rules in force. **Why:** a dialog takes over the chat; a card waits until they're ready (2026-11-08).
-- **"Talk about this" means talk.** It reaches you as "{{user}} wants to talk about Q1 …": raise
-  the question in chat (the tradeoff, what would change your suggestion) and leave the card open.
+- **"Talk about this" means talk** ("{{user}} wants to talk about Q1 …"): raise the question and what would change your suggestion in chat; leave the card open.
 - **State an assumption as a `claim` when being wrong would change your plan.** Clicking a claim
   strikes it. On a strike: re-check, re-plan any step listed as resting on it, then
   `margin set <board> <id> ack "…"`. A claim that has held and no longer matters is removed.
@@ -124,8 +121,11 @@ margin show plan                           # the pane as text, with {{user}}'s d
 - **Brief subagents for the pane**: "Before each phase of the work, write one short sentence
   saying what you're about to do (not which tool)." Give an implementation or review subagent a
   section (`ag-<name>`, todo ids under `ag-<name>-`); remove it once its result is folded in.
-- **Owned ids are read-only**: a write into rows a handler or an outside owner keeps fails with
-  "belongs to …"; ask before removing the owner. **Don't poll what an event could refresh.**
+- **A row can keep itself current.** To follow a CI run, a PR, a unit or a file, add one row:
+  `margin watch add <board> <id> <source> <args…>` (`margin source ls` lists the kinds). The
+  daemon checks it: never poll it or re-write it each turn, and never `margin source add` unasked.
+- **Owned ids are read-only**: a write into rows a handler, an outside owner or a watch keeps
+  fails with "belongs to …"; ask before removing the owner. **Don't poll what an event could refresh.**
 - **A standing dashboard is not a plan pane.** For a board that stays up and shows outside state
   (reviews, services), read `margin help dashboards` and start from `margin example`. Its rows
   come from a handler run for a refresh event that cron emits; a key on a row is an event too,
