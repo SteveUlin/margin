@@ -7959,9 +7959,31 @@ mod tests {
         assert_eq!(sym_at(&f.grid, left, bottom), "╰");
     }
 
+    /// `v`'s blocks with every cell of a `columns` block that `blank` names replaced by an empty
+    /// row under the same id: the cell stays, in its place among the cells, and stays focusable.
+    fn blank_cells(v: &mut serde_json::Value, blank: &dyn Fn(&str) -> bool) {
+        for key in ["blocks", "children"] {
+            let is_cols = v.get("type").and_then(|t| t.as_str()) == Some("columns");
+            if let Some(kids) = v.get_mut(key).and_then(|k| k.as_array_mut()) {
+                for k in kids.iter_mut() {
+                    let id = k["id"].as_str().unwrap_or("").to_string();
+                    if is_cols && blank(&id) {
+                        *k = json!({"type": "row", "id": id, "text": ""});
+                    } else {
+                        blank_cells(k, blank);
+                    }
+                }
+            }
+        }
+    }
+
     /// The guarantees over random boards with `columns` at pane widths 20 to 140: no panic, no
     /// two items paint one cell (items that share rows have disjoint columns), the list is as
-    /// tall as its lowest end, and the two cells between columns hold nothing.
+    /// tall as its lowest end, and the two cells between columns hold nothing. And one column
+    /// never paints the other, cell by cell: the board drawn again with every right cell
+    /// emptied shows each left item exactly as before, and the left track beside a taller right
+    /// cell holds only ground (and the sides of the boxes around the block); the same for the
+    /// right column with the left cells emptied.
     #[test]
     fn fuzz_columns_never_overlap_and_the_list_ends_at_the_lowest_end() {
         let p = &EVERFOREST;
@@ -7971,7 +7993,18 @@ mod tests {
             (seed >> 33) % n.max(1)
         };
         let mut paired = 0;
-        let words = ["ok", "deploy", "a much longer line of text that runs on", "CI", "fold: shooting folded sections"];
+        let mut compared = 0;
+        // tall, so most boards fit whole and the side-emptied drawings compare most of them;
+        // rows off the view in either drawing are skipped
+        const H: u16 = 240;
+        let words = [
+            "ok",
+            "deploy",
+            "a much longer line of text that runs on",
+            "CI",
+            "fold: shooting folded sections",
+            "幅の広い文字の行 with wide glyphs 漢字",
+        ];
         for case in 0..300 {
             let id = std::cell::Cell::new(0);
             let next = |pre: &str| {
@@ -7980,8 +8013,12 @@ mod tests {
             };
             let leaf = |rnd: &mut dyn FnMut(u64) -> u64| -> serde_json::Value {
                 let t = words[rnd(words.len() as u64) as usize];
-                match rnd(5) {
+                match rnd(6) {
                     0 => json!({"type": "status", "id": next("s"), "text": t, "state": "pass", "result": "412 ok"}),
+                    // stale: as of 7 minutes before the wall clock, stale after 5
+                    5 => {
+                        json!({"type": "status", "id": next("s"), "text": t, "state": "running", "as_of": "2026-12-01T10:00:00Z", "stale_after": "5m"})
+                    }
                     1 => json!({"type": "todo", "id": next("t"), "text": t}),
                     2 => json!({"type": "text", "id": next("x"), "text": t}),
                     3 => {
@@ -8009,13 +8046,16 @@ mod tests {
                 });
                 blocks.push(leaf(&mut rnd));
             }
-            let doc = cols_doc(json!({"id": "f", "rev": 1, "title": "f", "blocks": blocks}));
+            let board = json!({"id": "f", "rev": 1, "title": "f", "blocks": blocks});
+            let doc = cols_doc(board.clone());
             let w = 20 + rnd(121) as u16;
             let mut sc = Scene::new(&Config::default());
-            let mut f = cols_frame(&mut sc, &doc, &View::default(), 0.0, w, 60);
+            let mut f = cols_frame(&mut sc, &doc, &View::default(), 0.0, w, H);
+            let mut now = 0.0;
             for k in 0..rnd(4) {
                 sc.move_focus(1 + rnd(3) as i32);
-                f = cols_frame(&mut sc, &doc, &View::default(), 1.0 + k as f64, w, 60);
+                now = 1.0 + k as f64;
+                f = cols_frame(&mut sc, &doc, &View::default(), now, w, H);
             }
             let iw = sc.list_w.saturating_sub(2);
             let span = |id: &str| sc.tracks.get(id).copied().unwrap_or((0, iw));
@@ -8057,8 +8097,84 @@ mod tests {
                     }
                 }
             }
+            let seen = |s: &Scene, y: i32| y >= s.view_top as i32 && y < (s.view_top + s.view_h) as i32;
+
+            // one column never paints the other: keep side `keep`, empty the other side's cells
+            let cell_of = |id: &str| sc.cells.get(id).filter(|_| sc.tracks.contains_key(id)).map(|c| (c.col.clone(), c.idx));
+            let screen = |s: &Scene, id: &str| s.view_top as i32 + s.item_pos[id].0 - s.scroll;
+            for keep in 0..2 {
+                let gone = |id: &str| sc.cells.get(id).is_some_and(|c| c.root && c.idx % 2 != keep) && sc.tracks.contains_key(id);
+                let mut v = board.clone();
+                blank_cells(&mut v, &gone);
+                // the focus where it was, or on the emptied cell that held it
+                let focus = sc.focus.as_ref().map(|fid| match cell_of(fid) {
+                    Some((col, idx)) if idx % 2 != keep => {
+                        sc.cells.iter().find(|(_, c)| c.root && c.col == col && c.idx == idx).map(|(id, _)| id.clone()).unwrap()
+                    }
+                    _ => fid.clone(),
+                });
+                let vdoc = cols_doc(v);
+                let mut sv = Scene::new(&Config::default());
+                sv.focus = focus;
+                let fv = cols_frame(&mut sv, &vdoc, &View::default(), now, w, H);
+                assert_eq!(sv.list_w, sc.list_w, "case {case} pane {w} keep {keep}: the list kept its width");
+                let both = |e: &str| {
+                    format!("case {case} pane {w} keep {keep}: {e}\nthe board:\n{}\nits other side emptied:\n{}", f.grid.to_text(), fv.grid.to_text())
+                };
+                // each kept item, cell for cell in its track
+                for (id, _) in sc.item_pos.iter().filter(|(id, (_, h))| *h > 0 && cell_of(id).is_some_and(|(_, i)| i % 2 == keep)) {
+                    let (from, to) = sc.tracks[id];
+                    let Some(&(_, hv)) = sv.item_pos.get(id) else { panic!("{}", both(&format!("{id} went missing"))) };
+                    assert_eq!((hv, sv.tracks.get(id)), (sc.item_pos[id].1, Some(&(from, to))), "{}", both(&format!("{id}'s height and track")));
+                    let (ya, yv) = (screen(&sc, id), screen(&sv, id));
+                    for r in (0..hv as i32).filter(|r| seen(&sc, ya + r) && seen(&sv, yv + r)) {
+                        for x in 1 + from..1 + to {
+                            let (a, b) = (f.grid.get(x, (ya + r) as u16), fv.grid.get(x, (yv + r) as u16));
+                            assert!(a == b, "{}", both(&format!("{id} differs at {x},{} (row {r}): {a:?} against {b:?}", ya + r)));
+                            compared += 1;
+                        }
+                    }
+                }
+                // beside a taller cell on the other side: ground, but for the sides of the boxes
+                // around the block
+                let mut rows: HashMap<(String, usize), Vec<i32>> = HashMap::new();
+                for (id, &(y, h)) in sc.item_pos.iter() {
+                    if let Some(c) = cell_of(id) {
+                        rows.entry(c).or_default().extend(y..y + h as i32);
+                    }
+                }
+                for ((col, idx), ys) in rows.iter().filter(|((_, i), _)| i % 2 == keep) {
+                    let Some(other) = rows.get(&(col.clone(), idx ^ 1)) else { continue };
+                    let root = sc
+                        .cells
+                        .iter()
+                        .find(|(id, c)| c.root && &c.col == col && c.idx == *idx && sc.tracks.contains_key(*id))
+                        .map(|(id, c)| (id, c.depth))
+                        .unwrap();
+                    let (from, to) = sc.tracks[root.0];
+                    let chain = sc.boxes.get(root.0).map(|c| c.as_slice()).unwrap_or(&[]);
+                    let k = chain.iter().position(|(_, d)| *d >= root.1).unwrap_or(chain.len());
+                    let sides: Vec<u16> = box_place(&chain[..k], sc.list_w.saturating_sub(2)).3.iter().flat_map(|(_, l, r)| [*l, *r]).collect();
+                    for y in other.iter().filter(|y| !ys.contains(y)) {
+                        let sy = sc.view_top as i32 + y - sc.scroll;
+                        if !seen(&sc, sy) {
+                            continue;
+                        }
+                        for x in (from..to).filter(|x| !sides.contains(x)) {
+                            let c = f.grid.get(1 + x, sy as u16).unwrap();
+                            assert!(
+                                c.sym.as_str(&mut [0; 4]) == " " && c.style.bg == Some(p.bg0),
+                                "{}",
+                                both(&format!("the cell beside {col}'s cell {} at {},{sy} is not ground: {c:?}", idx ^ 1, 1 + x))
+                            );
+                            compared += 1;
+                        }
+                    }
+                }
+            }
         }
         assert!(paired > 500, "the boards paired: {paired} items in columns");
+        assert!(compared > 50_000, "cells compared with a side emptied: {compared}");
     }
 
     /// Two cards as the cells of a `columns` block: each a closed box in its own column, its
