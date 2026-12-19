@@ -189,7 +189,7 @@ pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[
     (
         "expires",
         Ty::Text,
-        "RFC 3339: past it the pane draws neither the block nor its children, and its section says +N expired; the board keeps it (rm removes it)",
+        "RFC 3339: past it the pane draws neither the block nor its children, and its section (or the status bar, with none around it) says +N expired; the board keeps it (rm removes it)",
     ),
     (
         "as_of",
@@ -1129,7 +1129,9 @@ pub fn expires_at(b: &Block) -> Option<f64> {
 /// The board as the pane draws it at `wall`: every block whose `expires` is at or before `wall`
 /// left out, with its children. `None` when nothing has expired, so the caller draws the board
 /// it has without copying it. With the copy comes, by parent id, how many children each block
-/// lost (what a section's header counts as "+N expired"). The store's board is never touched:
+/// lost (what a section's header counts as "+N expired"); under the empty id, those lost with
+/// no block around them to count them (the board's own blocks, and a top-level `columns`
+/// block's cells: the status bar's "+N expired"). The store's board is never touched:
 /// the writer owns its data, and a block that expired is still there to `set` or `rm`.
 pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<String, usize>)> {
     // an `expires_after` needs the `as_of` around the block, so what goes is decided on the
@@ -1149,7 +1151,7 @@ pub fn unexpired(d: &Doc, wall: f64) -> Option<(Doc, std::collections::HashMap<S
     fn prune(bs: &mut Vec<Block>, gone: &dyn Fn(&Block) -> bool, parent: &str, lost: &mut std::collections::HashMap<String, usize>) {
         let before = bs.len();
         bs.retain(|b| !gone(b));
-        if bs.len() < before && !parent.is_empty() {
+        if bs.len() < before {
             *lost.entry(parent.to_string()).or_default() += before - bs.len();
         }
         for b in bs.iter_mut() {

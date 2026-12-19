@@ -211,7 +211,8 @@ you grey dim fg`.
 **A block can carry its own lifetime: `expires`**, an RFC 3339 time, on any kind. Past it the
 pane and `margin render` draw neither the block nor its children, and a section that lost
 children says so after its note, `+2 expired` in grey (a section whose rows all expired still
-draws its header with the count, so the reader sees something was there). The block stays in
+draws its header with the count, so the reader sees something was there; a block with no
+section around it is counted in the status bar, `+1 expired`). The block stays in
 the board: `margin set` it again or `margin rm` it. The pane redraws at the next expiry with no
 key pressed. Use it on a status page whose rows are only true for a while (a deploy in
 progress, an incident, a host's last check), so stale ones clear themselves:

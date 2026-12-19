@@ -33,7 +33,8 @@ handler, a script following the log, or a session's hooks can act on.
   numbers that change often (`margin data add`, `margin data append`): a plot or a table bound
   to it by name reads it when the pane draws, so a live plot needs no write to the board.
   A block with `expires` (an RFC 3339 time) stops being drawn once it passes, and its section
-  counts it (`+1 expired`), so a status page clears what is no longer true by itself. A block
+  counts it (`+1 expired`; the status bar does for a block with no section around it), so a
+  status page clears what is no longer true by itself. A block
   with `as_of` (when it was last known true, or `now`) and `stale_after` (a length) turns grey,
   one line and aged (`◷ 47m`) once that length has passed, and a section of nothing but stale
   blocks folds to one row; `expires_after` clears it a length after `as_of`. A writer that may

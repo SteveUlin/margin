@@ -2694,6 +2694,11 @@ impl Scene {
         if stale_n > 0 {
             nuggets.push((format!("◷ {stale_n} stale"), Rgb::hex("#4a4a48")));
         }
+        // the blocks that expired with no section around them to say so (doc.rs `unexpired`
+        // counts them under the empty id): gone, but not silently
+        if let Some(n) = self.expired.get("") {
+            nuggets.push((format!("+{n} expired"), Rgb::hex("#4a4a48")));
+        }
         // only on a board a consumer's session keeps: a dashboard nobody is linked to has no
         // one to be current
         if self.linked {
@@ -6634,6 +6639,33 @@ mod tests {
         assert!(line(&t, "Hosts").contains("+2 expired"), "{t}");
         let t = frame_at(&mut sc, &doc, 171.0, 10071.0, false).grid.to_text();
         assert!(!t.contains("web1 deploying"), "{t}");
+    }
+
+    /// A block that expires with no section around it leaves a trace: the status bar says `+N
+    /// expired` (the board's top-level blocks, and the cells of a top-level `columns` block, which
+    /// have no header to count them), absent while none has. A block that expired inside a
+    /// section is its header's to count, not the bar's. (Review 2026-12-18, finding 12: a
+    /// board whose only section expired drew an empty list and nothing else.)
+    #[test]
+    fn a_top_level_block_that_expires_is_counted_in_the_status_bar() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "1970-01-01T00:00:00Z", "blocks": [
+            {"type": "section", "id": "ag", "title": "agent a", "expires": "1970-01-01T02:00:00Z", "children": [
+                {"type": "row", "id": "a1", "text": "step 9 of 9"}]},
+            {"type": "row", "id": "r", "text": "a loose row", "expires": "1970-01-01T02:10:00Z"},
+            {"type": "columns", "id": "cols", "children": [
+                {"type": "row", "id": "c1", "text": "a cell", "expires": "1970-01-01T02:20:00Z"},
+                {"type": "row", "id": "c2", "text": "a cell that stays"}]},
+            {"type": "section", "id": "s", "title": "Kept", "children": [
+                {"type": "row", "id": "s1", "text": "gone inside", "expires": "1970-01-01T02:20:00Z"},
+                {"type": "row", "id": "s2", "text": "stays inside"}]}]}))
+        .unwrap();
+        let bar =
+            |wall: f64| frame_at(&mut Scene::new(&Config::default()), &doc, 0.0, wall, false).grid.to_text().lines().last().unwrap().to_string();
+        assert!(!bar(3600.0).contains("expired"), "nothing has expired yet: {}", bar(3600.0));
+        assert!(bar(7300.0).contains("+1 expired"), "the section with nothing around it: {}", bar(7300.0));
+        let t = frame_at(&mut Scene::new(&Config::default()), &doc, 0.0, 10000.0, false).grid.to_text();
+        assert!(t.lines().last().unwrap().contains("+3 expired"), "the section, the row and the cell; not s1:\n{t}");
+        assert!(row_of(&t, "Kept").1.contains("+1 expired"), "s1 is its section's to count:\n{t}");
     }
 
     /// The focus on a block when it expires moves on as it does when a block is removed: to the

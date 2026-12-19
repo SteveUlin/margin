@@ -10,6 +10,7 @@
     ]},
     {"type": "section", "id": "incidents", "title": "Incidents", "variant": "card", "children": [
       {"type": "row", "id": "inc1", "glyph": "fail", "text": "checkout 502s", "aside": "resolved 09:58", "expires": "2026-12-01T10:05:00Z"}
-    ]}
+    ]},
+    {"type": "row", "id": "maint", "glyph": "idle", "text": "maintenance window on db1", "aside": "until 10:03", "expires": "2026-12-01T10:03:00Z"}
   ]
 }
