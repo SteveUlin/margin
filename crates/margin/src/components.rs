@@ -4638,6 +4638,55 @@ mod dash_tests {
         assert!(text.contains(" util.rs:41 ") || text.contains(" src/util.rs:41 "), "{text}");
     }
 
+    /// A progress row counting a section's steps draws one thin segment a step, the done ones
+    /// green and the rest faint, a blank between, then `2/8` and no percent; past 24 steps it
+    /// is the bar with its percent. At any width it stays one row and never panics.
+    #[test]
+    fn counted_progress_is_a_segment_a_step_and_the_count() {
+        let p = &EVERFOREST;
+        let steps = |n: usize, done: usize| {
+            let todos: Vec<serde_json::Value> = (0..n)
+                .map(|i| json!({"type": "todo", "id": format!("t{i}"), "text": "x", "status": if i < done { "done" } else { "todo" }}))
+                .collect();
+            doc(
+                1,
+                json!([{"type": "section", "id": "s", "title": "Steps", "children": todos}, {"type": "progress", "id": "p", "of": "s", "label": "steps"}]),
+            )
+        };
+        let (text, dr) = render_at(&steps(8, 2), 46, false, 0.0);
+        let g = dr["p"].grid.as_ref().unwrap();
+        let line: Vec<char> = g.to_text().lines().next().unwrap().chars().collect();
+        let s: String = line.iter().collect();
+        assert!(s.trim_end().ends_with("2/8") && !s.contains('%'), "{text}");
+        let runs: Vec<(usize, usize)> = {
+            let mut v = Vec::new();
+            let mut x = 0;
+            while x < line.len() {
+                if line[x] == '━' {
+                    let start = x;
+                    while x < line.len() && line[x] == '━' {
+                        x += 1;
+                    }
+                    v.push((start, x - start));
+                } else {
+                    x += 1;
+                }
+            }
+            v
+        };
+        assert_eq!(runs.len(), 8, "a segment a step: {s:?}");
+        assert!(runs.windows(2).all(|r| r[1].0 == r[0].0 + r[0].1 + 1 && r[1].1 == r[0].1), "equal segments a blank apart: {s:?}");
+        let ink = |i: usize| g.get(runs[i].0 as u16, 0).unwrap().style.fg;
+        assert_eq!((ink(0), ink(1), ink(2), ink(7)), (Some(p.green), Some(p.green), Some(p.bg3), Some(p.bg3)));
+        let (text, dr) = render_at(&steps(30, 3), 46, false, 0.0);
+        let l = dr["p"].grid.as_ref().unwrap().to_text();
+        assert!(l.contains("3/30") && l.contains("10%") && !l.contains('━'), "past 24 steps, the bar:\n{text}");
+        for w in 1..60 {
+            let (_, dr) = render_at(&steps(8, 8), w, false, 0.0);
+            assert_eq!(dr["p"].grid.as_ref().map_or(1, |g| g.h), 1, "width {w}");
+        }
+    }
+
     /// A section's count is a plain grey number one cell after its title, on the row's ground:
     /// no chip and no caps (a chip beside every header read as a second title).
     #[test]

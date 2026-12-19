@@ -23,6 +23,9 @@ fn grid_w(cx: &Ctx) -> u16 {
     cx.area.x + cx.area.w + 1
 }
 
+/// The most steps a counted progress row draws as segments, one a step.
+const SEGMENTS_MAX: usize = 24;
+
 /// A bar: a section's done todos (`of`), or a value from 0 to 1.
 pub(super) struct Progress;
 
@@ -41,6 +44,20 @@ impl Kind for Progress {
             x = pen.put(x, y, label, Style::fg(p.grey1)) + 1;
         }
         let tail = if total > 0 { format!("{done}/{total}") } else { String::new() };
+        // counted steps: one thin segment a step, done in green and the rest faint, and the count
+        // beside them (with a percent too it said the same thing twice). Past SEGMENTS_MAX steps a
+        // segment would be under a cell, and the bar below takes over
+        if total > 0 && total <= SEGMENTS_MAX {
+            let room = w.saturating_sub(x + width(&tail) as u16 + 3);
+            let seg = ((room + 1) / total as u16).saturating_sub(1).clamp(1, 6);
+            let mut sx = x;
+            for i in 0..total {
+                let c = if i < done { p.green } else { p.bg3 };
+                sx = pen.put(sx, y, &"━".repeat(seg as usize), Style::fg(c)) + 1;
+            }
+            pen.put(sx + 1, y, &tail, Style::fg(if done >= total { p.green } else { p.fg }).bold());
+            return Drawn::default();
+        }
         let pct = format!("{:>3}%", (target * 100.0).round() as i32);
         let bw = w.saturating_sub(x + width(&tail) as u16 + width(&pct) as u16 + 5);
         parts::progress_bar(&mut pen.on(p.bg2), x, y, bw, v, parts::Ramp { from: p.green, to: p.aqua });
