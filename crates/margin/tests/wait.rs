@@ -157,6 +157,22 @@ fn since_finds_an_event_already_in_the_log_and_without_it_only_new_ones_count() 
     assert_eq!((code, out.as_str()), (124, ""), "without --since the event before it started is not taken");
 }
 
+/// `--since` takes what `events --since` takes: a length back or a time finds an event that
+/// recent already in the log, and one from before then is passed over.
+#[test]
+fn since_a_length_or_a_time_finds_an_event_that_recent() {
+    let t = Tmp::new("since-at");
+    t.board("plan");
+    let seq = t.emit("x.done", "plan", "ci");
+    let (code, out, err) = finish(t.spawn(&["x.done", "--board", "plan", "--since", "1h", "--timeout", "20s"]), 20);
+    assert_eq!((code, one_event(&out)["seq"].as_u64()), (0, Some(seq)), "{err}");
+    let (code, out, err) = finish(t.spawn(&["x.done", "--since", "2026-01-01T00:00:00Z", "--timeout", "20s"]), 20);
+    assert_eq!((code, one_event(&out)["seq"].as_u64()), (0, Some(seq)), "{err}");
+    let (code, out, err) = finish(t.spawn(&["x.done", "--since", "2999-01-01T00:00:00Z", "--timeout", "1s"]), 20);
+    assert_eq!((code, out.as_str()), (124, ""), "an event from before the time is not taken: {err}");
+    assert!(err.contains("since 2999-01-01T00:00:00Z"), "{err}");
+}
+
 /// Other boards, other ids and other names are passed over; the first match in log order wins.
 #[test]
 fn it_ignores_other_boards_ids_and_names() {

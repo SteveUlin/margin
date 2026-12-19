@@ -723,6 +723,11 @@ fn events_reads_by_name_and_through_a_named_cursor() {
     assert_eq!(kinds(&run(&["events", "--name", "a.*", "--json"]).1), ["1:a.one", "3:a.two"]);
     assert_eq!(kinds(&run(&["events", "--name", "*.one", "--since", "1", "--json"]).1), ["2:b.one"]);
     assert_eq!(kinds(&run(&["events", "--kind", "b.one", "--json"]).1), ["2:b.one"]);
+    // --since a length back or a time: what is that recent, with the other filters
+    assert_eq!(kinds(&run(&["events", "--name", "a.*", "--since", "1h", "--json"]).1), ["1:a.one", "3:a.two"]);
+    assert_eq!(kinds(&run(&["events", "--all", "--since", "2026-01-01T00:00:00Z", "--json"]).1).len(), 3);
+    assert!(run(&["events", "--all", "--since", "2999-01-01T00:00:00Z", "--json"]).1.is_empty());
+    assert!(run(&["events", "--all", "--since", "0s", "--json"]).1.is_empty(), "0s back is now: nothing yet");
     // a new cursor starts at the end: nothing of the history
     let (ok, out, _) = run(&["events", "--cursor", "mine", "--json"]);
     assert!(ok && out.is_empty(), "{out}");

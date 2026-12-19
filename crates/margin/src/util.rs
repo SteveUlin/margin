@@ -123,6 +123,34 @@ pub fn parse_duration(s: &str) -> Option<f64> {
     )
 }
 
+/// Where `margin events --since` starts reading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Since {
+    /// After this seq.
+    Seq(u64),
+    /// From this time on, epoch seconds.
+    At(f64),
+}
+
+/// `--since`: a whole number is a seq (`42`); a length with its unit is that long back from
+/// `now` (`10m`, `2h`, `1d`); an RFC 3339 time is itself. A bare number stays a seq, so a
+/// length needs its unit: `5` and `5s` mean different things.
+pub fn parse_since(s: &str, now: f64) -> Result<Since, String> {
+    let s = s.trim();
+    if let Ok(n) = s.parse::<u64>() {
+        return Ok(Since::Seq(n));
+    }
+    if let Some(t) = parse_rfc3339(s) {
+        return Ok(Since::At(t));
+    }
+    if s.ends_with(|c: char| c.is_ascii_alphabetic()) {
+        if let Some(d) = parse_duration(s).filter(|d| d.is_finite() && *d >= 0.0) {
+            return Ok(Since::At(now - d));
+        }
+    }
+    Err(format!("bad --since {s:?}: an event seq (42), a length back from now (10m, 2h, 1d) or a time (2026-12-19T08:00:00Z)"))
+}
+
 /// `/home/me/project` → `home-me-project`.
 pub fn slug(path: &str) -> String {
     let s: String = path.trim_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' { c } else { '-' }).collect();
@@ -212,6 +240,20 @@ pub fn v1() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn since_is_a_seq_a_length_back_or_a_time() {
+        let now = 1_797_000_000.0;
+        assert_eq!(parse_since("42", now), Ok(Since::Seq(42)));
+        assert_eq!(parse_since("0", now), Ok(Since::Seq(0)));
+        assert_eq!(parse_since("10m", now), Ok(Since::At(now - 600.0)));
+        assert_eq!(parse_since("1d", now), Ok(Since::At(now - 86400.0)));
+        assert_eq!(parse_since("2026-12-11T14:40:00Z", now), Ok(Since::At(now)));
+        for bad in ["", "-1", "1.5", "10x", "m", "-5m", "yesterday", "NaNs"] {
+            let e = parse_since(bad, now).expect_err(bad);
+            assert!(e.contains("seq") && e.contains("10m") && e.contains("T08:00:00Z"), "{bad}: {e}");
+        }
+    }
+
     #[test]
     fn edit_distance_counts_single_character_edits() {
         for (a, b, d) in

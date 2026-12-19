@@ -46,9 +46,9 @@ boards: creating and changing are different commands, for a board and inside one
   margin show <board> [<id>] [--json]    margin ls [--json]    margin gc    margin doctor [--fix]
 
 events (what the person does in the pane, and anything a program appends):
-  margin events [--since N | --cursor NAME [--no-commit]] [--name GLOB] [--follow] [--json]   the event log
+  margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--follow] [--json]   the event log
   margin events --seq                                               the log's last seq
-  margin wait <pattern>... [--board B] [--id ID] [--since SEQ] [--timeout 1h|never]   block until such an
+  margin wait <pattern>... [--board B] [--id ID] [--since N|10m|TIME] [--timeout 1h|never]   block until such an
                                 event is in the log, print it, exit 0 (124: timed out); run it in the background
   margin emit <name> [JSON|-] [--board B] [--id ID]                 append a named event (prints its seq)
   margin act <board> <id> <action> [VALUE]                          what an action's key does, from the CLI
@@ -223,7 +223,7 @@ const PIN_HELP: &str = "margin pin [--show]
   margin doctor lists the running panes and daemons and whether each runs the pin
 ";
 
-const EVENTS_HELP: &str = "margin events [--since N | --cursor NAME [--no-commit]] [--name GLOB] [--kind K] [--board B]
+const EVENTS_HELP: &str = "margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--kind K] [--board B]
               [--follow] [--all] [--json]
 margin events --cursor NAME --commit SEQ
   the project's event log. Without a filter: sulin's decisions and actions, in local time (with
@@ -233,7 +233,9 @@ margin events --cursor NAME --commit SEQ
   --all          everyone's events and the passive kinds too (view, seen, fold...)
   --board B      one board's
   --json         one JSON object per line: {\"v\", \"seq\", \"at\", \"artifact\" (the board's name), \"id\", \"kind\", \"value\", \"by\", \"via\", \"rev\"}
-  --since N      the events after seq N (--since 0: everything still kept)
+  --since N      the events after seq N (--since 0: everything still kept); or a length back
+                 from now (10m, 2h, 1d: a unit is needed) or an RFC 3339 time: the events
+                 since then. margin wait --since takes the same
   --follow       keep running and print each new event as it arrives; ctrl-c or a closed
                  stdout ends it with exit 0
   --cursor NAME  a named position in the log (letters, digits, - and _). Start after it, and
@@ -257,7 +259,7 @@ margin events --cursor NAME --commit SEQ
   To sleep until one event arrives, without a loop of your own: margin wait
 ";
 
-const WAIT_HELP: &str = "margin wait <pattern>... [--board B] [--id ID] [--since SEQ] [--timeout 1h|never]
+const WAIT_HELP: &str = "margin wait <pattern>... [--board B] [--id ID] [--since N|10m|TIME] [--timeout 1h|never]
   block until the event log holds an event whose name matches a pattern, print it as the one
   JSON line margin events --json prints, and exit 0. What it is for: an agent runs it as a
   background command and is re-invoked when it exits, so it spends nothing while it waits
@@ -267,10 +269,11 @@ const WAIT_HELP: &str = "margin wait <pattern>... [--board B] [--id ID] [--since
                  several: any of them. Whoever wrote the event
   --board B      only events about board B (which must exist: a missing one is exit 3 at once)
   --id ID        only events about row ID
-  --since SEQ    only events after seq SEQ, and an event already in the log past it counts: take
-                 SEQ before you start what you wait for (watch add --json prints it as seq;
-                 margin events --seq prints the log's last). Without it: events appended after
-                 wait started
+  --since N      only events after seq N, and an event already in the log past it counts: take
+                 N before you start what you wait for (watch add --json prints it as seq;
+                 margin events --seq prints the log's last). Or, as events --since takes, a
+                 length back (10m) or an RFC 3339 time: an event that recent counts. Without
+                 it: events appended after wait started
   --timeout LEN  give up after LEN (default 1h; 30s, 10m, 2h; never: wait for ever)
   The first match in log order wins. It holds no lock, writes nothing, moves no cursor and starts
   no daemon: a writer is never kept waiting by it
@@ -1955,9 +1958,12 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
     let commit = cursor.filter(|_| !a.has("--no-commit"));
     // a cursor is created on first use, at the end of the log, whether or not this read commits
     let at = cursor.map(|c| st.cursor_or_create(c));
-    let mut from = seq("--since")?.or(at).unwrap_or(0);
+    // --since a length or a time reads the whole kept log and keeps what is that recent
+    let (since_seq, after) = since_arg(a)?;
+    let mut from = since_seq.or(at).unwrap_or(0);
     let keep = |e: &store::Event| {
-        a.get("--board").or(a.get("--artifact")).map(|x| e.artifact == x).unwrap_or(true)
+        recent(e, after)
+            && a.get("--board").or(a.get("--artifact")).map(|x| e.artifact == x).unwrap_or(true)
             && a.get("--kind").map(|k| e.kind == k).unwrap_or(true)
             && a.get("--name").map(|g| util::glob_match(g, &e.kind)).unwrap_or(true)
             // by default the person's decisions only: the passive kinds (view, seen, fold…) and
@@ -2011,6 +2017,22 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
     }
 }
 
+/// `--since` as events and wait both take it (`util::parse_since`): the seq to read after, and for a
+/// length or a time, the moment an event must be at or after (the read then starts at seq 0).
+fn since_arg(a: &Args) -> Result<(Option<u64>, Option<f64>), String> {
+    Ok(match a.get("--since").map(|s| util::parse_since(s, util::epoch_now())).transpose()? {
+        None => (None, None),
+        Some(util::Since::Seq(n)) => (Some(n), None),
+        Some(util::Since::At(t)) => (Some(0), Some(t)),
+    })
+}
+
+/// Whether event `e` is at or after `after` (always, with none; an event whose time will not
+/// parse is kept rather than lost).
+fn recent(e: &store::Event, after: Option<f64>) -> bool {
+    after.is_none_or(|t| util::parse_rfc3339(&e.at).is_none_or(|at| at >= t))
+}
+
 /// `margin wait`: block until the log holds an event a pattern names, print it, and return the
 /// exit code (0 matched, 124 timed out, 130 interrupted); a refusal is an `Err` (1, or 3 for a
 /// missing board). It reads the log as `events --follow` does: the watch is armed before the
@@ -2029,10 +2051,7 @@ fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
     if pats.is_empty() {
         return Err("missing <pattern>: an event name or a glob of one ('watch.*'); margin wait --help".into());
     }
-    let since = a
-        .get("--since")
-        .map(|s| s.parse::<u64>().map_err(|_| format!("bad --since {s:?}: an event seq (a whole number; margin events --seq)")))
-        .transpose()?;
+    let (since, after) = since_arg(a)?;
     let timeout = match a.get("--timeout") {
         None => Some(3600.0),
         Some("never") => None,
@@ -2061,7 +2080,8 @@ fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
     loop {
         for e in st.events_since(from) {
             from = from.max(e.seq);
-            let hit = pats.iter().any(|p| util::glob_match(p, &e.kind))
+            let hit = recent(&e, after)
+                && pats.iter().any(|p| util::glob_match(p, &e.kind))
                 && board.map(|b| e.artifact == b).unwrap_or(true)
                 && id.map(|i| e.id == i).unwrap_or(true);
             if hit {
@@ -2075,7 +2095,7 @@ fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
         }
         let left = end.map(|t| t.saturating_duration_since(Instant::now()));
         if left == Some(Duration::ZERO) {
-            let about = [board.map(|b| format!(" on {b}")), id.map(|i| format!(" about {i}")), since.map(|s| format!(" after seq {s}"))];
+            let about = [board.map(|b| format!(" on {b}")), id.map(|i| format!(" about {i}")), a.get("--since").map(|s| format!(" since {s}"))];
             eprintln!(
                 "margin wait: timed out after {}: no {}{} yet",
                 owner::fmt_secs(timeout.unwrap_or(0.0)),
