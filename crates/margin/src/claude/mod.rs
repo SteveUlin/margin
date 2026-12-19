@@ -4,7 +4,7 @@
 //! consumer. This module is one: it reads the person's pane events on behalf of a Claude Code
 //! session and tells the pane who is working on a board. The dependency runs one way. Code here
 //! uses the core freely; the core reaches this module only through `crate::consumer`, the seam
-//! `install` plugs into, and through `main.rs`, which dispatches `margin claude …` to it.
+//! `install` plugs into, and through `cli.rs`, which dispatches `margin claude …` to it.
 //!
 //! - `hook`: the Claude Code hooks (`margin claude hook <event>`): hand a session the person's
 //!   decisions, record what the session is doing, refuse a tool call while the stop flag is up

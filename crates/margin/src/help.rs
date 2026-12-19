@@ -473,7 +473,7 @@ mod tests {
     /// tool, and the integrate topic has the two ways to publish (append from cron, register a file).
     #[test]
     fn datasets_are_documented_where_the_help_points() {
-        assert!(crate::DATA_HELP.contains("margin help dashboards") && crate::DATA_HELP.contains("Numbers that change often"));
+        assert!(crate::cli::DATA_HELP.contains("margin help dashboards") && crate::cli::DATA_HELP.contains("Numbers that change often"));
         let d = topic("dashboards").unwrap();
         let sec = d.split("## Numbers that change often").nth(1).expect("the heading").split("\n## ").next().unwrap();
         for must in [

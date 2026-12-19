@@ -86,10 +86,10 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
-/// The command names in main.rs's table, read from its source: a command added there without a
+/// The command names in cli.rs's table, read from its source: a command added there without a
 /// line in the walk below fails the test.
 fn command_table() -> Vec<String> {
-    let src = include_str!("../src/main.rs");
+    let src = include_str!("../src/cli.rs");
     src.split("Cmd { name: \"").skip(1).map(|c| c.split('"').next().unwrap().to_string()).collect()
 }
 

@@ -726,7 +726,7 @@ impl Drop for Lock {
     }
 }
 
-/// The store's home when no `Store` is in hand: `$MARGIN_HOME` (`--home` sets it, main.rs
+/// The store's home when no `Store` is in hand: `$MARGIN_HOME` (`--home` sets it, cli.rs
 /// `export_store_flags`), else `$XDG_STATE_HOME/margin`, else `~/.local/state/margin`. The one
 /// place that names the real home: everything outside a project directory (select.log, the
 /// Zellij pane records, the pin) is found through here.

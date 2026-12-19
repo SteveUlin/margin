@@ -172,7 +172,7 @@ pub const SCHEMA: &[Kind] = &[
 ];
 
 /// The fields of the document itself: the envelope a whole-document `margin apply` takes
-/// (main.rs `apply_cmd`). `id`, `rev`, `updated` and `by` are margin's and never written.
+/// (cli.rs `apply_cmd`). `id`, `rev`, `updated` and `by` are margin's and never written.
 pub const DOC_FIELDS: &[(&str, Ty, &str)] = &[
     ("title", Ty::Text, "the pane's title line and its tab's name (margin title; default: the board's name)"),
     ("purpose", Ty::Text, "what the pane is for, one line pinned at the top (margin purpose)"),

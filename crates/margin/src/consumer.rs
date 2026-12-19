@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(u(2, None).due(), 1060.0);
     }
 
-    /// The core's source files: everything but the adapter, `main.rs` (which dispatches to it),
+    /// The core's source files: everything but the adapter, `cli.rs` (which dispatches to it),
     /// `help.rs` (the embedded reference, with its topics about Claude Code), `demo.rs` (a sample
     /// of a session's plan) and `app.rs` (shared with another change in flight: its code reaches
     /// the adapter through this module only; two of its tests link a session to draw one).
