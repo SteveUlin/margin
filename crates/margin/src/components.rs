@@ -5558,7 +5558,10 @@ mod note_tests {
             assert!(line.contains("PRs") && line.contains("2 need you"), "at {w}: text and aside whole: {line:?}");
             assert!(line.find("2 need you").unwrap() > line.find("PRs").unwrap() + 3, "at {w}: a blank between them: {line:?}");
         }
-        let d = dash_tests::doc(1, json!([{"type": "row", "id": "r", "glyph": "you", "text": "a text long enough to want the whole row", "aside": "2 need you"}]));
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "row", "id": "r", "glyph": "you", "text": "a text long enough to want the whole row", "aside": "2 need you"}]),
+        );
         let (_, grids) = frame(&d, 24, None);
         let line = grids["r"].to_text().lines().next().unwrap().replace('\u{a0}', " ");
         assert!(line.trim_end().ends_with("2 need …"), "a long text keeps the aside at a third: {line:?}");
