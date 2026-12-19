@@ -4200,12 +4200,14 @@ mod tests {
     /// The focus tints its row's ground and nothing else: a pill on the row keeps its body, so
     /// its caps (drawn in the body's colour) and its body stay one shape. (The tint replaced
     /// every ground on the row, the pill's body with it, and left the caps darker than the
-    /// body: seen on a focused section's count, 2026-12-16.)
+    /// body: seen on a focused section's count, 2026-12-16. The count is plain text since
+    /// 2026-12-19; a table row's pill cell holds the case now.)
     #[test]
     fn a_pill_on_the_focused_row_keeps_its_body_under_the_tint() {
         let (cfg, state, view) = (Config::default(), State::default(), View::default());
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
-            {"type": "section", "id": "s", "title": "Plain", "children": [{"type": "text", "id": "s1", "text": "one"}, {"type": "text", "id": "s2", "text": "two"}]}]}))
+            {"type": "table", "id": "t", "columns": [{"key": "n", "title": "Name"}, {"key": "st", "title": "State", "kind": "pill"}], "children": [
+                {"type": "tr", "id": "s", "cells": {"n": "Plain", "st": "open"}}]}]}))
         .unwrap();
         let inp = Input {
             doc: &doc,
@@ -4230,12 +4232,16 @@ mod tests {
         let g = sc.frame(&inp).grid;
         let p = &EVERFOREST;
         let (y, line) = g.to_text().lines().enumerate().find(|(_, l)| l.contains("Plain")).map(|(y, l)| (y as u16, l.to_string())).unwrap();
-        let cap = line.chars().position(|c| c.to_string() == parts::CAP_L).expect("the count's left cap") as u16;
+        let cap = line.chars().position(|c| c.to_string() == parts::CAP_L).expect("the pill's left cap") as u16;
+        let cap_r = line.chars().position(|c| c.to_string() == parts::CAP_R).expect("the pill's right cap") as u16;
         let at = |x: u16| g.get(x, y).unwrap().style;
-        assert_eq!(at(1).bg, Some(p.bg1), "the row is tinted");
-        assert_eq!((at(cap).bg, at(cap + 2).bg), (Some(p.bg1), Some(p.bg1)), "the caps sit on the tint");
-        assert_eq!(at(cap + 1).bg, at(cap).fg, "the body is the caps' colour");
-        assert_ne!(at(cap + 1).bg, Some(p.bg1), "and is not the tint");
+        let tint = at(1).bg;
+        assert!(tint.is_some() && tint != Some(p.bg0), "the row is tinted");
+        assert_eq!((at(cap).bg, at(cap_r).bg), (tint, tint), "the caps sit on the tint");
+        for x in cap + 1..cap_r {
+            assert_eq!(at(x).bg, at(cap).fg, "the body is the caps' colour");
+            assert_ne!(at(x).bg, tint, "and is not the tint");
+        }
     }
 
     /// Where a click folds a bordered section: anywhere on its top border (the row is the

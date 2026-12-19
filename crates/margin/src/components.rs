@@ -1667,10 +1667,11 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let n = crate::doc::cells_of(&b.children).len();
             // a stale section is one row of old news: its age says it, not how much is inside
             let stale_sec = stale_section_note(b);
-            // the count is a pill whole or nothing: one the row has no room for is left out
+            // the count is a quiet grey number, whole or nothing: one the row has no room for is
+            // left out. Not a chip: a chip beside every header read as a second title
             let count = format!("{n}");
             if n > 0 && counted(b) && !quiet && stale_sec.is_none() && x + 1 + width(&count) as u16 + 2 <= last {
-                x = parts::tag(&mut pen, x + 1, y, &count, p.grey2);
+                x = pen.put(x + 1, y, &count, Style::fg(p.grey1));
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
             let mut edge = w;
@@ -4631,6 +4632,26 @@ mod dash_tests {
         assert!(text.contains(" util.rs:41 ") || text.contains(" src/util.rs:41 "), "{text}");
     }
 
+    /// A section's count is a plain grey number one cell after its title, on the row's ground:
+    /// no chip and no caps (a chip beside every header read as a second title).
+    #[test]
+    fn a_sections_count_is_a_plain_grey_number() {
+        let d = doc(
+            1,
+            json!([{"type": "section", "id": "s", "title": "Steps", "children": [{"type": "todo", "id": "a", "text": "one"}, {"type": "todo", "id": "b", "text": "two"}]}]),
+        );
+        let (_, dr) = render_at(&d, 44, false, 0.0);
+        let g = dr["s"].grid.as_ref().unwrap();
+        let line: Vec<char> = g.to_text().lines().next().unwrap().chars().collect();
+        let x = line.iter().position(|c| *c == '2').expect("the count") as u16;
+        assert_eq!(line[x as usize - 1], ' ', "{line:?}");
+        assert_eq!(line[x as usize - 2], 's', "one cell after the title: {line:?}");
+        assert!(!line.iter().any(|c| c.to_string() == vellum::parts::CAP_L || c.to_string() == vellum::parts::CAP_R), "{line:?}");
+        let ground = g.get(0, 0).unwrap().style.bg;
+        let st = g.get(x, 0).unwrap().style;
+        assert_eq!((st.fg, st.bg), (Some(EVERFOREST.grey1), ground));
+    }
+
     /// A row with a target shows its open mark at any width: the layout keeps its two cells, so
     /// a table that fills the pane cuts its text one cell sooner instead of losing the mark; a
     /// card ends its first line in it. The mark is on the row's stripe.
@@ -6078,7 +6099,7 @@ mod note_tests {
     fn the_sample_note_renders_as_a_document() {
         let md = "# Title\n\nA paragraph with **bold**, `code` and a [link](https://example.com).\n\n> a quote\n\n- one\n  - nested\n- two\n\n1. first\n2. second\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n### Sub\n\ntext after\n\n- [ ] task open\n- [x] task done\n\n*italic* and ~~struck~~\n";
         let (text, _) = frame(&note(md), 44, None);
-        let want = " ▼ T [9]\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▼ Sub [4]\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
+        let want = " ▼ T 9\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▼ Sub 4\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
         assert_eq!(plain_text(&text), want, "\n{}", plain_text(&text));
     }
 
