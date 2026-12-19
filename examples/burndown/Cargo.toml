@@ -1,0 +1,16 @@
+[package]
+name = "margin-burndown"
+description = "margin with one more block kind, burndown: how a block kind is added from outside margin"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "margin-burndown"
+path = "src/main.rs"
+
+# margin is all it needs: vellum comes through it (margin::vellum), so the two always match.
+# Outside this repository: margin = { git = "https://github.com/SteveUlin/margin" }
+[dependencies]
+margin = { path = "../../crates/margin" }

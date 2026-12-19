@@ -1,0 +1,17 @@
+{
+  "title": "Sprints",
+  "purpose": "Work left each day against the line to zero",
+  "blocks": [
+    {"type": "section", "id": "now", "title": "This sprint", "note": "day 6 of 10", "children": [
+      {"type": "burndown", "id": "api", "label": "api", "values": [40, 38, 35, 33, 30, 28, 27], "total": 40, "days": 10},
+      {"type": "row", "id": "r1", "glyph": "done", "text": "tokens rotate on their own", "aside": "merged"},
+      {"type": "row", "id": "r2", "glyph": "spin", "text": "rate limits per key", "aside": "in review"},
+      {"type": "burndown", "id": "web", "label": "web", "values": [24, 21, 18, 15, 12, 9, 7], "total": 24, "days": 10},
+      {"type": "row", "id": "r3", "glyph": "done", "text": "settings page on the new layout", "aside": "shipped"}
+    ]},
+    {"type": "section", "id": "next", "title": "Next sprint", "children": [
+      {"type": "burndown", "id": "mobile", "label": "mobile", "values": [], "total": 30, "days": 10},
+      {"type": "text", "id": "t", "text": "Starts Monday; the plan is settled on Friday."}
+    ]}
+  ]
+}

@@ -133,7 +133,6 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
   a dataset (`margin data`). **Why:** a board you refresh costs a turn each time.
 
 ## On demand: `margin help <topic>` before first using a feature; `margin <cmd> --help` for flags
-
 - `setup`: a new machine or workspace: build, `margin pin`, PATH, projects, the daemon, `claude init`.
 - `config`: every key of config.json: type, default, what it changes, its environment override.
 - `dashboards`: standing boards: tables, run strips, tabs, badges, timelines, budget meters, plots fed by `margin data`; step by step.
@@ -146,5 +145,6 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
 - `diffs`: `margin diff`, a file's change as a structural diff they approve or reject.
 - `graphs`: `after` (a row names the rows it follows; lanes join them), `owner`, `rests_on`.
 - `diagrams`: the house style for a diagram typed by hand: boxes, edges, arrowheads, width.
+- `kinds`: a block kind of your own: one Rust type, a binary built on margin, tests with `margin::lines`.
 - `proposals`: `margin claude propose`, offering a change to one of their decisions.
 - `subagents`: the Agents section the pane builds from your subagents, and the recap row.

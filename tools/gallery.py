@@ -23,7 +23,10 @@ whole pane each: every board in tests/shot/boards/ is written into a store of it
 pinned time and shot in `margin view` at a later one, at a wide and a narrow pane width
 (`margin.board--plan--wide`). They are new, matched, changed, listed and blessed like any other
 picture. A board is a JSON document (`margin schema`); a new file there is two new pictures,
-and needs its line under `[margin::board]` in tools/gallery_notes.txt.
+and needs its line under `[margin::board]` in tools/gallery_notes.txt. A board can also name
+the binaries that write and draw it (KIND_BOARDS): a block kind added from outside margin is
+shot in the example binary that knows it (`margin.kind--burndown--wide`) and in the stock one
+(`margin.kind--unknown--wide`).
 
 A picture that moves (a spinner, a token's flash, a flowing or pulsing ring) also gets an
 animation: the run shoots every page once more a moment later, and the pages where a picture
@@ -95,6 +98,15 @@ BOARD = "margin::board"  # the component name every fixture is a state of
 BOARD_T0, BOARD_T1 = "2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z"
 BOARD_WIDTHS = (("wide", 104), ("narrow", 46))
 BOARD_ROWS = (10, 70)  # the least and the most rows of a board's pane
+# Boards holding a block kind added from outside margin: (component, state, fixture, the binary
+# that writes it, the binary whose pane is shot). margin-burndown is margin with one more kind
+# (examples/burndown); the stock binary draws a block of that kind as a warning row. Why both:
+# the first is what a builder ships, the second what a user without that binary sees.
+KIND = "margin::kind"
+KIND_BOARDS = (
+    (KIND, "burndown", os.path.join("examples", "burndown", "boards", "burndown.json"), "margin-burndown", "margin-burndown"),
+    (KIND, "unknown", os.path.join("examples", "burndown", "boards", "burndown.json"), "margin-burndown", "margin"),
+)
 
 
 class Fail(Exception):
@@ -149,35 +161,40 @@ def board_extent(screen: list[str]) -> tuple[int, int]:
 
 
 def board_entries() -> list[dict]:
-    """A manifest entry for each board of tests/shot/boards/, shaped as the gallery example's
-    are, with its pictures' stores written and their panes sized.
+    """A manifest entry for each board of tests/shot/boards/ and of KIND_BOARDS, shaped as the
+    gallery example's are, with its pictures' stores written and their panes sized.
 
     A picture gets a store of its own because the pane remembers where its focus was. Its pane
     is as tall as the board needs (`board_extent`), measured on `margin render` at 200 rows
     drawn as the pane draws: with the keyboard, so the focused block is in full, and with the
-    mouse on, so there are buttons and no `mg:` tokens. shoot_board holds the pane to it.
+    mouse on, so there are buttons and no `mg:` tokens. shoot_board holds the pane to it. A
+    board of KIND_BOARDS is written by one binary and measured and shot in another, each named
+    by its path in target/debug.
     """
-    margin = os.path.join(REPO, "target", "debug", "margin")
     work = os.path.join(OUT, "boards")
     shutil.rmtree(work, ignore_errors=True)
+    stock = [(BOARD, f[:-5], os.path.join("tests", "shot", "boards", f), "margin", "margin") for f in sorted(os.listdir(BOARDS) if os.path.isdir(BOARDS) else []) if f.endswith(".json")]
     out = []
-    for f in sorted(os.listdir(BOARDS) if os.path.isdir(BOARDS) else []):
-        if not f.endswith(".json"):
-            continue
-        name = f[:-5]
-        doc = open(os.path.join(BOARDS, f), encoding="utf-8").read()
+    for comp, state, rel, writer, viewer in stock + list(KIND_BOARDS):
+        name = os.path.splitext(os.path.basename(rel))[0]
+        doc = open(os.path.join(REPO, rel), encoding="utf-8").read()
+        write, view = (os.path.join(REPO, "target", "debug", b) for b in (writer, viewer))
         pics = []
         for word, cols in BOARD_WIDTHS:
-            key = f"{BOARD.replace('::', '.')}--{name}--{word}"
+            key = f"{comp.replace('::', '.')}--{state}--{word}"
             home = os.path.join(work, key)
             os.makedirs(os.path.join(home, "cwd"))
-            run([margin, "new", name], f"margin new {name} (tests/shot/boards/{f})", env=board_env(home, BOARD_T0), input=doc)
-            render = lambda rows: run([margin, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"margin render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
+            run([write, "new", name], f"{writer} new {name} ({rel})", env=board_env(home, BOARD_T0), input=doc)
+            render = lambda rows: run([view, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"{viewer} render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
             extent = board_extent(render(200))
             rows = min(max(sum(extent), BOARD_ROWS[0]), BOARD_ROWS[1])
-            pics.append({"width": word, "file": key, "clip": [cols, rows], "cells": [cols, rows], "at": {"page": None, "board": name, "home": home, "extent": list(extent)}, "zellij_at": None,
+            at = {"page": None, "board": name, "home": home, "extent": list(extent)}
+            if comp != BOARD:
+                at["bin"] = view  # the stock boards keep the `margin` on PATH they were always shot with
+            pics.append({"width": word, "file": key, "clip": [cols, rows], "cells": [cols, rows], "at": at, "zellij_at": None,
                 "bare": 0, "spill": 0, "notes": [], "text": "\n".join(render(rows))})
-        out.append({"name": BOARD, "state": name, "call": f"margin view {name}   # tests/shot/boards/{f}, written at {BOARD_T0} and drawn at {BOARD_T1}", "zellij": False, "pictures": pics})
+        by = "" if writer == viewer else f" by {writer}"
+        out.append({"name": comp, "state": state, "call": f"{viewer} view {name}   # {rel}, written{by} at {BOARD_T0} and drawn at {BOARD_T1}", "zellij": False, "pictures": pics})
     return out
 
 
@@ -186,7 +203,7 @@ def shoot_board(p: dict, scale: int) -> float:
     at, (cols, rows) = p["at"], p["cells"]
     text = os.path.join(at["home"], "screen.txt")
     argv = [os.path.join(REPO, "tools", "shot"), "-o", os.path.join(OUT, "shots", p["key"] + ".png"), "--text", text, "--size", f"{cols}x{rows}", "--scale", str(scale), "--timeout", "90",
-        "--cwd", os.path.join(at["home"], "cwd"), "--", "margin", "view", at["board"]]
+        "--cwd", os.path.join(at["home"], "cwd"), "--", at.get("bin", "margin"), "view", at["board"]]
     t0 = time.monotonic()
     run(argv, f"the shot of {p['key']}", env=board_env(at["home"], BOARD_T1))
     # the picture is only the board's when the pane came up on it at the pinned time
@@ -1127,6 +1144,7 @@ def main(argv: list[str]) -> int:
     if not a.no_build:
         run(["cargo", "build", "-p", "vellum", "--example", "gallery"], "the build of the gallery example")
         run(["cargo", "build", "-p", "margin"], "the build of margin, which draws the boards")
+        run(["cargo", "build", "-p", "margin-burndown"], "the build of margin-burndown, which draws the boards of KIND_BOARDS")
     t_build = time.monotonic()
     m = json.loads(run([os.path.join(REPO, "target", "debug", "examples", "gallery"), "--manifest"], "gallery --manifest").stdout)
     m["entries"] += board_entries()  # the example knows nothing of margin: its boards join here
