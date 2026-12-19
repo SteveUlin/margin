@@ -156,3 +156,92 @@ fn a_run_past_its_timeout_is_broken_and_leaves_no_process() {
     let child: u32 = std::fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
     wait_for("the source's own child to go", 5, || !alive(child));
 }
+
+// ------------------------------------------------------------------ watches, without the daemon's checks
+
+const BOARD: &str = r#"{"title":"Plan","blocks":[
+  {"type":"section","id":"now","title":"Now","children":[{"type":"text","id":"intro","text":"hi"}]},
+  {"type":"table","id":"runs","columns":[{"key":"state","kind":"state"},{"key":"text"},{"key":"result"},{"key":"since","kind":"age"}]}]}"#;
+
+fn new_board(t: &Tmp) {
+    let (code, _, err) = {
+        let mut c = Command::new(BIN);
+        c.args(["new", "plan"])
+            .current_dir(t.work())
+            .env("MARGIN_HOME", t.home())
+            .env("MARGIN_PROJECT", "p")
+            .env("HOME", &t.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut ch = c.spawn().unwrap();
+        use std::io::Write;
+        ch.stdin.take().unwrap().write_all(BOARD.as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    assert_eq!(code, 0, "{err}");
+}
+
+fn show(t: &Tmp, id: &str) -> Value {
+    t.json(&["show", "plan", id, "--json"])["block"].clone()
+}
+
+/// `watch add` refuses, with nothing written, a board that is not there, an unknown source, a
+/// bad parameter and an id another claim covers; `run-1` and `run-12` live side by side; the row
+/// is the watch's until `watch rm`, which takes it away, or leaves it ordinary with --keep-row.
+#[test]
+fn a_watch_is_added_refused_owned_and_removed() {
+    let t = Tmp::new("add");
+    new_board(&t);
+    let s = t.script("s.sh", r#"echo '{"state":"ok","text":"t","result":"r"}'"#);
+    t.ok(&["source", "add", "s", "--every", "1m", "--", &s]);
+    let before = t.ok(&["show", "plan", "--json"]);
+    for (argv, why, code) in [
+        (vec!["watch", "add", "nope", "x", "s"], "no board \"nope\"", 3),
+        (vec!["watch", "add", "plan", "x", "nosuch"], "no source \"nosuch\"", 3),
+        (vec!["watch", "add", "plan", "x", "s", "-rf"], "starts with -", 1),
+        (vec!["watch", "add", "plan", "x", "s", "--in", "gone"], "no block \"gone\"", 1),
+        (vec!["watch", "add", "plan", "intro", "s"], "already has a block \"intro\"", 1),
+        (vec!["watch", "add", "plan", "x", "s", "--until", "green"], "--until \"green\"", 1),
+    ] {
+        let (c, _, err) = t.run(&argv);
+        assert_eq!(c, code, "{argv:?}: {err}");
+        assert!(err.contains(why), "{argv:?}: {err}");
+    }
+    assert_eq!(t.ok(&["show", "plan", "--json"]), before, "nothing was written");
+    assert!(!t.home().join("p/watches.json").exists());
+    t.ok(&["watch", "add", "plan", "run-1", "s", "a", "--in", "runs", "--for", "never"]);
+    t.ok(&["watch", "add", "plan", "run-12", "s", "b", "--in", "runs"]);
+    assert!(t.err(&["watch", "add", "plan", "run", "s"]).contains("collides with watch run-1"));
+    t.ok(&["owner", "add", "o", "--board", "plan", "--owns", "own"]);
+    assert!(t.err(&["watch", "add", "plan", "own-1", "s"]).contains("collides with owner o"));
+    let out = t.ok(&["watch", "add", "plan", "ci", "s", "x", "--in", "now"]);
+    assert!(out.contains("watch ci on plan: s x every 1m for 1d"), "the source's interval: {out}");
+    let (_, _, err) = t.run(&["watch", "add", "plan", "cd", "s", "--every", "1s"]);
+    assert!(err.contains("raised to 5s"), "{err}");
+    let tr = show(&t, "run-1");
+    assert_eq!((tr["type"].clone(), tr["cells"]["state"].clone(), tr["cells"]["text"].clone()), (json!("tr"), json!("spin"), json!("s a")));
+    let row = show(&t, "ci");
+    assert_eq!((row["type"].clone(), row["glyph"].clone(), row["aside"].clone()), (json!("row"), json!("spin"), json!("checking…")));
+    let e = t.err(&["set", "plan", "ci", "text", "mine"]);
+    assert!(e.contains("belongs to watch `ci`") && e.contains("margin watch rm plan ci"), "{e}");
+    let ls = t.json(&["watch", "ls", "--json"]);
+    let ids: Vec<&str> = ls["watches"].as_array().unwrap().iter().map(|w| w["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["run-1", "run-12", "ci", "cd"]);
+    assert_eq!(ls["watches"][0]["for"], Value::Null, "--for never");
+    assert_eq!(ls["watches"][1]["for"], json!(86400.0), "a day by default");
+    assert!(t.ok(&["watch", "ls", "plan"]).contains("plan/run-12"));
+    t.ok(&["watch", "pause", "plan", "cd"]);
+    assert_eq!(t.json(&["watch", "ls", "--json"])["watches"][3]["state"], "paused");
+    t.ok(&["watch", "resume", "plan", "cd"]);
+    assert_eq!(t.json(&["watch", "ls", "--json"])["watches"][3]["state"], "live");
+    // rm: the row goes; --keep-row: an ordinary row that set may change
+    t.ok(&["watch", "rm", "plan", "run-12"]);
+    assert_eq!(t.run(&["show", "plan", "run-12"]).0, 3);
+    t.ok(&["watch", "rm", "plan", "ci", "--keep-row"]);
+    t.ok(&["set", "plan", "ci", "text", "mine"]);
+    assert_eq!(show(&t, "ci")["text"], "mine");
+    assert_eq!(t.run(&["watch", "rm", "plan", "ci"]).0, 3, "no watch: exit 3");
+    assert!(t.err(&["watch", "add", "plan", "y", "s", "--", "rm", "-rf", "/"]).contains("never a command"));
+}

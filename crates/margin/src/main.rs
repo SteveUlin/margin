@@ -45,6 +45,7 @@ mod timeline;
 mod toast;
 mod util;
 mod watch;
+mod watched;
 mod who;
 mod zj;
 
@@ -87,6 +88,8 @@ events (what the person does in the pane, and anything a program appends):
   margin act <board> <id> <action> [VALUE]                          what an action's key does, from the CLI
 
 watched rows (a row the daemon keeps current by itself: a CI run, a unit, a file; no tokens per update):
+  margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN] [--in PARENT] [--text T] [--quiet]
+  margin watch ls [<board>] [--json] | rm <board> <id> [--keep-row] | pause | resume <board> <id> | logs <board> <id>
   margin source add <name> [--every 30s] [--check] [--about TEXT] -- <cmd...>   a kind of watcher (once per machine)
   margin source ls [--json] | rm <name> | run <name> [ARGS...]   the built-in and registered sources; one run in the foreground
 
@@ -225,6 +228,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "doctor", help: "margin doctor [--fix] [--days N]\n  what was left behind by a session, a pane or a daemon that went without saying so, and what on\n  a board cannot work yet. Lists, and removes nothing without --fix:\n    stale  rewake and review marks whose process is gone; the cursor, activity entry and pane view\n           of a session or pane untouched for N days (default: config archive_days, else 30); the\n           pid file of a daemon that is not running; a handler recorded as running when none is\n    note   a board whose rows have targets or actions that no handler takes (with the line that\n           registers one); a who.json that does not parse (every name then draws a hashed badge);\n           history.jsonl files, which margin no longer writes (delete them by hand)\n           each feed a store still lists in feeds.json (margin no longer runs commands on a timer, a\n           file watch or as a stream): the handler and schedule line, or the owner line, that\n           replaces it, and who owns its rows now\n    stale  the removed feed runner's files (feeds.json, feeds/*.log, feeds/*.status.json): --fix\n           moves them into the project's .archive/ directory instead of deleting them\n  --fix removes the stale items. It never touches a board, an event, a named cursor (a tool's or a\n  handler's) or a registration, and it is safe to run at any time. margin help lifecycle\n", flags: &["--fix", "--days"], max_pos: Some(0) },
     Cmd { name: "handler", help: HANDLER_HELP, flags: &[], max_pos: None },
     Cmd { name: "source", help: SOURCE_HELP, flags: &[], max_pos: None },
+    Cmd { name: "watch", help: WATCH_HELP, flags: &[], max_pos: None },
     Cmd { name: "handle", help: "margin handle open\n  a ready-made handler command: reads events on stdin (one JSON object per line) and opens each\n  event's value.target: a URL with the configured opener (config key opener; default xdg-open, or\n  `opener` over ssh), an mg: token by applying it, mg:open/<board> by showing that board.\n  With $MARGIN_DRY_OPEN=FILE it appends each target to FILE and opens nothing. A target that fails\n  to open is reported on stderr and the run still exits 0 (a retry would open the others twice)\n  The pane never opens anything itself: enter, or a double click on a table row (one click on a\n  link or status row), appends the event <board>.open for a row with a target, and this is the handler for it. Register it once per project:\n    margin handler add open --on '*.open' -- margin handle open\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "data", help: DATA_HELP, flags: &["--cap", "--file", "--owner", "--expect-every", "--as", "--last", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
@@ -433,6 +437,47 @@ const SOURCE_HELP: &str = "sources: the kinds of watcher a watched row names (ma
     margin source add disk --every 5m --about 'MOUNT: how full a mount is' -- ~/bin/disk.sh
     margin source add tests --check --every 10m -- cargo test -q
     margin source run disk /
+";
+
+const WATCH_HELP: &str = "watches: rows that keep themselves current. The daemon runs a source (margin source) for the row
+on a timer and writes what it says; no model, no pane and no command of yours runs for an update
+  margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN]
+                   [--keep LEN] [--in PARENT] [--after ID] [--text TEXT] [--quiet]
+      create: the row <id> on <board> (which must exist), checked by <source> with ARGS. Its first
+      line (checking...) is written at once and the daemon is started. Refused, with nothing
+      written: an unknown source, a bad parameter, an id another watch, handler or owner covers,
+      an id the board already has
+    margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now
+  margin watch ls [<board>] [--json]
+      each watch: live, paused, failed or expired; its source and parameters, its last check and
+      result, the next check, broken runs in a row
+  margin watch rm <board> <id> [--keep-row]
+      stop it; its row goes too, unless --keep-row leaves it as an ordinary row anyone may change
+  margin watch pause <board> <id>     margin watch resume <board> <id>
+      stop checking, or start again; resume also restarts a watch that failed or expired
+  margin watch logs <board> <id> [--follow] [--lines N]
+      a line per check, its stderr, and every change of state
+  --every LEN      how often it asks (default: the source's); never under the source's floor
+                   (raised, and said so). After a broken run or a `cannot tell now` it waits
+                   longer: twice the interval each time, at most 16 intervals and an hour
+  --until STATES   also finish when the state is one of these (comma list of running ok fail
+                   waiting idle; settled = any but running and waiting). The source's own done
+                   always finishes
+  --for LEN        stop asking after this long (default 1d; never): the watch is then expired
+                   and its row greys with its age by itself
+  --keep LEN       a finished row clears itself from the pane this long after it finished
+  --in PARENT      the block it goes under (default: the top level): under a table it is a tr
+                   whose cells come from the output's keys by column key (state, text, result,
+                   since...), anywhere else a row (glyph from state, aside from result)
+  --after ID       its place among PARENT's children
+  --text TEXT      what the row says, over the source's text (default: SOURCE ARGS)
+  --quiet          no toast when it finishes, fails or recovers
+  The row belongs to its watch: margin set on it is refused until watch rm. Each check writes it
+  with as_of (stale_after three intervals), so a row nobody updates greys by itself. Finished
+  (exit 10, done, or --until): the last state stays, the watch goes, the row becomes ordinary
+  content. Five broken runs in a row: the watch is failed, its row says so. Each change of state
+  appends watch.changed (watch.done, watch.failed, watch.expired) by watch:<id>; a handler
+  --on 'watch.*' can act on it
 ";
 
 const DATA_HELP: &str = "datasets: values a board displays, kept outside the document and read by the pane when it draws
@@ -963,6 +1008,12 @@ fn main() {
         handler_cmd(&a, rest)
     } else if cmd == "source" {
         source_cmd(&a, rest)
+    } else if cmd == "watch" {
+        if rest.is_empty() {
+            watch_cmd(&a)
+        } else {
+            Err("`--` is only for handler add/set and source add: a watch names a source and gives it parameters, never a command".into())
+        }
     } else {
         check_args(&shown, &a, spec.flags, spec.max_pos)
             .and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set and source add".into()) })
@@ -2275,6 +2326,205 @@ fn owner_cmd(a: &Args) -> Result<(), String> {
             }
         }
         s => return Err(format!("unknown owner command {s:?}: add, set, ls, rm")),
+    }
+    Ok(())
+}
+
+/// `margin watch …`: rows the daemon keeps current by running a source for them.
+fn watch_cmd(a: &Args) -> Result<(), String> {
+    use watched::Watch;
+    const SUBS: &str = "add, ls, rm, pause, resume, logs";
+    let sub = a.pos(0, "add|ls|rm|pause|resume|logs")?;
+    let (flags, max_pos): (&[&str], Option<usize>) = match sub {
+        "add" => (&["--every", "--until", "--for", "--keep", "--in", "--after", "--text", "--quiet"], None),
+        "ls" => (&["--json"], Some(2)),
+        "rm" => (&["--keep-row"], Some(3)),
+        "pause" | "resume" => (&[], Some(3)),
+        "logs" => (&["--follow", "--lines"], Some(3)),
+        s => return Err(format!("unknown watch command {s:?}: {SUBS}")),
+    };
+    check_args(&format!("watch {sub}"), a, flags, max_pos)?;
+    author(a)?;
+    let st = store(a);
+    let board_id = || -> Result<(&str, &str), String> { Ok((a.pos(1, "board")?, a.pos(2, "id")?)) };
+    match sub {
+        "add" => {
+            let (board, id) = board_id()?;
+            let name = a.pos(3, "source")?;
+            let args: Vec<String> = a.pos[4..].to_vec();
+            for f in ["--until", "--for", "--in", "--after", "--text"] {
+                if a.has(f) && a.get(f).is_none() {
+                    return Err(format!("{f} needs a value; margin watch --help"));
+                }
+            }
+            source::check_params(&args)?;
+            let src = source::resolve(&st.home, name)?;
+            if src.builtin {
+                builtins::check_args(name, &args)?;
+            }
+            let every = duration_flag(a, "--every")?;
+            let (interval, raised) = watched::interval(every, &src);
+            if raised {
+                eprintln!(
+                    "margin watch add: --every {} is under source {name}'s floor: raised to {}",
+                    owner::fmt_secs(every.unwrap_or(0.0)),
+                    owner::fmt_secs(interval)
+                );
+            }
+            let lifetime = match a.get("--for") {
+                None => Some(watched::LIFETIME),
+                Some("never") => None,
+                Some(v) => {
+                    Some(util::parse_duration(v).filter(|d| *d > 0.0).ok_or_else(|| format!("bad --for {v:?}: a length such as 2h, 1d, or never"))?)
+                }
+            };
+            let now = util::now_rfc3339();
+            let w = Watch {
+                board: board.into(),
+                id: id.into(),
+                source: name.into(),
+                args,
+                every: every.map(|_| interval),
+                until: a.get("--until").map(watched::parse_until).transpose()?.unwrap_or_default(),
+                lifetime,
+                keep: duration_flag(a, "--keep")?,
+                parent: a.get("--in").map(String::from),
+                after: a.get("--after").map(String::from),
+                text: a.get("--text").map(String::from),
+                quiet: a.has("--quiet"),
+                paused: false,
+                state: "live".into(),
+                reason: String::new(),
+                added: now.clone(),
+                started: now,
+            };
+            watched::add(&st, &w, &src)?;
+            let started = daemon::ensure(&st)?;
+            println!(
+                "watch {id} on {board}: {} every {}{}; margin watch ls shows it{}",
+                w.label(),
+                owner::fmt_secs(interval),
+                match w.lifetime {
+                    Some(l) => format!(" for {}", watched::fmt_len(l)),
+                    None => String::new(),
+                },
+                start_note(&st, &started)
+            );
+        }
+        "rm" => {
+            let (board, id) = board_id()?;
+            let keep = a.has("--keep-row");
+            watched::remove(&st, board, id, keep)?;
+            println!("removed watch {id} on {board}{}", if keep { "; its row stays, as ordinary content" } else { ", and its row" });
+        }
+        "pause" | "resume" => {
+            let (board, id) = board_id()?;
+            let now = util::now_rfc3339();
+            let was = watched::edit_registry(&st, |r| {
+                let w = r.get_mut(board, id).ok_or_else(|| watched::missing(board, id))?;
+                let was = w.state.clone();
+                if sub == "pause" {
+                    w.paused = true;
+                } else {
+                    // a failed or expired watch starts over: its lifetime and its failures
+                    w.paused = false;
+                    if w.state != "live" {
+                        w.state = "live".into();
+                        w.reason.clear();
+                        w.started = now.clone();
+                    }
+                }
+                Ok(was)
+            })?;
+            if sub == "pause" {
+                println!("paused watch {id} on {board}: no checks until margin watch resume {board} {id}; its row greys with its age");
+            } else {
+                let started = daemon::ensure(&st)?;
+                let again = if was == "live" { String::new() } else { format!(" (it was {was}: it starts over)") };
+                println!("resumed watch {id} on {board}{again}{}", start_note(&st, &started));
+            }
+        }
+        "ls" => {
+            let reg = watched::Registry::load_strict(&st.dir())?;
+            let only = a.pos.get(1);
+            if let Some(b) = only {
+                if !st.exists(b) && !reg.watches.iter().any(|w| &w.board == b) {
+                    return Err(st.missing(b));
+                }
+            }
+            let running = daemon::running(&st);
+            let now = util::epoch_now();
+            let home = st.home.clone();
+            let rows: Vec<(&Watch, watched::Status, String, f64)> = reg
+                .watches
+                .iter()
+                .filter(|w| only.map(|b| &w.board == b).unwrap_or(true))
+                .map(|w| {
+                    let s = watched::read_status(&st, &w.board, &w.id).filter(|s| s.started == w.started).unwrap_or_default();
+                    let state = if w.paused { "paused".to_string() } else { w.state.clone() };
+                    let every = source::resolve(&home, &w.source).map(|src| watched::interval(w.every, &src).0).unwrap_or(f64::NAN);
+                    (w, s, state, every)
+                })
+                .collect();
+            if a.has("--json") {
+                let v: Vec<Value> = rows
+                    .iter()
+                    .map(|(w, s, state, every)| {
+                        json!({"board": w.board, "id": w.id, "source": w.source, "args": w.args, "state": state, "reason": w.reason,
+                        "every": every.is_finite().then_some(*every), "until": w.until, "for": w.lifetime, "keep": w.keep, "parent": w.parent,
+                        "added": w.added, "started": w.started, "checks": s.checks, "source_state": s.state, "result": s.result,
+                        "last_check": s.last_check, "last_outcome": s.last_outcome, "last_error": s.last_error, "fails": s.fails,
+                        "next": (w.live() && running.is_some() && s.due > 0.0).then(|| util::rfc3339(s.due))})
+                    })
+                    .collect();
+                println!("{}", json!({"v": 1, "daemon": {"running": running.is_some(), "pid": running.unwrap_or(0)}, "watches": v}));
+                return Ok(());
+            }
+            match running {
+                Some(p) if p > 0 => println!("daemon: running, pid {p}"),
+                Some(_) => println!("daemon: starting"),
+                None if reg.any_live() => println!("daemon: not running: nothing is checked until it is (margin daemon, or any margin emit)"),
+                None => println!("daemon: not running"),
+            }
+            if rows.is_empty() {
+                println!("no watches{}", only.map(|b| format!(" on {b}")).unwrap_or_else(|| format!(" in project {}", st.project)));
+            }
+            for (w, s, state, every) in &rows {
+                let last = match util::parse_rfc3339(&s.last_check) {
+                    None => "not checked yet".to_string(),
+                    Some(t) => format!(
+                        "checked {} · {}",
+                        util::ago(now - t),
+                        if s.last_outcome == "broken" { format!("broken: {}", s.last_error) } else { format!("{} {}", s.state, s.result) }
+                    ),
+                };
+                let next = match (w.live(), running.is_some(), s.running.is_empty()) {
+                    (true, true, false) => " · checking now".to_string(),
+                    (true, true, true) if s.due > now => format!(" · next in {}", owner::fmt_secs((s.due - now).ceil())),
+                    (true, true, true) => " · due".to_string(),
+                    _ => String::new(),
+                };
+                let fails = if s.fails > 0 { format!(" · {} broken in a row", s.fails) } else { String::new() };
+                let reason = if w.reason.is_empty() { String::new() } else { format!(" ({})", w.reason) };
+                println!(
+                    "{:<20} {:<8} {:<30} every {:<5} {}{next}{fails}{reason}",
+                    format!("{}/{}", w.board, w.id),
+                    state,
+                    vellum::text::truncate(&w.label(), 30),
+                    if every.is_finite() { owner::fmt_secs(*every) } else { "?".into() },
+                    vellum::text::truncate(&last, 60)
+                );
+            }
+        }
+        "logs" => {
+            let (board, id) = board_id()?;
+            let p = watched::log_path(&st, board, id);
+            if watched::Registry::load(&st.dir()).get(board, id).is_none() && !p.exists() {
+                return Err(watched::missing(board, id));
+            }
+            print_log(&p, a, &format!("watch {id} on {board}"))?;
+        }
+        _ => unreachable!(),
     }
     Ok(())
 }

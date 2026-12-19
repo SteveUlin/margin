@@ -9,12 +9,13 @@
 //!   cursors/<name>        a named position in the log: the last seq a consumer has taken
 //!                         (`margin events --cursor`, a job's `job.<name>`)
 //!   delivered/<session>   the same thing for a Claude session: the last seq its hooks handed it
-//!   handlers.json  owners.json  data.json   the registries      daemon.lock|.pid
+//!   handlers.json  owners.json  watches.json  data.json   the registries      daemon.lock|.pid
+//!   watches/<board>.<id>.status.json|.log   what the daemon knows of a watched row
 //!   who.json              the names the project's boards draw as badges, in order of first
 //!                         sight; a name's index is its badge (written when a board loads)
 //!   <artifact>/doc.json   the LAYOUT: structure and authored text (layout writers only)
-//!              owned/owner.<name>.json  owned/handler.<name>.json
-//!                                the blocks under one owner's or handler's prefix (only it writes)
+//!              owned/owner.<name>.json  owned/handler.<name>.json  owned/watch.<id>.json
+//!                                the blocks under one owner's, handler's or watch's prefix (only it writes)
 //!              state.json        decisions (sulin)
 //!              view/<pane>.json  folds, focus, scroll (the pane)
 //! ```
@@ -240,7 +241,7 @@ impl Writer {
 pub struct Claim {
     pub feed: String,
     pub owns: String,
-    /// `feed`, `handler` or `owner`: for the message a refused write gets.
+    /// `feed`, `handler`, `owner` or `watch`: for the message a refused write gets.
     pub kind: &'static str,
 }
 
@@ -636,6 +637,7 @@ fn feed_owned_msg(what: &str, c: &Claim, board: &str) -> String {
     match c.kind {
         "handler" => format!("{what} belongs to handler `{n}`, which owns {span} and writes it when its events arrive; write outside that prefix, or remove the handler first (`margin handler rm {n}`)"),
         "owner" => format!("{what} belongs to owner `{n}`, which owns {span}: an outside program writes it (`margin apply {board} --as {n}`); write outside that prefix, or `margin owner rm {n}` first"),
+        "watch" => format!("{what} belongs to watch `{n}`, which keeps that row current from its source on its own; write another id, or stop the watch first (`margin watch rm {board} {n}`, --keep-row to keep the row as ordinary content)"),
         _ => format!("{what} belongs to feed `{n}`, which owns {span} and rewrites it on its own; write outside that prefix, or stop the feed first (`margin feed pause {n}` / `margin feed rm {n}`)"),
     }
 }
@@ -1074,7 +1076,7 @@ impl Store {
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .filter_map(|n| n.strip_suffix(".json").and_then(|n| n.split_once('.')).map(|(k, n)| (k.to_string(), n.to_string())))
-            .filter(|(k, n)| (k == "owner" || k == "handler") && crate::util::valid_id(n))
+            .filter(|(k, n)| matches!(k.as_str(), "owner" | "handler" | "watch") && crate::util::valid_id(n))
             .collect();
         v.sort();
         v
@@ -1097,6 +1099,9 @@ impl Store {
         let mut v =
             cached::<crate::handler::Registry>(&crate::handler::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default();
         v.extend(cached::<crate::owner::Registry>(&crate::owner::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default());
+        v.extend(
+            cached::<crate::watched::Registry>(&crate::watched::Registry::path(&d), false).ok().flatten().map(|r| r.claims(a)).unwrap_or_default(),
+        );
         v
     }
 
@@ -1261,7 +1266,15 @@ impl Store {
             return Ok(0);
         }
         let st = self.settle_locked(a)?;
-        let c = Claim { feed: name.to_string(), owns: String::new(), kind: if kind == "handler" { "handler" } else { "owner" } };
+        let c = Claim {
+            feed: name.to_string(),
+            owns: String::new(),
+            kind: match kind {
+                "handler" => "handler",
+                "watch" => "watch",
+                _ => "owner",
+            },
+        };
         let Some(mut o) = self.owned_strict(a, &c)? else { return Ok(0) };
         let mut d = st.layout.clone();
         // an id the layout holds already stays behind (a file nobody claimed, whose ids were
@@ -1515,11 +1528,13 @@ impl Store {
     }
 
     /// Who owns part of artifact `a`: one table for every kind of claim. Handlers with a board
-    /// (handlers.json; paused ones still own theirs) and outside owners (owners.json).
+    /// (handlers.json; paused ones still own theirs), outside owners (owners.json) and watched
+    /// rows (watches.json; paused, failed and expired ones still own theirs).
     pub fn claims(&self, a: &str) -> Vec<Claim> {
         let d = self.dir();
         let mut v = crate::handler::Registry::load(&d).claims(a);
         v.extend(crate::owner::Registry::load(&d).claims(a));
+        v.extend(crate::watched::Registry::load(&d).claims(a));
         v
     }
 
@@ -1529,6 +1544,7 @@ impl Store {
         let d = self.dir();
         let mut v = crate::handler::Registry::load_strict(&d)?.claims(a);
         v.extend(crate::owner::Registry::load_strict(&d)?.claims(a));
+        v.extend(crate::watched::Registry::load_strict(&d)?.claims(a));
         Ok(v)
     }
 
@@ -1794,6 +1810,31 @@ impl Store {
         self.write_owned(a, c, &o, false)?;
         self.prune_orphans(a);
         Ok((Some(o.rev), errs, st.layout.rev))
+    }
+
+    /// A watched row's write (watched.rs), under the lock the caller holds: one op on the
+    /// watch's own file, refused whole. Returns the file's new rev when the row changed.
+    pub(crate) fn watch_write_locked(&self, a: &str, c: &Claim, op: &Op) -> Result<Option<u64>, String> {
+        let (rev, mut errs, _) = self.owned_write_locked(a, c, &[vec![op.clone()]], false)?;
+        match errs.is_empty() {
+            true => Ok(rev),
+            false => Err(errs.remove(0)),
+        }
+    }
+
+    /// Delete the blocks claim `c` holds on board `a`, under the lock the caller holds, while
+    /// the claim is still registered: `margin watch rm` without `--keep-row`. Settled first, so
+    /// a row left in doc.json under the claim (an interrupted move) goes too.
+    pub(crate) fn drop_owned_locked(&self, a: &str, c: &Claim) -> Result<(), String> {
+        if !self.exists(a) {
+            return Ok(());
+        }
+        self.settle_locked(a)?;
+        let p = self.owned_path(a, c);
+        match fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", p.display())),
+            _ => Ok(()),
+        }
     }
 
     /// Apply ops to an artifact that exists, atomically: all land or none do (a missing artifact
