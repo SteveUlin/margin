@@ -10,14 +10,21 @@ margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now   # one ro
 
 ## When a watched row is the right tool
 
-- **A watched row**: one thing to follow (a run, a pull request, a unit, a file, a command's
-  exit status), with a state that ends or that you want kept fresh for a while. A session or
-  {{user}} adds it in one line, and nothing else is registered per board.
-- **A handler** (`margin help handlers`): a command run for an event, writing many rows or acting
-  on a key. It has no timer; cron emits its event. Use it for a whole table, or to do something.
-- **An owner** (`margin help integrate`): a program that already runs on its own and writes its
-  rows itself.
-- **A dataset** (`margin help dashboards`): numbers that change often, drawn by a plot.
+Two mechanisms keep a board working, and both run in margin's daemon:
+
+- **A watch** (this topic) keeps state current: the daemon asks a source on a timer and writes
+  the answer into one row. One thing to follow (a run, a pull request, a unit, a file, a
+  command's exit status) is one watch. A set that changes (a review queue, a tracker) is one
+  watch too: its source writes the set's rows as their owner and reports a summary row, which
+  greys by itself when the source stops (`margin example reviews`). A session or {{user}} adds a
+  watch in one line.
+- **A handler** (`margin help handlers`) runs when something happened: {{user}} pressed a key on
+  a row, or a script emitted an event. It has no timer. Use it to do something, such as retry a
+  job or open a link.
+
+Underneath, as plumbing: an owner (`margin owner add`, `margin apply --as`) is how a source or
+another program writes a set of rows, and `margin emit` is how a script makes an event
+(`margin help integrate`). Numbers that change often go in a dataset (`margin help dashboards`).
 
 ## The row
 
@@ -202,6 +209,29 @@ while read -r ev; do
   curl -s -d "$msg" "$NTFY_URL" >/dev/null
 done
 ```
+
+## Sleeping on a watch
+
+To learn when a watch ends without polling it, sleep on its event. `margin wait` blocks until a
+matching event is in the log, prints it as one `margin events --json` line and exits; it holds
+no lock, so the daemon and the pane go on as usual.
+
+```sh
+seq=$(margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now --json | jq .seq)
+margin wait watch.done watch.failed watch.expired --board plan --id ci --since "$seq" --timeout 30m
+```
+
+- **Run the `wait` as a background command** (in Claude Code, `run_in_background`): the session
+  is re-invoked when it exits and spends nothing while it sleeps.
+- **Exit 0**: the line on stdout is the event. `.kind` says how the watch ended, and `.value.to`
+  and `.value.result` what it ended with.
+- **Exit 124**: the timeout passed and the watch still runs. Decide whether to wait again (the
+  same line, the same `--since`) or to leave the row to show the outcome.
+- **`--since SEQ`** takes the events after SEQ. `watch add --json` reports as `seq` the log's
+  last seq before the watch was registered, so an end that lands before the `wait` starts is
+  still found. Without `--since`, only events appended after the `wait` starts count.
+- `--timeout` is 1h unless set, `never` waits for ever. Exit 3: no such board; 130: stopped by
+  a signal. `margin wait --help` has the rest.
 
 ## When the pane, the daemon or the machine stops
 

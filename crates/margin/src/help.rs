@@ -196,9 +196,20 @@ mod tests {
     fn skill_is_short_current_and_points_at_every_topic() {
         assert!(SKILL.lines().count() <= 150, "the always-loaded skill grew to {} lines", SKILL.lines().count());
         assert!(SKILL.contains("--suggest") && SKILL.contains("no default"));
-        for gone in ["margin wait", "--default", "takes_at", "wait for me", "on timeout"] {
+        for gone in ["--default", "takes_at", "wait for me", "on timeout"] {
             assert!(!SKILL.contains(gone), "{gone:?} is the old question model");
         }
+        // `margin wait` is back with another job: sleeping on a watch's end, not on a question
+        let flat = SKILL.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains("margin wait watch.done watch.failed watch.expired") && flat.contains("--since \"$seq\""),
+            "the skill teaches sleeping on a watch"
+        );
+        let w = topic("watches").unwrap();
+        assert!(
+            w.contains("## Sleeping on a watch") && w.contains("--since \"$seq\" --timeout 30m") && w.contains("Exit 124"),
+            "watches has the recipe"
+        );
         for (name, text) in TOPICS {
             assert!(SKILL.contains(&format!("- `{name}`:")), "the skill doesn't name topic {name}");
             assert!(text.starts_with(&format!("# {name}: ")), "{name}'s heading");
@@ -447,9 +458,10 @@ mod tests {
         assert!(links("todo").is_some() && links("todo") == links("tr") && topic("graphs").unwrap().contains("`after`"));
     }
 
-    /// One way keeps a board current: a handler run by an event, an outside owner, or a dataset.
-    /// The feed runner is gone, with its topic; no topic and no line of the skill names it, and
-    /// the topics that explain keeping a board current each say where the schedule lives.
+    /// Two mechanisms keep a board working: a watch keeps state current, a handler runs for an
+    /// event (owners and datasets are the plumbing under them). The feed runner is gone, with
+    /// its topic; no topic and no line of the skill names it, and the topics that explain
+    /// keeping a board current each say where the schedule lives.
     #[test]
     fn no_topic_mentions_a_feed() {
         assert!(topic("feeds").is_none());

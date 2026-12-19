@@ -26,7 +26,7 @@ A pipeline: three boxes, one label above its edge and one breaking it.
 ```text
            emit                                  
 ╭──────╮          ╭─────────╮           ╭───────╮
-│ cron ├─────────│ handler ├── rows ──│ board │
+│ make ├─────────│ handler ├── rows ──│ board │
 ╰──────╯          ╰─────────╯           ╰───────╯
 ```
 

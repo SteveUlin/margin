@@ -70,7 +70,7 @@ margin view services                         # anywhere else: run it in a second
 
 ```sh
 export MARGIN_PROJECT=work-api                    # in the workspace's .envrc or the tool's environment
-margin emit reviews.refresh --project work-api    # or per command, as in a cron line
+margin emit reviews.refresh --project work-api    # or per command, from a script or CI
 margin tab tracker add reviews --from work-api    # the tab shows as work-api:reviews
 ```
 

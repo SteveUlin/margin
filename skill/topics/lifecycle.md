@@ -15,14 +15,14 @@ what is left over.
 | the margin binary is rebuilt, nothing pinned | re-execs itself in place, with the same view | untouched | the daemon keeps running the old binary until it is restarted | untouched |
 | the margin binary is rebuilt, a build pinned (`margin pin`) | nothing: it follows `<home>/bin/margin`, and re-execs that in place when `margin pin` moves it | untouched | nothing; when the pin moves the daemon lets the runs in flight finish, then re-execs `<home>/bin/margin` and resumes every handler from its cursor (`margin daemon status` names its binary) | untouched |
 | the daemon gets SIGTERM | shows what it had | untouched | running commands are stopped (their whole process group: TERM, then KILL after a second), recorded `stopped`, not failed; nothing they printed is applied; cursors do not move | untouched |
-| the daemon is killed, or the machine reboots | starts again when you open it | runtime files are gone (they live in `$XDG_RUNTIME_DIR`); links and cursors are in the store | the next daemon resumes every handler from its cursor: an event appended while it was down is delivered once, an interrupted run's events are given again | boards, events, cursors, registrations: all in the store |
+| the daemon is killed, or the machine reboots | starts again when you open it | runtime files are gone (they live in `$XDG_RUNTIME_DIR`); links and cursors are in the store | the next daemon resumes every handler from its cursor (an event appended while it was down is delivered once, an interrupted run's events are given again) and every live watch from its status file | boards, events, cursors, registrations: all in the store |
 
 ## How the daemon comes back
 
 Two supported ways:
 
 - **On demand** (nothing to set up): any margin command that appends an event while a handler
-  is registered or a watch is live starts the daemon: `margin emit` from cron, a key in the pane, `margin act`.
+  is registered or a watch is live starts the daemon: `margin emit` from a script, a key in the pane, `margin act`.
   Between a reboot and that first event nothing is missed, because nothing was appended.
 - **A systemd user unit**: `margin daemon install` writes `margin-<project>.service` (restart on
   failure, started at login) and prints the line that enables it; `loginctl enable-linger "$USER"`
@@ -32,15 +32,16 @@ Either way an event is never lost and never handled by two daemons (one `flock` 
 released by the kernel when the process dies, so a kill leaves no stale lock). A handler can see
 an event twice, after a run that was interrupted: it must be safe to run twice (`margin help handlers`).
 
-## Scheduled work is the scheduler's
+## Scheduled work is a watch's
 
-A handler has no timer. A fetch that should happen every five minutes is a cron line or a systemd
-timer that runs `margin emit <board>.refresh --project <project>` (`margin help integrate` has
-both). A watched row is the exception: the daemon checks it itself (`margin help watches`).
-Across a reboot: cron skips the ticks the machine was off for; a systemd timer with
-`Persistent=true` runs one missed tick at boot. An outside tool that follows the log
-(`margin events --follow --cursor NAME`) resumes at its cursor when it is started again; keeping
-it running is its unit's or its owner's job.
+A handler has no timer. Work that should happen every five minutes is a watch: the daemon runs
+its source on the watch's interval (`margin help watches`). After a stop or a reboot the next
+daemon resumes each live watch from its status file, and one whose time passed is due within
+10 s or its interval, whichever is less. A job that a scheduler outside margin owns (cron, a
+systemd timer: `margin help integrate`) keeps that scheduler's rules: cron skips the ticks the
+machine was off for; a systemd timer with `Persistent=true` runs one missed tick at boot. An
+outside tool that follows the log (`margin events --follow --cursor NAME`) resumes at its cursor
+when it is started again; keeping it running is its unit's or its owner's job.
 
 ## Check, and clean up
 

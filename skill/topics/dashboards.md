@@ -1,12 +1,12 @@
-# dashboards: a standing board (tables, run strips, tabs, badges) kept current by a handler, with keys on its rows
+# dashboards: a standing board (tables, run strips, tabs, badges) kept current by watches, with keys on its rows
 
 A dashboard is a board that stays up and shows the state of something outside the chat: pull
 requests to review, services, a work tracker. It differs from a plan pane in who writes it: you
-design it once, and a script keeps it current with no AI involved. The script is a handler:
-margin runs it when a refresh event is appended, and whatever owns the schedule (cron, a
-systemd timer) appends that event: a handler has no timer. For a single row that should follow
-a CI run, a pull request, a unit or a file, margin schedules the checks itself (`margin help
-watches`).
+design it once, and scripts keep it current with no AI involved. Two mechanisms do that, both
+run by margin's daemon: a **watch** keeps the state current (it runs a *source* on a timer; the
+source answers for one row, and may also write a whole set of rows as their owner), and a
+**handler** runs when {{user}} presses a key on a row, or a script emits an event. Nothing outside
+margin has to schedule anything (`margin help watches`, `margin help handlers`).
 
 ## The model
 
@@ -19,20 +19,22 @@ watches`).
   derive ids from the data (`pr-4812`, `svc-ingest-worker`), never from a position.
 - **The script rewrites its blocks; the pane reconciles by id.** It prints whole blocks; a
   row whose id persists changes in place and keeps the focus, and an unchanged run writes nothing.
-- **Whoever keeps rows current owns an id prefix** (`--owns pr`: the ids `pr` and `pr-…`): a
-  handler, or an outside program registered with `margin owner add`. Inside it only that
-  owner writes; every other id in the same board is yours. Lay the board out so that the
-  machine-kept parts sit under one prefix.
+- **Whoever keeps rows current owns them.** A source that writes a set is registered as the
+  owner of an id prefix (`margin owner add … --owns pr`: the ids `pr` and `pr-…`), a handler
+  takes one with `--owns`, and a watch owns its one row. Only that writer writes them; every
+  other id in the same board is yours. Lay the board out so that the machine-kept parts sit
+  under one prefix.
 - **The pane runs nothing.** A key on a row appends an event (`<board>.<action>`; enter on a row
   with a `target` appends `<board>.open`), and the handler registered for that name does the
   work. So a board can offer "retry", "cancel", "open" without the pane knowing how.
 - **What {{user}} does is stored apart from the document**, by id: the fold of a section, the tab
   on show, the focus, a step marked next. A rewrite with the same ids keeps all of it.
-- **Boards, handlers and events belong to a project**: `$MARGIN_PROJECT`, else the repository root above
-  the working directory, else the directory. A board made in one directory is invisible from
-  another, and a command run from cron lands in whatever project its directory maps to. For
-  standing boards pick one name and pass it everywhere: `--project boards` on every command,
-  the cron line included (or export `MARGIN_PROJECT=boards`).
+- **Boards, watches, handlers and events belong to a project**: `$MARGIN_PROJECT`, else the
+  repository root above the working directory, else the directory. A board made in one
+  directory is invisible from another, and a command run from a script elsewhere lands in
+  whatever project its directory maps to. For standing boards pick one name and pass it
+  everywhere: `--project boards` on every command (or export `MARGIN_PROJECT=boards`); a source
+  is told its project in `$MARGIN_PROJECT`.
 
 ## Recipe
 
@@ -651,10 +653,10 @@ command that registers it; the rest of the board draws as usual.
 - **A dataset** for values: many points of the same shape, where the newest ones matter and no
   single point has an identity. Cheap to write from a loop or a cron line, and a write never marks
   the board as changed.
-- **Rows** (a handler's, an owner's: `tr`, `row`, `status`) for state with identity that changes
-  occasionally: this pull request, that service. A change there is news: the row gets a change
-  bar and the tab its unseen count, which is what you want when a service goes red and not when a
-  number ticks.
+- **Rows** (a watch's, an owner's, a handler's: `tr`, `row`, `status`) for state with
+  identity that changes occasionally: this pull request, that service. A change there is news:
+  the row gets a change bar and the tab its unseen count, which is what you want when a service
+  goes red and not when a number ticks.
 - A table bound to a dataset sits between: records with a key, replaced wholesale by whoever has
   them (`margin data put`), shown without marking the board. Use it for a list that churns
   (a queue); use owned rows when each change should be noticed.

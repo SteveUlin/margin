@@ -23,8 +23,8 @@ in `v`.
 
 A board declares layout, text and verbs. It holds **no commands, no templates, no conditions
 and no computed fields**: there is nowhere in a document to write an expression. A provider (a
-handler, an owner, any program) computes the values and writes them; the pane draws what is
-there and appends an event for every key. Three things follow:
+watch's source, a handler, an owner, any program) computes the values and writes them; the
+pane draws what is there and appends an event for every key. Three things follow:
 
 - The store rejects a field it does not know, on a block, a table column, an action and the
   document itself (`unknown field "when" on row…`, exit 1, nothing written), and a table row's
@@ -242,7 +242,7 @@ A write to a dataset is not a write to a board: no revision, no event.
 A program that runs on its own and writes its rows itself, with no daemon involved:
 
 ```sh
-margin owner add fetcher --board reviews --owns ci --expect-every 10m   # once; the board must exist
+margin owner add fetcher --board reviews --owns ci                      # once; the board must exist
 ./fetch | margin apply reviews --as fetcher                             # the handler stdout grammar
 ```
 
@@ -265,9 +265,11 @@ margin owner add fetcher --board reviews --owns ci --expect-every 10m   # once; 
 - `margin owner rm` (and `margin handler rm`) turns the blocks it wrote into ordinary layout
   content, where anyone may write them: nothing disappears. `margin rm <board> --yes` also
   unregisters the owners and handlers of that board.
-- **Staleness**: with `--expect-every`, once the last write is older than that the rows show
-  `◷ stale` in the pane and `stale` is true in `margin owner ls --json`:
-  `{"v":1,"owners":[{"name","board","owns","expect_every","added","last_write","stale"}]}`.
+- **Staleness** is said on the rows: `"as_of": "now"` (stamped with the write's time) and
+  `"stale_after": "10m"` on them, or on the container they fill, grey them once the newest
+  `as_of` is older than that; `"expires_after"` takes them off the board. `margin owner ls
+  --json`: `{"v":1,"owners":[{"name","board","owns","expect_every","added","last_write","stale"}]}`
+  (`expect_every` and `stale` belong to the older `owner --expect-every`: null and false without it).
 - An owner's rows still take the person's actions: ownership stops other writers, not keys.
 
 ## Exit codes
@@ -278,6 +280,8 @@ margin owner add fetcher --board reviews --owns ci --expect-every 10m   # once; 
 | 1 | everything else that failed: a usage error (unknown command or flag, a missing argument), a refusal (the name exists, a stale `--base-rev`, an id outside `--owns`, an action the block does not offer), invalid input (bad JSON, a schema error) |
 | 3 | not found: the message starts `no board`, `no component`, `no handler`, `no owner`, `no dataset` or `no project` (`margin emit` into a project the store does not have, without `--create`) |
 | 2 | only `margin hook rewake`: the Claude Code hook convention for "wake the session" |
+| 124 | only `margin wait`: the timeout passed with no matching event (stdout empty, the reason on stderr) |
+| 130 | only `margin wait`: stopped by a signal, or its stdout closed |
 
 On failure the message is on stderr as `margin <command>: <why>`, stdout is empty, and nothing
 was written. There is no separate code for usage errors today: tell "not created yet" (3)

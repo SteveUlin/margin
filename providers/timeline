@@ -3,11 +3,11 @@
 # session's own turns and a lane for each subagent, and under it two meters (tokens, split by
 # who used them, and the context the session holds). A script margin runs as a handler.
 #
-# Run it as the handler of a refresh event (TIMELINE_ONCE=1: print once and exit), and let
-# whatever owns the schedule emit that event (margin help handlers, margin help integrate):
+# Run it as the handler of a refresh event (TIMELINE_ONCE=1: print once and exit), and let a
+# key or a script emit that event (margin help handlers, margin help integrate):
 #   margin new live
 #   margin handler add timeline-refresh --on live.refresh --board live --owns tl -- env TIMELINE_ONCE=1 /path/to/margin/providers/timeline [SESSION]
-#   crontab -e:   * * * * *  /path/to/margin emit live.refresh --project <project>
+#   then a key on the board emits it: "actions": [{"key": "u", "name": "refresh"}] appends live.refresh
 # Without TIMELINE_ONCE it loops and prints on change: the output of an outside owner's pipe
 # (margin owner add, then `… | while read -r line; do margin apply live --as timeline <<<"$line"; done`).
 #

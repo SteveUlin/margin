@@ -61,7 +61,7 @@ handlers and outside writers (a handler runs a command for an event; watched row
   margin handler add <name> --on <glob>... [--board B --owns PREFIX] [--timeout 60s] [--retries 3] -- <cmd...>
   margin handler set <name> ... | ls [--json] | rm | pause | resume | logs <name> [--follow] | run <name> [--events F] [--dry-run]
   margin handle open            the built-in handler that opens a row's target: margin handler add open --on '*.open' -- margin handle open
-  margin owner add <name> --board B --owns PREFIX [--expect-every 10m]   rows an outside program writes: margin apply B --as <name>
+  margin owner add <name> --board B --owns PREFIX   rows an outside program writes: margin apply B --as <name>
   margin owner set <name> ... | ls [--json] | rm <name>
   margin daemon [status | install | uninstall] [--unit-dir D]   the dispatcher (started on demand); status, and a systemd user unit
 
@@ -84,7 +84,7 @@ panes and screen (host: zellij or plain; config key host):
   margin demo                   write a sample plan board named plan
 
 reference:
-  margin example [<name> [--script|--data]]   complete dashboards to copy from: board, fetch script, sample data
+  margin example [<name> [--script|--data]]   complete dashboards to copy from: board, source script, sample data
   margin help [<command>|<topic>]
   margin --version | version   the version, and the jj change the build was made from
 
@@ -171,7 +171,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
     Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit", "--seq"], max_pos: Some(0) },
     Cmd { name: "wait", help: WAIT_HELP, flags: &["--board", "--id", "--since", "--timeout"], max_pos: None },
-    Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a job registered with --on 'deploy.*' is run for them (margin help jobs)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
+    Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a handler registered with --on 'deploy.*' is run for them (margin help handlers)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
     Cmd { name: "act", help: "margin act <board> <id> <action> [VALUE]\n  what an action's key does in the pane, from the command line: append the event\n  <board>.<action> with id <id> and a snapshot of that block (a table row's cells, target and\n  detail; any other block's fields), and print its seq. <id> - is the board itself. VALUE (JSON,\n  or text) rides along as value.arg. A handler registered with --on '<board>.<action>' handles it\n  (margin help handlers). Works on rows someone else owns: it changes no content\n  refused, with exit 1 and the reason: a missing board or id, an action the block does not offer\n    margin act reviews pr-4812 open\n", flags: &["--json"], max_pos: Some(4) },
     Cmd { name: "hook", help: "margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end\n  Claude Code hook: reads the hook JSON on stdin; prints sulin's new decisions, the linked pane's\n  one-line state (start, prompt) and a nudge when the pane has gone stale (post-tool)\nmargin claude hook rewake [--timeout 58m]\n  the Stop hook that waits (\"asyncRewake\": true): blocks until sulin is done in the pane, then\n  prints his decisions on stderr and exits 2, which wakes an idle Claude; exits 0 when a newer turn\n  starts, the session has no pane, or the timeout passes\n", flags: &["--timeout"], max_pos: Some(1) },
     Cmd { name: "doc", help: "margin doc <board> <id> [--title T] [--parent P] < notes.md\n  long-form beside the chat: markdown becomes one section <id>, replaced in place on every\n  write. Ids follow the content, so a revision marks only what changed. What it reads:\n    # heading        the first names the section (unless --title); deeper ones nest as sections,\n                     and one more than four levels in is a bold line\n    paragraph        text; two trailing spaces or a backslash break the line\n    - item, 1. item  bullets, nested by indent; a number is kept; - [ ] and - [x] draw a box\n    > quote          dim italic text behind a bar, one bar a level\n    ``` or ~~~       a code block, the first word after the fence its language: colored when\n                     it names one (cpp python json jsonnet starlark rust sh toml yaml\n                     markdown diff and more; an extension or a file name works too: cc,\n                     libsonnet, BUILD, defs.bzl), plain otherwise; a line too long is cut\n                     and wraps while the block has the focus\n    | a | b |        a table with rows (alignment from |:--|--:|, numbers to the right); rows\n                     of unequal length stay a code block\n    ---              a rule\n    inline           **bold** *italic* _italic_ ~~struck~~ `code` [label](url) <url> and a bare\n                     https:// URL; [label][ref] with its [ref]: url line; ![alt](path) shows\n                     alt (path); HTML and footnotes stay as written\n  links: a paragraph or bullet with one link opens it (enter or a click: an open event, like\n  any target); with several, each is a link row under it; a table row opens its one link.\n  The focused block shows the URL.\n", flags: &["--title", "--parent", "--base-rev", "--json"], max_pos: Some(2) },
@@ -380,23 +380,23 @@ margin handler resume <name>
 }
 
 const OWNER_HELP: &str = "owners: programs margin does not run, registered as the writers of rows on a board
-  margin owner add <name> --board B --owns PREFIX [--expect-every 10m]
+  margin owner add <name> --board B --owns PREFIX
       create: <name> owns the ids PREFIX and PREFIX-... on B (* = the whole board). The board must
       exist; a name that exists is refused. From then on only `margin apply B --as <name>` writes
       those ids, and anyone else's write there is refused, as with a handler's rows
-  margin owner set <name> [--board B] [--owns PREFIX] [--expect-every 10m|none]
+  margin owner set <name> [--board B] [--owns PREFIX]
       change: only what you pass changes; a missing name is refused
   margin owner ls [--json]
-      each owner: its board and prefix, when it last wrote, and whether that is overdue
+      each owner: its board and prefix, and when it last wrote
   margin owner rm <name>
       unregister it; its rows stay on the board, unowned
-  --expect-every 10m   how often it means to write. Once its last write is older than that its
-      rows show as stale in the pane (`last updated 3h ago, expected every 10m`), the board's tab
-      gets the failure mark, and owner ls says so. margin runs nothing and restarts nothing: how
-      long ago it wrote is the one thing margin knows about a program it does not run
   The program writes as often as it likes: `... | margin apply B --as <name>` (ops and components,
   all or nothing; a write that changes nothing still counts as a write). With --replace stdin is
-  the owner's whole state: its rows that stdin leaves out are removed. margin help integrate
+  the owner's whole state: its rows that stdin leaves out are removed. To show its rows stale when
+  it stops, it writes \"as_of\": \"now\" and \"stale_after\": \"10m\" on them (margin stamps now with
+  the write's time). A source that writes a set this way is the usual owner: margin help watches
+  --expect-every 10m|none   older: stale once the owner's last write is older than that (owner ls says so)
+  margin help integrate
 ";
 
 const SOURCE_HELP: &str = "sources: the kinds of watcher a watched row names (margin watch); a name and a command

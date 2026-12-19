@@ -1,11 +1,12 @@
-# integrate: other programs and margin: cron and systemd recipes, following events, owning rows, queries
+# integrate: other programs and margin: events, owned rows, datasets, queries, and cron if you must
 
-Two ways for a program to work with a board, and they combine. **A small action registers a
-handler**: margin's daemon runs a command when an event arrives (`margin help handlers`). **A
-tool that makes its own decisions follows the stream**: it stays its own process, reads events
-with a named cursor, and writes the rows it owns; margin runs nothing for it and needs no daemon.
-Scheduling is outside margin in both cases: whatever owns the clock emits an event or writes.
-The exception is a watched row, one row the daemon checks on its own timer (`margin help watches`).
+Two mechanisms keep a board working, and both run in margin's daemon: a **watch** keeps state
+current (a source asked on a timer, `margin help watches`), and a **handler** runs when a key
+was pressed or a script emitted an event (`margin help handlers`). This topic is the plumbing
+under them, for a program that is neither: a tool that makes its own decisions stays its own
+process, reads events with a named cursor and writes the rows it owns, and margin runs nothing
+for it. Scheduling such a tool is its own business; the one recipe for cron or a systemd timer
+is below.
 
 Every command below takes `--project NAME` (and `--home DIR`). A board belongs to a project,
 which margin derives from the working directory (the repository root's path as a slug), so a
@@ -42,77 +43,40 @@ project must exist: a name the store does not have is exit 3, `no project "NAME"
 a project from an emit). The event is logged with `via: "emit"`; a handler registered `--on 'deploy.*'` runs for it, a
 follower sees it, and no Claude session is handed it as an instruction.
 
-## A fetcher on a timer: cron
+## A fetcher on a timer: a watch
 
-The script is a handler for a refresh event; cron only says when.
+A script that fetches a set of rows every few minutes is a source. It writes the rows as their
+owner, and the watch's row is the summary that greys by itself when the fetch stops:
 
 ```sh
-margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./fetch.sh
+margin owner add reviews --board reviews --owns pr                 # once: the set's rows are the source's
+margin source add reviews --every 5m -- ./reviews.source.sh        # it runs: "$MARGIN_BIN" apply "$MARGIN_BOARD" --as reviews --replace
+margin watch add reviews sync reviews --for never                  # the summary row; the daemon runs it
+```
+
+`margin example reviews` is the whole of it, script included. The daemon passes the source
+`MARGIN_BOARD` and `MARGIN_PROJECT`, so the script names neither.
+
+## From cron or systemd, if you must
+
+When a scheduler outside margin has to own the clock (the job runs elsewhere, or already
+exists), the job writes its rows as an owner and marks them with how long they stay true:
+
+```sh
+margin owner add fetcher --board reviews --owns pr --project boards                   # once
 crontab -e
-#   */5 * * * *  /usr/local/bin/margin emit reviews.refresh --project boards
+#   */5 * * * *  cd ~/work && ./fetch.sh | /usr/local/bin/margin apply reviews --as fetcher --replace --project boards
 ```
 
-Cron has a short PATH: give margin's full path (`command -v margin`). The handler itself runs
-with the PATH of the shell that registered it. After a reboot the first `emit` starts the daemon.
-
-## A fetcher on a timer: a systemd user timer
-
-`~/.config/systemd/user/reviews-refresh.service`:
-
-```ini
-[Unit]
-Description=ask margin to refresh the reviews board
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/margin emit reviews.refresh --project boards
-```
-
-`~/.config/systemd/user/reviews-refresh.timer`:
-
-```ini
-[Unit]
-Description=refresh the reviews board every 5 minutes
-
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=5min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-```sh
-systemctl --user daemon-reload && systemctl --user enable --now reviews-refresh.timer
-```
-
-`Persistent=true` runs a missed tick once after the machine was off. What the timer missed is
-the timer's business; what margin's daemon missed is nothing, since handlers resume from their
-cursors (`margin help lifecycle`).
-
-## A fetcher on a file change
-
-```sh
-watchexec -w prs.json -- margin emit reviews.refresh --project boards
-ls prs.json | entr margin emit reviews.refresh --project boards
-```
-
-or a systemd path unit (`reviews-refresh.path`, beside the service above):
-
-```ini
-[Path]
-PathChanged=%h/work/prs.json
-
-[Install]
-WantedBy=default.target
-```
-
-## A fetcher with no handler at all
-
-A program that already runs on its own schedule can write its rows directly, as a registered
-owner (below): `./fetch.sh | margin apply reviews --as fetcher --project boards` from cron.
-margin then runs nothing, and `--expect-every` shows the rows stale if the cron job stops.
+- `fetch.sh` prints the rows with `"as_of": "now", "stale_after": "15m"` (margin stamps `now`
+  with the write's time), so they grey with their age once the job stops writing.
+- Cron has a short PATH: give margin's full path (`command -v margin`), and the project, since
+  cron's directory maps to none of yours.
+- A systemd user timer is the same line as a `Type=oneshot` service's `ExecStart=` (through `sh
+  -c` for the pipe), with `OnUnitActiveSec=5min` and `Persistent=true`, which runs a missed tick
+  once after the machine was off.
+- On a file change instead of a clock: `watchexec -w prs.json -- sh -c './fetch.sh | margin
+  apply reviews --as fetcher --replace --project boards'`.
 
 ## The shipped providers
 
@@ -120,13 +84,13 @@ Five scripts (bash + jq) come with margin, in `{{providers}}`. Each one's header
 registration; none is on a schedule until you give it one.
 
 ```sh
-# run once per event: a handler, and whatever owns the schedule emits the event
+# run once per event: a handler; a key on the board or a script emits the event
 margin handler add jj-refresh    --on changes.refresh --board changes --owns jj -- {{providers}}/jj
 margin handler add queue-refresh --on live.refresh    --board live    --owns q  -- env QUEUE_ONCE=1 {{providers}}/queue
 margin handler add turns-refresh --on live.refresh    --board live    --owns tn -- env TURNS_ONCE=1 {{providers}}/turns
 margin handler add timeline-refresh --on live.refresh --board live    --owns tl -- env TIMELINE_ONCE=1 {{providers}}/timeline
-# a loop of its own: an outside owner, one write per line it prints
-margin owner add agents --board agents --owns ag --expect-every 5m
+# a loop of its own: an outside owner, one write per line it prints (its rows say stale_after 5m)
+margin owner add agents --board agents --owns ag
 {{providers}}/agents | while read -r line; do margin apply agents --as agents <<<"$line"; done
 ```
 
@@ -193,19 +157,19 @@ margin events --follow --cursor mytool --name 'reviews.*' --json --no-commit --p
 - An action {{user}} takes on a row (`<board>.<name>`) arrives here like any event; the row then
   shows `→ sent` until its content changes, or for about 10 s after a cursor moves past the event.
 
-Block until one question is answered (what `margin wait` did):
+Block until one question is answered (`margin help watches` has the same for a watch):
 
 ```sh
-margin events --follow --name pick --board plan --json | jq -r --unbuffered 'select(.id == "Q1") | .value' | head -n1
+margin wait pick --board plan --id Q1 --timeout never | jq -c .value
 ```
 
 ## Own rows on a board
 
 ```sh
-margin owner add queue --board runs --owns run --expect-every 10m     # once; the board must exist
-printf '%s\n' '{"type":"row","id":"run-7","text":"sim A","glyph":"spin","parent":"run"}' |
+margin owner add queue --board runs --owns run                       # once; the board must exist
+printf '%s\n' '{"type":"row","id":"run-7","text":"sim A","glyph":"spin","parent":"run","as_of":"now","stale_after":"10m"}' |
   margin apply runs --as queue                                        # as often as the tool likes
-margin owner ls                                                       # last write, and STALE when overdue
+margin owner ls                                                       # each owner and when it last wrote
 ```
 
 - The owner's ids (`run` and `run-…`) are written only by `--as queue`; any other write there is
@@ -229,10 +193,11 @@ margin owner ls                                                       # last wri
   (a table the layout defines and the tool fills with `tr` rows, a section, a tab). The
   container must be there: a missing parent is refused with a message that names it.
 - `margin owner rm queue` leaves its rows on the board as ordinary content.
-- `--expect-every 10m`: once the last write is older than that, the owner's rows show `◷ stale ·
-  last updated 3h ago, expected every 10m`, the board's tab gets the failure mark, and `owner ls`
-  says STALE. margin runs and restarts nothing: the age of the last write is the one thing it
-  knows about a program it does not run.
+- **Stale rows**: write `"as_of": "now"` and `"stale_after": "10m"` on the rows, or once on the
+  container they fill (margin stamps `now` with the write's time, and a row inherits both from
+  around it). Once the newest `as_of` is older than that, the rows grey with their age (`◷
+  3h`); `"expires_after": "1h"` takes them off the board instead. margin runs and restarts
+  nothing: the age of the last write is the one thing it knows about a program it does not run.
 - The actions {{user}} takes on owned rows still work, and reach the tool as events.
 - `margin example runs --tool` is a complete outside tool built from these pieces: a run queue
   that takes submissions as events, runs them one at a time, and owns its rows.

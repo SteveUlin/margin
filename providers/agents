@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # A monitor of the Claude Code sessions on this machine. Read-only.
 #
-# It is a loop of its own, so run it as an outside owner of its rows: margin runs nothing, and
-# the rows show as stale when the loop stops (margin help integrate, "Own rows on a board"):
-#   margin new agents && margin owner add agents --board agents --owns ag --expect-every 5m
+# It is a loop of its own, so run it as an outside owner of its rows: margin runs nothing. The
+# section it writes says "as_of": "now" and "stale_after": "5m" (AGENTS_STALE), so its rows grey
+# once it has written nothing for that long: the loop stopped, or nothing changed (margin help
+# integrate, "Own rows on a board"):
+#   margin new agents && margin owner add agents --board agents --owns ag
 #   /path/to/margin/providers/agents | while read -r line; do margin apply agents --as agents <<<"$line"; done
 #
 # It loops every AGENTS_EVERY seconds (default 2) and prints the whole `ag` section
@@ -28,6 +30,7 @@
 #   idle    your move, untouched for 30 min      ended   no live process, quiet for 5 min
 set -uo pipefail
 EVERY=${AGENTS_EVERY:-2}
+STALE=${AGENTS_STALE:-5m}
 HOURS=${AGENTS_HOURS:-6}
 ROOT=${CLAUDE_PROJECTS:-$HOME/.claude/projects}
 P=${AGENTS_PREFIX:-ag}
@@ -97,7 +100,7 @@ while :; do
   all=$(printf '%s\n' "${parts[@]}" | jq -cs '.')
   subj=$(printf '%s\n' "${subs[@]}" | jq -cs '.')
   live=$(live_cwds | jq -Rcs 'split("\n") | map(select(length > 0))')
-  out=$(jq -cn --argjson s0 "$all" --argjson subs "$subj" --argjson live "$live" --argjson now "$now" --arg p "$P" --argjson max "$MAX" '
+  out=$(jq -cn --argjson s0 "$all" --argjson subs "$subj" --argjson live "$live" --argjson now "$now" --arg p "$P" --arg stale "$STALE" --argjson max "$MAX" '
     def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0;
     def project: if . == "" then "?" else split("/") | last end;
     ($s0 | to_entries | map(select(.value != null) | .value + {subagents: ($subs[.key] // 0)})) as $s
@@ -120,7 +123,7 @@ while :; do
       | map(select(.st != "ended" or .age < 3600))
       | sort_by(.rank, -(.last | epoch)) | .[0:$max] as $rows
       | {
-          type: "section", id: $p,
+          type: "section", id: $p, as_of: "now", stale_after: $stale,
           title: "agents · \($rows | length) session\(if ($rows | length) == 1 then "" else "s" end)",
           note: ([ ($rows | map(select(.st == "perm" or .st == "you")) | length) as $n | select($n > 0) | "\($n) need\(if $n == 1 then "s" else "" end) you" ]
                  + [ ($rows | map(select(.st == "work" or .st == "perm")) | length) as $n | select($n > 0) | "\($n) working" ]

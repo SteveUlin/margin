@@ -121,24 +121,22 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
 - **Brief subagents for the pane**: "Before each phase of the work, write one short sentence
   saying what you're about to do (not which tool)." Give an implementation or review subagent a
   section (`ag-<name>`, todo ids under `ag-<name>-`); remove it once its result is folded in.
-- **A row can keep itself current.** To follow a CI run, a PR, a unit or a file, add one row:
-  `margin watch add <board> <id> <source> <args…>` (`margin source ls` lists the kinds). The
-  daemon checks it: never poll it or re-write it each turn, and never `margin source add` unasked.
-- **Owned ids are read-only**: a write into rows a handler, an outside owner or a watch keeps
-  fails with "belongs to …"; ask before removing the owner. **Don't poll what an event could refresh.**
-- **A standing dashboard is not a plan pane.** For a board that stays up and shows outside state
-  (reviews, services), read `margin help dashboards` and start from `margin example`. Its rows
-  come from a handler run for a refresh event that cron emits; a key on a row is an event too,
-  done by a handler, never by the pane (`margin help handlers`); numbers that change often go in
-  a dataset (`margin data`). **Why:** a board you refresh costs a turn each time.
+- **A row can keep itself current**: `margin watch add <board> <id> <source> <args…>` follows a CI
+  run, a PR, a unit or a file (`margin source ls`); the daemon checks it: never poll it, and never
+  `margin source add` unasked. To sleep until it ends, run `margin wait watch.done watch.failed
+  watch.expired --board B --id ID --since "$seq"` in the background (`seq`: `watch add … --json |
+  jq .seq`): exit 0 prints the event, 124 means it still runs; wait again or move on.
+- **Owned ids are read-only**: a write into rows a watch, a handler or an owner keeps fails with "belongs to …"; ask before removing its writer.
+- **A standing dashboard is not a plan pane** (`margin help dashboards`, `margin example`): watches keep
+  its rows current, a key on a row is a handler's (`margin help handlers`), numbers go in `margin data`.
 
 ## On demand: `margin help <topic>` before first using a feature; `margin <cmd> --help` for flags
 - `setup`: a new machine or workspace: build, `margin pin`, PATH, projects, the daemon, `claude init`.
 - `config`: every key of config.json: type, default, what it changes, its environment override.
 - `dashboards`: standing boards: tables, run strips, tabs, badges, timelines, budget meters, plots fed by `margin data`; step by step.
-- `handlers`: commands margin runs for an event (a key, a refresh): the contract, the line grammar.
-- `watches`: a row the daemon keeps current by itself: `margin watch add`, the sources, writing one.
-- `integrate`: other programs: cron and systemd recipes, following events, owning rows, JSON queries.
+- `handlers`: commands margin runs for an event (a key on a row, a script's emit): the contract, the line grammar.
+- `watches`: a row the daemon keeps current: `margin watch add`, the sources, writing one, `margin wait`.
+- `integrate`: other programs: emitting and following events, owning rows, JSON queries, cron if you must.
 - `contract`: what an outside tool may rely on: the JSON shapes, the environment, the exit codes.
 - `lifecycle`: what survives a session end, a closed pane, a reboot; `margin doctor`, `daemon status`.
 - `toasts`: `margin toast`, news that matters for a moment (a test result, a failure).

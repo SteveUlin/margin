@@ -1793,7 +1793,7 @@ fn the_shipped_agents_provider_writes_as_an_outside_owner() {
     let run = |argv: &[&str], stdin: &str| plain(&decoy, &home, argv, stdin);
     transcript(&decoy);
     assert!(run(&["new", "agents"], "").0);
-    let (ok, out, _) = run(&["owner", "add", "agents", "--board", "agents", "--owns", "ag", "--expect-every", "5m"], "");
+    let (ok, out, _) = run(&["owner", "add", "agents", "--board", "agents", "--owns", "ag"], "");
     assert!(ok && out.contains("margin apply agents --as agents"), "{out}");
     // the loop's first line is the whole section; take it and stop the loop
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/agents");
@@ -1810,6 +1810,8 @@ fn the_shipped_agents_provider_writes_as_an_outside_owner() {
     let _ = ch.kill();
     let _ = ch.wait();
     assert!(line.contains("\"id\":\"ag\""), "the agents provider printed: {line}");
+    // it says how long its rows stay true, so they grey when the loop stops writing
+    assert!(line.contains("\"as_of\":\"now\"") && line.contains("\"stale_after\":\"5m\""), "{line}");
     let (ok, out, err) = run(&["apply", "agents", "--as", "agents"], &line);
     // the rev printed is the board's (its layout's): the owner's write does not move it
     assert!(ok && out.trim() == "agents rev 1", "{out}{err}");

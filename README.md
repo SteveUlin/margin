@@ -24,14 +24,22 @@ handler, a script following the log, or a session's hooks can act on.
   full. It runs nothing and opens nothing by itself.
 - **Events.** Each decision and each action's key is a line in the project's log. `margin events`
   reads it, from a seq or a named cursor, once or following; `margin emit` appends a named event
-  from cron, CI or a script.
-- **Handlers, owners and datasets** keep a board current. A *handler* is a command margin's
-  daemon runs when an event is appended (`margin handler add`): a refresh that cron emits, or a
-  key you press on a row. An *owner* is a program margin does not run, registered as the writer
-  of its rows (`margin owner add`, then `margin apply <board> --as <owner>`; with `--replace`
-  stdin is everything the owner has, and its rows left out are removed). A *dataset* holds
-  numbers that change often (`margin data add`, `margin data append`): a plot or a table bound
-  to it by name reads it when the pane draws, so a live plot needs no write to the board.
+  from a script or CI.
+- **Watches and handlers** keep a board current and make it act, both run by margin's daemon. A
+  *watch* keeps state current: one command makes a row that the daemon keeps by asking a
+  *source* (a unit, a file, a GitHub run or pull request, or a script you register) on a timer,
+  and that ends and notifies when the thing finishes, with no session in the loop:
+  `margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now`. A source may also
+  write a whole set of rows (a review queue), so one watch keeps a table current. `margin wait`
+  sleeps until a watch's end is in the log. A *handler* is a command the daemon runs when an
+  event is appended (`margin handler add`): a key you press on a row, or a script's `margin
+  emit`. `margin help watches` has the row contract and how to write a source.
+- **Owners and datasets** are the plumbing under them. An *owner* is a program margin does not
+  run, registered as the writer of its rows (`margin owner add`, then `margin apply <board> --as
+  <owner>`; with `--replace` stdin is everything the owner has, and its rows left out are
+  removed). A *dataset* holds numbers that change often (`margin data add`, `margin data
+  append`): a plot or a table bound to it by name reads it when the pane draws, so a live plot
+  needs no write to the board.
   A block with `expires` (an RFC 3339 time) stops being drawn once it passes, and its section
   counts it (`+1 expired`; the status bar does for a block with no section around it), so a
   status page clears what is no longer true by itself. A block
@@ -41,14 +49,9 @@ handler, a script following the log, or a session's hooks can act on.
   die says `"as_of": "now", "stale_after": "10m", "expires_after": "1h"` on what it just checked,
   and refreshes the block it checked again; a section stays fresh while any row in it is.
   Whoever keeps rows current owns them; nobody else can overwrite them. `margin help integrate`
-  has the cron and systemd recipes.
-- **Watched rows.** One command makes a row that keeps itself current: the daemon asks a *source*
-  (a unit, a file, a GitHub run or pull request, or a script you register) on a timer, writes the
-  state into the row, and ends and notifies when the thing finishes, with no session in the loop:
-  `margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now`. `margin help watches`
-  has the row contract and how to write a source.
+  has the plumbing, and the one recipe for a scheduler outside margin (cron, systemd).
 - **Dashboards.** A pull-request queue, service health, a work tracker: `margin example` prints
-  three complete ones (board, fetch script, sample data); `margin help dashboards` covers the pieces.
+  three complete ones (board, source script, sample data); `margin help dashboards` covers the pieces.
   A table stripes its rows, keeps its header in view while a long one scrolls, sorts by a column
   (a click on its title, or `s` on a row), takes a totals row, draws a status as a pill and a
   share as a small bar in a cell, and in a pane too narrow for its columns draws each row as a
@@ -57,8 +60,8 @@ handler, a script following the log, or a session's hooks can act on.
   draws them one after another anywhere narrower.
 - **Shipped scripts** (`providers/`): a jj change ledger, a monitor of Claude Code sessions, a board
   of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
-  tokens they used. Each one's header gives the handler (or owner) registration
-  and the cron line that run it.
+  tokens they used. Each one's header gives the lines that register it: a handler for a refresh
+  event, or an owner for the one that loops.
 - Also: long-form notes (`margin doc`), and toasts.
 
 ## Install

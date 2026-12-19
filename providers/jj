@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The current jj repo's recent changes as a ledger: a script margin runs as a handler.
 #
-# Run it as the handler of a refresh event, registered from the repo's root, and let whatever
-# owns the schedule emit that event (margin help handlers, margin help integrate):
+# Run it as the handler of a refresh event, registered from the repo's root, and let a key or a
+# script emit that event (margin help handlers, margin help integrate):
 #   margin new changes
 #   margin handler add jj-refresh --on changes.refresh --board changes --owns jj -- /path/to/margin/providers/jj
-#   crontab -e:   * * * * *  /path/to/margin emit changes.refresh --project <project>
-#   or on every jj operation:  watchexec -w .jj/repo/op_heads/heads -- margin emit changes.refresh
+#   on every jj operation:  watchexec -w .jj/repo/op_heads/heads -- margin emit changes.refresh
+#   or from a key on the board: "actions": [{"key": "u", "name": "refresh"}] appends changes.refresh
 #
 # Prints one line: the whole `jj` section (rows `jj-c-<change>`, plus a `jj-wc` section listing the
 # working copy's files), which margin applies as a replace of the component with id "jj".

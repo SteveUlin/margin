@@ -1,17 +1,19 @@
-# handlers: commands margin runs when an event is appended (a key on a row, a refresh), and the daemon
+# handlers: commands margin runs when an event is appended (a key on a row, a script's emit), and the daemon
 
 A handler is a command registered for event names. When a matching event is appended to the
 project's log, margin's daemon runs the command with the event on stdin and applies what it
 prints. A handler runs only for an event: it has no timer and watches no file, and the pane
-never runs anything. A key on a row appends an event; a cron job appends an event; a handler
-does the work. Register one only when {{user}} asked for the behavior. The one thing margin does
-schedule is a watched row, a single row the daemon checks on its own interval (`margin help
-watches`).
+never runs anything. A key {{user}} presses on a row appends an event, and so does a script
+with `margin emit`; a handler does the work. Register one only when {{user}} asked for the
+behavior.
+
+The other mechanism is a watch (`margin help watches`): to keep a row, or a whole set of rows,
+current on a timer, the daemon runs a source. Use a handler to act, a watch to keep state.
 
 ```sh
 margin handler add open --on '*.open' -- margin handle open        # rows with a target open on enter
-margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./fetch.sh
-margin emit reviews.refresh                                        # anything can: cron, CI, a script
+margin handler add job-retry --on ci.retry --board ci --owns job -- ./retry.sh   # a key on a row
+margin emit deploy.finished '{"ok":true}'                          # anything can: CI, a script, a job
 margin handler ls                                                  # state, events waiting, last run
 ```
 
@@ -71,7 +73,7 @@ margin handler ls                                                  # state, even
 | a key on a row | the pane, when {{user}} presses a key a block's `actions` declare | `<board>.<action name>` |
 | enter, or a click on a table row's `›` (one click on a link or status row), with a `target` | the pane | `<board>.open` |
 | the same, from a script | `margin act <board> <id> <action>` | the same names |
-| anything else | `margin emit <name> [json]`, from cron, CI, another handler | what you choose |
+| anything else | `margin emit <name> [json]`, from a script, CI, another handler | what you choose |
 | a decision in a plan pane | the pane | `pick`, `tick`, `strike`, `verdict` (with `"artifact"` and `"id"`) |
 
 - `--on` takes an event name or a glob, quoted: `reviews.open`, `'*.open'`, `'ci.*'`. Repeat it
@@ -79,23 +81,26 @@ margin handler ls                                                  # state, even
 - A new handler starts at the end of the log: it hears what happens from its registration on.
 - `margin events --cursor handler:<name> --no-commit --name '*' --json` lists what waits for one.
 
-## A fetcher is a handler for a refresh event
+## A fetcher is a source, not a handler
 
-A handler does not schedule. The script that fetches a board's rows is registered for an event,
-and whatever does the scheduling emits it (for one row that should follow a CI run or a unit on
-its own, margin does the scheduling: `margin help watches`):
+A handler does not schedule. A script that fetches a board's rows every few minutes is a
+source, and a watch runs it: the source writes the set's rows as their owner and reports one
+summary row that greys by itself if the fetch stops (`margin help watches`, and `margin example
+reviews` for a complete one).
+
+A handler fits a fetch only when something other than the clock says when. A `u refresh` key on
+the board (`"actions": [{"key": "u", "name": "refresh"}]` in the document) appends
+`<board>.refresh`; so does a script that knows the data changed:
 
 ```sh
 margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./fetch.sh
-# crontab -e:   */5 * * * *  margin emit reviews.refresh --project boards
+margin emit reviews.refresh --project boards                       # from the script that knows
 ```
 
 `margin emit` refuses a project the store does not have (exit 3, with the names it has), so a
-mistyped `--project` in the cron line fails where cron can report it.
-
-The script ignores its stdin and prints the table; a `u refresh` action on the board
-(`"actions": [{"key": "u", "name": "refresh"}]` in the document) makes the same event from a
-key. `margin help integrate` has the cron, systemd-timer and file-watch recipes in full.
+mistyped `--project` fails where its caller can report it. The script ignores its stdin and
+prints the table. A scheduler outside margin that must own the clock has one recipe in
+`margin help integrate`.
 
 ## Make a row do something
 
@@ -148,8 +153,8 @@ key. `margin help integrate` has the cron, systemd-timer and file-watch recipes 
 ## The daemon
 
 - One per project, started on demand: by `handler add` / `resume`, and by any command that
-  appends an event while a handler is registered (so a cron `margin emit` after a reboot starts
-  it). With no handler and no live watch left it exits. `margin daemon status` says whether it runs,
+  appends an event while a handler is registered (so the first `margin emit` after a reboot
+  starts it). With no handler and no live watch left it exits. `margin daemon status` says whether it runs,
   since when, each handler's last run and waiting events, and how it comes back after a reboot.
 - `margin daemon install` writes a systemd user unit for the project (`margin-<project>.service`,
   restart on failure, started at login) and prints the `systemctl --user enable --now …` line;
