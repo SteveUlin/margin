@@ -127,6 +127,7 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
   watch.expired --board B --id ID --since "$seq"` in the background (`seq`: `watch add … --json |
   jq .seq`): exit 0 prints the event, 124 means it still runs; wait again or move on.
 - **Owned ids are read-only**: a write into rows a watch, a handler or an owner keeps fails with "belongs to …"; ask before removing its writer.
+- **Mute what is finished but worth keeping in view**: `margin mute <board> <id>...` draws it quieter, hues kept (`--off` undoes); stale is grey, for what may no longer be true.
 - **A standing dashboard is not a plan pane** (`margin help dashboards`, `margin example`): watches keep
   its rows current, a key on a row is a handler's (`margin help handlers`), numbers go in `margin data`.
 

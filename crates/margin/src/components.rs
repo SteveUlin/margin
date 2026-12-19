@@ -163,6 +163,19 @@ pub fn dim(g: &mut Grid, p: &Palette) {
     }
 }
 
+/// How far a muted block recedes (doc.rs `muted`): done, needs less attention. Its colours
+/// keep their hue, 30% of the way toward the pane's ground, and text never drops under
+/// 3:1 (vellum `mute::Mute::DONE`; read at 46 and 104 cells in the gallery's `muted` boards).
+pub const MUTE: vellum::mute::Mute = vellum::mute::Mute::DONE;
+
+/// A muted block's look: the vellum pass over the cells as drawn, on the pane's ground, so it
+/// holds for any kind (a registered kind and a carried unknown one included). Stale is the
+/// other look (`dim`): a block that is both is drawn stale, never muted on top.
+pub fn mute(g: &mut Grid, p: &Palette) {
+    let a = g.area();
+    vellum::mute::region(g, a, p.bg0, MUTE);
+}
+
 /// `◷ N stale` for a section some of whose blocks are stale (`_stale`, set by the scene from
 /// doc.rs `staleness`), else "".
 fn stale_note(b: &Block) -> String {

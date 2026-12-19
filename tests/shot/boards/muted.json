@@ -1,0 +1,40 @@
+{
+  "title": "Muted beside normal",
+  "purpose": "Each pair: first as it is, then muted (done, needs less attention)",
+  "blocks": [
+    {"type": "section", "id": "steps", "title": "Steps", "children": [
+      {"type": "todo", "id": "s1", "text": "Reproduce the flaky upload", "status": "done", "note": "fails 3 in 20"},
+      {"type": "todo", "id": "s2", "text": "Make `retry::backoff` pass", "status": "doing"},
+      {"type": "todo", "id": "s3", "text": "Ask **ops** for the token", "status": "blocked", "owner": "you"},
+      {"type": "todo", "id": "s4", "text": "Write the release note"}
+    ]},
+    {"type": "section", "id": "steps-m", "title": "Steps, muted", "muted": true, "children": [
+      {"type": "todo", "id": "m1", "text": "Reproduce the flaky upload", "status": "done", "note": "fails 3 in 20"},
+      {"type": "todo", "id": "m2", "text": "Make `retry::backoff` pass", "status": "doing"},
+      {"type": "todo", "id": "m3", "text": "Ask **ops** for the token", "status": "blocked", "owner": "you"},
+      {"type": "todo", "id": "m4", "text": "Write the release note"}
+    ]},
+    {"type": "section", "id": "rows", "title": "Rows", "note": "each second one muted", "children": [
+      {"type": "row", "id": "r1", "glyph": "fail", "text": "db2 replication lag 38s", "tag": "infra", "aside": "since 09:52"},
+      {"type": "row", "id": "r1m", "glyph": "fail", "text": "db2 replication lag 38s", "tag": "infra", "aside": "since 09:52", "muted": true},
+      {"type": "status", "id": "c1", "text": "soak test", "state": "running", "spark": [3, 5, 4, 8, 6, 9, 7]},
+      {"type": "status", "id": "c1m", "text": "soak test", "state": "running", "spark": [3, 5, 4, 8, 6, 9, 7], "muted": true},
+      {"type": "status", "id": "c2", "text": "unit tests", "state": "pass", "result": "412 passed"},
+      {"type": "status", "id": "c2m", "text": "unit tests", "state": "pass", "result": "412 passed", "muted": true}
+    ]},
+    {"type": "section", "id": "ask", "title": "For you", "children": [
+      {"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?", "options": ["Ship today", "Wait"], "suggest": "Wait"},
+      {"type": "claim", "id": "a1", "text": "The 2.x branch gets no backport"},
+      {"type": "decided", "id": "d1", "text": "The changelog stays **hand-written**", "by": "you", "at": "2026-12-01T09:00:00Z"}
+    ]},
+    {"type": "section", "id": "ask-m", "title": "For you, muted", "muted": true, "children": [
+      {"type": "question", "id": "q2", "text": "Ship 2.4 today or wait for the soak test?", "options": ["Ship today", "Wait"], "suggest": "Wait"},
+      {"type": "claim", "id": "a2", "text": "The 2.x branch gets no backport"},
+      {"type": "decided", "id": "d2", "text": "The changelog stays **hand-written**", "by": "you", "at": "2026-12-01T09:00:00Z"}
+    ]},
+    {"type": "text", "id": "n1", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812)."},
+    {"type": "text", "id": "n1m", "text": "The cache change in `#403` is **still failing**; see [the run](https://ci.example/run/8812).", "muted": true},
+    {"type": "link", "id": "l1", "text": "Release checklist", "target": "https://example.com/checklist"},
+    {"type": "link", "id": "l1m", "text": "Release checklist", "target": "https://example.com/checklist", "muted": true}
+  ]
+}

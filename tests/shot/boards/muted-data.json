@@ -1,0 +1,61 @@
+{
+  "title": "Muted data beside normal",
+  "purpose": "Tables, bars, plots, code and boxes: first as they are, then muted",
+  "blocks": [
+    {"type": "table", "id": "prs", "columns": [
+      {"key": "pr", "title": "PR", "kind": "id"},
+      {"key": "title", "title": "Title"},
+      {"key": "state", "title": "State", "kind": "pill", "colors": {"merged": "purple"}},
+      {"key": "ci", "title": "CI", "kind": "runs", "optional": true},
+      {"key": "share", "title": "Reviewed", "kind": "bar", "optional": true}
+     ],
+     "children": [
+      {"type": "tr", "id": "pr-412", "cells": {"pr": "#412", "title": "Retry uploads with backoff", "state": "review", "ci": ["ok", "fail", "ok"], "share": 0.6}},
+      {"type": "tr", "id": "pr-415", "cells": {"pr": "#415", "title": "Fix a typo in the help", "state": "merged", "ci": ["ok", "ok"], "share": 1}, "muted": true},
+      {"type": "tr", "id": "pr-403", "cells": {"pr": "#403", "title": "Cache the index", "state": "failing", "ci": ["ok", "fail", "fail"], "share": 0.25}}
+     ]},
+    {"type": "table", "id": "done", "muted": true, "columns": [
+      {"key": "pr", "title": "PR", "kind": "id"},
+      {"key": "title", "title": "Title"},
+      {"key": "state", "title": "State", "kind": "pill", "colors": {"merged": "purple"}},
+      {"key": "ci", "title": "CI", "kind": "runs", "optional": true},
+      {"key": "share", "title": "Reviewed", "kind": "bar", "optional": true}
+     ],
+     "children": [
+      {"type": "tr", "id": "pr-398", "cells": {"pr": "#398", "title": "Drop the old cache", "state": "merged", "ci": ["ok", "ok", "ok"], "share": 1}},
+      {"type": "tr", "id": "pr-377", "cells": {"pr": "#377", "title": "Docs for the retry", "state": "merged", "ci": ["fail", "ok"], "share": 1}}
+     ]},
+    {"type": "progress", "id": "p1", "label": "migrated", "value": 0.62},
+    {"type": "progress", "id": "p1m", "label": "migrated", "value": 0.62, "muted": true},
+    {"type": "timer", "id": "t1", "label": "freeze lifts in", "until": "2026-12-01T12:30:00Z"},
+    {"type": "timer", "id": "t1m", "label": "freeze lifts in", "until": "2026-12-01T12:30:00Z", "muted": true},
+    {"type": "meter", "id": "m1", "label": "week", "unit": "$", "used": 161.4, "limit": 200, "thresholds": [150]},
+    {"type": "meter", "id": "m1m", "label": "week", "unit": "$", "used": 161.4, "limit": 200, "thresholds": [150], "muted": true},
+    {"type": "plot", "id": "pl", "height": 4, "series": [{"label": "rps", "values": [1, 4, 2, 8, 5, 9, 3, 6]}, {"label": "errors", "values": [0, 1, 0, 3, 1, 2, 0, 1]}]},
+    {"type": "plot", "id": "plm", "height": 4, "muted": true, "series": [{"label": "rps", "values": [1, 4, 2, 8, 5, 9, 3, 6]}, {"label": "errors", "values": [0, 1, 0, 3, 1, 2, 0, 1]}]},
+    {"type": "code", "id": "rs", "language": "rust", "text": "pub fn backoff(n: u32, max: Duration) -> Duration {\n    Duration::from_secs(1u64 << n).min(max) // capped\n}"},
+    {"type": "code", "id": "rsm", "language": "rust", "muted": true, "text": "pub fn backoff(n: u32, max: Duration) -> Duration {\n    Duration::from_secs(1u64 << n).min(max) // capped\n}"},
+    {"type": "diff", "id": "df", "path": "src/retry.rs", "language": "Rust", "adds": 1, "dels": 1, "rows": [
+      {"l":1,"r":1,"lt":"pub fn backoff(n: u32) -> Duration {","rt":"pub fn backoff(n: u32) -> Duration {","lc":null,"rc":null},
+      {"l":2,"r":null,"lt":"    Duration::from_secs(2u64.pow(n))","rt":null,"lc":null,"rc":null},
+      {"l":null,"r":2,"lt":null,"rt":"    Duration::from_secs(1u64 << n)","lc":null,"rc":null},
+      {"l":3,"r":3,"lt":"}","rt":"}","lc":null,"rc":null}]},
+    {"type": "diff", "id": "dfm", "path": "src/retry.rs", "language": "Rust", "adds": 1, "dels": 1, "muted": true, "rows": [
+      {"l":1,"r":1,"lt":"pub fn backoff(n: u32) -> Duration {","rt":"pub fn backoff(n: u32) -> Duration {","lc":null,"rc":null},
+      {"l":2,"r":null,"lt":"    Duration::from_secs(2u64.pow(n))","rt":null,"lc":null,"rc":null},
+      {"l":null,"r":2,"lt":null,"rt":"    Duration::from_secs(1u64 << n)","lc":null,"rc":null},
+      {"l":3,"r":3,"lt":"}","rt":"}","lc":null,"rc":null}]},
+    {"type": "section", "id": "box", "title": "Incident", "variant": "card", "children": [
+      {"type": "row", "id": "b1", "glyph": "fail", "text": "checkout 502s", "aside": "09:52"},
+      {"type": "row", "id": "b2", "glyph": "done", "text": "rolled back", "aside": "09:58"}
+    ]},
+    {"type": "section", "id": "box-m", "title": "Incident, resolved", "variant": "card", "muted": true, "children": [
+      {"type": "row", "id": "bm1", "glyph": "fail", "text": "checkout 502s", "aside": "09:52"},
+      {"type": "row", "id": "bm2", "glyph": "done", "text": "rolled back", "aside": "09:58"}
+    ]},
+    {"type": "columns", "id": "glance", "min": 18, "children": [
+      {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+      {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5", "muted": true}
+    ]}
+  ]
+}

@@ -34,6 +34,7 @@ boards: creating and changing are different commands, for a board and inside one
   margin rm <board> <id>        margin move <board> <id> --before X|--after X|--parent P
   margin rm <board> [--yes]                              remove a whole board (to .archive/; without --yes: a preview)
   margin title <board> <title>                           rename the board
+  margin mute <board> <id>... [--off]                    draw them muted: done, needs less attention
   margin hints <board> [text...]                         reminders at the pane's bottom (none: clear)
   margin purpose <board> [\"text\"]                        the pane's one line of orientation (none: clear)
   margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W]   a pick
@@ -157,6 +158,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "rm", help: "margin rm <board> <id> [--base-rev N] [--json]\n  change: remove a component that exists, and its children\nmargin rm <board> [--yes]\n  remove a whole board. Without --yes it prints what would go (title, rev, the panes\n  showing it) and removes nothing. With --yes the board moves to\n  the project's .archive/ directory (the store never deletes; margin gc archives the same way,\n  and moving the directory back restores it). Panes are left\n  open: margin close <board>\n", flags: &["--base-rev", "--json", "--yes"], max_pos: Some(2) },
     Cmd { name: "move", help: "margin move <board> <id> --before X|--after X|--parent P [--base-rev N] [--json]\n  change: move a component that exists\n", flags: &["--before", "--after", "--parent", "--base-rev", "--json"], max_pos: Some(2) },
     Cmd { name: "title", help: "margin title <board> <title> [--base-rev N]\n  change: rename a board that exists (its header line)\n", flags: &["--base-rev"], max_pos: Some(2) },
+    Cmd { name: "mute", help: "margin mute <board> <id>... [--off] [--base-rev N] [--json]\n  change: mark components done and needing less attention: each is drawn muted, its colours\n  quieter with their hues kept, and so is everything inside it (a section, a table). One write\n  for all the ids, all or nothing (a missing id is refused). It sets the common field muted\n  (margin set <board> <id> muted true); stale is another look, grey, for what may no longer be true\n  --off   un-mute: remove the field\n", flags: &["--off", "--base-rev", "--json"], max_pos: None },
     Cmd { name: "hints", help: "margin hints <board> [text...] [--json]\n  change: the reminders of a board that exists, a line at the bottom of the pane while it is on screen (in a pane with\n  tabs, the tab on screen's). Each text is one reminder; `key  what it does` (two spaces) draws\n  the key as a key. No text clears them. They wrap; a whole-document put keeps them unless it\n  carries its own \"hints\"\n    margin hints reviews 'r  re-request review' 'merge queue freezes Fri 3pm'\n", flags: &["--json"], max_pos: None },
     Cmd { name: "purpose", help: "margin purpose <board> [\"text\"] [--json]\n  change: what the pane of a board that exists is for, in one line: the first line of its pinned head, shown whether or not the\n  content scrolls (zh folds the head). It stands where a Goal section used to. No text clears it;\n  a whole-document put keeps it unless it carries its own \"purpose\"\n    margin purpose plan 'Get CI green: the flaky test passes 200 runs'\n", flags: &["--json"], max_pos: Some(2) },
     Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\nmargin ask <board> <id> <question> [--lines N] [--placeholder P] [--parent P] [--why W]\n  no options: sulin types the answer into the card (enter or a click opens the field, enter sends,\n  esc leaves and keeps the draft). --lines N: a box of N rows that takes several lines: there enter starts\n  a line and alt-enter sends. Shift-enter sends too where the terminal is set to send alt-enter's bytes\n  for it (ESC CR; in Ghostty: keybind = shift+enter=text:\\x1b\\r); elsewhere it starts a line.\n  It arrives as the event `answer` with the text, and margin show prints it.\nmargin ask <board> <id> <title> --fields '[{\"key\":\"env\",\"kind\":\"choice\",\"options\":[\"staging\",\"prod\"]},{\"key\":\"note\"}]' [--submit Label]\n  a form, answered in one go: text, area, toggle, slider and choice fields (margin schema question);\n  its `answer` event carries an object of the values by key. Tab and shift-tab move between the\n  fields, enter moves to the next (in an area it starts a line and alt-enter moves on) and sends on\n  the button.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev", "--lines", "--placeholder", "--fields", "--submit"], max_pos: None },
@@ -634,6 +636,7 @@ const BOOL_FLAGS: &[&str] = &[
     "--keep-row",
     "--seq",
     "--dev",
+    "--off",
 ];
 
 impl Args {
@@ -1194,6 +1197,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 parent: a.get("--parent").map(String::from),
             };
             patch(&st, a.pos(0, "board")?, vec![op], a)?;
+        }
+        "mute" => {
+            let st = store(a);
+            let art = a.pos(0, "board")?;
+            if a.pos.len() < 2 {
+                return Err("margin mute <board> <id>...: missing <id>".into());
+            }
+            let value = if a.has("--off") { Value::Null } else { Value::Bool(true) };
+            let ops = a.pos[1..].iter().map(|id| Op::Set { id: id.clone(), field: "muted".into(), value: value.clone() }).collect();
+            patch(&st, art, ops, a)?;
         }
         "title" => {
             let st = store(a);
@@ -3612,6 +3625,38 @@ mod tests {
         all.extend(flags.iter().cloned());
         let a = Args::parse(&all);
         new_cmd(&store(&a), art, "", &a).unwrap();
+    }
+
+    /// `margin mute B ID...` marks each id muted in one write, all or nothing (a missing id
+    /// refuses the lot); `--off` removes the field. `set B ID muted true` and `muted=` reach the
+    /// same common field. `--off` is a switch: before the board it leaves the board a positional.
+    #[test]
+    fn mute_marks_several_ids_in_one_write_and_off_removes_the_field() {
+        let a = args(&["--off", "plan", "a"]);
+        assert_eq!((a.pos.as_slice(), a.has("--off")), (&["plan".to_string(), "a".to_string()][..], true));
+        let (st, f) = tmp_store("mute");
+        mk("plan", &f);
+        go("add", &["plan", "-", "row", "a", "one"], &f).unwrap();
+        go("add", &["plan", "-", "section", "b", "title=two"], &f).unwrap();
+        let muted = |id: &str| st.load("plan").unwrap().find(id).unwrap().f.get("muted").cloned();
+        let rev = st.load("plan").unwrap().rev;
+        let e = go("mute", &["plan", "a", "nope"], &f).unwrap_err();
+        assert!(e.contains("nope"), "{e}");
+        assert_eq!((st.load("plan").unwrap().rev, muted("a")), (rev, None), "nothing written");
+        assert!(go("mute", &["plan"], &f).unwrap_err().contains("<id>"));
+        go("mute", &["plan", "a", "b"], &f).unwrap();
+        assert_eq!(st.load("plan").unwrap().rev, rev + 1, "one write");
+        assert_eq!((muted("a"), muted("b")), (Some(json!(true)), Some(json!(true))));
+        go("mute", &["--off", "plan", "a"], &f).unwrap();
+        assert_eq!((muted("a"), muted("b")), (None, Some(json!(true))));
+        go("set", &["plan", "a", "muted", "true"], &f).unwrap();
+        assert_eq!(muted("a"), Some(json!(true)));
+        go("set", &["plan", "a", "muted="], &f).unwrap();
+        assert_eq!(muted("a"), None);
+        assert!(go("set", &["plan", "a", "muted", "yes"], &f).is_err(), "muted is a boolean");
+        let spec = CMDS.iter().find(|c| c.name == "mute").unwrap();
+        assert!(spec.help.contains("--off") && spec.flags.contains(&"--off") && HELP.contains("margin mute <board> <id>..."));
+        let _ = std::fs::remove_dir_all(&st.home);
     }
 
     /// `margin new` is the one command that creates an artifact: empty, or from a document; a

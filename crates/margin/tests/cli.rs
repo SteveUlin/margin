@@ -118,6 +118,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("rm", s(&["a", "t2"]), "", true),
         ("move", s(&["a", "t1", "--after", "t3"]), "", true),
         ("title", s(&["a", "Walk"]), "", true),
+        ("mute", s(&["a", "t1", "t3"]), "", true),
         ("hints", s(&["a", "k  what it does"]), "", true),
         ("purpose", s(&["a", "walk the table"]), "", true),
         ("apply", s(&["a"]), r#"{"op":"set","id":"t3","fields":{"note":"n"}}"#, true),

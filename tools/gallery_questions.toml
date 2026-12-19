@@ -286,3 +286,23 @@ key = "b"
 label = "Always from 44 columns up (default 21 cells a column)"
 note = "More fits in view, but rows of ordinary length end in an ellipsis. Pictured with the default min at 21."
 pictures = ["tests/shot/questions/Q10.b.margin.board--columns--narrow.png"]
+
+[[question]]
+id = "Q11"
+ask = "How far should a muted (done, less attention) row recede?"
+why = "Every block marked muted (margin mute, \"muted\": true) on every board."
+applied = "a"
+status = "open"
+where = "crates/vellum/src/mute.rs: Mute::DONE (toward); its test muted_text_stays_readable"
+
+[[question.option]]
+key = "a"
+label = "A step back: each colour 30% toward the ground"
+note = "Body text 4.3:1, still easy to read; reads as quieter beside a normal row without looking disabled."
+pictures = ["margin.board--muted--narrow", "mute.region--palette--wide"]
+
+[[question.option]]
+key = "b"
+label = "Further back: 40% toward the ground"
+note = "Plainly receded, close to the dim notes; body text 3.5:1."
+pictures = ["tests/shot/questions/Q11.b.margin.board--muted--narrow.png", "tests/shot/questions/Q11.b.mute.region--palette--wide.png"]

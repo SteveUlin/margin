@@ -223,7 +223,7 @@ margin hints reviews "enter  open the pull request" "merge queue freezes Fri 3pm
 
 ## Components
 
-Every block takes `type` and `id`, and `expires`, `as_of`, `stale_after` and `expires_after`
+Every block takes `type` and `id`, and `expires`, `as_of`, `stale_after`, `expires_after` and `muted`
 (below). `margin schema` prints every field;
 these are the ones a dashboard uses. `tone` values: `green ok yellow warn red bad orange changed blue claude aqua purple
 you grey dim fg`.
@@ -264,6 +264,16 @@ fresh. To say "checked again, still true", write it again on the block you check
 `margin set <id> as_of now`, the row (`agent-3-step`) when you refresh one row, the section
 when you checked all of it. A section is as fresh as the freshest `as_of` in it: it stays open
 and does not expire while any row in it is fresh, and folds once every row is stale.
+
+**A block can be marked done and quieter: `muted`**, `true` on any kind (`margin mute <board>
+<id>...`, `--off` to take it back; or `margin set <board> <id> muted true`). The block and
+everything inside it are drawn muted: every colour a step toward the ground with its hue kept,
+so a passed check is still green and a failure still red, only quieter, and still and readable.
+Muted says "true, finished, needs less attention" (a step done long ago, a resolved incident, a
+merged PR kept for the record); stale says "may no longer be true" and is grey on purpose, so a
+stale failure does not alarm. A block that is both draws as stale. Muted is the OR down the
+tree: `"muted": false` inside a muted section does not un-mute a row. It changes how the block
+looks, not what the board counts: a muted question still needs an answer.
 
 **columns**: two things side by side when they fit. Its children are the cells, in reading order,
 filled left then right, row by row; each row of the grid is as tall as its taller cell, and the

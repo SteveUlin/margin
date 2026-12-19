@@ -542,6 +542,11 @@ pub struct Scene {
     /// look and age, the counts in their sections' headers and the status bar, and the default
     /// fold of a stale section (`folded`).
     staleness: crate::doc::Staleness,
+    /// The blocks drawn muted this frame (doc.rs `muted`: `muted: true` and everything inside).
+    muted: HashSet<String>,
+    /// Muted pictures, by the id of the picture they were muted from: a plot whose picture is
+    /// kept from frame to frame keeps its muted one too, so its pixels are blended once.
+    muted_pictures: HashMap<u32, std::rc::Rc<vellum::image::Image>>,
     /// What an action on a row came to, by block id: (the note, whether it is a warning). The
     /// app sets it after an action's key and clears it (app.rs `Sent`).
     pub sent: HashMap<String, (String, bool)>,
@@ -687,6 +692,8 @@ impl Scene {
             expired_seen: 0,
             expired: HashMap::new(),
             staleness: Default::default(),
+            muted: HashSet::new(),
+            muted_pictures: HashMap::new(),
             sent: HashMap::new(),
             recap: None,
             stopped: false,
@@ -1245,6 +1252,7 @@ impl Scene {
         // what is stale on the board as drawn, and the next block to turn stale, on time: a
         // block is stale once the clock is past its moment, so the wake lands just after it
         self.staleness = crate::doc::staleness(inp.doc, inp.wall);
+        self.muted = crate::doc::muted(inp.doc);
         if let Some(at) = self.staleness.next {
             wake.at(now + (at - inp.wall) + 0.001);
         }
@@ -1471,6 +1479,27 @@ impl Scene {
         let mut tracks: HashMap<String, (u16, u16)> = HashMap::new();
         let mut cell_rows = Vec::new();
         let focus_now = self.focus.clone();
+        // what is drawn muted (doc.rs `muted`), but for a focused card: a card's focus is its
+        // ring, which a muted card would quieten, so the card with the focus draws unmuted
+        let muted_ids = self.muted.clone();
+        let focus_card = focus_now.clone().filter(|f| {
+            inp.focused_pane
+                && inp
+                    .doc
+                    .find(f)
+                    .is_some_and(|b| (b.kind == "question" && !components_resolved(inp, b)) || (b.kind == "section" && components::boxed(b)))
+        });
+        let mutes = |id: &str| muted_ids.contains(id) && focus_card.as_deref() != Some(id);
+        // a muted box's sides beside a row: two cells, muted where they were drawn
+        let mute_sides = |g: &mut Grid, around: &[(&str, u16, u16)], h: u16| {
+            for (sid, left, right) in around {
+                if mutes(sid) && !stale_sections.contains(*sid) {
+                    for x in [*left, *right] {
+                        vellum::mute::region(g, Rect::new(x, 0, 1, h), p.bg0, components::MUTE);
+                    }
+                }
+            }
+        };
         // a row of the grid ends under its taller cell; beside the shorter one, inside a card
         // around the block, a filler row each carries the card's sides down
         let close = |o: Open,
@@ -1497,6 +1526,8 @@ impl Scene {
                         }
                     }
                 }
+                let outer: Vec<(&str, u16, u16)> = o.outer.iter().map(|(s, l, r)| (s.as_str(), *l, *r)).collect();
+                mute_sides(pen.g, &outer, short);
                 let id = format!("~pad-{}-{}-{side}", o.col, o.row);
                 tracks.insert(id.clone(), o.spans[side]);
                 drawn.push((
@@ -1726,6 +1757,12 @@ impl Scene {
                         cx.m = Motion { on: false, ..cx.m };
                         cx.cut = one_line;
                     }
+                    // muted (done, less attention): still, as stale is, since motion is what
+                    // draws the eye; drawn as it is, then quietened below
+                    let muted = !stale && mutes(&b.id);
+                    if muted {
+                        cx.m = Motion { on: false, ..cx.m };
+                    }
                     let reserve = self.stale_reserve(inp.doc, b, inp.wall);
                     let mut d =
                         components::draw(&cx, b, cw.saturating_sub(reserve), depth.saturating_sub(base), first_top || first_in_box || cell_first);
@@ -1749,6 +1786,13 @@ impl Scene {
                             components::dim(g, p);
                         }
                         d.tick = None;
+                    }
+                    if muted {
+                        if let Some(g) = d.grid.as_mut() {
+                            components::mute(g, p);
+                        }
+                        // a clock (a timer's seconds, an age) keeps its pace; frames do not
+                        d.tick = d.tick.filter(|t| *t >= 1.0);
                     }
                     if *depth == 0 {
                         first_top = false;
@@ -2031,9 +2075,39 @@ impl Scene {
                 // (filler rows are made by `close`, never listed)
                 Kind::Pad => components::Drawn::default(),
             };
+            // the rows a block brings beside its own (a box's bottom border, a table's totals, a
+            // block on its way out) are muted with it; a block's own rows were muted above
+            let mut d = d;
+            let muted_with = match &it.kind {
+                Kind::BoxEnd(sid) => mutes(sid) && !self.staleness.sections.contains(sid),
+                Kind::TableFoot(tid, _) => mutes(tid) && !self.staleness.at.contains_key(tid),
+                // a tabs block draws its own way (`draw_subtabs`), past the branch that mutes blocks
+                Kind::Block { .. } if inp.doc.find(&it.id).is_some_and(|b| b.kind == "tabs") => {
+                    mutes(&it.id) && !self.staleness.at.contains_key(&it.id)
+                }
+                Kind::Ghost(i) => self.ghosts[*i].block.f.get("muted").and_then(|v| v.as_bool()).unwrap_or(false),
+                _ => false,
+            };
+            if muted_with {
+                if let Some(g) = d.grid.as_mut() {
+                    components::mute(g, p);
+                }
+            }
+            // a muted block's picture recedes with its cells: its pixels through the same
+            // blend, on the picture's own ground (the focus tint's, when focused), kept while
+            // the block keeps its picture
+            if muted_with || (matches!(it.kind, Kind::Block { .. }) && mutes(&it.id) && !self.staleness.at.contains_key(&it.id)) {
+                if let Some(pic) = d.picture.as_mut() {
+                    let img = self
+                        .muted_pictures
+                        .entry(pic.image.id)
+                        .or_insert_with(|| std::rc::Rc::new(vellum::mute::image(&pic.image, pic.ground, components::MUTE)))
+                        .clone();
+                    pic.image = img;
+                }
+            }
             // inside a bordered section: the block was drawn at the box's inner width; set it in
             // a row of the item grid's width, between the sides of every box around it
-            let mut d = d;
             if boxed {
                 if let Some(src) = d.grid.take() {
                     let ends = own_end.is_some();
@@ -2050,6 +2124,7 @@ impl Scene {
                             }
                         }
                     }
+                    mute_sides(pen.g, &around, src.h);
                     d.grid = Some(gg);
                     if !ends {
                         d.buttons.iter_mut().for_each(|bt| bt.0 += ox);
@@ -2317,11 +2392,13 @@ impl Scene {
                         // body, a code block) keeps it, or a pill's caps outlive its body. A
                         // table row's ground is the pane's or its stripe
                         let stripe = matches!(kind, Some("tr")).then(|| crate::theme::current().zebra_ground);
+                        // a muted row's stripe is the stripe muted: still the row's ground
+                        let stripe_m = stripe.map(|s| components::MUTE.ground(s, p.bg0));
                         for x in rx..rx.saturating_add(rw) {
                             if pen
                                 .g
                                 .get(x, yy as u16)
-                                .map(|c| c.style.bg == Some(p.bg0) || (stripe.is_some() && c.style.bg == stripe))
+                                .map(|c| c.style.bg == Some(p.bg0) || (stripe.is_some() && (c.style.bg == stripe || c.style.bg == stripe_m)))
                                 .unwrap_or(false)
                             {
                                 pen.g.tint(Rect::new(x, yy as u16, 1, 1), fg0);
@@ -6823,6 +6900,170 @@ mod tests {
     /// The plan's board: written at 10:00 and drawn at 10:07. In `tables`, a fresh spinner, a
     /// pass checked 47 minutes ago and stale after 30, and a failure 12 minutes old and stale
     /// after 5; `gallery` is a section whose own clock went stale 3 hours ago.
+    /// Row `y` of `g` as `vellum::mute::region` mutes it on the pane's ground, from column `x0`
+    /// on: what a muted twin of the row must be.
+    fn muted_row(g: &Grid, y: u16, x0: u16) -> Vec<Style> {
+        let mut row = Grid::new(g.w, 1);
+        row.blit(g, y, 1, 0, 0, row.area());
+        vellum::mute::region(&mut row, Rect::new(x0, 0, g.w, 1), EVERFOREST.bg0, vellum::mute::Mute::DONE);
+        row.cells.iter().map(|c| c.style).collect()
+    }
+
+    fn styles(g: &Grid, y: usize) -> Vec<Style> {
+        (0..g.w).map(|x| g.get(x, y as u16).unwrap().style).collect()
+    }
+
+    /// The rows of `t` whose text is `l`.
+    fn rows_like(t: &str, l: &str) -> Vec<usize> {
+        t.lines().enumerate().filter(|(_, x)| *x == l).map(|(y, _)| y).collect()
+    }
+
+    /// A muted row is its unmuted twin with every colour muted by the one vellum pass: the
+    /// same glyphs, its hues kept quieter, the pane's ground untouched. Blocks of every family
+    /// are muted alike, since the pass works on the cells drawn.
+    #[test]
+    fn a_muted_block_is_its_twin_through_the_mute_pass() {
+        let twin = |muted: bool| {
+            vec![
+                json!({"type": "row", "id": format!("r{}", muted as u8), "glyph": "fail", "text": "Ship the parser", "tag": "infra", "aside": "2h", "muted": muted}),
+                json!({"type": "todo", "id": format!("t{}", muted as u8), "text": "Write the **spec**", "status": "done", "note": "3 runs", "muted": muted}),
+                json!({"type": "status", "id": format!("s{}", muted as u8), "text": "nightly", "state": "fail", "result": "3 of 5", "muted": muted}),
+                json!({"type": "text", "id": format!("x{}", muted as u8), "text": "see `retry::backoff` and [the log](https://example.com)", "muted": muted}),
+            ]
+        };
+        let blocks: Vec<serde_json::Value> = twin(false).into_iter().chain(twin(true)).collect();
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 60, false, "off");
+        let t = f.grid.to_text();
+        for what in ["Ship the parser", "Write the spec", "nightly", "see retry::backoff"] {
+            let ys: Vec<usize> = t.lines().enumerate().filter(|(_, l)| l.contains(what)).map(|(y, _)| y).collect();
+            assert_eq!(ys.len(), 2, "{what}: two twins in\n{t}");
+            let (normal, muted) = (ys[0], ys[1]);
+            let want = muted_row(&f.grid, normal as u16, 0);
+            assert_eq!(styles(&f.grid, muted), want, "{what}: the muted twin is the pass over the normal one\n{t}");
+            assert_ne!(styles(&f.grid, muted), styles(&f.grid, normal), "{what}: and it differs");
+        }
+    }
+
+    /// Inside a muted section everything is muted: its header, its rows, and a row that says
+    /// `muted: false` (muted is the OR down the tree). A sibling section is not.
+    #[test]
+    fn a_muted_section_mutes_its_header_and_every_row_inside() {
+        let sec = |id: &str, muted: bool| {
+            json!({"type": "section", "id": id, "title": "Steps", "muted": muted, "children": [
+                {"type": "todo", "id": format!("{id}-1"), "text": "Reproduce", "status": "done"},
+                {"type": "todo", "id": format!("{id}-2"), "text": "Fix it", "status": "blocked", "muted": false}]})
+        };
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [sec("a", false), sec("b", true)]})).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 60, false, "off");
+        let t = f.grid.to_text();
+        for what in ["Steps", "Reproduce", "Fix it"] {
+            let ys = rows_like(&t, &row_of(&t, what).1);
+            assert_eq!(ys.len(), 2, "{what}:\n{t}");
+            assert_eq!(styles(&f.grid, ys[1]), muted_row(&f.grid, ys[0] as u16, 0), "{what}\n{t}");
+        }
+        assert_eq!(crate::doc::muted(&doc), ["b", "b-1", "b-2"].iter().map(|s| s.to_string()).collect());
+    }
+
+    /// A block both stale and muted draws as stale: every ink grey.
+    #[test]
+    fn a_stale_muted_block_draws_as_stale() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "row", "id": "r", "glyph": "fail", "text": "old and done", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m", "muted": true}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 50, false, "off");
+        let (y, l) = row_of(&f.grid.to_text(), "old and done");
+        let x = width(&l[..l.find(icon::BLOCKED).unwrap()]) as u16;
+        assert_eq!(f.grid.get(x, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "{l}");
+    }
+
+    /// A muted spinner is still and asks for no frames: done work does not move.
+    #[test]
+    fn a_muted_spinner_does_not_ask_for_frames() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "row", "id": "r", "glyph": "spin", "text": "finished, kept for the record", "muted": true}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let view = View::default();
+        let a = stale_frame(&mut sc, &doc, &view, 1.0, ten_07(), 60, false, "on");
+        let b = stale_frame(&mut sc, &doc, &view, 1.35, ten_07() + 0.35, 60, false, "on");
+        assert_eq!(a.grid.to_text(), b.grid.to_text(), "the glyph does not turn");
+        let ms = b.wake.timeout_ms(1.35);
+        assert!(!(0..1000).contains(&ms), "woke in {ms} ms");
+    }
+
+    /// The focus over a muted row is drawn at full strength: the bar in full purple and the
+    /// tint on every cell of the row's ground, a muted table row's stripe included. The row's
+    /// own inks stay muted: it is still done.
+    #[test]
+    fn the_focus_over_a_muted_row_is_full_strength() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+            {"type": "row", "id": "r", "glyph": "done", "text": "Shipped", "muted": true},
+            {"type": "table", "id": "tb", "columns": [{"key": "job", "title": "Job"}, {"key": "state", "title": "State", "kind": "pill"}], "children": [
+                {"type": "tr", "id": "j-1", "cells": {"job": "nightly", "state": "running"}},
+                {"type": "tr", "id": "j-2", "cells": {"job": "bench", "state": "passed"}, "muted": true}]}]}))
+        .unwrap();
+        for (id, what) in [("r", "Shipped"), ("j-2", "bench")] {
+            let mut sc = Scene::new(&Config::default());
+            sc.focus = Some(id.into());
+            let f = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 50, true, "off");
+            let t = f.grid.to_text();
+            let (y, l) = row_of(&t, what);
+            let bar =
+                (0..f.grid.w).find(|x| f.grid.get(*x, y as u16).unwrap().sym.as_str(&mut [0; 4]) == "▌").unwrap_or_else(|| panic!("no bar: {l}"));
+            assert_eq!(f.grid.get(bar, y as u16).unwrap().style.fg, Some(EVERFOREST.purple), "{id}: the bar is full purple");
+            let x = width(&l[..l.find(what).unwrap()]) as u16;
+            let c = f.grid.get(x, y as u16).unwrap();
+            let ground = if id == "j-2" { crate::theme::current().select_ground } else { EVERFOREST.bg1 };
+            assert_eq!(c.style.bg, Some(ground), "{id}: the text sits on the focus tint: {l}");
+            assert_ne!(c.style.fg, Some(EVERFOREST.fg), "{id}: its ink stays muted");
+        }
+    }
+
+    /// A muted plot's picture recedes too: its pixels pass through the same blend, once (the
+    /// muted picture is kept while the plot's is).
+    #[test]
+    fn a_muted_plot_mutes_its_picture() {
+        use vellum::plot::{CellPx, Marks};
+        let cfg = Config::default();
+        let (state, view) = (State::default(), View::default());
+        let pictures = |muted: bool, sc: &mut Scene| {
+            let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
+                {"type": "plot", "id": "p", "height": 6, "muted": muted, "series": [{"label": "rps", "values": [1, 4, 2, 8, 5, 9, 3]}]}]}))
+            .unwrap();
+            let f = sc.frame(&Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: true,
+                cell: (10, 27),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 60,
+                h: 16,
+                activity: &[],
+            });
+            f.pictures[0].picture.image.clone()
+        };
+        let (mut a, mut b) = (Scene::new(&cfg), Scene::new(&cfg));
+        a.plots = Marks::Pixels(CellPx { w: 10, h: 27 });
+        b.plots = Marks::Pixels(CellPx { w: 10, h: 27 });
+        let normal = pictures(false, &mut a);
+        let muted = pictures(true, &mut b);
+        assert_eq!(muted.rgba, vellum::mute::image(&normal, EVERFOREST.bg0, vellum::mute::Mute::DONE).rgba);
+        assert_ne!(muted.rgba, normal.rgba);
+        assert!(std::rc::Rc::ptr_eq(&muted, &pictures(true, &mut b)), "kept, not muted again each frame");
+    }
+
     fn stale_board() -> Doc {
         serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
             {"type": "section", "id": "tables", "title": "tables", "children": [

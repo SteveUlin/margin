@@ -96,6 +96,7 @@ fn main() {
         ("schema_lists_the_kind_after_the_built_ins", schema_lists_the_kind_after_the_built_ins),
         ("a_block_of_the_kind_is_checked_on_every_write", a_block_of_the_kind_is_checked_on_every_write),
         ("render_draws_the_kind_inside_its_area_at_three_widths", render_draws_the_kind_inside_its_area_at_three_widths),
+        ("a_muted_block_of_the_kind_draws_muted", a_muted_block_of_the_kind_draws_muted),
         ("version_names_the_kinds", version_names_the_kinds),
         ("a_wrong_registration_stops_the_binary_at_startup", a_wrong_registration_stops_the_binary_at_startup),
     ];
@@ -315,6 +316,43 @@ fn render_draws_the_kind_inside_its_area_at_three_widths() {
         assert!(top.trim_end().ends_with("3/10") || w < 12, "{w}: {top:?}");
         assert_eq!(top.trim_end().chars().count(), lead + body.chars().count(), "{w}: the tail ends where the bar does:\n{}", r.out);
     }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A muted block of the kind is drawn muted with no code of its own: its green bar comes out in
+/// the green `mute::Mute::DONE` makes of it, beside an unmuted gauge in full green. The stock
+/// binary, which carries the block without knowing it, draws its warning row in the muted
+/// yellow. Read through `render --ansi`, the colours as the terminal is sent them.
+fn a_muted_block_of_the_kind_draws_muted() {
+    use margin::vellum::color::{Rgb, EVERFOREST as P};
+    use margin::vellum::mute::Mute;
+    let home = temp("muted");
+    let doc = r#"{"blocks": [
+        {"type": "gauge", "id": "g", "value": 3, "limit": 10, "label": "live"},
+        {"type": "gauge", "id": "m", "value": 3, "limit": 10, "label": "done", "muted": true}]}"#;
+    assert!(run_as("gauge", &home, &["new", "plan"], doc).ok);
+    let sgr = |c: Rgb| format!("38;2;{};{};{}m", c.0, c.1, c.2);
+    let (green, muted_green) = (sgr(P.green), sgr(Mute::DONE.ink(P.green, P.bg0)));
+    let r = margin(&home, &["render", "plan", "--width", "60", "--ansi", "--now", "2026-01-01T00:00:00Z"]);
+    assert!(r.ok, "{}", r.err);
+    let rows: Vec<&str> = r.out.lines().collect();
+    let bar = |label: &str| rows[rows.iter().position(|l| l.contains(label)).unwrap_or_else(|| panic!("{label}:\n{}", r.out)) + 1];
+    assert!(bar("live").contains(&green) && !bar("live").contains(&muted_green), "{:?}", bar("live"));
+    assert!(bar("done").contains(&muted_green) && !bar("done").contains(&green), "{:?}", bar("done"));
+    let stock = Command::new(env!("CARGO_BIN_EXE_margin"))
+        .args(["render", "plan", "--width", "60", "--ansi", "--now", "2026-01-01T00:00:00Z"])
+        .env("MARGIN_HOME", home.join("store"))
+        .env("MARGIN_PROJECT", "kinds")
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("MARGIN_MOTION", "off")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&stock.stdout);
+    let row = |id: &str| out.lines().find(|l| l.contains(&format!("gauge {id}"))).unwrap_or_else(|| panic!("{id}:\n{out}")).to_string();
+    let (yellow, muted_yellow) = (sgr(P.yellow), sgr(Mute::DONE.ink(P.yellow, P.bg0)));
+    assert!(row("g").contains(&yellow) && !row("g").contains(&muted_yellow), "{:?}", row("g"));
+    assert!(row("m").contains(&muted_yellow) && !row("m").contains(&yellow), "{:?}", row("m"));
     let _ = std::fs::remove_dir_all(&home);
 }
 

@@ -211,6 +211,11 @@ pub const COMMON_FIELDS: &[(&str, Ty, &str)] = &[
         Ty::Text,
         "a length after as_of: past it the block expires as at its expires (with both, the earlier wins); needs an as_of; the blocks inside take it unless they set their own",
     ),
+    (
+        "muted",
+        Ty::Bool,
+        "true: done, needs less attention; the block and everything inside it are drawn muted, each colour quieter with its hue kept (margin mute B ID...). Not stale, which says may no longer be true and is drawn grey; a block that is both draws as stale. Muted is the OR down the tree: muted false inside a muted block does not un-mute it",
+    ),
 ];
 
 /// Kinds that carry sulin's decisions (tick, pick, strike, verdict): a write that leaves their id
@@ -1402,6 +1407,23 @@ pub fn staleness(d: &Doc, wall: f64) -> Staleness {
     }
     let mut out = Staleness::default();
     go(&d.blocks, Clock::default(), wall, &mut out);
+    out
+}
+
+/// The ids of the blocks drawn muted: each block with `muted: true` and everything inside it.
+/// Muted is the OR down the tree: `"muted": false` inside a muted block does not un-mute it.
+pub fn muted(d: &Doc) -> std::collections::HashSet<String> {
+    fn go(bs: &[Block], under: bool, out: &mut std::collections::HashSet<String>) {
+        for b in bs {
+            let m = under || b.f.get("muted").and_then(Value::as_bool).unwrap_or(false);
+            if m {
+                out.insert(b.id.clone());
+            }
+            go(&b.children, m, out);
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    go(&d.blocks, false, &mut out);
     out
 }
 
