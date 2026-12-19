@@ -342,6 +342,8 @@ enum HeadKind {
     /// nothing says why) a plain count.
     Undelivered,
     Waiting,
+    /// Glance mode only, which has no status bar: how many blocks are stale (`◷ N stale`).
+    Stale,
 }
 
 /// One line of the pinned head: where the work stands, said without scrolling.
@@ -356,12 +358,24 @@ struct HeadLine {
     ids: Vec<String>,
 }
 
+/// The stale blocks that are not containers (a section, a table with rows), on the tab on show:
+/// the status bar's `◷ N stale`, and glance mode's head line of the same words.
+fn stale_count(bs: &[Block], view: &View, at: &HashMap<String, Option<f64>>) -> usize {
+    bs.iter()
+        .map(|b| match b.kind.as_str() {
+            "tabs" => subtab_active(b, view).map(|on| stale_count(&on.children, view, at)).unwrap_or(0),
+            _ => usize::from(b.children.is_empty() && b.kind != "section" && at.contains_key(&b.id)) + stale_count(&b.children, view, at),
+        })
+        .sum()
+}
+
 /// The head's lines: what the pane is for (the document's `purpose`; a pane written before
 /// there was one falls back to the first text in its section `goal` or `overview`), then two
 /// derived from what the doc already holds so the author maintains nothing new: the step that is
 /// `doing`, and what waits on sulin (open questions, diffs without a verdict, his own open
-/// steps). A line with nothing to say is left out.
-fn head_lines(inp: &Input) -> Vec<HeadLine> {
+/// steps). A line with nothing to say is left out. A step that is stale (`stale`), or inside a
+/// section that is, is not the step in progress: an old `doing` is not live work.
+fn head_lines(inp: &Input, stale: &crate::doc::Staleness) -> Vec<HeadLine> {
     let plain = |t: &str| components::markup(t).into_iter().map(|(x, _)| x).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = Vec::new();
     if !inp.doc.purpose.trim().is_empty() {
@@ -381,6 +395,18 @@ fn head_lines(inp: &Input) -> Vec<HeadLine> {
             out.push(HeadLine { kind: HeadKind::Purpose, text: plain(b.s("text")), right: String::new(), target: b.id.clone(), ids: Vec::new() });
         }
     }
+    // the blocks that are stale, or inside a section that is (folded as stale, its rows unseen)
+    fn mark<'a>(bs: &'a [Block], under: bool, st: &crate::doc::Staleness, out: &mut std::collections::HashSet<&'a str>) {
+        for b in bs {
+            let s = under || st.at.contains_key(&b.id) || st.sections.contains(&b.id);
+            if s {
+                out.insert(b.id.as_str());
+            }
+            mark(&b.children, s, st, out);
+        }
+    }
+    let mut old = std::collections::HashSet::new();
+    mark(&inp.doc.blocks, false, stale, &mut old);
     let mut doing: Vec<&Block> = Vec::new();
     let mut needs: Vec<String> = Vec::new();
     // the steps that no longer hold anything up: a step of the person's that waits on another
@@ -404,7 +430,7 @@ fn head_lines(inp: &Input) -> Vec<HeadLine> {
                 if !matches!(st.as_str(), "done" | "skipped") && free {
                     needs.push(b.id.clone());
                 }
-            } else if st == "doing" {
+            } else if st == "doing" && !old.contains(b.id.as_str()) {
                 doing.push(b);
             }
         }
@@ -1209,7 +1235,20 @@ impl Scene {
         let help_y = status_y.saturating_sub(1);
         // glance mode: a pane too narrow to read rows in is a strip of title bar and head
         let glance = inp.w < GLANCE_W;
-        let mut head = head_lines(inp);
+        let mut head = head_lines(inp, &self.staleness);
+        // glance mode has no status bar: what is stale on the board closes the head, grey
+        if glance {
+            let n = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
+            if n > 0 {
+                head.push(HeadLine {
+                    kind: HeadKind::Stale,
+                    text: format!("{n} stale"),
+                    right: String::new(),
+                    target: String::new(),
+                    ids: Vec::new(),
+                });
+            }
+        }
         // the artifact's reminders, above the key hints: wrapped to the width, but never more
         // than HINT_ROWS rows nor so many that the list is squeezed out. Glance mode and a short
         // pane have no room for them
@@ -2680,17 +2719,7 @@ impl Scene {
         }
         // the stale blocks that are not containers (a section, a table with rows), on the tab
         // on show: what is old on the board, grey like the rows it counts, absent at 0
-        let stale_n = {
-            fn count(bs: &[Block], view: &View, at: &HashMap<String, Option<f64>>) -> usize {
-                bs.iter()
-                    .map(|b| match b.kind.as_str() {
-                        "tabs" => subtab_active(b, view).map(|on| count(&on.children, view, at)).unwrap_or(0),
-                        _ => usize::from(b.children.is_empty() && b.kind != "section" && at.contains_key(&b.id)) + count(&b.children, view, at),
-                    })
-                    .sum()
-            }
-            count(&inp.doc.blocks, inp.view, &self.staleness.at)
-        };
+        let stale_n = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
         if stale_n > 0 {
             nuggets.push((format!("◷ {stale_n} stale"), Rgb::hex("#4a4a48")));
         }
@@ -2972,6 +3001,7 @@ impl Scene {
                 HeadKind::Needs => (icon::BELL.to_string(), p.purple, p.purple),
                 HeadKind::Undelivered => (icon::WARN.to_string(), p.yellow, p.yellow),
                 HeadKind::Waiting => (icon::HOURGLASS.to_string(), p.grey1, p.grey1),
+                HeadKind::Stale => ("◷".to_string(), p.grey1, p.grey1),
             };
             if l.kind == HeadKind::Running {
                 // spinner frames, or just the elapsed time's pace
@@ -6449,6 +6479,37 @@ mod tests {
         // at 40 the rows are back
         let t = frame_text_w(&mut Scene::new(&cfg), &doc, 0.0, 40);
         assert!(t.contains("MARGIN") && t.contains("mg:todo/t1"), "{t}");
+    }
+
+    /// Glance mode never shows a stale step as live work: the head's running line skips a stale
+    /// `doing` step (and does not count it in its `+N`), and the strip gains a grey `◷ N stale`
+    /// line, since glance mode has no status bar to say it. With only a stale step doing, there
+    /// is no running line at all. (Review 2026-12-18, finding 5: at 20 columns a step stale by
+    /// an hour drew in colour with its spinner, and nothing said it was old.)
+    #[test]
+    fn glance_mode_skips_a_stale_step_and_counts_what_is_stale() {
+        let board = |fresh: bool| -> Doc {
+            let mut kids = vec![
+                json!({"type": "text", "id": "g", "text": "Ship the release"}),
+                json!({"type": "todo", "id": "old", "text": "an agent that died mid-step", "status": "doing", "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"}),
+            ];
+            if fresh {
+                kids.push(json!({"type": "todo", "id": "new", "text": "tag the build", "status": "doing", "as_of": "2026-12-01T10:05:00Z", "stale_after": "5m"}));
+            }
+            serde_json::from_value(json!({"id": "a", "title": "plan", "rev": 1, "updated": "2026-12-01T10:00:00Z", "blocks": [
+                {"type": "section", "id": "goal", "title": "Goal", "children": kids}]}))
+            .unwrap()
+        };
+        let t = stale_frame(&mut Scene::new(&Config::default()), &board(true), &View::default(), 0.0, ten_07(), 30, false, "off").grid.to_text();
+        assert!(t.contains("tag the build") && !t.contains("agent that died") && !t.contains("+1"), "the fresh step is the one running:\n{t}");
+        let (_, l) = row_of(&t, "1 stale");
+        assert!(l.contains('◷'), "{t}");
+        let f = stale_frame(&mut Scene::new(&Config::default()), &board(false), &View::default(), 0.0, ten_07(), 30, false, "off");
+        let t = f.grid.to_text();
+        assert!(!t.contains("agent that died"), "a stale step is not live work:\n{t}");
+        let (y, l) = row_of(&t, "1 stale");
+        let x = width(&l[..l.find('1').unwrap()]) as u16;
+        assert_eq!(f.grid.get(x, y as u16).unwrap().style.fg, Some(EVERFOREST.grey1), "grey, as the stale rows are:\n{t}");
     }
 
     /// A dashboard through the whole frame: a rule, a table's header, and its rows as their own
