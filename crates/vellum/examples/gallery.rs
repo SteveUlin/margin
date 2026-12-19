@@ -35,6 +35,7 @@ use vellum::image::{self, kitty_probe, Image, Picture, Reported, Shown};
 use vellum::input::{Event, Key, Parser};
 use vellum::layout::Rect;
 use vellum::meter::{self, Meter, MeterStyle, Segment};
+use vellum::mute::{self, Mute};
 use vellum::parts::{self, Boxed, Corners, Pill, Ramp, Ring, Section, StatusBar};
 use vellum::plot::{
     self, Bar, BarChart, Blocks, Bounds, Braille, ColumnChart, Heatmap, Histogram, LinePlot, Marker, Marks, PlotStyle, Render, Scatter, Series,
@@ -181,6 +182,30 @@ impl Stage {
     fn put_text(&mut self, t: &str) {
         let end = self.g.put_clipped(self.x, self.y, t, Style::fg(P.fg).on(GROUND), self.clip);
         self.owns_row_to(end);
+    }
+
+    /// The same three rows twice, for the second three to be muted (`mute::region`): bold title and body
+    /// text with a dim note, a swatch of every accent and grey, and a pill beside a tag. Each
+    /// row ends in a word saying which half it is in.
+    fn palette_rows(&mut self) {
+        self.ground();
+        let c = self.clip;
+        for half in 0..2u16 {
+            let y = self.y + 3 * half;
+            let mut pen = self.g.pen(GROUND, c);
+            let x = pen.put(self.x, y, "✓", Style::fg(P.green).bold());
+            let x = pen.put(x + 1, y, "Ship the cut", Style::fg(P.fg).bold());
+            let x = pen.put(x + 1, y, "after review", Style::fg(P.fg));
+            pen.put(x + 1, y, "· 2h", Style::fg(P.grey1));
+            let mut x = self.x;
+            for col in [P.red, P.orange, P.yellow, P.green, P.aqua, P.blue, P.purple, P.grey0, P.grey1, P.grey2, P.fg] {
+                x = pen.put(x, y + 1, "██", Style::fg(col)) + 1;
+            }
+            let x = parts::pill(&mut pen, self.x, y + 2, "merged", Pill { fill: P.purple, ink: P.bg0 });
+            let x = parts::tag(&mut pen, x + 1, y + 2, "3 open", P.aqua);
+            let x = parts::pill(&mut pen, x + 1, y + 2, "failed", Pill { fill: P.red, ink: P.bg0 });
+            pen.put(x + 1, y + 2, if half == 0 { "normal" } else { "muted" }, Style::fg(P.grey1).italic());
+        }
     }
 
     /// Three rows of prose for a selection to lie over: plain ink, a code span in aqua, dim
@@ -1186,6 +1211,8 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w)), 2)), "widgets::table_header", "sorted-ascending-alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_header(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &sorted(3, widgets::Sort::Asc), &widgets::table_layout(&sorted(3, widgets::Sort::Asc), s.w), &th())),
         entry!(under_table(cols(), th()), "widgets::table_footer", "under-rows", Fixed([(64, 8), (44, 8), (18, 8)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y + 6, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())).zellij(),
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())),
+        // muting: a pass over drawn cells, shown on a strip of the palette, normal over muted
+        entry!(rect, "mute::region", "palette", Fixed([(52, 6), (40, 6), (14, 6)]), |s| { s.palette_rows(); mute::region(&mut s.g, Rect::new(s.x, s.y + 3, s.w, 3), GROUND, Mute::DONE) }),
     ]
 }
 

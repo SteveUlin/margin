@@ -1083,7 +1083,7 @@ pub(crate) mod oracle {
         }
     }
 
-    /// Draw `strokes` random puts, clipped puts, blits, fills and tints: narrow, wide and joined
+    /// Draw `strokes` random puts, clipped puts, blits, fills, tints and mutes: narrow, wide and joined
     /// glyphs that overwrite each other's halves and straddle the edges.
     fn scribble(r: &mut Rng, g: &mut Grid, strokes: u16) {
         const WORDS: [&str; 17] = [
@@ -1108,8 +1108,9 @@ pub(crate) mod oracle {
         for _ in 0..strokes {
             let (x, y) = (r.below(g.w), r.below(g.h));
             let style = any_style(r, g);
-            match r.below(8) {
+            match r.below(9) {
                 0 => g.fill(Rect::new(x, y, 1 + r.below(g.w), 1 + r.below(g.h)), style),
+                8 => crate::mute::region(g, Rect::new(x, y, 1 + r.below(g.w), 1 + r.below(g.h)), Rgb(45, 53, 59), crate::mute::Mute::DONE),
                 1 => g.tint(Rect::new(x, y, 1 + r.below(3), 1), Rgb(9, 9, 9)),
                 2 => {
                     let clip = Rect::new(r.below(g.w), 0, 1 + r.below(g.w), g.h);

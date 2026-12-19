@@ -53,6 +53,7 @@ pub mod input;
 pub mod keymap;
 pub mod layout;
 pub mod meter;
+pub mod mute;
 pub mod parts;
 pub mod pen;
 pub mod plot;
