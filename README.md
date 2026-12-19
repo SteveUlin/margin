@@ -192,6 +192,27 @@ are welcome; expect slow replies.
 New fields and kinds are in `margin help dashboards`. This list is what moved on a board that
 uses none of them, newest first.
 
+**2026-12-19, later the same day**
+
+- Nothing on a board you already have changes.
+- New commands: `margin wait PATTERN… [--board B] [--id ID] [--since SEQ] [--timeout 30m]` blocks
+  until a matching event, prints it as one JSON line and exits 0 (124 on a timeout);
+  `margin watch add --json` and `margin events --seq` give the seq to wait from.
+  `margin graph import BOARD ID --from cargo|dot` fills a `graph` block from `cargo metadata` or
+  DOT on stdin. `margin mute BOARD ID… [--off]` draws blocks quieter, hues kept (the common field
+  `muted`, taken by everything inside). `margin --version` says the build's change and commit.
+- New field: `weights` on `columns` (`[2, 1]`: unequal columns).
+- Removed commands: `margin image` (the `image` kind stays: `margin add … image …`) and
+  `margin demo live`.
+- `margin example` dashboards run on sources and watches; none needs a crontab line. The topics
+  teach a watch for state and a handler for a key; `owner --expect-every` still works and is no
+  longer taught (`as_of` and `stale_after` on the rows say it).
+- For builders: margin is a library too. A crate of your own adds a block kind by implementing
+  `margin::Kind` and calling `margin::run_with(&[&MyKind])` (`margin help kinds`,
+  `examples/burndown`). A margin built without a kind draws its blocks as a warning row, keeps
+  them through every write, and refuses to create or change one.
+- The shots and the gallery run Zellij under the repo's `tools/zellij/config.kdl`, not yours.
+
 **2026-12-19**
 
 - Nothing on a board you already have changes.
