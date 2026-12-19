@@ -62,7 +62,6 @@ icons! {
     RADIO_ON = "\u{f192}" => "◉",
     RADIO_OFF = "\u{f10c}" => "○",
     WARN = "\u{f071}" => "⚠",
-    PIN = "\u{f08d}" => "⚑",
     BELL = "\u{f0f3}" => "!",
     LOCK = "\u{f023}" => "⊠",
     COMMIT = "\u{f417}" => "◇",

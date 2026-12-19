@@ -52,7 +52,6 @@ const ICONS: &[char] = &[
     '\u{f06e}',
     '\u{f077}',
     '\u{f078}',
-    '\u{f08d}',
     '\u{f0ae}',
     '\u{f0c1}',
     '\u{f0eb}',

@@ -2628,12 +2628,10 @@ impl Scene {
         let ring_m = if focus_on && inp.cfg.ring == "flow" { m } else { Motion::off() };
         parts::rule(&mut pen, boxr.x, boxr.y, boxr.w, &ring, now, ring_m);
         ring.wake(now, ring_m, &mut wake);
-        // title pill and meta set into the top edge
+        // title and meta set into the top edge
         let ic = inp.doc.icon.clone().unwrap_or_else(|| icon::PLAN.to_string());
         let mw = if meta_fits { width(&meta) as u16 } else { 0 };
         let tmax = if glance && !meta_fits { w.saturating_sub(4) } else { w.saturating_sub(mw + 10) } as usize;
-        let title = format!(" {ic} {} ", truncate(&inp.doc.title, tmax.saturating_sub(4)));
-        let (pb, pf) = if focus_on { (p.purple, p.bg0) } else { (p.bg3, p.fg) };
         let tx = if tabbed {
             // the tabs stand where the title would: the tab on screen's label is the title, and
             // the others say where else to look. A strip (glance mode) gets the chooser
@@ -2642,7 +2640,14 @@ impl Scene {
             self.hits.extend(hits.into_iter().map(|(x, bw, tok)| (x, 0, bw, tok)));
             end
         } else {
-            parts::pill(&mut pen, 2, 0, &title, parts::Pill { fill: pb, ink: pf })
+            // the title as bold text set into the rule, not a filled pill: the focus already shows
+            // in the ring, and the pill outshouted a red failure on every board
+            let tcol = if focus_on { p.fg } else { p.grey2 };
+            let x = pen.put(2, 0, " ", Style::default());
+            let x = pen.put(x, 0, &ic, Style::fg(if focus_on { p.purple } else { p.grey1 }));
+            let x = pen.put(x, 0, " ", Style::default());
+            let x = pen.put(x, 0, &truncate(&inp.doc.title, tmax.saturating_sub(4)), Style::fg(tcol).bold());
+            pen.put(x, 0, " ", Style::default())
         };
         // since-you-looked badge beside the title: how many blocks carry a live change bar, readable
         // from across the tab. The count comes latched from flatten (unseen_n), so a handler writing
@@ -3139,8 +3144,11 @@ impl Scene {
             if y >= end {
                 break;
             }
+            // the purpose is a quiet subtitle flush with the title: a pin cost three cells a row
+            // and said nothing
+            let tx = if l.kind == HeadKind::Purpose { gx } else { tx };
             let (glyph, gc, tc) = match l.kind {
-                HeadKind::Purpose => (icon::PIN.to_string(), p.green, p.grey2),
+                HeadKind::Purpose => (String::new(), p.green, p.grey1),
                 HeadKind::Running => (parts::spinner(inp.now, m).to_string(), p.yellow, p.fg),
                 HeadKind::Needs => (icon::BELL.to_string(), p.purple, p.purple),
                 HeadKind::Undelivered => (icon::WARN.to_string(), p.yellow, p.yellow),
@@ -5811,6 +5819,58 @@ mod tests {
         // a document without one still derives the line from its goal section
         let t = frame_text(&mut Scene::new(&cfg), &head_doc(30), 0.0);
         assert!(t.lines().nth(2).unwrap().contains("See where the work stands at a glance"), "{t}");
+    }
+
+    /// The title is set into the top rule as text, not a filled pill: the board's icon and its
+    /// name in bold on the pane's ground (the icon purple and the name in fg while the pane has
+    /// focus, both grey without it), with no cap glyph around it. The purpose under it starts
+    /// flush with the title's rule, at column 2, in quiet grey, with no pin before it.
+    #[test]
+    fn the_title_is_bold_text_in_the_rule_and_the_purpose_has_no_pin() {
+        let p = &EVERFOREST;
+        let mut doc: Doc =
+            serde_json::from_value(json!({"id": "plan", "rev": 1, "title": "Ship it", "blocks": [{"type": "text", "id": "t", "text": "x"}]}))
+                .unwrap();
+        doc.purpose = "Why the work matters".into();
+        for focused in [true, false] {
+            let cfg = Config::default();
+            let (state, view) = (State::default(), View::default());
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: focused,
+                mouse: false,
+                project: "p",
+                w: 46,
+                h: 16,
+                activity: &[],
+            };
+            let g = Scene::new(&cfg).frame(&inp).grid;
+            let text = g.to_text();
+            let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+            let top = &rows[0];
+            let at = |x: usize, y: u16| g.get(x as u16, y).unwrap().style;
+            assert!(!top.iter().any(|c| [parts::CAP_L, parts::CAP_R].contains(&c.to_string().as_str())), "no pill: {text}");
+            let ic = top.iter().position(|c| c.to_string() == icon::PLAN).expect("the board's icon");
+            let name = top.iter().position(|c| *c == 'S').expect("the title");
+            assert_eq!(name, ic + 2, "icon, a blank, the name: {text}");
+            let (icon_ink, name_ink) = if focused { (p.purple, p.fg) } else { (p.grey1, p.grey2) };
+            assert_eq!((at(ic, 0).fg, at(name, 0).fg, at(name, 0).bold), (Some(icon_ink), Some(name_ink), true), "focused {focused}");
+            assert_eq!(at(name, 0).bg, at(ic - 1, 0).bg, "the name sits on the rule's ground, not a fill");
+            let y = rows.iter().position(|r| r.iter().collect::<String>().contains("Why the work")).unwrap();
+            let x = rows[y].iter().position(|c| *c == 'W').unwrap();
+            assert_eq!(x, 2, "flush with the title's rule: {text}");
+            assert!(rows[y][..x].iter().all(|c| *c == ' '), "no pin: {text}");
+            assert_eq!(at(x, y as u16).fg, Some(p.grey1));
+        }
     }
 
     /// j/k stop on rows, not on a rule, a table's header or a run strip; a row with a target
