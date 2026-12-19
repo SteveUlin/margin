@@ -136,7 +136,7 @@ Work a session can pick up without asking; each starts with step 1 above.
   asks sulin whether the title or the nuggets should survive.
 - Done: the pen migration (2026-12-17). `Pen::on(ground)` lends the same grid on another
   ground; every vellum drawer (the widgets, the plots, the timeline, the meters) takes a pen in
-  place of `(grid, ground, clip)`; margin's `components.rs`, `diffblock.rs`, `tabs.rs` and
+  place of `(grid, ground, clip)`; margin's `components.rs`, `detail.rs` (since 2026-12-18), `diffblock.rs`, `tabs.rs` and
   `scene.rs` each hold one pen for their grid and write through it, and a run with a narrower
   clip writes through a pen lent from it (`pen.g.pen(pen.ground, clip)`).
 - Done: the two ignored specs `controls.rs` had for what Enter does in a text area and in a

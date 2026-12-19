@@ -13,8 +13,8 @@ use crate::doc::Block;
 use crate::store::State;
 use serde_json::Value;
 use vellum::color::{Palette, Rgb};
-use vellum::grid::Grid;
 use vellum::layout::Rect;
+use vellum::pen::Pen;
 use vellum::style::Style;
 use vellum::text::{width, wrap, wrap_runs};
 
@@ -240,12 +240,12 @@ pub fn action_lines(actions: &[crate::doc::Action]) -> Vec<Line> {
     actions.iter().map(|a| vec![(a.key.to_string(), Run::Hint), (format!(" {}", a.label), Run::Dim)]).collect()
 }
 
-/// Draw the panel into `r` (its rule included) from line `scroll`. `side`: beside the list, a
-/// vertical rule down its left edge; else under it, a rule along its top. `buttons`: the lines
-/// that are clickable, each with its token; those in view come back as (x, y, width, token).
-#[allow(clippy::too_many_arguments)]
+/// Draw the panel into `r` (its rule included) from line `scroll`, through `pen`: on the panel's
+/// ground (`p.bg0`, whatever the pen's) and nowhere outside the pen's clip. `side`: beside the
+/// list, a vertical rule down its left edge; else under it, a rule along its top. `buttons`: the
+/// lines that are clickable, each with its token; those in view come back as (x, y, width, token).
 pub fn draw(
-    g: &mut Grid,
+    pen: &mut Pen,
     r: Rect,
     side: bool,
     lines: &[Line],
@@ -253,35 +253,36 @@ pub fn draw(
     buttons: &[(usize, String)],
     p: &Palette,
 ) -> Vec<(u16, u16, u16, String)> {
-    g.fill(r, Style::default().on(p.bg0));
+    let mut pen = Pen::new(&mut *pen.g, r, p.bg0, pen.clip);
     let body = body(r, side);
     if side {
         for y in r.y..r.bottom() {
-            g.put(r.x, y, "│", Style::fg(p.bg2).on(p.bg0));
+            pen.put(r.x, y, "│", Style::fg(p.bg2));
         }
     } else {
         for x in 1..r.w.saturating_sub(1) {
-            g.put(r.x + x, r.y, "─", Style::fg(p.bg2).on(p.bg0));
+            pen.put(r.x + x, r.y, "─", Style::fg(p.bg2));
         }
     }
     let mut hits = Vec::new();
     for (i, line) in lines.iter().enumerate().skip(scroll).take(body.h as usize) {
         let y = body.y + (i - scroll) as u16;
-        let clip = Rect::new(body.x, y, body.w, 1);
+        let mut row = pen.g.pen(p.bg0, pen.clip.intersect(Rect::new(body.x, y, body.w, 1)));
         let mut x = body.x;
         for (s, k) in line {
             let st = match k {
-                Run::Title => Style::fg(p.fg).on(p.bg0).bold(),
-                Run::Dim => Style::fg(p.grey1).on(p.bg0),
-                Run::Text => Style::fg(p.grey2).on(p.bg0),
-                Run::Bold => Style::fg(p.fg).on(p.bg0).bold(),
-                Run::Code => Style::fg(p.aqua).on(p.bg1),
-                Run::Who(c) => Style::fg(*c).on(p.bg0).bold(),
-                Run::Key => Style::fg(p.grey0).on(p.bg0),
-                Run::Value => Style::fg(p.grey2).on(p.bg0),
-                Run::Hint => Style::fg(p.grey2).on(p.bg0).bold(),
+                Run::Title => Style::fg(p.fg).bold(),
+                Run::Dim => Style::fg(p.grey1),
+                Run::Text => Style::fg(p.grey2),
+                Run::Bold => Style::fg(p.fg).bold(),
+                Run::Code => Style::fg(p.aqua),
+                Run::Who(c) => Style::fg(*c).bold(),
+                Run::Key => Style::fg(p.grey0),
+                Run::Value => Style::fg(p.grey2),
+                Run::Hint => Style::fg(p.grey2).bold(),
             };
-            x = g.put_clipped(x, y, s, st, clip);
+            // code brings its own ground, the rest are on the panel's
+            x = if matches!(k, Run::Code) { row.put_own(x, y, s, st.on(p.bg1)) } else { row.put(x, y, s, st) };
         }
         if let Some((_, tok)) = buttons.iter().find(|(l, _)| *l == i) {
             hits.push((body.x, y, x.saturating_sub(body.x).max(1), tok.clone()));
@@ -295,7 +296,7 @@ pub fn draw(
         let sx = r.right().saturating_sub(1);
         for i in 0..vh {
             let on = i >= ty && i < ty + thumb;
-            g.put(sx, body.y + i as u16, if on { "┃" } else { "│" }, Style::fg(if on { p.grey0 } else { p.bg2 }).on(p.bg0));
+            pen.put(sx, body.y + i as u16, if on { "┃" } else { "│" }, Style::fg(if on { p.grey0 } else { p.bg2 }));
         }
     }
     hits
@@ -314,6 +315,7 @@ pub fn body(r: Rect, side: bool) -> Rect {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vellum::grid::Grid;
 
     fn block(v: Value) -> Block {
         serde_json::from_value(v).unwrap()
@@ -382,6 +384,105 @@ mod tests {
         assert_eq!(text(&lines(&bare, &State::default(), 0.0, 40).0), ["bare", "row · r2", "", "no answer yet"]);
         set_note(None);
         assert!(!text(&lines(&b, &State::default(), 0.0, 40).0).contains(&ASKED.to_string()));
+    }
+
+    /// The panel beside the list: a rule down its left edge, its lines from `scroll` in their
+    /// runs' colours on the panel's ground (code on its own), a track and thumb in its last
+    /// column when the lines outrun it, and the clickable lines in view returned as hits. Every
+    /// cell of its rectangle is on its ground; nothing outside it is written.
+    #[test]
+    fn the_panel_beside_the_list_draws_its_rule_lines_and_track() {
+        let p = vellum::color::EVERFOREST;
+        let mut g = Grid::new(20, 6);
+        g.fill(g.area(), Style::default().on(p.red));
+        let ls: Vec<Line> = vec![
+            vec![("Title".into(), Run::Title)],
+            vec![("dim".into(), Run::Dim), (" ".into(), Run::Text), ("code".into(), Run::Code)],
+            vec![("⏎".into(), Run::Hint), (" open the target".into(), Run::Dim)],
+            vec![("k".into(), Run::Key), (" v".into(), Run::Value)],
+            vec![("last".into(), Run::Text)],
+            vec![("past".into(), Run::Text)],
+            vec![("more".into(), Run::Text)],
+        ];
+        let all = g.area();
+        let hits = draw(&mut g.pen(p.bg0, all), Rect::new(2, 1, 16, 4), true, &ls, 1, &[(2, "mg:open/x".into()), (6, "mg:act/x/y".into())], &p);
+        // the hit is as wide as the text, 17, past the body's 12 columns into the track: so it was
+        // before the pen (ran); pinned here so the migration moves nothing, not as the intent
+        assert_eq!(hits, [(4, 2, 17, "mg:open/x".to_string())]);
+        let names = [
+            ("outside", p.red),
+            ("ground", p.bg0),
+            ("code ground", p.bg1),
+            ("rule", p.bg2),
+            ("dim", p.grey1),
+            ("text", p.grey2),
+            ("aqua", p.aqua),
+            ("thumb", p.grey0),
+        ];
+        vellum::grid::assert_lines(
+            &g.to_styled_text(&names),
+            &[
+                "",
+                "  │ dim code     │",
+                "  │ ⏎ open the t ┃",
+                "  │ k v          ┃",
+                "  │ last         │",
+                "",
+                "",
+                "aaaaaaaaaaaaaaaaaaaa",
+                "aabcdddeffffcccccbaa",
+                "aabcgdddddddddddchaa",
+                "aabcheecccccccccchaa",
+                "aabceeeecccccccccbaa",
+                "aaaaaaaaaaaaaaaaaaaa",
+                "",
+                "a = - on outside",
+                "b = rule on ground",
+                "c = - on ground",
+                "d = dim on ground",
+                "e = text on ground",
+                "f = aqua on code ground",
+                "g = text on ground bold",
+                "h = thumb on ground",
+            ],
+        );
+    }
+
+    /// Under the list, through a pen whose clip ends inside the panel (a pane cut short): the
+    /// rule runs along its top, and no cell outside the clip is written, the track's column and
+    /// the rows below included.
+    #[test]
+    fn the_panel_under_the_list_stays_inside_its_pens_clip() {
+        let p = vellum::color::EVERFOREST;
+        let mut g = Grid::new(16, 6);
+        g.fill(g.area(), Style::default().on(p.red));
+        let ls: Vec<Line> = (0..6).map(|i| vec![(format!("line {i} runs long"), Run::Text)]).collect();
+        let mut pen = g.pen(p.bg0, Rect::new(0, 0, 12, 4));
+        draw(&mut pen, Rect::new(0, 1, 16, 5), false, &ls, 0, &[], &p);
+        let names = [("outside", p.red), ("ground", p.bg0), ("rule", p.bg2), ("text", p.grey2)];
+        vellum::grid::assert_lines(
+            &g.to_styled_text(&names),
+            &[
+                "",
+                " ───────────",
+                "  line 0 run",
+                "  line 1 run",
+                "",
+                "",
+                "",
+                "aaaaaaaaaaaaaaaa",
+                "bcccccccccccaaaa",
+                "bbddddddddddaaaa",
+                "bbddddddddddaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaa",
+                "",
+                "a = - on outside",
+                "b = - on ground",
+                "c = rule on ground",
+                "d = text on ground",
+            ],
+        );
     }
 
     /// Beside the list from 100 columns, under it when narrower, nowhere in a pane too short.

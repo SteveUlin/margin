@@ -2466,7 +2466,7 @@ impl Scene {
             }
             self.detail_max = lines.len().saturating_sub(body.h as usize);
             self.detail_scroll = self.detail_scroll.min(self.detail_max);
-            let hits = crate::detail::draw(pen.g, r, panel_side, &lines, self.detail_scroll, &buttons, p);
+            let hits = crate::detail::draw(&mut pen, r, panel_side, &lines, self.detail_scroll, &buttons, p);
             if self.focus.is_some() {
                 self.hits.extend(hits);
             }
