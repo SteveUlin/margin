@@ -45,11 +45,14 @@ boards: creating and changing are different commands, for a board and inside one
 
 events (what the person does in the pane, and anything a program appends):
   margin events [--since N | --cursor NAME [--no-commit]] [--name GLOB] [--follow] [--json]   the event log
+  margin events --seq                                               the log's last seq
+  margin wait <pattern>... [--board B] [--id ID] [--since SEQ] [--timeout 1h|never]   block until such an
+                                event is in the log, print it, exit 0 (124: timed out); run it in the background
   margin emit <name> [JSON|-] [--board B] [--id ID]                 append a named event (prints its seq)
   margin act <board> <id> <action> [VALUE]                          what an action's key does, from the CLI
 
 watched rows (a row the daemon keeps current by itself: a CI run, a unit, a file; no tokens per update):
-  margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN] [--in PARENT] [--text T] [--quiet]
+  margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN] [--in PARENT] [--text T] [--quiet] [--json]
   margin watch ls [<board>] [--json] | rm <board> <id> [--keep-row] | pause | resume <board> <id> | logs <board> <id>
   margin source add <name> [--every 30s] [--check] [--about TEXT] -- <cmd...>   a kind of watcher (once per machine)
   margin source ls [--json] | rm <name> | run <name> [ARGS...]   the built-in and registered sources; one run in the foreground
@@ -166,7 +169,8 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "show", help: "margin show <board> [--json]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\nmargin show <board> <id> [--json]\n  one block as JSON: {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json"], max_pos: Some(2) },
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
-    Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit"], max_pos: Some(0) },
+    Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit", "--seq"], max_pos: Some(0) },
+    Cmd { name: "wait", help: WAIT_HELP, flags: &["--board", "--id", "--since", "--timeout"], max_pos: None },
     Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a job registered with --on 'deploy.*' is run for them (margin help jobs)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
     Cmd { name: "act", help: "margin act <board> <id> <action> [VALUE]\n  what an action's key does in the pane, from the command line: append the event\n  <board>.<action> with id <id> and a snapshot of that block (a table row's cells, target and\n  detail; any other block's fields), and print its seq. <id> - is the board itself. VALUE (JSON,\n  or text) rides along as value.arg. A handler registered with --on '<board>.<action>' handles it\n  (margin help handlers). Works on rows someone else owns: it changes no content\n  refused, with exit 1 and the reason: a missing board or id, an action the block does not offer\n    margin act reviews pr-4812 open\n", flags: &["--json"], max_pos: Some(4) },
     Cmd { name: "hook", help: "margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end\n  Claude Code hook: reads the hook JSON on stdin; prints sulin's new decisions, the linked pane's\n  one-line state (start, prompt) and a nudge when the pane has gone stale (post-tool)\nmargin claude hook rewake [--timeout 58m]\n  the Stop hook that waits (\"asyncRewake\": true): blocks until sulin is done in the pane, then\n  prints his decisions on stderr and exits 2, which wakes an idle Claude; exits 0 when a newer turn\n  starts, the session has no pane, or the timeout passes\n", flags: &["--timeout"], max_pos: Some(1) },
@@ -240,6 +244,8 @@ margin events --cursor NAME --commit SEQ
                  then moves as usual
   --no-commit    read from the cursor without moving it
   --commit SEQ   move the cursor to SEQ and print nothing else
+  --seq          print the log's last seq and nothing else: what margin wait --since takes, read
+                 before you start the thing whose event you will wait for
   Delivery: a cursor that moves as events are printed is at-most-once in a pipeline (the event
   counts as taken once it is written to the pipe; if the reader dies before acting on it, it is
   not printed again). For at-least-once, read with --no-commit and commit each event after
@@ -249,6 +255,29 @@ margin events --cursor NAME --commit SEQ
       handle \"$e\" && margin events --cursor mine --commit \"$(jq .seq <<<\"$e\")\"; done
   A handler does the second for you (margin help handlers). The log rotates past a few MB and
   keeps two older generations; seq goes on counting, so a cursor stays valid across a rotation
+  To sleep until one event arrives, without a loop of your own: margin wait
+";
+
+const WAIT_HELP: &str = "margin wait <pattern>... [--board B] [--id ID] [--since SEQ] [--timeout 1h|never]
+  block until the event log holds an event whose name matches a pattern, print it as the one
+  JSON line margin events --json prints, and exit 0. What it is for: an agent runs it as a
+  background command and is re-invoked when it exits, so it spends nothing while it waits
+    seq=$(margin watch add plan ci gh-run SteveUlin/margin 16234567890 --json | jq .seq)
+    margin wait watch.done watch.failed watch.expired --board plan --id ci --since \"$seq\" --timeout 30m
+  <pattern>      an event name or a glob of one, quoted ('watch.*'), as events --name takes;
+                 several: any of them. Whoever wrote the event
+  --board B      only events about board B (which must exist: a missing one is exit 3 at once)
+  --id ID        only events about row ID
+  --since SEQ    only events after seq SEQ, and an event already in the log past it counts: take
+                 SEQ before you start what you wait for (watch add --json prints it as seq;
+                 margin events --seq prints the log's last). Without it: events appended after
+                 wait started
+  --timeout LEN  give up after LEN (default 1h; 30s, 10m, 2h; never: wait for ever)
+  The first match in log order wins. It holds no lock, writes nothing, moves no cursor and starts
+  no daemon: a writer is never kept waiting by it
+  exit codes: 0 an event matched (it is on stdout); 124 timed out (nothing on stdout, one line on
+  stderr: wait again, or look with margin watch ls); 130 interrupted by a signal; 3 no such
+  board; 1 a bad flag or no pattern
 ";
 
 const DAEMON_HELP: &str = "margin daemon [--stay]
@@ -407,11 +436,14 @@ const SOURCE_HELP: &str = "sources: the kinds of watcher a watched row names (ma
 const WATCH_HELP: &str = "watches: rows that keep themselves current. The daemon runs a source (margin source) for the row
 on a timer and writes what it says; no model, no pane and no command of yours runs for an update
   margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN]
-                   [--keep LEN] [--in PARENT] [--after ID] [--text TEXT] [--quiet]
+                   [--keep LEN] [--in PARENT] [--after ID] [--text TEXT] [--quiet] [--json]
       create: the row <id> on <board> (which must exist), checked by <source> with ARGS. Its first
       line (checking...) is written at once and the daemon is started. Refused, with nothing
       written: an unknown source, a bad parameter, an id another watch, handler or owner covers,
-      an id the board already has
+      an id the board already has. It says the log's seq from before the watch could append
+      anything (events after seq N); --json prints {v, board, id, source, args, every, for, seq}.
+      To sleep until it finishes: margin wait watch.done watch.failed watch.expired --board B
+      --id ID --since N, in the background (margin wait --help)
     margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now
   margin watch ls [<board>] [--json]
       each watch: live, paused, failed or expired; its source and parameters, its last check and
@@ -575,6 +607,7 @@ const BOOL_FLAGS: &[&str] = &[
     "--check",
     "--quiet",
     "--keep-row",
+    "--seq",
 ];
 
 impl Args {
@@ -899,7 +932,7 @@ fn export_store_flags(a: &Args) {
 /// pane must restore the terminal on its way out, `select` falls back when a clipboard tool
 /// exits early, and the daemon outlives whoever started it.
 fn quiet_on_closed_stdout(cmd: &str) {
-    if !matches!(cmd, "view" | "select" | "daemon" | "events") {
+    if !matches!(cmd, "view" | "select" | "daemon" | "events" | "wait") {
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
 }
@@ -1364,6 +1397,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             print!("{}", pin::report(&st.home));
         }
         "events" => events_cmd(&store(a), a)?,
+        // its own exit codes: 0 matched, 124 timed out, 130 interrupted (a refusal is 1 or 3)
+        "wait" => std::process::exit(wait_cmd(&store(a), a)?),
         "emit" => {
             let st = store(a);
             let name = a.pos(0, "name")?;
@@ -1869,6 +1904,14 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
             return Err(format!("{f} needs a value"));
         }
     }
+    if a.has("--seq") {
+        // a number to hand to margin wait --since: no filter or follow changes it
+        if let Some((f, _)) = a.flags.iter().find(|(f, _)| f != "--seq" && !GLOBAL_FLAGS.contains(&f.as_str())) {
+            return Err(format!("--seq prints the log's last seq and takes no other flag ({f})"));
+        }
+        println!("{}", st.last_seq());
+        return Ok(());
+    }
     let cursor = a.get("--cursor");
     // `handler:<name>` is a handler's own cursor: readable (what waits for it), never moved from here
     let handlers = cursor.and_then(|c| c.strip_prefix("handler:")).filter(|n| util::valid_id(n));
@@ -1952,6 +1995,83 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
         if !follow_next(st, from, w) {
             return Ok(());
         }
+    }
+}
+
+/// `margin wait`: block until the log holds an event a pattern names, print it, and return the
+/// exit code (0 matched, 124 timed out, 130 interrupted); a refusal is an `Err` (1, or 3 for a
+/// missing board). It reads the log as `events --follow` does: the watch is armed before the
+/// first read, so an append between a read and the sleep is already queued and the sleep returns
+/// at once. `events_since` and `last_seq` read files without the store's lock (store.rs), so a
+/// writer never waits on this.
+fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    for f in ["--board", "--id", "--since", "--timeout"] {
+        if a.has(f) && a.get(f).is_none() {
+            return Err(format!("{f} needs a value; margin wait --help"));
+        }
+    }
+    let pats: &[String] = &a.pos;
+    if pats.is_empty() {
+        return Err("missing <pattern>: an event name or a glob of one ('watch.*'); margin wait --help".into());
+    }
+    let since = a
+        .get("--since")
+        .map(|s| s.parse::<u64>().map_err(|_| format!("bad --since {s:?}: an event seq (a whole number; margin events --seq)")))
+        .transpose()?;
+    let timeout = match a.get("--timeout") {
+        None => Some(3600.0),
+        Some("never") => None,
+        Some(v) => Some(
+            util::parse_duration(v)
+                .filter(|d| d.is_finite() && *d >= 0.0)
+                .ok_or_else(|| format!("bad --timeout {v:?}: a length such as 30s, 10m, 1h, or never"))?,
+        ),
+    };
+    let (board, id) = (a.get("--board"), a.get("--id"));
+    // as emit refuses one: no event can come to a project that is not there (and arming the
+    // watch would create its directory)
+    if !st.dir().is_dir() {
+        return Err(no_project(st).replace(", or pass --create to start it", ""));
+    }
+    if let Some(b) = board {
+        if !st.exists(b) {
+            return Err(st.missing(b));
+        }
+    }
+    daemon::trap_signals();
+    // armed before the first read of the log, so nothing appended after that read is missed
+    let mut w = st.watch_events().interrupt(daemon::exit_fd()).hangup(1);
+    let mut from = since.unwrap_or_else(|| st.last_seq());
+    let end = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t));
+    loop {
+        for e in st.events_since(from) {
+            from = from.max(e.seq);
+            let hit = pats.iter().any(|p| util::glob_match(p, &e.kind))
+                && board.map(|b| e.artifact == b).unwrap_or(true)
+                && id.map(|i| e.id == i).unwrap_or(true);
+            if hit {
+                let mut o = std::io::stdout().lock();
+                // a reader that has gone took nothing: not a match it was handed
+                return Ok(if writeln!(o, "{}", serde_json::to_string(&e).unwrap()).and_then(|_| o.flush()).is_ok() { 0 } else { 130 });
+            }
+        }
+        if !follow_wait(0) {
+            return Ok(130);
+        }
+        let left = end.map(|t| t.saturating_duration_since(Instant::now()));
+        if left == Some(Duration::ZERO) {
+            let about = [board.map(|b| format!(" on {b}")), id.map(|i| format!(" about {i}")), since.map(|s| format!(" after seq {s}"))];
+            eprintln!(
+                "margin wait: timed out after {}: no {}{} yet",
+                owner::fmt_secs(timeout.unwrap_or(0.0)),
+                pats.join(" or "),
+                about.into_iter().flatten().collect::<String>()
+            );
+            return Ok(124);
+        }
+        w.wait(left);
     }
 }
 
@@ -2317,7 +2437,7 @@ fn watch_cmd(a: &Args) -> Result<(), String> {
     const SUBS: &str = "add, ls, rm, pause, resume, logs";
     let sub = a.pos(0, "add|ls|rm|pause|resume|logs")?;
     let (flags, max_pos): (&[&str], Option<usize>) = match sub {
-        "add" => (&["--every", "--until", "--for", "--keep", "--in", "--after", "--text", "--quiet"], None),
+        "add" => (&["--every", "--until", "--for", "--keep", "--in", "--after", "--text", "--quiet", "--json"], None),
         "ls" => (&["--json"], Some(2)),
         "rm" => (&["--keep-row"], Some(3)),
         "pause" | "resume" => (&[], Some(3)),
@@ -2379,18 +2499,25 @@ fn watch_cmd(a: &Args) -> Result<(), String> {
                 added: now.clone(),
                 started: now,
             };
-            watched::add(&st, &w, &src)?;
+            let seq = watched::add(&st, &w, &src)?;
             let started = daemon::ensure(&st)?;
-            println!(
-                "watch {id} on {board}: {} every {}{}; margin watch ls shows it{}",
-                w.label(),
-                owner::fmt_secs(interval),
-                match w.lifetime {
-                    Some(l) => format!(" for {}", watched::fmt_len(l)),
-                    None => String::new(),
-                },
-                start_note(&st, &started)
-            );
+            if a.has("--json") {
+                println!(
+                    "{}",
+                    json!({"v": 1, "board": board, "id": id, "source": name, "args": w.args, "every": interval, "for": w.lifetime, "seq": seq})
+                );
+            } else {
+                println!(
+                    "watch {id} on {board}: {} every {}{} (events after seq {seq}); margin watch ls shows it{}",
+                    w.label(),
+                    owner::fmt_secs(interval),
+                    match w.lifetime {
+                        Some(l) => format!(" for {}", watched::fmt_len(l)),
+                        None => String::new(),
+                    },
+                    start_note(&st, &started)
+                );
+            }
         }
         "rm" => {
             let (board, id) = board_id()?;
@@ -3693,6 +3820,9 @@ mod tests {
         }
         assert!(HELP.contains("margin claude init") && HELP.contains("margin help [<command>|<topic>]"));
         assert!(args(&["--dry-run", "--claude-dir", "/x"]).has("--dry-run"), "--dry-run is a switch");
+        // a switch missing from BOOL_FLAGS takes the next word as its value
+        let a = args(&["--seq", "x"]);
+        assert_eq!((a.has("--seq"), a.get("--seq"), a.pos.as_slice()), (true, None, &["x".to_string()][..]), "--seq is a switch");
         assert_eq!(args(&["--dry-run", "--claude-dir", "/x"]).get("--claude-dir"), Some("/x"));
         // no topic shadows a command
         assert!(help::TOPICS.iter().all(|(t, _)| CMDS.iter().all(|c| c.name != *t)));

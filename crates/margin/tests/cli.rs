@@ -130,6 +130,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("gc", s(&[]), "", true),
         ("events", s(&["--all"]), "", true),
         ("emit", s(&["walk.done", r#"{"n":1}"#, "--board", "a"]), "", true),
+        ("wait", s(&["walk.*", "--board", "a", "--since", "0", "--timeout", "5s"]), "", true),
         ("act", s(&["a", "t1", "poke"]), "", true),
         ("claude hook", s(&["prompt"]), &hook_in, true),
         ("claude unread", s(&["--session", "walk"]), "", true),

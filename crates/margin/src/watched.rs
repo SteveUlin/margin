@@ -477,7 +477,11 @@ pub fn parse_until(s: &str) -> Result<Vec<String>, String> {
 /// that does not exist, an id the board already has, an id another claim covers or that covers
 /// one (by `store::owns`, so `run-1` and `run-12` are apart), a parent or sibling that is not
 /// there.
-pub fn add(st: &Store, w: &Watch, src: &Source) -> Result<(), String> {
+///
+/// Returns the log's last seq as it was before the watch could append anything: read under the
+/// lock that every append and every check's commit takes, before the registration is saved, so
+/// each event of this watch has a greater seq (`margin wait --since`).
+pub fn add(st: &Store, w: &Watch, src: &Source) -> Result<u64, String> {
     if !valid_id(&w.id) || w.id.ends_with(['-', '_']) {
         return Err(format!("bad row id {:?}: letters, digits, - and _, not ending in - or _", w.id));
     }
@@ -496,6 +500,7 @@ pub fn add(st: &Store, w: &Watch, src: &Source) -> Result<(), String> {
             w.id, c.kind, c.feed, c.owns, w.board
         ));
     }
+    let seq = st.last_seq();
     let d = st.load(&w.board)?;
     let mut taken = Vec::new();
     crate::doc::walk(&d.blocks, &mut |b, _, _| {
@@ -525,7 +530,7 @@ pub fn add(st: &Store, w: &Watch, src: &Source) -> Result<(), String> {
     r.watches.push(w.clone());
     r.save(&st.dir())?;
     match st.watch_write_locked(&w.board, &w.claim(), &op) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(seq),
         Err(e) => {
             // nothing half-made: the registration goes again
             r.watches.retain(|x| !(x.board == w.board && x.id == w.id));
