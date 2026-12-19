@@ -46,6 +46,7 @@ mod doc;
 mod doctor;
 mod entry;
 mod example;
+mod export;
 mod graph;
 mod handler;
 mod help;

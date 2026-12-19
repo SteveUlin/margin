@@ -2135,3 +2135,31 @@ fn graph_import_from_cargo_then_dot_end_to_end() {
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
 }
+
+/// `show --md` prints the board as Markdown with the person's decisions in it; with an id, that
+/// block alone under the board's title.
+#[test]
+fn show_md_prints_the_board_and_one_block_as_markdown() {
+    let (decoy, home) = (temp("md-decoy"), temp("md-home"));
+    let run = |argv: &[&str], stdin: &str| plain(&decoy, &home, argv, stdin);
+    let doc = r#"{"title": "Fix the flake", "purpose": "CI green", "blocks": [
+        {"type": "section", "id": "now", "title": "Now", "children": [
+            {"type": "todo", "id": "t1", "text": "Reproduce it", "status": "done"},
+            {"type": "todo", "id": "t2", "text": "Seed the RNG"}]},
+        {"type": "question", "id": "Q1", "text": "Seed from what?", "options": ["name", "run"]}]}"#;
+    assert!(run(&["new", "plan"], doc).0);
+    assert!(run(&["select", "mg:pick/plan.Q1=name"], "").0);
+    let (ok, out, err) = run(&["show", "plan", "--md"], "");
+    assert!(ok, "{err}");
+    assert_eq!(out, "# Fix the flake\n\n_CI green_\n\n## Now\n\n- [x] Reproduce it\n- [ ] Seed the RNG\n\n- **Q1** Seed from what? → **name**\n");
+    let (ok, out, _) = run(&["show", "plan", "now", "--md"], "");
+    assert!(ok && out == "# Fix the flake\n\n## Now\n\n- [x] Reproduce it\n- [ ] Seed the RNG\n", "{out}");
+    let (ok, _, err) = run(&["show", "plan", "--md", "--json"], "");
+    assert!(!ok && err.contains("--md and --json"), "{err}");
+    let (ok, out, _) = run(&["show", "plan", "--md", "now"], "");
+    assert!(ok && out.starts_with("# Fix the flake\n\n## Now"), "--md takes no value: now is the block: {out}");
+    let (ok, _, err) = run(&["show", "plan", "nope", "--md"], "");
+    assert!(!ok && err.contains("no component \"nope\""), "{err}");
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&decoy);
+}

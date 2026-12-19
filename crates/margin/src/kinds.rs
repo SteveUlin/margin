@@ -314,6 +314,20 @@ pub fn lines(kind: &dyn Kind, block_json: &str, width: u16) -> Result<Vec<String
     Ok(out)
 }
 
+/// A block of a kind registered in this process drawn as text, `width` cells wide at wall time
+/// `wall` (`show --md` writes it as the pane would show it); None when no registered kind
+/// answers for it. Rows end at their last character drawn, and trailing blank rows are dropped.
+pub(crate) fn registered_text(b: &Block, width: u16, wall: f64) -> Option<Vec<String>> {
+    let kind = registered(&b.kind)?;
+    let d: doc::Doc = serde_json::from_value(serde_json::json!({"id": "text", "blocks": [b]})).ok()?;
+    let grid = crate::components::with_still_ctx(&d, wall, false, |cx| crate::components::draw_trait(cx, kind, b, width, 0, 0, false).grid)?;
+    let mut out: Vec<String> = grid.to_text().lines().map(|l| l.trim_end().to_string()).collect();
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

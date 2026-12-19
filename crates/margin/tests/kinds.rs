@@ -99,6 +99,7 @@ fn main() {
         ("a_block_of_the_kind_is_checked_on_every_write", a_block_of_the_kind_is_checked_on_every_write),
         ("render_draws_the_kind_inside_its_area_at_three_widths", render_draws_the_kind_inside_its_area_at_three_widths),
         ("a_muted_block_of_the_kind_draws_muted", a_muted_block_of_the_kind_draws_muted),
+        ("show_md_draws_the_kind_as_text_and_names_it_where_unknown", show_md_draws_the_kind_as_text_and_names_it_where_unknown),
         ("version_names_the_kinds", version_names_the_kinds),
         ("a_wrong_registration_stops_the_binary_at_startup", a_wrong_registration_stops_the_binary_at_startup),
     ];
@@ -354,6 +355,33 @@ fn a_muted_block_of_the_kind_draws_muted() {
     let (yellow, muted_yellow) = (sgr(P.yellow), sgr(Mute::DONE.ink(P.yellow, P.bg0)));
     assert!(row("g").contains(&yellow) && !row("g").contains(&muted_yellow), "{:?}", row("g"));
     assert!(row("m").contains(&muted_yellow) && !row("m").contains(&yellow), "{:?}", row("m"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `show --md` on a board holding the kind: the binary that registered it writes what the pane
+/// draws as a text block (label, value/limit, the bar); the stock binary, which carries the block
+/// without knowing it, writes one line naming the kind as one it was not built with.
+fn show_md_draws_the_kind_as_text_and_names_it_where_unknown() {
+    let home = temp("md");
+    let doc = r#"{"title": "Disks", "blocks": [{"type": "gauge", "id": "g", "value": 3, "limit": 10, "label": "disk"}]}"#;
+    assert!(run_as("gauge", &home, &["new", "plan"], doc).ok);
+    let r = margin(&home, &["show", "plan", "--md"]);
+    assert!(r.ok, "{}", r.err);
+    let lines: Vec<&str> = r.out.lines().collect();
+    assert_eq!(&lines[..3], ["# Disks", "", "```text"], "{}", r.out);
+    assert!(lines[3].trim_start().starts_with("disk") && lines[3].ends_with("3/10"), "{}", r.out);
+    assert!(lines[4].trim().chars().all(|c| c == '#' || c == '-') && lines[4].contains('#'), "{}", r.out);
+    assert_eq!(&lines[5..], ["```"], "{}", r.out);
+    let stock = Command::new(env!("CARGO_BIN_EXE_margin"))
+        .args(["show", "plan", "--md"])
+        .env("MARGIN_HOME", home.join("store"))
+        .env("MARGIN_PROJECT", "kinds")
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&stock.stdout);
+    assert_eq!(out, "# Disks\n\n- _[gauge g: disk, a kind this margin was not built with]_\n", "{}", String::from_utf8_lossy(&stock.stderr));
     let _ = std::fs::remove_dir_all(&home);
 }
 

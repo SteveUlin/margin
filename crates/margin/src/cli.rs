@@ -43,7 +43,7 @@ boards: creating and changing are different commands, for a board and inside one
   margin diff <board> <id> --old A --new B | --rev R [--to R2] <file>   one file's change as a structural diff to approve or reject
   margin graph import <board> <id> --from cargo|dot [--external none|direct|all] [--dev] [--in P] < input   a graph block from real data
   margin toast <board> <text> [--at ID] [--level ok|info|warn|error]   a message that goes away
-  margin show <board> [<id>] [--json]    margin ls [--json]    margin gc    margin doctor [--fix]
+  margin show <board> [<id>] [--json|--md]    margin ls [--json]    margin gc    margin doctor [--fix]
 
 events (what the person does in the pane, and anything a program appends):
   margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--follow] [--json]   the event log
@@ -164,7 +164,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\nmargin ask <board> <id> <question> [--lines N] [--placeholder P] [--parent P] [--why W]\n  no options: sulin types the answer into the card (enter or a click opens the field, enter sends,\n  esc leaves and keeps the draft). --lines N: a box of N rows that takes several lines: there enter starts\n  a line and alt-enter sends. Shift-enter sends too where the terminal is set to send alt-enter's bytes\n  for it (ESC CR; in Ghostty: keybind = shift+enter=text:\\x1b\\r); elsewhere it starts a line.\n  It arrives as the event `answer` with the text, and margin show prints it.\nmargin ask <board> <id> <title> --fields '[{\"key\":\"env\",\"kind\":\"choice\",\"options\":[\"staging\",\"prod\"]},{\"key\":\"note\"}]' [--submit Label]\n  a form, answered in one go: text, area, toggle, slider and choice fields (margin schema question);\n  its `answer` event carries an object of the values by key. Tab and shift-tab move between the\n  fields, enter moves to the next (in an area it starts a line and alt-enter moves on) and sends on\n  the button.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev", "--lines", "--placeholder", "--fields", "--submit"], max_pos: None },
     Cmd { name: "propose", help: "margin claude propose <board> <id> <verb> [value] [--why W] [--base-rev N]\n  offer a change to one of the person's decisions: tick done|todo|skipped|next, pick <opt>, strike,\n  approve, reject. It shows on the component; their accept applies it as their decision\n", flags: &["--why", "--base-rev"], max_pos: Some(4) },
     Cmd { name: "diff", help: "margin diff <board> <id> --old A --new B [--parent P] [--path LABEL]\nmargin diff <board> <id> --rev R [--to R2] <file> [--parent P]      jj revisions\n  one file's change as a structural diff block the user approves, rejects or asks about;\n  replaces <id> in place if it exists. --path is the label in the header (default: the new\n  file's path). Narrow panes show one column with - and +, panes of 100 cells or more the two\n  files side by side; the focused block wraps its long lines and shows every row.\n    margin diff plan d1 --old before/retry.cc --new src/retry.cc --path src/retry.cc\n    margin diff plan d1 --rev @- src/retry.cc\n  margin runs difftastic for it and does not include it: $MARGIN_DIFFT, else difft on PATH,\n  else the config key difft, else the path a nix build compiled in. margin help diffs\n", flags: &["--old", "--new", "--parent", "--path", "--rev", "--to", "--base-rev"], max_pos: Some(3) },
-    Cmd { name: "show", help: "margin show <board> [--json]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\nmargin show <board> <id> [--json]\n  one block as JSON: {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json"], max_pos: Some(2) },
+    Cmd { name: "show", help: "margin show <board> [--json|--md]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\n  --md    the board as Markdown, for a pull request or a message: sections as headings, todos a\n          checklist, tables as tables, each question with its answer; expired blocks left out\nmargin show <board> <id> [--json|--md]\n  one block as JSON (--md: as Markdown, under the board's title): {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json", "--md"], max_pos: Some(2) },
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
     Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit", "--seq"], max_pos: Some(0) },
@@ -611,6 +611,7 @@ struct Args {
 
 const BOOL_FLAGS: &[&str] = &[
     "--json",
+    "--md",
     "--ansi",
     "--float",
     "--split",
@@ -1355,7 +1356,19 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let mut s = st.state(art);
             // a verdict on a diff's earlier content is not a verdict on what is there now
             s.decisions.retain(|k, _| !k.ends_with("#earlier"));
-            if let Some(id) = a.pos.get(1) {
+            if a.has("--md") {
+                if a.has("--json") {
+                    return Err("--md and --json are two formats: give one".into());
+                }
+                let mut d = d;
+                // one block: under the board's title, without its purpose
+                if let Some(id) = a.pos.get(1) {
+                    let b = d.find(id).ok_or_else(|| format!("no component {id:?} in {art}; margin show {art}"))?.clone();
+                    d.blocks = vec![b];
+                    d.purpose.clear();
+                }
+                print!("{}", crate::export::markdown(&d, &s, util::epoch_now()));
+            } else if let Some(id) = a.pos.get(1) {
                 let b = d.find(id).ok_or_else(|| format!("no component {id:?} in {art}; margin show {art}"))?;
                 println!("{}", serde_json::to_string_pretty(&json!({"v": 1, "artifact": art, "rev": d.rev, "block": b, "decision": s.decisions.get(id)})).unwrap());
             } else if a.has("--json") {
