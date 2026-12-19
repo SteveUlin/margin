@@ -1572,12 +1572,18 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             pen.put(x0, y, ch, heavy(Style::fg(chc)));
             // headers carry colour so the eye finds them: green at the top level, blue nested
             let tc = if quiet { p.grey2 } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) };
-            let mut x = pen.put(x0 + 2, y, b.s("title"), heavy(Style::fg(tc)));
+            // the row ends a cell short of the grid, as every row does (the scrollbar's column):
+            // a title longer than that is cut with an ellipsis
+            let last = w.saturating_sub(1);
+            let title = truncate(b.s("title"), last.saturating_sub(x0 + 2) as usize);
+            let mut x = pen.put(x0 + 2, y, &title, heavy(Style::fg(tc)));
             let n = crate::doc::cells_of(&b.children).len();
             // a stale section is one row of old news: its age says it, not how much is inside
             let stale_sec = stale_section_note(b);
-            if n > 0 && counted(b) && !quiet && stale_sec.is_none() {
-                x = parts::tag(&mut pen, x + 1, y, &format!("{n}"), p.grey2);
+            // the count is a pill whole or nothing: one the row has no room for is left out
+            let count = format!("{n}");
+            if n > 0 && counted(b) && !quiet && stale_sec.is_none() && x + 1 + width(&count) as u16 + 2 <= last {
+                x = parts::tag(&mut pen, x + 1, y, &count, p.grey2);
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
             let mut edge = w;
@@ -4391,6 +4397,42 @@ mod dash_tests {
 
     fn render(doc: &Doc, w: u16) -> String {
         render_at(doc, w, false, 0.0).0
+    }
+
+    /// A plain section's header stays inside its row, the last cell left free as every row
+    /// leaves it: a count pill that does not fit after the title is left out rather than cut
+    /// at the edge, and a title longer than the row ends in an ellipsis. Seen on the
+    /// `pr-review` pattern at 44 columns (2026-12-18), where "2  Budget is checked after the
+    /// sleep" drew its count pill half under the scrollbar.
+    #[test]
+    fn a_section_header_keeps_its_count_whole_or_leaves_it_out() {
+        let kids = json!([{"type": "text", "id": "a", "text": "x"}, {"type": "text", "id": "b", "text": "y"}]);
+        let row = |title: &str, w: u16| {
+            let d = doc(1, json!([{"type": "section", "id": "s", "title": title, "children": kids.clone()}]));
+            let (_, drawn) = render_at(&d, w, true, 0.0);
+            let g = drawn["s"].grid.clone().unwrap();
+            let y = drawn["s"].lead;
+            let syms: Vec<String> = (0..g.w).map(|x| g.get(x, y).unwrap().sym.as_str(&mut [0; 4]).to_string()).collect();
+            let painted = (0..g.w).filter(|&x| syms[x as usize] != " " || g.get(x, y).unwrap().style.bg.is_some_and(|b| b != EVERFOREST.bg0)).max();
+            (syms.concat(), painted, g.w)
+        };
+        // the title and its pill fit: both drawn
+        let (t, _, _) = row("Short title", 44);
+        assert!(t.contains("Short title") && t.contains('2'), "{t:?}");
+        // at every width round the title's: the pill whole or gone, the last cell free
+        for title in ["2  Budget is checked after the sleep", "1  Backoff overflows after 32 attempts"] {
+            for w in 40..=46 {
+                let (t, painted, w) = row(title, w);
+                assert!(t.contains(title) || t.contains('…'), "the title whole or cut with an ellipsis: {t:?}");
+                assert_eq!(t.contains('\u{e0b6}'), t.contains('\u{e0b4}'), "a pill has both caps or none: {t:?}");
+                assert!(painted.is_some_and(|x| x < w - 1), "the last cell free at {w}: {t:?} {painted:?}");
+            }
+        }
+        // a title longer than the row: cut with an ellipsis inside the row
+        let long = "3  A finding title much longer than the forty four cells of a narrow pane";
+        let (t, painted, w) = row(long, 44);
+        assert!(t.trim_end().ends_with('…'), "cut with an ellipsis: {t:?}");
+        assert!(painted.is_some_and(|x| x < w - 1), "inside the row: {t:?} {painted:?}");
     }
 
     pub(super) fn doc(rev: u64, blocks: serde_json::Value) -> Doc {
