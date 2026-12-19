@@ -311,7 +311,7 @@ glyphs itself and decodes the image protocol, and Zellij re-renders all of it in
 `tests/e2e/shot.py` paints an escape stream with a Python emulator and one font, so it shows
 what vellum asked for. `tools/shot` shows the result: it runs the command in the real Ghostty
 (the build pinned in `flake.nix`, sulin's `~/.config/ghostty/config`), optionally under the
-real Zellij (the one on PATH, his `config.kdl`, the repo's `zellij/margin.kdl`), on a private
+real Zellij (the one on PATH, the repo's own `tools/zellij/config.kdl` and never his personal config, the repo's `zellij/margin.kdl` layout), on a private
 headless compositor, and hands back a PNG and Ghostty's own text of the screen. Use it to
 check any change to how something looks before calling it done, without asking sulin to look.
 
@@ -421,7 +421,9 @@ cut and removed without leftovers.
 - **It is luna's view of sulin's terminal.** Ghostty is the rev luna's system flake pinned on
   2026-12-15 (1.4.1-dev c390e71) and the config is luna's `~/.config/ghostty/config`. The
   Ghostty sulin types at runs on another machine; its version, config and fonts were not
-  visible when this was built. Zellij is luna's (0.46.1), which is the one his sessions use.
+  visible when this was built. Zellij is luna's (0.46.1), which is the one his sessions use; its config is the repo's
+  `tools/zellij/config.kdl` (pane frames off, everforest-dark, mouse mode), so his own config
+  does not move a golden (since 2026-12-19).
 - **Fallback fonts are pinned** to the config's family (VictorMono Nerd Font), Noto Color
   Emoji and Noto Sans CJK, plus Ghostty's built-ins. A codepoint with no face in those draws
   as `�` here (2026-12-15: ✘, Thai, Devanagari, a few combining sequences), and may draw
