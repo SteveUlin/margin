@@ -1,0 +1,26 @@
+// The Zellij config tools/shot --zellij runs under: every Zellij picture in the gate (sheet,
+// plots, monitor, the gallery's Zellij pages) is shot with this file and nothing else.
+// Why: the goldens must not move when sulin edits his own ~/.config/zellij/config.kdl. On
+// 2026-12-19 he turned pane frames on there ("yes i turned them on for my personal use. But
+// the project should have its own zellij config for taking pictures of goldens") and every
+// Zellij golden shifted one cell. tools/shot passes --config and --config-dir to this
+// directory, so his config, themes and layouts are never read (proof in the commit message).
+//
+// Goldens are valid for Zellij 0.46.1 (luna's `zellij --version`, ran 2026-12-19). A new
+// Zellij can move pixels (bar glyphs, default keybind hints): re-read the diffs, then bless.
+//
+// Everything not set here is Zellij's built-in default, including the keybinding preset (the
+// status bar's hints come from it). Session-only options (copy_command `margin select`,
+// copy_on_select, mouse_click_through, no tips, no serialization) stay on the command line in
+// tools/shot.py zellij_argv, mirroring `margin session`.
+
+// ran: with a frame, the pane's title row is at (2, 2) instead of (1, 1) and every golden
+// fails; without, the goldens (made with `pane_frames false`) pass unchanged.
+pane_frames false
+
+// read: the goldens were shot with everforest-dark, sulin's theme; the theme file is copied
+// in --config-dir (themes/everforest-dark.kdl, found by default) so the picture does not depend on his copy.
+theme "everforest-dark"
+
+// read: his config sets it and the layout's tab bar and the margin panes take mouse clicks.
+mouse_mode true

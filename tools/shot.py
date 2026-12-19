@@ -325,13 +325,17 @@ class Shot:
         layout = os.path.join(self.run, "layout.kdl")
         open(layout, "w").write(new)
         margin = shutil.which("margin") or "margin"
-        argv = [zj, "--session", self.zellij_session, "--new-session-with-layout", layout, "options",
+        # the repo's own config and config dir: sulin's ~/.config/zellij is never read (tools/zellij/config.kdl)
+        cfg = os.path.join(REPO, "tools", "zellij")
+        argv = [zj, "--config", os.path.join(cfg, "config.kdl"), "--config-dir", cfg,
+                "--session", self.zellij_session, "--new-session-with-layout", layout, "options",
                 # the session-only options `margin session` passes (host.rs)
                 "--copy-command", f"{margin} select", "--copy-on-select", "true", "--mouse-click-through", "true",
                 # the harness's own: no tip or release-note popups over the pane, nothing left to resurrect
                 "--show-startup-tips", "false", "--show-release-notes", "false", "--session-serialization", "false"]
-        # sockets in the run dir: the session can never collide with, or show up in, sulin's
-        return argv, {"ZELLIJ_SOCKET_DIR": os.path.join(self.run, "zj")}
+        # sockets, cache and data in the run dir: the session can never collide with, or show up in, sulin's
+        # (his ~/.cache/zellij/*/session_info is what `zellij list-sessions` reads)
+        return argv, {"ZELLIJ_SOCKET_DIR": os.path.join(self.run, "zj"), "XDG_CACHE_HOME": os.path.join(self.run, "cache"), "XDG_DATA_HOME": os.path.join(self.run, "data")}
 
     # -- processes -----------------------------------------------------------------------------
 
@@ -876,8 +880,6 @@ class Shot:
             left = len(self.strays())
             if not left:
                 break
-        for d in glob.glob(os.path.expanduser(f"~/.cache/zellij/*/session_info/{self.zellij_session}")):
-            shutil.rmtree(d, ignore_errors=True)
         if self.a.keep:
             print(f"shot: kept {self.run} (logs, configs)", file=sys.stderr)
         else:
@@ -918,7 +920,7 @@ examples:
     p.add_argument("-o", "--out", required=True, metavar="PNG", help="where the PNG goes")
     p.add_argument("--size", default="100x30", metavar="COLSxROWS", help="terminal grid (default 100x30)")
     p.add_argument("--scale", type=int, default=1, choices=(1, 2, 3), help="output scale; 2 is a HiDPI screen, twice the pixels per cell (default 1)")
-    p.add_argument("--zellij", action="store_true", help="run CMD in a Zellij session: the zellij on PATH, sulin's config.kdl, the repo's zellij/margin.kdl layout")
+    p.add_argument("--zellij", action="store_true", help="run CMD in a Zellij session: the zellij on PATH, the repo's tools/zellij/config.kdl (never sulin's own config) and zellij/margin.kdl layout")
     p.add_argument("--do", action="append", default=[], metavar="STEP", help="a scripted input step (see below); repeat")
     p.add_argument("--text", metavar="PATH", help="where the text dump goes (default: the PNG's name with .txt)")
     p.add_argument("--no-text", action="store_true", help="skip the text dump")
