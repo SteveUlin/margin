@@ -875,7 +875,9 @@ impl Scene {
     }
 
     /// The cells block `b` gives up at its right end for a note: its own note's width and a
-    /// blank. A table and its rows give up the widest of theirs, so their columns stay in line.
+    /// blank. A table and its rows give up nothing: one stale row narrowed every row of its table
+    /// (8 cells at 46, which turned a watched table into two-line cards), so a row's note is drawn
+    /// over its own right end, its age column, instead.
     fn stale_reserve(&self, doc: &Doc, b: &Block, wall: f64) -> u16 {
         let of = |x: &Block| self.stale_note(x, wall).map(|n| width(&n) as u16 + 1).unwrap_or(0);
         let table = match b.kind.as_str() {
@@ -884,7 +886,7 @@ impl Scene {
             _ => None,
         };
         match table {
-            Some(t) => t.children.iter().map(of).fold(of(t), u16::max),
+            Some(_) => 0,
             None => of(b),
         }
     }
@@ -5719,6 +5721,61 @@ mod tests {
         frame_text(&mut sc, &doc, 2.0);
         assert_eq!(sc.item_at(6), Some("Q1"));
         assert_eq!(sc.focus.as_deref(), Some("Q1"));
+    }
+
+    /// A watched table (a status table: it has a `state` column) stays a table at 46 cells, one
+    /// line a row, with its name column cut before its result; and a stale row narrows no row of
+    /// its table: the header and every row's result keep their place whether or not the row is
+    /// stale, and the stale row's age is drawn over its own age cell.
+    #[test]
+    fn a_watched_table_stays_one_line_a_row_at_46_and_a_stale_row_narrows_nothing() {
+        let doc: Doc = serde_json::from_value(json!({"id": "w", "rev": 1, "blocks": [{"type": "table", "id": "t", "columns": [
+            {"key": "state", "title": "", "kind": "state"}, {"key": "text", "title": "What"}, {"key": "result", "title": "Now"},
+            {"key": "since", "title": "Since", "kind": "age", "align": "right"}], "children": [
+            {"type": "tr", "id": "a", "cells": {"state": "done", "text": "nginx.service", "result": "active (running)", "since": "2026-12-01T06:12:00Z"}},
+            {"type": "tr", "id": "b", "cells": {"state": "done", "text": "/srv/app/ready", "result": "exists, 4 KB", "since": "2026-12-01T09:31:00Z"},
+             "as_of": "2026-12-01T09:48:00Z", "stale_after": "30s"},
+            {"type": "tr", "id": "c", "cells": {"state": "fail", "text": "CI run 16234500012", "result": "failure", "since": "2026-12-01T09:52:00Z"}}]}]}))
+        .unwrap();
+        let at = |wall: &str| {
+            let cfg = Config::default();
+            let (state, view) = (State::default(), View::default());
+            let inp = Input {
+                doc: &doc,
+                state: &state,
+                view: &view,
+                delivered: 0,
+                unread: 0,
+                now: 0.0,
+                wall: crate::util::parse_rfc3339(wall).unwrap(),
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: false,
+                project: "p",
+                w: 46,
+                h: 16,
+                activity: &[],
+            };
+            Scene::new(&cfg).frame(&inp).grid.to_text()
+        };
+        let col = |t: &str, row: &str, what: &str| {
+            let l = t.lines().find(|l| l.contains(row)).unwrap_or_else(|| panic!("no {row:?}:\n{t}"));
+            l[..l.find(what).unwrap_or_else(|| panic!("{what:?} not beside {row:?}:\n{t}"))].chars().count()
+        };
+        let (fresh, stale) = (at("2026-12-01T09:48:10Z"), at("2026-12-01T10:07:00Z"));
+        assert!(stale.contains('◷'), "the row is stale:\n{stale}");
+        for t in [&fresh, &stale] {
+            assert!(t.lines().any(|l| l.contains("What") && l.contains("Now")), "a table, not cards:\n{t}");
+            assert!(t.contains("CI run 162") && !t.contains("CI run 16234500012"), "the name is cut, not wrapped:\n{t}");
+            for (row, result) in [("nginx.service", "active (running)"), ("/srv/app/ready", "exists, 4 KB"), ("CI run", "failure")] {
+                col(t, row, result);
+            }
+        }
+        for (row, result) in [("What", "Now"), ("nginx.service", "active (running)"), ("/srv/app/ready", "exists, 4 KB"), ("CI run", "failure")] {
+            assert_eq!(col(&fresh, row, result), col(&stale, row, result), "{row}: stale or not, the same place:\n{fresh}\n{stale}");
+        }
     }
 
     /// A `tabs` component draws a strip of its sections' titles and only the section on show

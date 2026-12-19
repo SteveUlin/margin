@@ -3126,6 +3126,13 @@ const CARDS_BEFORE_DROPPING: bool = true;
 /// The narrowest a text column gets while an optional column is still showing: under this, the
 /// optional columns go first. (With none left, text shrinks on, to vellum's `FLEX_FLOOR`.)
 const TEXT_MIN: u16 = 20;
+/// In a status table (one with a `state` column: a watched table), the narrowest its first text
+/// column (the row's name) gets. It gives way before the others, since such a row is read by
+/// its state and its result.
+const NAME_MIN: u16 = 10;
+/// In a status table, the narrowest a later text column (a result, a note) gets, so at 46 cells
+/// the table stays one line a row instead of turning into two-line cards.
+const RESULT_MIN: u16 = 12;
 /// The narrowest a path column's minimum gets, whatever its file names: `…/a.rs:1`.
 const PATH_MIN: u16 = 8;
 /// The cells a table keeps at its right for the open mark `›`: a blank and the mark.
@@ -3626,6 +3633,9 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
     let (mut graph, mut graph_w) = (HashMap::new(), None::<u16>);
     let mut totals: Vec<Total> = Vec::new();
     let mut dress: Vec<Dress> = Vec::new();
+    // a status table's rows are read by their state and result: its name column gives way first
+    let status_table = specs.iter().any(|c| col_kind(c) == ColKind::State);
+    let mut seen_text = false;
     for c in &specs {
         let key = c["key"].as_str().unwrap_or("").to_string();
         let kind = col_kind(c);
@@ -3727,7 +3737,13 @@ fn table_layout_of(t: &Block, depth: usize, w: u16, th: &Theme, sorts: &BTreeMap
             (Some(n), _) => (n, n, false),
             // a column of quantities written as text (2h, 12%) is as fixed as a number
             (None, ColKind::Text) if quantity => (natural, natural, false),
-            (None, ColKind::Text) => (natural, TEXT_MIN, true),
+            (None, ColKind::Text) if !status_table => (natural, TEXT_MIN, true),
+            // in a status table the first text column (the row's name) gives way to NAME_MIN, a
+            // later one to RESULT_MIN (or its own width, when that is narrower)
+            (None, ColKind::Text) => {
+                let later = std::mem::replace(&mut seen_text, true);
+                (natural, if later { RESULT_MIN.min(natural.max(1)) } else { NAME_MIN }, true)
+            }
             // a path gives up its directories before any optional column goes: its minimum is
             // the longest file name and line, within reason
             (None, ColKind::Path) => {
