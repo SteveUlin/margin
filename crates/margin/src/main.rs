@@ -2512,9 +2512,9 @@ fn watch_cmd(a: &Args) -> Result<(), String> {
                     "{:<20} {:<8} {:<30} every {:<5} {}{next}{fails}{reason}",
                     format!("{}/{}", w.board, w.id),
                     state,
-                    vellum::text::truncate(&w.label(), 30),
+                    listed(&w.label(), 30),
                     if every.is_finite() { owner::fmt_secs(*every) } else { "?".into() },
-                    vellum::text::truncate(&last, 60)
+                    listed(&last, 60)
                 );
             }
         }
@@ -2529,6 +2529,18 @@ fn watch_cmd(a: &Args) -> Result<(), String> {
         _ => unreachable!(),
     }
     Ok(())
+}
+
+/// A field of `watch ls` or `source ls`: cut to `max` cells with `…` on a terminal, whole when
+/// stdout is anything else (the columns may then be ragged). Why whole: a model reads these from
+/// a pipe, and a cut lost the parameters a source takes and the unit a watch names.
+fn listed(s: &str, max: usize) -> String {
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() {
+        vellum::text::truncate(s, max).into_owned()
+    } else {
+        s.to_string()
+    }
 }
 
 /// `margin source …`: the kinds of watcher a watched row names, for this machine.
@@ -2628,7 +2640,7 @@ fn source_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
                     kind,
                     owner::fmt_secs(s.every),
                     owner::fmt_secs(s.min()),
-                    vellum::text::truncate(&about, 90)
+                    listed(&about, 90)
                 );
             }
         }

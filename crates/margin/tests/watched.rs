@@ -140,6 +140,25 @@ fn a_source_is_registered_listed_run_and_removed() {
     assert_eq!(t.run(&["source", "rm", "disk"]).0, 3);
 }
 
+/// `source ls` and `watch ls` print every field whole when stdout is not a terminal (here, a
+/// pipe): a model reads them from one, and a cut `…` lost the parameters (read 2026-12-19).
+#[test]
+fn ls_prints_every_field_whole_to_a_pipe() {
+    let t = Tmp::new("ls-whole");
+    new_board(&t);
+    let about =
+        "UNIT [user|system]: a systemd unit's state (systemctl show, read only); user units unless system is given, and this sentence runs on";
+    let result = "a result that runs well past the sixty cells of the column on a terminal";
+    let s = t.script("s.sh", &format!(r#"echo '{{"state":"ok","text":"t","result":"{result}"}}'"#));
+    t.ok(&["source", "add", "s", "--every", "1m", "--about", about, "--", &s]);
+    let ls = t.ok(&["source", "ls"]);
+    assert!(ls.contains(about), "{ls}");
+    t.ok(&["watch", "add", "plan", "u", "s", "margin-proof-2594465.service", "user"]);
+    wait_for("the first check", 20, || checks(&t, "u") >= 1);
+    let ls = t.ok(&["watch", "ls"]);
+    assert!(ls.contains("s margin-proof-2594465.service user") && ls.contains(result) && !ls.contains('…'), "{ls}");
+}
+
 /// A source that hangs is stopped at its timeout, with its whole process group: broken, and
 /// nothing of it left running.
 #[test]
