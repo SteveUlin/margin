@@ -1,0 +1,27 @@
+{
+  "title": "Release",
+  "blocks": [
+    {"type": "columns", "id": "top", "min": 18, "weights": [2, 1], "children": [
+      {"type": "section", "id": "run", "title": "Running", "children": [
+        {"type": "row", "id": "r1", "glyph": "spin", "text": "tables: rewriting the width solver"},
+        {"type": "row", "id": "r2", "glyph": "spin", "text": "fold: shooting folded sections"},
+        {"type": "row", "id": "r3", "glyph": "perm", "text": "gallery wants to run tools/shot"}
+      ]},
+      {"type": "section", "id": "now", "title": "Now", "children": [
+        {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+        {"type": "status", "id": "dep", "text": "deploy", "state": "running", "result": "2/5"},
+        {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}
+      ]}
+    ]},
+    {"type": "section", "id": "notes", "title": "Notes", "children": [
+      {"type": "columns", "id": "kv", "min": 8, "weights": [1, 3], "children": [
+        {"type": "text", "id": "k1", "text": "owner", "style": "dim"},
+        {"type": "text", "id": "v1", "text": "the release train, until Friday's freeze lifts"},
+        {"type": "text", "id": "k2", "text": "next", "style": "dim"},
+        {"type": "text", "id": "v2", "text": "cut 0.9 once CI is green twice in a row"},
+        {"type": "text", "id": "k3", "text": "risk", "style": "dim"},
+        {"type": "text", "id": "v3", "text": "the width solver lands the day before the freeze"}
+      ]}
+    ]}
+  ]
+}

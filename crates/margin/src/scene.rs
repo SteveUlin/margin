@@ -93,13 +93,27 @@ enum Kind {
 /// Two blank cells between the columns of a `columns` block, and nothing in them (rule 5).
 const COLUMNS_GAP: u16 = 2;
 
+/// The widths of a `columns` block's two columns in `inner` cells with `gap` between them, split
+/// in the ratio `weights` (each 1 to 9, `doc::check_columns_block`); None when either would be
+/// narrower than `min`, and the block stacks. The left column takes the whole part of its share
+/// and the right the rest, so a remainder cell goes right: at `(1, 1)` this is the split equal
+/// columns have always had, `(inner - gap) / 2` on the left.
+fn column_widths(inner: u16, gap: u16, weights: (u16, u16), min: u16) -> Option<(u16, u16)> {
+    let avail = inner.saturating_sub(gap);
+    let (a, b) = (weights.0.max(1) as u32, weights.1.max(1) as u32);
+    let wl = (avail as u32 * a / (a + b)) as u16;
+    let wr = avail - wl;
+    (wl >= min && wr >= min).then_some((wl, wr))
+}
+
 /// Which cell of which `columns` block an item belongs to (`Scene::flatten`).
 #[derive(Clone, Debug)]
 struct CellOf {
-    /// The `columns` block's id, its depth, its `min`, and how many cells it draws.
+    /// The `columns` block's id, its depth, its `min`, its `weights`, and how many cells it draws.
     col: String,
     depth: usize,
     min: u16,
+    weights: (u16, u16),
     n: usize,
     /// The cell's place among them: row `idx / 2`, left when even.
     idx: usize,
@@ -1024,8 +1038,9 @@ impl Scene {
                 walk(&b.children, &mut |x, _, _| ok &= !crate::doc::NOT_IN_COLUMNS.contains(&x.kind.as_str()));
                 let min =
                     b.num("min").map(|m| m.clamp(crate::doc::COLUMNS_MIN.0, crate::doc::COLUMNS_MIN.1) as u16).unwrap_or(crate::doc::COLUMNS_MIN.2);
+                let weights = crate::doc::columns_weights(b);
                 for (idx, c) in b.children.iter().enumerate() {
-                    let cell = |root: bool| CellOf { col: b.id.clone(), depth, min, n: b.children.len(), idx, root, ok };
+                    let cell = |root: bool| CellOf { col: b.id.clone(), depth, min, weights, n: b.children.len(), idx, root, ok };
                     walk(std::slice::from_ref(c), &mut |x, _, _| {
                         out.insert(x.id.clone(), cell(x.id == c.id));
                         if x.kind == "section" && components::boxed(x) {
@@ -1511,11 +1526,8 @@ impl Scene {
             let track = cell.as_ref().filter(|c| c.ok && c.n >= 2).and_then(|c| {
                 let k = chain.iter().position(|(_, d)| *d >= c.depth).unwrap_or(chain.len());
                 let (ox0, cw0, base0, around0) = box_place(&chain[..k], iw);
-                let wl = cw0.saturating_sub(COLUMNS_GAP) / 2;
-                if wl < c.min {
-                    return None;
-                }
-                let (rx, wr) = (ox0 + wl + COLUMNS_GAP, cw0.saturating_sub(COLUMNS_GAP + wl));
+                let (wl, wr) = column_widths(cw0, COLUMNS_GAP, c.weights, c.min)?;
+                let rx = ox0 + wl + COLUMNS_GAP;
                 let side = c.idx % 2;
                 let (x, w) = if side == 0 { (ox0, wl) } else { (rx, wr) };
                 let outer = around0.iter().map(|(s, l, r)| (s.to_string(), *l, *r)).collect();
@@ -7875,6 +7887,135 @@ mod tests {
         }
     }
 
+    /// The split's arithmetic: the two widths always sum to what equal columns use (the inner
+    /// width less the gap), the left takes the whole part of its share and a remainder goes
+    /// right, `(1, 1)` is exactly the split equal columns have always had, and the block stacks
+    /// where the narrower column would be under `min`.
+    #[test]
+    fn column_widths_split_by_weight_and_stack_where_either_is_under_min() {
+        for inner in 0..=400u16 {
+            for min in [8u16, 18, 36, 60, 200] {
+                // (1, 1) is the old rule: (inner - gap) / 2 on the left, pairing when that is >= min
+                let wl = inner.saturating_sub(COLUMNS_GAP) / 2;
+                let old = (wl >= min).then(|| (wl, inner.saturating_sub(COLUMNS_GAP + wl)));
+                assert_eq!(column_widths(inner, COLUMNS_GAP, (1, 1), min), old, "inner {inner} min {min}");
+                for a in 1..=9u16 {
+                    for b in 1..=9u16 {
+                        if let Some((l, r)) = column_widths(inner, COLUMNS_GAP, (a, b), min) {
+                            assert_eq!(l + r + COLUMNS_GAP, inner, "{a}:{b} at {inner}");
+                            assert!(l >= min && r >= min, "{a}:{b} at {inner}");
+                            // the left's share rounded down: its exact share is within one cell
+                            let exact = (inner - COLUMNS_GAP) as f64 * a as f64 / (a + b) as f64;
+                            assert!(l as f64 <= exact && exact < l as f64 + 1.0, "{a}:{b} at {inner}: {l} for {exact}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(column_widths(80, 2, (2, 1), 18), Some((52, 26)));
+        assert_eq!(column_widths(80, 2, (1, 3), 18), Some((19, 59)), "78 / 4 is 19.5: the half cell goes right");
+        assert_eq!(column_widths(81, 2, (1, 1), 18), Some((39, 40)), "an odd width: the cell goes right, as it always has");
+        // where each starts to stack, min 18: (1, 1) needs 38, (2, 1) 54 (its right column is the
+        // narrow one), (1, 3) 74
+        for (w, at) in [((1u16, 1u16), 38u16), ((2, 1), 54), ((1, 3), 74), ((1, 9), 182)] {
+            assert_eq!(column_widths(at - 1, 2, w, 18), None, "{w:?} stacks at {}", at - 1);
+            assert!(column_widths(at, 2, w, 18).is_some(), "{w:?} pairs at {at}");
+        }
+        assert_eq!(column_widths(53, 2, (2, 1), 18), None, "[2, 1] stacks sooner than [1, 1]");
+        assert_eq!(column_widths(53, 2, (1, 1), 18), Some((25, 26)));
+    }
+
+    /// A status page: a wide left column of rows beside short facts (`[2, 1]`), then a narrow
+    /// label column beside long text (`[1, 3]`), both `min` 18.
+    fn weighted_board() -> serde_json::Value {
+        json!({"id": "w", "rev": 1, "title": "status", "updated": "2026-12-01T10:00:00Z", "blocks": [
+            {"type": "columns", "id": "top", "min": 18, "weights": [2, 1], "children": [
+                {"type": "section", "id": "run", "title": "Running", "children": [
+                    {"type": "row", "id": "r1", "glyph": "spin", "text": "tables: rewriting the width solver"},
+                    {"type": "row", "id": "r2", "glyph": "spin", "text": "fold: shooting folded sections"}]},
+                {"type": "section", "id": "facts", "title": "Now", "children": [
+                    {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"},
+                    {"type": "timer", "id": "frz", "label": "freeze", "until": "2026-12-01T12:30:00Z"}]}]},
+            {"type": "columns", "id": "notes", "min": 18, "weights": [1, 3], "children": [
+                {"type": "row", "id": "k1", "text": "owner"},
+                {"type": "row", "id": "v1", "text": "the release train, until Friday's freeze lifts"},
+                {"type": "row", "id": "k2", "text": "next"},
+                {"type": "row", "id": "v2", "text": "cut 0.9 once CI is green twice in a row"}]}]})
+    }
+
+    /// `weights` at three widths: wide (pane 120: both blocks pair, `[2, 1]` as 77 and 39, `[1, 3]`
+    /// as 29 and 87), natural (pane 56, the narrowest where `[2, 1]` pairs: 34 and 18; `[1, 3]`
+    /// stacks there, as it does below 76) and too narrow (pane 55 and under: everything stacks
+    /// and draws exactly as the cells written in place).
+    #[test]
+    fn weighted_columns_at_wide_natural_and_too_narrow_widths() {
+        let doc = cols_doc(weighted_board());
+        for (w, top, notes) in [
+            (120u16, Some((77u16, 79u16, 39u16)), Some((29u16, 31u16, 87u16))),
+            (76, Some((48, 50, 24)), Some((18, 20, 54))),
+            (56, Some((34, 36, 18)), None),
+        ] {
+            let mut sc = Scene::new(&Config::default());
+            let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, w, 40);
+            let text = f.grid.to_text();
+            match top {
+                Some((wl, rx, wr)) => {
+                    assert_eq!((sc.insets.get("run"), sc.insets.get("facts")), (Some(&(0, wl)), Some(&(rx, wr))), "pane {w}:\n{text}");
+                    assert_eq!(sc.item_pos["run"].0, sc.item_pos["facts"].0, "pane {w}");
+                    assert_eq!(wl + wr + 2, w - 2, "pane {w}: the width equal columns use");
+                    let y = screen_y(&sc, "ci");
+                    assert!(col_of(&f.grid, y, "CI").is_some_and(|x| x > 1 + wl), "pane {w}: CI in the right column\n{text}");
+                }
+                None => unreachable!(),
+            }
+            match notes {
+                Some((wl, rx, wr)) => {
+                    assert_eq!((sc.insets.get("k1"), sc.insets.get("v1")), (Some(&(0, wl)), Some(&(rx, wr))), "pane {w}:\n{text}");
+                    assert_eq!(sc.item_pos["k1"].0, sc.item_pos["v1"].0, "pane {w}");
+                }
+                None => {
+                    assert!(!sc.insets.contains_key("k1") && !sc.insets.contains_key("v1"), "pane {w}: notes stacks\n{text}");
+                    assert!(sc.item_pos["v1"].0 > sc.item_pos["k1"].0, "pane {w}");
+                }
+            }
+        }
+        // too narrow: the board draws as its cells written in place, cell for cell
+        let flat: Doc = serde_json::from_value(without_columns(&weighted_board())).unwrap();
+        for w in 20..=55u16 {
+            let (mut a, mut b) = (Scene::new(&Config::default()), Scene::new(&Config::default()));
+            let fa = cols_frame(&mut a, &doc, &View::default(), 0.0, w, 40).grid.to_styled_text(&[]);
+            let fb = cols_frame(&mut b, &flat, &View::default(), 0.0, w, 40).grid.to_styled_text(&[]);
+            assert_eq!(fa, fb, "pane {w}");
+        }
+    }
+
+    /// A click, the column a drag stays in and a shown id follow the weighted split: the gap
+    /// moves with it, so a cell that was the right column's at `[1, 1]` is the left's at
+    /// `[2, 1]`.
+    #[test]
+    fn a_click_and_the_track_follow_a_weighted_split() {
+        let doc = cols_doc(weighted_board());
+        let mut sc = Scene::new(&Config::default());
+        sc.show_ids = true;
+        let f = cols_frame(&mut sc, &doc, &View::default(), 0.0, 120, 40);
+        // pane 120: item grid 118, `top` splits 77 | 2 | 39 (screen columns 1..=77, 80..=118)
+        let y = screen_y(&sc, "r1");
+        assert_eq!(sc.row_at(1 + 3, y), Some("r1"));
+        assert_eq!(sc.row_at(1 + 76, y), Some("r1"), "the left column's last cell");
+        assert_eq!(sc.row_at(1 + 77, y), None, "the gap");
+        assert_eq!(sc.row_at(1 + 78, y), None, "the gap");
+        let yc = screen_y(&sc, "ci");
+        assert_eq!(sc.row_at(1 + 79, yc), Some("ci"), "the right column's first cell");
+        assert_ne!(sc.row_at(1 + 60, yc), Some("ci"), "at [1, 1] this cell was the right column's; at [2, 1] it is the left's");
+        assert_eq!(sc.track_at(1 + 10, y), Some(Rect::new(1, sc.view_top, 77, sc.view_h)));
+        assert_eq!(sc.track_at(1 + 100, y), Some(Rect::new(1 + 79, sc.view_top, 39, sc.view_h)));
+        // `[1, 3]`: the narrow left column holds a shown id inside it
+        let yk = screen_y(&sc, "k1");
+        let line = f.grid.to_text().lines().nth(yk as usize).unwrap().to_string();
+        let at = col_of(&f.grid, yk, "k1").expect("k1's id is shown");
+        assert!(at < 1 + 29, "k1's id ends in its column of 29: {line:?}");
+    }
+
     /// A board to measure rows by: a row, then a `columns` block whose first cell is a section
     /// of two rows, then a row after it.
     fn tall_cells() -> Doc {
@@ -8216,7 +8357,11 @@ mod tests {
                         leaf(&mut rnd)
                     });
                 }
-                let cols = json!({"type": "columns", "id": next("c"), "min": 8 + rnd(40), "children": cells});
+                let mut cols = json!({"type": "columns", "id": next("c"), "min": 8 + rnd(40), "children": cells});
+                // weights from the case number, so the random stream draws the same boards
+                if case % 3 == 0 {
+                    cols["weights"] = json!([1 + case % 9, 1 + (case / 9) % 9]);
+                }
                 blocks.push(match rnd(3) {
                     0 => json!({"type": "section", "id": next("O"), "title": "outer", "border": rnd(2) == 0, "children": [leaf(&mut rnd), cols]}),
                     _ => cols,

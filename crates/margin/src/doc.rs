@@ -173,7 +173,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "node", about: "one part of a graph, only inside a graph or another node; its children are the parts it contains (a crate's modules, a module's files)", children: true, action: "fold (a node with children: click its mark, or the keys a section folds with); open (enter, when it has a target)",
         fields: &[("text", Ty::Text, "its name (default: the id)"), ("note", Ty::Text, "dim: what it is, in one column for the whole graph, cut when the pane is narrow"), ("uses", Ty::List, "ids of the nodes of the same graph it depends on; an id that names none is ignored. A folded node counts for everything inside it"), ("folded", Ty::Bool, "starts folded: its children are hidden and its row stands for them"), ("tone", Ty::Enum(TONES), "the name's color"), ("target", Ty::Text, "URL or mg: token, opened on enter"), ("detail", Ty::Text, "longer text about the part, shown in the detail panel (d)"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "columns", about: "two columns side by side: its children are the cells, in reading order, filled left then right, row by row (each row as tall as its taller cell). Side by side only where each column can be at least min cells wide and it has two cells; otherwise it draws exactly as its children written in its place. A cell is a text bullet todo progress timer status claim decided link row rule runs plot meter code or image block, or a section holding those; a table tabs timeline diff question graph or columns anywhere inside it is refused", children: true, action: "",
-        fields: &[("min", Ty::Num, "the narrowest a column may be, in cells: 8 to 200 (default 36). Short facts (a status, a timer, a one-line row) still read at 18, which pairs them in a 44-column pane; lists and sections keep the default, and stack there")] },
+        fields: &[("min", Ty::Num, "the narrowest a column may be, in cells: 8 to 200 (default 36). Short facts (a status, a timer, a one-line row) still read at 18, which pairs them in a 44-column pane; lists and sections keep the default, and stack there"), ("weights", Ty::Any, "how the two columns split the width: two whole numbers from 1 to 9, left then right (default [1, 1]: equal). [2, 1] gives the left column two thirds, for a list beside short facts; the left takes the whole part of its share and the right the rest. Each column must still be at least min cells, so the narrower one decides where the block stacks: [2, 1] stacks sooner than [1, 1]")] },
 ];
 
 /// The fields of the document itself: the envelope a whole-document `margin apply` takes
@@ -851,6 +851,23 @@ pub const NOT_IN_COLUMNS: &[&str] = &["table", "tabs", "timeline", "diff", "ques
 /// The smallest and largest `min` a `columns` block takes, and the one it has unwritten.
 pub const COLUMNS_MIN: (f64, f64, u16) = (8.0, 200.0, 36);
 
+/// The most a column's weight may be: past 9 to 1 the narrow column is a sliver that stacks at
+/// any width a pane has.
+pub const COLUMNS_WEIGHT_MAX: u64 = 9;
+
+/// A `columns` block's `weights` as the scene splits by: the two numbers as written, or `(1, 1)`
+/// when there are none or they are not two whole numbers in range (a board edited by hand past
+/// the check draws as equal columns).
+pub fn columns_weights(b: &Block) -> (u16, u16) {
+    b.f.get("weights").and_then(weights_of).unwrap_or((1, 1))
+}
+
+fn weights_of(v: &Value) -> Option<(u16, u16)> {
+    let a = v.as_array().filter(|a| a.len() == 2)?;
+    let w = |x: &Value| x.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=COLUMNS_WEIGHT_MAX as f64).contains(n)).map(|n| n as u16);
+    Some((w(&a[0])?, w(&a[1])?))
+}
+
 /// A `columns` block: its `min` in range, and no kind of `NOT_IN_COLUMNS` among its
 /// descendants. Called by `check_under` on the block, and for the whole board after every op
 /// (`Doc::check_columns`), since an op that adds under a section inside the block shows
@@ -861,6 +878,14 @@ fn check_columns_block(b: &Block) -> Result<(), String> {
         let ok = v.as_f64().is_some_and(|n| n.fract() == 0.0 && (lo..=hi).contains(&n));
         if !ok {
             return Err(format!("{}: columns min {v}: a whole number of cells from {lo} to {hi}", b.id));
+        }
+    }
+    if let Some(v) = b.f.get("weights").filter(|v| !v.is_null()) {
+        if weights_of(v).is_none() {
+            return Err(format!(
+                "{}: columns weights {v}: a list of two whole numbers from 1 to {COLUMNS_WEIGHT_MAX}, left then right, such as [2, 1]",
+                b.id
+            ));
         }
     }
     let mut err = None;
@@ -2486,6 +2511,46 @@ mod tests {
         check_block(&columns(Value::Null, json!([]))).unwrap();
         let s = schema_text(Some("columns")).unwrap();
         assert!(s.contains("min") && s.contains("36"), "{s}");
+    }
+
+    /// `weights`: two whole numbers from 1 to 9, left then right; any other shape is refused
+    /// naming the field and the rule, on a whole block and on a `set`. `margin schema columns`
+    /// says it; a board past the check (edited by hand) splits as equal columns.
+    #[test]
+    fn columns_weights_are_two_whole_numbers_from_1_to_9() {
+        let with = |w: Value| {
+            let mut b = columns(Value::Null, json!([{"type": "row", "id": "a", "text": "a"}, {"type": "row", "id": "b", "text": "b"}]));
+            b.f.insert("weights".into(), w);
+            b
+        };
+        for ok in [json!([1, 1]), json!([2, 1]), json!([1, 9]), json!([9, 9]), json!([3.0, 1]), Value::Null] {
+            check_block(&with(ok.clone())).unwrap_or_else(|e| panic!("weights {ok}: {e}"));
+        }
+        for bad in [
+            json!(2),
+            json!("2,1"),
+            json!([2]),
+            json!([2, 1, 1]),
+            json!([]),
+            json!([1.5, 1]),
+            json!([0, 1]),
+            json!([1, 10]),
+            json!([-1, 2]),
+            json!(["2", "1"]),
+            json!({"left": 2}),
+        ] {
+            let e = check_block(&with(bad.clone())).unwrap_err();
+            assert!(e.starts_with("cols: columns weights") && e.contains("two whole numbers from 1 to 9"), "weights {bad}: {e}");
+            assert_eq!(columns_weights(&with(bad.clone())), (1, 1), "{bad}");
+        }
+        assert_eq!((columns_weights(&with(json!([2, 1]))), columns_weights(&with(Value::Null))), ((2, 1), (1, 1)));
+        let mut d: Doc = serde_json::from_value(json!({"id": "b", "title": "t", "blocks": [with(json!([2, 1]))]})).unwrap();
+        let e = d.apply(&Op::Set { id: "cols".into(), field: "weights".into(), value: json!([1, 0]) }).unwrap_err();
+        assert!(e.contains("weights") && e.contains("1 to 9"), "{e}");
+        d.apply(&Op::Set { id: "cols".into(), field: "weights".into(), value: coerce("columns", "weights", "[1,3]") }).unwrap();
+        assert_eq!(columns_weights(d.find("cols").unwrap()), (1, 3));
+        let s = schema_text(Some("columns")).unwrap();
+        assert!(s.contains("weights") && s.contains("[2, 1] stacks sooner than [1, 1]"), "{s}");
     }
 
     /// Rule 3: a table (and a tabs, a timeline, a diff, a question, a graph, another columns)

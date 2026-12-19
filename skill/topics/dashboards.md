@@ -267,9 +267,10 @@ and does not expire while any row in it is fresh, and folds once every row is st
 
 **columns**: two things side by side when they fit. Its children are the cells, in reading order,
 filled left then right, row by row; each row of the grid is as tall as its taller cell, and the
-next starts under it. One field, `min` (8 to 200, default 36): the narrowest a column may be, in
-cells. The pane pairs the cells only where each of its two columns gets at least `min` (half the
-width less two blank cells between them) and there are two cells to pair; anywhere narrower the
+next starts under it. Two fields: `min` (8 to 200, default 36), the narrowest a column may be, in
+cells; and `weights` (two whole numbers 1 to 9, default `[1, 1]`), how the two columns split the
+width, left then right. The pane pairs the cells only where each of its two columns gets at least
+`min` (its share of the width less two blank cells between them) and there are two cells to pair; anywhere narrower the
 block draws exactly as its children written in its place, so it never squeezes text into a
 column too narrow to read. The recipe for a status page's top in a 44-column pane: short facts
 (a status, a timer, a meter, a one-line row) with `"min": 18`, which pairs them there and halves
@@ -291,6 +292,20 @@ that column only; a cell that expires is counted on the section around the block
 
 If a value is cut (`2 need…`) at the width the pane has, the cells are not short enough for that
 `min`: raise it, or shorten what the cell says.
+
+**Unequal columns**: `"weights": [2, 1]` gives the left column two thirds of the width, for a
+list of rows beside a column of short facts; `[1, 3]` a narrow label column beside long text. The
+left takes the whole part of its share and the right the rest, in the width equal columns use.
+The narrower column must still reach `min`, so a weighted block stacks sooner: with `"min": 18`,
+`[1, 1]` pairs from a 40-column pane, `[2, 1]` from 56 and `[1, 3]` from 76. A click, the focus
+and a drag follow the columns as drawn.
+
+```json
+{"type": "columns", "id": "top", "min": 18, "weights": [2, 1], "children": [
+  {"type": "section", "id": "run", "title": "Running", "children": [
+    {"type": "row", "id": "r1", "glyph": "spin", "text": "tables: rewriting the width solver"}]},
+  {"type": "status", "id": "ci", "text": "CI", "state": "pass", "result": "412 ok"}]}
+```
 
 **rule**: a dim line, with an optional label at the left. A break between parts.
 

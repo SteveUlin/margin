@@ -4211,6 +4211,35 @@ mod copy_tests {
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 
+    /// Rule 8 with weights: in a `[1, 3]` block the narrow left column is the one a drag begun
+    /// there stays in, and the wide right column's text never joins it.
+    #[test]
+    fn a_drag_in_a_weighted_column_copies_that_column_only() {
+        let mut s = stage_with(json!({"id": "b", "title": "b", "blocks": [
+            {"type": "columns", "id": "c", "min": 12, "weights": [1, 3], "children": [
+                {"type": "text", "id": "l1", "text": "key one"},
+                {"type": "text", "id": "r1", "text": "a value as wide as the right column"},
+                {"type": "text", "id": "l2", "text": "key two"},
+                {"type": "text", "id": "r2", "text": "another value"}]}]}));
+        let (x, y) = s.find("key one");
+        let (_, y2) = s.find("key two");
+        let (rx, _) = s.find("another value");
+        // pane 70, item grid 68: 16 | 2 | 50
+        assert!(rx > x + 15 && rx < x + 22, "the left column is the narrow one:\n{}", s.grid().to_text());
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", rx + 9, y2 + 1), 0.1);
+        let lit = s.lit();
+        assert!(lit.contains("key one") && lit.contains("key two") && !lit.contains("value"), "{lit:?}");
+        s.release((rx + 8, y2));
+        assert_eq!(s.copies(), ["key one\nkey two"]);
+        let (x, y) = s.find("a value");
+        s.press((x, y), 1.0);
+        s.send(&format!("\x1b[<32;{};{}M", 69, y2 + 1), 0.1);
+        s.release((68, y2));
+        assert_eq!(s.copies(), ["a value as wide as the right column\nanother value"]);
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
     /// A todo in the right column of a side-by-side `columns` block answers to the keyboard (the
     /// focus goes down the left cell, then to the right) and to a click on its circle, and
     /// nothing in the left column is decided by either.
