@@ -4238,6 +4238,35 @@ mod copy_tests {
         std::fs::remove_dir_all(&s.st.home).ok();
     }
 
+    /// Rule 8 holds wherever in a column the drag begins: on a card's bottom border, or on a
+    /// blank row beside the taller cell. (Ran 2026-12-18: the column was the block under the
+    /// pointer's, and a border or a blank row is no block's, so such a drag lit both columns and
+    /// copied the right column's text.)
+    #[test]
+    fn a_drag_begun_on_a_border_or_a_blank_in_a_column_stays_in_it() {
+        let mut s = stage_with(json!({"id": "b", "title": "b", "blocks": [
+            {"type": "columns", "id": "c", "min": 18, "children": [
+                {"type": "section", "id": "A", "title": "Alpha", "border": true, "children": [{"type": "text", "id": "l1", "text": "left one"}]},
+                {"type": "section", "id": "R", "title": "Right", "children": [
+                    {"type": "text", "id": "r1", "text": "right one"},
+                    {"type": "text", "id": "r2", "text": "right two"},
+                    {"type": "text", "id": "r3", "text": "right three"}]}]}]}));
+        let (lx, ly) = s.find("left one");
+        let (rx, r3) = s.find("right three");
+        assert!(r3 > ly + 1 && rx > lx + 20, "side by side, the right cell taller:\n{}", s.grid().to_text());
+        // from the left card's bottom border, then from the blank row under it
+        for y in [ly + 1, r3] {
+            s.press((lx, y), 1.0);
+            s.send(&format!("\x1b[<32;{};{}M", rx + 12, r3 + 1), 0.1);
+            let lit = s.lit();
+            assert!(!lit.contains("right"), "row {y}: {lit:?}\n{}", s.grid().to_text());
+            s.release((rx + 11, r3));
+            assert!(s.copies().iter().all(|c| !c.contains("right")), "row {y}");
+            s.send("\x1b[27u", 0.5);
+        }
+        std::fs::remove_dir_all(&s.st.home).ok();
+    }
+
     /// Rule 8: a triple click takes the line within its column, not the screen row.
     #[test]
     fn a_triple_click_takes_the_line_within_the_column() {

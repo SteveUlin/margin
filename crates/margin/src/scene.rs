@@ -549,6 +549,10 @@ pub struct Scene {
     /// The columns an item of a side-by-side `columns` block may paint this frame, in the item
     /// grid: `[from, to)`, its column with the boxes around the block. Not listed: the whole row.
     tracks: HashMap<String, (u16, u16)>,
+    /// Each side-by-side row of a `columns` block this frame: its first content row, the row under
+    /// its taller cell, and its two columns as `tracks` gives them. A blank beside the shorter cell
+    /// or a box's border is in a column too, though no block is drawn there (`track_at`).
+    cell_rows: Vec<(i32, i32, [(u16, u16); 2])>,
     /// The cell of a `columns` block each listed block sits in (and a bordered section's bottom
     /// row inside one, under `~end-<id>`): what `flatten` found this frame.
     cells: HashMap<String, CellOf>,
@@ -678,6 +682,7 @@ impl Scene {
             boxes: HashMap::new(),
             insets: HashMap::new(),
             tracks: HashMap::new(),
+            cell_rows: Vec::new(),
             cells: HashMap::new(),
             agents_open: HashSet::new(),
             toasts: Vec::new(),
@@ -1434,6 +1439,7 @@ impl Scene {
         struct Open {
             col: String,
             row: usize,
+            top: i32,
             end: [i32; 2],
             spans: [(u16, u16); 2],
             // each side's last item so far is a folded box's bottom row
@@ -1442,11 +1448,17 @@ impl Scene {
         }
         let mut open: Option<Open> = None;
         let mut tracks: HashMap<String, (u16, u16)> = HashMap::new();
+        let mut cell_rows = Vec::new();
         let focus_now = self.focus.clone();
         // a row of the grid ends under its taller cell; beside the shorter one, inside a card
         // around the block, a filler row each carries the card's sides down
-        let close = |o: Open, drawn: &mut Vec<(Item, components::Drawn, i32, u16)>, tracks: &mut HashMap<String, (u16, u16)>| -> i32 {
+        let close = |o: Open,
+                     drawn: &mut Vec<(Item, components::Drawn, i32, u16)>,
+                     tracks: &mut HashMap<String, (u16, u16)>,
+                     rows: &mut Vec<(i32, i32, [(u16, u16); 2])>|
+         -> i32 {
             let end = o.end[0].max(o.end[1]);
+            rows.push((o.top, end, o.spans));
             for side in 0..2 {
                 let short = (end - o.end[side]) as u16;
                 if short == 0 || o.outer.is_empty() {
@@ -1545,7 +1557,7 @@ impl Scene {
                 let row = c.idx / 2;
                 if !open.as_ref().is_some_and(|o| o.col == c.col && o.row == row) {
                     if let Some(o) = open.take() {
-                        y = close(o, &mut drawn, &mut tracks);
+                        y = close(o, &mut drawn, &mut tracks, &mut cell_rows);
                     }
                     let first = row == 0 && (first_top || first_in_box);
                     let roots = inp.doc.find(&c.col).map(|b| &b.children[(2 * row).min(b.children.len())..(2 * row + 2).min(b.children.len())]);
@@ -1559,11 +1571,11 @@ impl Scene {
                         _ => false,
                     });
                     y += gap as i32;
-                    open = Some(Open { col: c.col.clone(), row, end: [y, y], folded: [false; 2], spans: t.spans, outer: t.outer.clone() });
+                    open = Some(Open { col: c.col.clone(), row, top: y, end: [y, y], folded: [false; 2], spans: t.spans, outer: t.outer.clone() });
                 }
                 item_y = open.as_ref().map(|o| o.end[t.side]).unwrap_or(y);
             } else if let Some(o) = open.take() {
-                y = close(o, &mut drawn, &mut tracks);
+                y = close(o, &mut drawn, &mut tracks, &mut cell_rows);
                 item_y = y;
             }
             if let Some(t) = &track {
@@ -2081,10 +2093,11 @@ impl Scene {
             }
         }
         if let Some(o) = open.take() {
-            y = close(o, &mut drawn, &mut tracks);
+            y = close(o, &mut drawn, &mut tracks, &mut cell_rows);
         }
         self.insets = insets;
         self.tracks = tracks;
+        self.cell_rows = cell_rows;
         self.moved.clear();
         self.vis.retain(|_, v| !v.done(now, m) || v.to > 0.5);
         self.item_pos = new_pos;
@@ -3193,10 +3206,21 @@ impl Scene {
 
     /// The column of a side-by-side `columns` block at (x, y), as screen cells: its columns
     /// (with the boxes around the block on its side) over the view's rows. None outside one. A
-    /// selection that starts in one stays in it (app.rs, `sel_clip`).
+    /// selection that starts in one stays in it (app.rs, `sel_clip`). Asked by the row's place,
+    /// not by the block under the pointer: a border or a blank beside the shorter cell is no
+    /// block's, and is in a column still.
     pub fn track_at(&self, x: u16, y: u16) -> Option<Rect> {
-        let id = self.row_at(x, y)?;
-        let &(from, to) = self.tracks.get(id)?;
+        if self.in_detail(x, y) || x >= self.list_w.max(1) || y < self.view_top || y >= self.view_top + self.view_h {
+            return None;
+        }
+        let cy = (y - self.view_top) as i32 + self.scroll;
+        // the item grid starts one cell into the pane (the gutter), as in `item_in`
+        let &(from, to) = self
+            .cell_rows
+            .iter()
+            .filter(|(top, end, _)| *top <= cy && cy < *end)
+            .flat_map(|(_, _, s)| s.iter())
+            .find(|&&(from, to)| x > from && x <= to)?;
         Some(Rect::new(from + 1, self.view_top, to.saturating_sub(from), self.view_h))
     }
 
