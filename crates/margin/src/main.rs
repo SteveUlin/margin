@@ -37,6 +37,7 @@ mod owner;
 mod pin;
 mod scene;
 mod select;
+mod source;
 mod store;
 mod tabs;
 mod theme;
@@ -85,7 +86,11 @@ events (what the person does in the pane, and anything a program appends):
   margin emit <name> [JSON|-] [--board B] [--id ID]                 append a named event (prints its seq)
   margin act <board> <id> <action> [VALUE]                          what an action's key does, from the CLI
 
-handlers and outside writers (margin runs a command only for an event; scheduling stays outside):
+watched rows (a row the daemon keeps current by itself: a CI run, a unit, a file; no tokens per update):
+  margin source add <name> [--every 30s] [--check] [--about TEXT] -- <cmd...>   a kind of watcher (once per machine)
+  margin source ls [--json] | rm <name> | run <name> [ARGS...]   the built-in and registered sources; one run in the foreground
+
+handlers and outside writers (a handler runs a command for an event; watched rows are what the daemon schedules):
   margin handler add <name> --on <glob>... [--board B --owns PREFIX] [--timeout 60s] [--retries 3] -- <cmd...>
   margin handler set <name> ... | ls [--json] | rm | pause | resume | logs <name> [--follow] | run <name> [--events F] [--dry-run]
   margin handle open            the built-in handler that opens a row's target: margin handler add open --on '*.open' -- margin handle open
@@ -219,6 +224,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "daemon", help: DAEMON_HELP, flags: &["--stay", "--unit-dir", "--json"], max_pos: Some(1) },
     Cmd { name: "doctor", help: "margin doctor [--fix] [--days N]\n  what was left behind by a session, a pane or a daemon that went without saying so, and what on\n  a board cannot work yet. Lists, and removes nothing without --fix:\n    stale  rewake and review marks whose process is gone; the cursor, activity entry and pane view\n           of a session or pane untouched for N days (default: config archive_days, else 30); the\n           pid file of a daemon that is not running; a handler recorded as running when none is\n    note   a board whose rows have targets or actions that no handler takes (with the line that\n           registers one); a who.json that does not parse (every name then draws a hashed badge);\n           history.jsonl files, which margin no longer writes (delete them by hand)\n           each feed a store still lists in feeds.json (margin no longer runs commands on a timer, a\n           file watch or as a stream): the handler and schedule line, or the owner line, that\n           replaces it, and who owns its rows now\n    stale  the removed feed runner's files (feeds.json, feeds/*.log, feeds/*.status.json): --fix\n           moves them into the project's .archive/ directory instead of deleting them\n  --fix removes the stale items. It never touches a board, an event, a named cursor (a tool's or a\n  handler's) or a registration, and it is safe to run at any time. margin help lifecycle\n", flags: &["--fix", "--days"], max_pos: Some(0) },
     Cmd { name: "handler", help: HANDLER_HELP, flags: &[], max_pos: None },
+    Cmd { name: "source", help: SOURCE_HELP, flags: &[], max_pos: None },
     Cmd { name: "handle", help: "margin handle open\n  a ready-made handler command: reads events on stdin (one JSON object per line) and opens each\n  event's value.target: a URL with the configured opener (config key opener; default xdg-open, or\n  `opener` over ssh), an mg: token by applying it, mg:open/<board> by showing that board.\n  With $MARGIN_DRY_OPEN=FILE it appends each target to FILE and opens nothing. A target that fails\n  to open is reported on stderr and the run still exits 0 (a retry would open the others twice)\n  The pane never opens anything itself: enter, or a double click on a table row (one click on a\n  link or status row), appends the event <board>.open for a row with a target, and this is the handler for it. Register it once per project:\n    margin handler add open --on '*.open' -- margin handle open\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "data", help: DATA_HELP, flags: &["--cap", "--file", "--owner", "--expect-every", "--as", "--last", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
@@ -395,6 +401,40 @@ const OWNER_HELP: &str = "owners: programs margin does not run, registered as th
   the owner's whole state: its rows that stdin leaves out are removed. margin help integrate
 ";
 
+const SOURCE_HELP: &str = "sources: the kinds of watcher a watched row names (margin watch); a name and a command
+  margin source add <name> [--every 30s] [--min-every 5s] [--timeout 20s] [--check] [--about TEXT] -- <cmd...>
+      create: register a command as a source, for this machine (every project's rows may name it).
+      A name that exists or a built-in's is refused. The command runs with no shell, in the directory
+      you are in now, with the PATH you have now; a row's parameters come after it ($1, $2 ...)
+  margin source ls [--json]
+      the built-in sources and the registered ones, with their parameters and intervals
+  margin source rm <name>
+      unregister one (a built-in cannot be removed); rows that name it fail until it is back
+  margin source run <name> [ARGS...] [--timeout 20s]
+      one run in the foreground, as a row would get it: prints the outcome (live, done, later,
+      broken) and the row's fields. Writes nothing
+  --every 30s       how often a row asks, when the row does not say (--every on watch add)
+  --min-every 5s    the shortest interval a row may ask for (at least 1s); a shorter one is raised
+  --timeout 20s     a run is stopped after this long (its whole process group) and counts as broken
+  --check           any command, no protocol: exit 0 is ok, any other exit fail; the result is the
+                    first line of stdout, else the last line of stderr, else `exit N`
+  --about TEXT      its parameters and what it watches, in one line: 'MOUNT: how full a mount is'
+  The protocol, for a source that is not a --check: stdin is empty; the environment has
+  MARGIN_SOURCE, MARGIN_BOARD, MARGIN_WATCH (the row's id), MARGIN_STATE (the state it reported
+  last), MARGIN_PROJECT, MARGIN_HOME, MARGIN_BIN. stdout (at most 64 KB) is one JSON object
+    {\"state\": \"running|ok|fail|waiting|idle\", \"text\": \"what the row is\", \"result\": \"where it stands\",
+     \"detail\": \"...\", \"target\": \"https://...\", \"since\": \"RFC 3339\", \"done\": true, \"other\": \"a table column\"}
+  or plain text, whose first line is the result. Exit 0: the state now, ask again later; 10: the
+  final state, stop; 11: cannot tell right now (offline, rate limited): nothing is applied, asked
+  again later, never a failure; anything else, or the timeout: broken (after 5 in a row the row's
+  watch gives up). Parameters are values, never options: a row's are refused when one starts
+  with -, holds a control character or is over 256 bytes, or when there are more than 8. A token
+  is never a parameter (watch ls shows them): read it from a file or the environment
+    margin source add disk --every 5m --about 'MOUNT: how full a mount is' -- ~/bin/disk.sh
+    margin source add tests --check --every 10m -- cargo test -q
+    margin source run disk /
+";
+
 const DATA_HELP: &str = "datasets: values a board displays, kept outside the document and read by the pane when it draws
   margin data add <name> [--cap N] [--file PATH] [--owner OWNER] [--expect-every 10s]
       create: register a dataset in this project. A name that exists is refused
@@ -522,6 +562,9 @@ const BOOL_FLAGS: &[&str] = &[
     "--create",
     "--undo",
     "--clear",
+    "--check",
+    "--quiet",
+    "--keep-row",
 ];
 
 impl Args {
@@ -918,9 +961,11 @@ fn main() {
     export_store_flags(&a);
     let r = if cmd == "handler" {
         handler_cmd(&a, rest)
+    } else if cmd == "source" {
+        source_cmd(&a, rest)
     } else {
         check_args(&shown, &a, spec.flags, spec.max_pos)
-            .and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set".into()) })
+            .and_then(|_| if rest.is_empty() { Ok(()) } else { Err("`--` is only for handler add/set and source add".into()) })
             .and_then(|_| run(&cmd, &a))
     };
     // what a write had to say that is not an error (store::take_warnings): after the command's
@@ -1891,7 +1936,10 @@ fn no_project(st: &Store) -> String {
 /// handler, an owner, a project), 1 for everything else (refused, invalid, failed). A script can
 /// tell "not created yet" from "something is wrong" without reading the message.
 fn exit_code(e: &str) -> i32 {
-    if ["no board ", "no component ", "no handler ", "no owner ", "no dataset ", "no project "].iter().any(|p| e.starts_with(p)) {
+    if ["no board ", "no component ", "no handler ", "no owner ", "no dataset ", "no project ", "no source ", "no watch "]
+        .iter()
+        .any(|p| e.starts_with(p))
+    {
         3
     } else {
         1
@@ -2227,6 +2275,158 @@ fn owner_cmd(a: &Args) -> Result<(), String> {
             }
         }
         s => return Err(format!("unknown owner command {s:?}: add, set, ls, rm")),
+    }
+    Ok(())
+}
+
+/// `margin source …`: the kinds of watcher a watched row names, for this machine.
+fn source_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
+    use source::{edit_registry, Source};
+    const SUBS: &str = "add, ls, rm, run";
+    let sub = a.pos(0, "add|ls|rm|run")?;
+    let (flags, max_pos): (&[&str], Option<usize>) = match sub {
+        "add" => (&["--every", "--min-every", "--timeout", "--check", "--about"], Some(2)),
+        "ls" => (&["--json"], Some(1)),
+        "rm" => (&[], Some(2)),
+        "run" => (&["--timeout"], None),
+        // the child a built-in runs as (its stdout is the protocol's): not in the help
+        "builtin" => {
+            let name = a.pos(1, "name")?;
+            if builtins::get(name).is_none() {
+                return Err(source::missing(name));
+            }
+            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+            std::process::exit(builtins::run(name, &a.pos[2..]));
+        }
+        s => return Err(format!("unknown source command {s:?}: {SUBS}")),
+    };
+    check_args(&format!("source {sub}"), a, flags, max_pos)?;
+    if sub != "add" && !cmd.is_empty() {
+        return Err("`--` is only for source add".into());
+    }
+    let st = store(a);
+    let home = st.home.clone();
+    match sub {
+        "add" => {
+            let name = a.pos(1, "name")?;
+            let mut s = Source {
+                name: name.into(),
+                cmd,
+                cwd: std::env::current_dir().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
+                path: std::env::var("PATH").unwrap_or_default(),
+                every: 30.0,
+                min_every: 5.0,
+                timeout: 20.0,
+                check: a.has("--check"),
+                about: a.get("--about").unwrap_or("").to_string(),
+                added: util::now_rfc3339(),
+                builtin: false,
+            };
+            if a.has("--about") && a.get("--about").is_none() {
+                return Err("--about needs a line of text: its parameters and what it watches".into());
+            }
+            if let Some(m) = duration_flag(a, "--min-every")? {
+                s.min_every = m;
+            }
+            match duration_flag(a, "--every")? {
+                Some(e) => s.every = e,
+                // the default interval is never under the floor it was given
+                None => s.every = s.every.max(s.min_every),
+            }
+            if let Some(t) = duration_flag(a, "--timeout")? {
+                s.timeout = t;
+            }
+            edit_registry(&home, |r| r.add(s.clone()))?;
+            println!(
+                "source {name}{}: {} (every {}, at least {}, timeout {}); a row names it: margin watch add BOARD ID {name} [ARGS...]",
+                if s.check { " (a check)" } else { "" },
+                s.cmd.join(" "),
+                owner::fmt_secs(s.every),
+                owner::fmt_secs(s.min_every),
+                owner::fmt_secs(s.timeout)
+            );
+        }
+        "rm" => {
+            let n = a.pos(1, "name")?;
+            edit_registry(&home, |r| r.remove(n))?;
+            println!("removed source {n}; a watch that names it fails until a source of that name is back");
+        }
+        "ls" => {
+            let all = source::all(&home)?;
+            if a.has("--json") {
+                let v: Vec<Value> = all
+                    .iter()
+                    .map(|s| json!({"name": s.name, "builtin": s.builtin, "cmd": s.cmd, "check": s.check, "about": s.about, "every": s.every, "min_every": s.min(), "timeout": s.timeout, "cwd": s.cwd}))
+                    .collect();
+                println!("{}", json!({"v": 1, "sources": v}));
+                return Ok(());
+            }
+            for s in &all {
+                let kind = if s.builtin {
+                    "built-in"
+                } else if s.check {
+                    "check"
+                } else {
+                    "registered"
+                };
+                let about = if s.about.is_empty() { s.cmd.join(" ") } else { s.about.clone() };
+                println!(
+                    "{:<12} {:<10} every {:<4} (at least {:<4}) {}",
+                    s.name,
+                    kind,
+                    owner::fmt_secs(s.every),
+                    owner::fmt_secs(s.min()),
+                    vellum::text::truncate(&about, 90)
+                );
+            }
+        }
+        "run" => {
+            let n = a.pos(1, "name")?;
+            let src = source::resolve(&home, n)?;
+            let args: Vec<String> = a.pos[2..].to_vec();
+            source::check_params(&args)?;
+            if src.builtin {
+                builtins::check_args(n, &args)?;
+            }
+            let timeout = duration_flag(a, "--timeout")?;
+            let ctx = source::Ctx { home: home.clone(), project: st.project.clone(), ..Default::default() };
+            daemon::trap_signals();
+            let Some(r) = source::run_once(&src, &args, &ctx, timeout, &[daemon::exit_fd()], &daemon::exiting) else {
+                return Err("interrupted".into());
+            };
+            for l in r.stderr.lines().filter(|l| !l.trim().is_empty()) {
+                eprintln!("stderr: {l}");
+            }
+            let o = match &r.outcome {
+                source::Outcome::Live(o) | source::Outcome::Done(o) => o,
+                source::Outcome::Later => {
+                    println!("later: it cannot tell right now (exit 11); a row keeps its last state and asks again later");
+                    return Ok(());
+                }
+                source::Outcome::Broken(why) => return Err(format!("broken: {why}")),
+            };
+            println!(
+                "{} ({}s)",
+                if matches!(r.outcome, source::Outcome::Done(_)) { "done: the final state" } else { "live: the state now" },
+                (r.secs * 10.0).round() / 10.0
+            );
+            let mut fields = vec![
+                ("state", o.state.clone()),
+                ("text", o.text.clone()),
+                ("result", o.result.clone()),
+                ("detail", o.detail.clone()),
+                ("target", o.target.clone()),
+                ("since", o.since.clone()),
+            ];
+            fields.retain(|(_, v)| !v.is_empty());
+            for (k, v) in fields {
+                println!("  {k:<8} {}", v.replace('\n', "\n           "));
+            }
+            for (k, v) in &o.extra {
+                println!("  {k:<8} {}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()));
+            }
+        }
+        _ => unreachable!(),
     }
     Ok(())
 }

@@ -445,6 +445,26 @@ impl Ctl {
     }
 }
 
+/// TERM to the whole process group of `ch` (started as the leader of its own group), a second's
+/// grace, then KILL: what stops a handler's run and a watched row's check alike.
+pub fn kill_group(ch: &mut Child, pidfd: &PidFd) {
+    let pg = ch.id() as i32;
+    unsafe { libc::kill(-pg, libc::SIGTERM) };
+    let end = Instant::now() + Duration::from_secs(1);
+    loop {
+        if matches!(ch.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        pidfd.wait(&[], left);
+    }
+    unsafe { libc::kill(-pg, libc::SIGKILL) };
+    let _ = ch.wait();
+}
+
 /// One line of a handler's stdout that is an emit: `{"emit": "name", "value": …}`.
 fn emit_line(line: &str) -> Option<Result<(String, Value), String>> {
     let t = line.trim();
@@ -569,21 +589,7 @@ impl Worker {
 
     /// TERM to the whole process group, a grace period, then KILL.
     fn kill(ch: &mut Child, pidfd: &PidFd) {
-        let pg = ch.id() as i32;
-        unsafe { libc::kill(-pg, libc::SIGTERM) };
-        let end = Instant::now() + Duration::from_secs(1);
-        loop {
-            if matches!(ch.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            pidfd.wait(&[], left);
-        }
-        unsafe { libc::kill(-pg, libc::SIGKILL) };
-        let _ = ch.wait();
+        kill_group(ch, pidfd)
     }
 
     /// One run, start to commit. `events` go to the command's stdin. Exit 0 commits its output
