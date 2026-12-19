@@ -217,6 +217,13 @@ pub struct Status {
     pub state: String,
     #[serde(default)]
     pub result: String,
+    /// The source's last `text`, `target` and `since`: what the row keeps when the watch gives up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub since: String,
     /// The last check's end (RFC 3339) and outcome: live, done, later, broken.
     #[serde(default)]
     pub last_check: String,
@@ -897,6 +904,7 @@ impl Scheduler {
                         s.misses = 0;
                         s.state = o.state.clone();
                         s.result = o.result.clone();
+                        (s.text, s.target, s.since) = (o.text.clone(), o.target.clone(), o.since.clone());
                         s.last_outcome = if done { "done" } else { "live" }.into();
                         s.last_error.clear();
                         finished = done;
@@ -918,7 +926,7 @@ impl Scheduler {
             s.last_error = why.clone();
             if s.fails >= GIVE_UP {
                 log.line(&format!("check {n}: broken: {why}; gave up after {} broken runs in a row", s.fails));
-                give_up(st, &w, &why, &prev, iv);
+                give_up(st, &w, &why, &s, iv);
             } else {
                 log.line(&format!(
                     "check {n}: broken: {why} ({} of {GIVE_UP}); again in {} ({took})",
@@ -984,10 +992,14 @@ fn apply(st: &Store, w: &Watch, o: &Output, prev: &str, done: bool, iv: f64, tim
 
 /// The source gave up: the row says so as a failure (when the board is still there), the watch
 /// stays registered as `failed` until `resume` or `rm`, and `watch.failed` is appended.
-fn give_up(st: &Store, w: &Watch, why: &str, prev: &str, iv: f64) {
+fn give_up(st: &Store, w: &Watch, why: &str, s: &Status, iv: f64) {
+    // the row keeps what the source last said it is; only its state and result say it failed
     let o = Output {
         state: "fail".into(),
         result: crate::source::clean(&format!("watch failed: {why}"), crate::source::CUT_RESULT, false),
+        text: s.text.clone(),
+        target: s.target.clone(),
+        since: s.since.clone(),
         ..Output::default()
     };
     let op = st.load(&w.board).ok().and_then(|d| {
@@ -995,7 +1007,7 @@ fn give_up(st: &Store, w: &Watch, why: &str, prev: &str, iv: f64) {
         let fresh = Fresh { as_of: st.stamp(), stale_after: None, expires_after: None };
         Some(Op::Replace { block: block_for(w, &o, &place, &fresh), parent: w.parent.clone() })
     });
-    let mut v = change(w, &o, prev);
+    let mut v = change(w, &o, &s.state);
     v["error"] = json!(why);
     let edit = |r: &mut Registry| {
         if let Some(x) = r.get_mut(&w.board, &w.id) {

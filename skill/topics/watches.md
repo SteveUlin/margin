@@ -67,8 +67,9 @@ watch rm BOARD ID`)", as a handler's row is. Ids `run-1` and `run-12` do not col
 - **Done** (exit 10, `done: true`, or a state named by `--until`): the final state is written
   with `as_of` and no `stale_after`, because a finished run stays true. The watch is removed
   and the row becomes ordinary content: whoever keeps the board can edit or `margin rm` it.
-- **Failed** (the source broke 5 times in a row): the row is `fail` with `watch failed: <reason>`
-  as its result, and the watch stays registered, not polled, until `resume` or `rm`.
+- **Failed** (the source broke 5 times in a row): the row keeps the text, `target` and `since`
+  the source last gave, and is `fail` with `watch failed: <reason>` as its result; the watch
+  stays registered, not polled, until `resume` or `rm`.
 - **Ended by hand**: `watch rm`. `margin rm <board> --yes` leaves the watch failing on a missing
   board: it gives up as `failed`, with no row.
 

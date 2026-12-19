@@ -434,6 +434,36 @@ fn a_broken_source_gives_up_and_a_later_one_does_not() {
     assert!(toasts.contains("\"at\": \"b\""), "it recovered: {toasts}");
 }
 
+/// A watch that answered and then broke gives up with its row's own text, target and since,
+/// and `watch.failed` carries that text: not `SOURCE ARGS` (it did, read 2026-12-19).
+#[test]
+fn a_watch_that_gives_up_keeps_its_rows_text() {
+    let t = Tmp::new("give-up-text");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    std::fs::write(
+        &f,
+        r#"{"state":"running","text":"Dependabot PR Triage Scheduler","result":"started","target":"https://x/run/7","since":"2026-12-19T07:00:00Z"}"#,
+    )
+    .unwrap();
+    t.ok(&["watch", "add", "plan", "d", "job", "a1", "--every", "0.1s"]);
+    wait_for("the first answer", 20, || show(&t, "d")["aside"] == "started");
+    std::fs::write(&f, "\n3\n").unwrap();
+    wait_for("d to give up", 40, || listed(&t, "d").map(|w| w["state"] == "failed").unwrap_or(false));
+    let b = show(&t, "d");
+    assert_eq!(
+        (b["glyph"].clone(), b["text"].clone(), b["target"].clone(), b["since"].clone()),
+        (json!("fail"), json!("Dependabot PR Triage Scheduler"), json!("https://x/run/7"), json!("2026-12-19T07:00:00Z")),
+        "{b}"
+    );
+    let ev = watch_events(&t, "d");
+    let failed = &ev.iter().find(|(k, _)| k == "watch.failed").unwrap().1;
+    assert_eq!(
+        (failed["text"].clone(), failed["from"].clone(), failed["to"].clone()),
+        (json!("Dependabot PR Triage Scheduler"), json!("running"), json!("fail"))
+    );
+}
+
 /// A change of state appends exactly one `watch.changed`, and a toast when it turns fail;
 /// `--quiet` keeps the event and drops the toast.
 #[test]
