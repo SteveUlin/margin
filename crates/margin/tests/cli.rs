@@ -1063,22 +1063,26 @@ fn an_outside_owner_registers_writes_and_goes_stale() {
     assert_eq!(code, 0, "{out}");
     let e = &json_lines(&run(&["events", "--name", "runs.cancel", "--json"], "").1)[0];
     assert_eq!((e["id"].as_str(), e["value"]["text"].as_str()), (Some("run-1"), Some("sim A")));
-    // staleness: fresh after a write, overdue once the expectation has passed
+    // staleness: fresh after a write, overdue once the expectation has passed. The owner's last
+    // write is its file's mtime, put an hour back here rather than slept past: with `1s` and a
+    // sleep, the checks after the write below raced the clock, and under load the owner went
+    // stale again before `owner ls` ran
     let (_, out, _) = run(&["owner", "ls"], "");
     assert!(out.contains("queue") && out.contains("runs/run") && out.contains("wrote ") && !out.contains("STALE"), "{out}");
-    let (code, out, _) = run(&["owner", "set", "queue", "--expect-every", "1s"], "");
-    assert!(code == 0 && out.contains("expected every 1s"), "{out}");
-    std::thread::sleep(Duration::from_millis(2100));
+    let (code, out, _) = run(&["owner", "set", "queue", "--expect-every", "10m"], "");
+    assert!(code == 0 && out.contains("expected every 10m"), "{out}");
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(home.join("p/runs/owned/owner.queue.json")).unwrap().set_modified(hour_ago).unwrap();
     let (_, out, _) = run(&["owner", "ls"], "");
-    assert!(out.contains("STALE: last updated ") && out.contains("expected every 1s"), "{out}");
+    assert!(out.contains("STALE: last updated 1h ago") && out.contains("expected every 10m"), "{out}");
     let v: serde_json::Value = serde_json::from_str(&run(&["owner", "ls", "--json"], "").1).unwrap();
     assert_eq!(
         (v["owners"][0]["name"].as_str(), v["owners"][0]["stale"].as_bool(), v["owners"][0]["expect_every"].as_f64()),
-        (Some("queue"), Some(true), Some(1.0))
+        (Some("queue"), Some(true), Some(600.0))
     );
     // the board draws it: a mark on the owner's rows and the reason on the first
     let (_, out, _) = run(&["render", "runs", "--width", "100"], "");
-    assert!(out.contains("stale") && out.contains("expected every 1s"), "{out}");
+    assert!(out.contains("stale") && out.contains("expected every 10m"), "{out}");
     // the same write again changes nothing and still counts as a write
     let (code, out, _) = run(&["apply", "runs", "--as", "queue"], row);
     assert!(code == 0 && out.trim() == "runs rev 2", "{out}");
