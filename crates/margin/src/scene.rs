@@ -7763,6 +7763,39 @@ mod tests {
         }
     }
 
+    /// The gallery's `columns` board at the narrow pane (46): its block of two cards stacks and
+    /// draws exactly the two cards written one after the other, and a row in a card runs to the
+    /// card's inside edge as a paragraph there does. (2026-12-18: the cards' rows were cut with
+    /// `…` four cells before the border, keeping the room for an aside the rows do not have,
+    /// while the same rows in the plain sections above were whole.)
+    #[test]
+    fn stacked_cards_draw_as_written_one_after_the_other_and_their_rows_run_to_the_border() {
+        let mut board: serde_json::Value = serde_json::from_str(include_str!("../../../tests/shot/boards/columns.json")).unwrap();
+        board["id"] = json!("columns");
+        board["rev"] = json!(1);
+        let flat: Doc = serde_json::from_value(without_columns(&board)).unwrap();
+        let with: Doc = serde_json::from_value(board).unwrap();
+        let view = View::default();
+        let (mut a, mut b) = (Scene::new(&Config::default()), Scene::new(&Config::default()));
+        let fa = cols_frame(&mut a, &with, &view, 0.0, 46, 40).grid;
+        let fb = cols_frame(&mut b, &flat, &view, 0.0, 46, 40).grid;
+        assert!(!a.insets.contains_key("run-c"), "the cards stack at 46:\n{}", fa.to_text());
+        // the glance block above pairs in one board and not the other: compare the cards, from
+        // the first one's top border to the second one's bottom
+        let cards = |sc: &Scene, g: &Grid| {
+            let (top, bottom) = (screen_y(sc, "run-c") + sc.item_pos["run-c"].1 - 1, screen_y(sc, "~end-wait-c"));
+            let mut out = Grid::new(g.area().w, bottom + 1 - top);
+            let r = out.area();
+            out.blit(g, top, bottom + 1 - top, 0, 0, r);
+            out.to_styled_text(&[])
+        };
+        assert_eq!(cards(&a, &fa), cards(&b, &fb), "stacked:\n{}\nwritten one after the other:\n{}", fa.to_text(), fb.to_text());
+        let text = fa.to_text();
+        for row in ["tables: rewriting the width solver", "tables wants to run tools/gallery"] {
+            assert_eq!(text.matches(row).count(), 2, "{row:?} whole in its plain section and in its card:\n{text}");
+        }
+    }
+
     fn cols_doc(v: serde_json::Value) -> Doc {
         serde_json::from_value(v).unwrap()
     }

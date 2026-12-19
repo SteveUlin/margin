@@ -2917,7 +2917,9 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     if aw > w / 3 && ax < x + text_w + 1 {
         ax = (x + text_w + 1).min(rx.saturating_sub(aw));
     }
-    let mut text_room = ax.saturating_sub(x + 1) as usize;
+    // with no aside and nothing at the right edge the text runs to the blank a paragraph keeps
+    // there: the aside's room cut a card's rows four cells short of its border
+    let mut text_room = if aw == 0 && right_s.is_empty() { w.saturating_sub(x + 1) } else { ax.saturating_sub(x + 1) } as usize;
     let tcol = tone(p, b.s("text_tone"), p.fg);
     // focused, and the text does not fit beside the aside: the aside goes under the text, which
     // takes its room. Wrapping in what the aside left broke words four cells wide at 44 columns
