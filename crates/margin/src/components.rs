@@ -1540,9 +1540,11 @@ fn expired_note(b: &Block) -> String {
 }
 
 /// The width of a status row's text column: the left half of the row, less its indent and
-/// glyph. A timer's label uses the same column (`status_result_x`).
+/// glyph, and never more than 24 cells. A timer's label uses the same column (`status_result_x`).
 pub(crate) fn status_text_width(w: u16, ind: u16) -> usize {
-    (w / 2).saturating_sub(ind + TX) as usize
+    // past ~60 columns a half-row column put the result a screen away from its name (54 cells
+    // over at 104): pairs across a blank half screen do not read as pairs
+    (w / 2).min(24 + ind + TX).saturating_sub(ind + TX) as usize
 }
 
 /// Where a status row's result starts, given how wide its text came out: two cells after the
@@ -5656,6 +5658,24 @@ mod note_tests {
         assert_eq!(grids["t1"].get(tx as u16, 0).unwrap().style.fg, Some(p.grey2), "the label is grey2:\n{text}");
         // a timer with no label keeps the value beside its icon
         assert!(at("t3", "00:00") < tx + 2, "{text}");
+    }
+
+    /// A status's result sits beside its name at any width: the text column is half the row up
+    /// to 24 cells and stops there, so at 104 "412 passed" starts 26 cells past the text's left
+    /// edge (24 and the gap), not 54; at 46 the column is still half the row.
+    #[test]
+    fn a_status_result_sits_beside_its_name_at_wide_widths() {
+        let d = dash_tests::doc(1, json!([{"type": "status", "id": "s", "text": "unit tests", "state": "pass", "result": "412 passed"}]));
+        for w in [104u16, 46] {
+            let (text, grids) = frame(&d, w, None);
+            // half the block's grid, less its indent and glyph; 24 at most
+            let want = ((grids["s"].w / 2).saturating_sub(indent(0) + TX) as usize).min(24);
+            assert_eq!(want == 24, w == 104, "the cap binds at 104 and not at 46");
+            let l = grids["s"].to_text().lines().next().unwrap().to_string();
+            let col = |what: &str| l[..l.find(what).unwrap()].chars().count();
+            assert_eq!(col("412 passed") - col("unit tests"), want + 2, "width {w}:\n{text}");
+        }
+        assert_eq!(status_text_width(200, 4), 24);
     }
 
     /// A status's sparkline follows its result two cells on, and with no result it starts at
