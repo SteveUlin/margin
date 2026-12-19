@@ -22,7 +22,7 @@ what is left over.
 Two supported ways:
 
 - **On demand** (nothing to set up): any margin command that appends an event while a handler
-  is registered starts the daemon: `margin emit` from cron, a key in the pane, `margin act`.
+  is registered or a watch is live starts the daemon: `margin emit` from cron, a key in the pane, `margin act`.
   Between a reboot and that first event nothing is missed, because nothing was appended.
 - **A systemd user unit**: `margin daemon install` writes `margin-<project>.service` (restart on
   failure, started at login) and prints the line that enables it; `loginctl enable-linger "$USER"`
@@ -34,9 +34,10 @@ an event twice, after a run that was interrupted: it must be safe to run twice (
 
 ## Scheduled work is the scheduler's
 
-margin has no timer. A fetch that should happen every five minutes is a cron line or a systemd
+A handler has no timer. A fetch that should happen every five minutes is a cron line or a systemd
 timer that runs `margin emit <board>.refresh --project <project>` (`margin help integrate` has
-both). Across a reboot: cron skips the ticks the machine was off for; a systemd timer with
+both). A watched row is the exception: the daemon checks it itself (`margin help watches`).
+Across a reboot: cron skips the ticks the machine was off for; a systemd timer with
 `Persistent=true` runs one missed tick at boot. An outside tool that follows the log
 (`margin events --follow --cursor NAME`) resumes at its cursor when it is started again; keeping
 it running is its unit's or its owner's job.
@@ -46,6 +47,7 @@ it running is its unit's or its owner's job.
 ```sh
 margin daemon status        # running? since when? each handler's last run and waiting events; the unit
 margin handler ls           # the same per handler; margin handler logs <name> for a run's stderr
+margin watch ls             # watched rows: state, last and next check, failures in a row
 margin owner ls             # outside writers: last write, STALE when overdue
 margin doctor               # leftovers of dead sessions, panes and daemons; boards nothing handles
 margin doctor --fix         # remove the leftovers (never a board, an event, a named cursor or a registration)

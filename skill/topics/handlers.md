@@ -2,9 +2,11 @@
 
 A handler is a command registered for event names. When a matching event is appended to the
 project's log, margin's daemon runs the command with the event on stdin and applies what it
-prints. That is the only thing margin runs: it has no timer and watches no file, and the pane
+prints. A handler runs only for an event: it has no timer and watches no file, and the pane
 never runs anything. A key on a row appends an event; a cron job appends an event; a handler
-does the work. Register one only when {{user}} asked for the behavior.
+does the work. Register one only when {{user}} asked for the behavior. The one thing margin does
+schedule is a watched row, a single row the daemon checks on its own interval (`margin help
+watches`).
 
 ```sh
 margin handler add open --on '*.open' -- margin handle open        # rows with a target open on enter
@@ -79,8 +81,9 @@ margin handler ls                                                  # state, even
 
 ## A fetcher is a handler for a refresh event
 
-margin does not schedule. The script that fetches a board's rows is registered for an event,
-and whatever does the scheduling emits it:
+A handler does not schedule. The script that fetches a board's rows is registered for an event,
+and whatever does the scheduling emits it (for one row that should follow a CI run or a unit on
+its own, margin does the scheduling: `margin help watches`):
 
 ```sh
 margin handler add reviews-refresh --on reviews.refresh --board reviews --owns pr -- ./fetch.sh
@@ -146,7 +149,7 @@ key. `margin help integrate` has the cron, systemd-timer and file-watch recipes 
 
 - One per project, started on demand: by `handler add` / `resume`, and by any command that
   appends an event while a handler is registered (so a cron `margin emit` after a reboot starts
-  it). With nothing registered left it exits. `margin daemon status` says whether it runs,
+  it). With no handler and no live watch left it exits. `margin daemon status` says whether it runs,
   since when, each handler's last run and waiting events, and how it comes back after a reboot.
 - `margin daemon install` writes a systemd user unit for the project (`margin-<project>.service`,
   restart on failure, started at login) and prints the `systemctl --user enable --now …` line;

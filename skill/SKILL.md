@@ -9,7 +9,6 @@ margin is a pane next to this chat. You write typed components with the `margin`
 it at a glance and acts on it with clicks or keys; what they do comes back to you as `margin:` lines
 at the start of your next turn, or mid-turn after a tool call. **Why:** chat is a log and the work
 needs a state: a plan in a pane stays current, and a question on a card never takes over the chat.
-
 **Binary:** `margin` when it is on PATH, else `{{bin}}`.
 
 ## The pane shows what is true now
@@ -139,6 +138,7 @@ margin show plan                           # the pane as text, with {{user}}'s d
 - `config`: every key of config.json: type, default, what it changes, its environment override.
 - `dashboards`: standing boards: tables, run strips, tabs, badges, timelines, budget meters, plots fed by `margin data`; step by step.
 - `handlers`: commands margin runs for an event (a key, a refresh): the contract, the line grammar.
+- `watches`: a row the daemon keeps current by itself: `margin watch add`, the sources, writing one.
 - `integrate`: other programs: cron and systemd recipes, following events, owning rows, JSON queries.
 - `contract`: what an outside tool may rely on: the JSON shapes, the environment, the exit codes.
 - `lifecycle`: what survives a session end, a closed pane, a reboot; `margin doctor`, `daemon status`.

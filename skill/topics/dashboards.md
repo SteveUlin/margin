@@ -4,7 +4,9 @@ A dashboard is a board that stays up and shows the state of something outside th
 requests to review, services, a work tracker. It differs from a plan pane in who writes it: you
 design it once, and a script keeps it current with no AI involved. The script is a handler:
 margin runs it when a refresh event is appended, and whatever owns the schedule (cron, a
-systemd timer) appends that event. margin itself has no timer.
+systemd timer) appends that event: a handler has no timer. For a single row that should follow
+a CI run, a pull request, a unit or a file, margin schedules the checks itself (`margin help
+watches`).
 
 ## The model
 

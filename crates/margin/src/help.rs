@@ -17,6 +17,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("config", include_str!("../../../skill/topics/config.md")),
     ("dashboards", include_str!("../../../skill/topics/dashboards.md")),
     ("handlers", include_str!("../../../skill/topics/handlers.md")),
+    ("watches", include_str!("../../../skill/topics/watches.md")),
     ("integrate", include_str!("../../../skill/topics/integrate.md")),
     ("contract", include_str!("../../../skill/topics/contract.md")),
     ("lifecycle", include_str!("../../../skill/topics/lifecycle.md")),
@@ -445,7 +446,7 @@ mod tests {
 
     /// One way keeps a board current: a handler run by an event, an outside owner, or a dataset.
     /// The feed runner is gone, with its topic; no topic and no line of the skill names it, and
-    /// the three topics that explain keeping a board current each say where the schedule lives.
+    /// the topics that explain keeping a board current each say where the schedule lives.
     #[test]
     fn no_topic_mentions_a_feed() {
         assert!(topic("feeds").is_none());
@@ -453,7 +454,12 @@ mod tests {
             let lines: Vec<&str> = text.lines().filter(|l| l.to_lowercase().contains("feed")).collect();
             assert!(lines.is_empty(), "{name} still talks about feeds: {lines:?}");
         }
-        for (name, must) in [("handlers", "it has no timer and watches no file"), ("integrate", "cron"), ("dashboards", "margin handler add")] {
+        for (name, must) in [
+            ("handlers", "it has no timer and watches no file"),
+            ("integrate", "cron"),
+            ("dashboards", "margin handler add"),
+            ("watches", "the daemon"),
+        ] {
             assert!(topic(name).unwrap().contains(must), "{name} doesn't say {must:?}");
         }
         // the shipped provider scripts are found beside the binary, in a checkout or an install

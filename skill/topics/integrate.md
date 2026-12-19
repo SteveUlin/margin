@@ -5,6 +5,7 @@ handler**: margin's daemon runs a command when an event arrives (`margin help ha
 tool that makes its own decisions follows the stream**: it stays its own process, reads events
 with a named cursor, and writes the rows it owns; margin runs nothing for it and needs no daemon.
 Scheduling is outside margin in both cases: whatever owns the clock emits an event or writes.
+The exception is a watched row, one row the daemon checks on its own timer (`margin help watches`).
 
 Every command below takes `--project NAME` (and `--home DIR`). A board belongs to a project,
 which margin derives from the working directory (the repository root's path as a slug), so a
