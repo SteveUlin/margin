@@ -1540,10 +1540,79 @@ fn status_result_x(w: u16, ind: u16, text_w: u16) -> u16 {
     (ind + TX + status_text_width(w, ind) as u16 + 2).max(ind + TX + text_w + 2)
 }
 
+/// A block of a kind behind the trait (kinds.rs): margin sizes it (`rows`, clamped to 1..=200),
+/// fills the whole grid with the ground, and lends the kind a pen clipped to its area: from the
+/// block's indent to one cell short of the grid's edge, as a text row's, `lead` blank rows down.
+/// A `target` makes the area's rows its button with the mouse on, as a status row's; enter
+/// opens it through the app's generic route (app.rs `Act::Activate`).
+pub(crate) fn draw_trait(cx: &Ctx, k: &dyn crate::kinds::Kind, b: &Block, w: u16, depth: usize, lead: u16) -> Drawn {
+    let ind = indent(depth);
+    let mut kcx = crate::kinds::Ctx {
+        area: Rect::new(ind, lead, w.saturating_sub(ind + 1), 0),
+        p: cx.p,
+        now: cx.now,
+        wall: cx.wall,
+        m: cx.m,
+        focused: cx.focused == Some(b.id.as_str()),
+        cut: cx.cut,
+        inner: cx,
+    };
+    kcx.area.h = k.rows(b, &kcx).clamp(1, 200);
+    let mut g = Grid::new(w, lead.saturating_add(kcx.area.h));
+    let all = g.area();
+    Pen::new(&mut g, all, cx.p.bg0, all);
+    let drawn = k.draw(&mut g.pen(cx.p.bg0, kcx.area), b, &kcx);
+    let a = kcx.area;
+    let buttons = match b.opt("target") {
+        Some(_) if cx.mouse => (a.y..a.y + a.h).map(|y| (a.x, y, a.w, short("open", &b.id, None))).collect(),
+        _ => Vec::new(),
+    };
+    // a period a frame can keep up with, or none: a kind asking for 0 or NaN would spin the pane
+    let tick = drawn.tick.filter(|t| t.is_finite() && *t > 0.0).map(|t| t.max(0.05));
+    Drawn { grid: Some(g), tick, buttons, lead, ..Default::default() }
+}
+
+/// A context for drawing outside the pane (`kinds::lines`): `doc` and an empty state, the given
+/// wall clock, `now` 0, no motion, no focus, no mouse, no images.
+pub(crate) fn with_still_ctx<R>(doc: &Doc, wall: f64, cut: bool, f: impl FnOnce(&Ctx) -> R) -> R {
+    let state = State::default();
+    let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+    let cx = Ctx {
+        doc,
+        state: &state,
+        p: &vellum::color::EVERFOREST,
+        now: 0.0,
+        wall,
+        m: Motion { on: false, slow: 1.0 },
+        delivered: 0,
+        linked: false,
+        consumer: "",
+        flash: &flash,
+        progress: &progress,
+        kitty: false,
+        cell: (10, 20),
+        images: &images,
+        focused: None,
+        pulse: &pulse,
+        pulse_period: 2.4,
+        pulse_breaths: 0.0,
+        mouse: false,
+        flog: false,
+        cut,
+        entry: None,
+        plots: Default::default(),
+        sorts: &NO_SORTS,
+    };
+    f(&cx)
+}
+
 fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     let g0 = cx.p.bg0;
     let ind: u16 = indent(depth);
     let p = cx.p;
+    if let Some(k) = crate::kinds::registered(&b.kind) {
+        return draw_trait(cx, k, b, w, depth, 0);
+    }
     match b.kind.as_str() {
         "section" => {
             let open = !b.flag("_folded");

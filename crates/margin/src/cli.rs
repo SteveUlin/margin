@@ -849,7 +849,14 @@ fn apply_cmd(st: &Store, art: &str, input: &str, a: &Args, whole: bool, mode: Wh
 /// What `margin --version` prints: the crate version and the change the build was made from
 /// (`build.rs` finds it). The first line; a build that adds more says them on the lines after.
 pub(crate) fn version_text() -> String {
-    format!("margin {} ({})", env!("CARGO_PKG_VERSION"), env!("MARGIN_BUILD_REV_STR"))
+    let first = format!("margin {} ({})", env!("CARGO_PKG_VERSION"), env!("MARGIN_BUILD_REV_STR"));
+    // a binary built with kinds of its own (kinds.rs) names them: a board holding one needs it
+    let kinds: Vec<&str> = crate::kinds::rows().map(|k| k.name).collect();
+    if kinds.is_empty() {
+        first
+    } else {
+        format!("{first}\nkinds: {}", kinds.join(", "))
+    }
 }
 
 fn leading_globals(argv: &[String]) -> Result<(Vec<String>, Vec<String>), String> {

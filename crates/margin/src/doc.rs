@@ -37,6 +37,11 @@ impl Block {
             .map(|a| a.iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect())
             .unwrap_or_default()
     }
+    /// A list of numbers (a `Ty::Nums` field): its numbers in order, anything else in it skipped;
+    /// empty when the field is missing or not a list.
+    pub fn nums(&self, k: &str) -> Vec<f64> {
+        self.f.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default()
+    }
     /// Stable content hash (for reconcile: same id + different hash = changed).
     pub fn hash(&self) -> u64 {
         // children hash separately, so a changed child doesn't mark its whole section changed
@@ -105,7 +110,7 @@ pub struct Kind {
 }
 
 /// What `actions` holds, said once for every type that takes it.
-const ACTIONS_NOTE: &str = "list of {key, name, label?}: with this block focused, the key appends the event <board>.<name> carrying the block's id and a snapshot of it; a handler registered for that name does the work (margin help handlers). key: one character the pane doesn't use itself; label: what the hint row shows (default: name). A table's actions apply to each of its rows. A key the block's own list and a list behind it (its table's, the board's) give different names, or one name under different keys in different lists, is written and warned about on stderr (margin help dashboards)";
+pub(crate) const ACTIONS_NOTE: &str = "list of {key, name, label?}: with this block focused, the key appends the event <board>.<name> carrying the block's id and a snapshot of it; a handler registered for that name does the work (margin help handlers). key: one character the pane doesn't use itself; label: what the hint row shows (default: name). A table's actions apply to each of its rows. A key the block's own list and a list behind it (its table's, the board's) give different names, or one name under different keys in different lists, is written and warned about on stderr (margin help dashboards)";
 
 /// `after`, wherever a kind takes it (todo, tr): one field, one meaning.
 const LINKS_NOTE: &str = "the rows this one follows: an id or a list of ids of rows in the same list (a section's todos, a table's rows); the pane draws each link as a lane (margin help graphs); an id that names no such row is ignored";
@@ -228,13 +233,19 @@ pub fn slug(text: &str) -> String {
     out
 }
 
+/// A kind by name: margin's own first, then those a builder registered (kinds.rs).
 pub fn kind(name: &str) -> Option<&'static Kind> {
-    SCHEMA.iter().find(|k| k.name == name)
+    SCHEMA.iter().find(|k| k.name == name).or_else(|| crate::kinds::row(name))
 }
 
-/// Every kind this binary knows, in `margin schema`'s order.
+/// Every kind this binary knows, in `margin schema`'s order: margin's own, then the registered.
 pub fn kind_names() -> Vec<&'static str> {
-    SCHEMA.iter().map(|k| k.name).collect()
+    all_kinds().map(|k| k.name).collect()
+}
+
+/// Every kind's schema row, margin's own first.
+pub fn all_kinds() -> impl Iterator<Item = &'static Kind> {
+    SCHEMA.iter().chain(crate::kinds::rows())
 }
 
 fn lev(a: &str, b: &str) -> usize {
@@ -777,6 +788,8 @@ fn check_in(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Result<(
     if let Some(v) = b.f.get("actions") {
         parse_actions(v, &b.id, &crate::app::reserved_keys())?;
     }
+    // a builder's kind: its own checks, past the field types
+    crate::kinds::check(b)?;
     if b.kind == "question" {
         crate::entry::check(b)?;
         let opts = b.strs("options");
@@ -944,7 +957,7 @@ fn check_binding(b: &Block) -> Result<(), String> {
 fn pick(only: Option<&str>) -> Result<Vec<&'static Kind>, String> {
     match only {
         Some(n) => Ok(vec![kind(n).ok_or_else(|| format!("unknown type {n:?}{}", did_you_mean(n, kind_names())))?]),
-        None => Ok(SCHEMA.iter().collect()),
+        None => Ok(all_kinds().collect()),
     }
 }
 
@@ -990,7 +1003,9 @@ pub fn schema_text(only: Option<&str>) -> Result<String, String> {
     }
     for k in pick(only)? {
         let action = if k.action.is_empty() { String::new() } else { format!("; sulin: {}", k.action) };
-        out += &format!("{}: {}{}{action}\n{}", k.name, k.about, if k.children { "; holds children" } else { "" }, field_text(k.fields));
+        // a builder's kind says so: a stock margin reading the same board does not know it
+        let own = if crate::kinds::row(k.name).is_some() { "; this binary's own kind" } else { "" };
+        out += &format!("{}: {}{}{own}{action}\n{}", k.name, k.about, if k.children { "; holds children" } else { "" }, field_text(k.fields));
         // one kind asked for alone: the fields every kind takes are its too
         if only.is_some() {
             out += &field_text(COMMON_FIELDS);
@@ -1007,7 +1022,12 @@ pub fn schema_json(only: Option<&str>) -> Result<Value, String> {
     }
     let mut m = Map::new();
     for k in pick(only)? {
-        m.insert(k.name.into(), serde_json::json!({"about": k.about, "children": k.children, "action": k.action, "fields": field_json(k.fields)}));
+        let mut t = serde_json::json!({"about": k.about, "children": k.children, "action": k.action, "fields": field_json(k.fields)});
+        // a builder's kind (kinds.rs): a stock margin does not know it
+        if crate::kinds::row(k.name).is_some() {
+            t["custom"] = serde_json::json!(true);
+        }
+        m.insert(k.name.into(), t);
     }
     let mut out = serde_json::json!({"v": 1, "types": m, "common": field_json(COMMON_FIELDS)});
     if only.is_none() {
@@ -1569,6 +1589,15 @@ impl Doc {
                 // a kind this binary does not know: nothing here can check the field
                 let k = kind(&b.kind).ok_or_else(|| unknown_change(b))?;
                 check_field(k, field, value).map_err(|e| format!("{id}: {e}"))?;
+                // a builder's kind checks the block whole (kinds.rs `Kind::check`): as it would be
+                if crate::kinds::registered(&b.kind).is_some() {
+                    let mut next = b.clone();
+                    match value {
+                        Value::Null => next.f.remove(field),
+                        v => next.f.insert(field.clone(), v.clone()),
+                    };
+                    crate::kinds::check(&next)?;
+                }
                 // fields whose value is checked against the block's surroundings (a row's cells
                 // against its table's columns, a table's columns against its rows): check the
                 // block as it would be, before it changes

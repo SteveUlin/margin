@@ -22,3 +22,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # library; two-face adds bat's grammars (TOML and many more) to syntect's bundled ones
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy", "yaml-load"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+
+# a program of its own: it registers a kind (once per process) and starts itself again as a
+# margin binary that knows it (tests/kinds.rs says how)
+[[test]]
+name = "kinds"
+harness = false

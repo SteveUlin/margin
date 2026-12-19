@@ -1081,10 +1081,13 @@ impl Scene {
                     // (a table's own item is its header: its rows, `tr`, take the focus; a timeline's item is its chart: its spans take it)
                     // (a graph's item is its legend: its nodes take the focus)
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
-                    focusable: !matches!(
-                        b.kind.as_str(),
-                        "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter" | "graph"
-                    ) || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some()),
+                    // (a kind behind the trait answers for itself: kinds.rs `Kind::focusable`)
+                    focusable: crate::kinds::focusable(b).unwrap_or_else(|| {
+                        !matches!(
+                            b.kind.as_str(),
+                            "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter" | "graph"
+                        ) || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some())
+                    }),
                 });
                 // a table's rows in the order the reader sorted them (or the board declares)
                 match Some(b).filter(|b| b.kind == "table").and_then(|b| components::table_order(b, &view.sorts)) {
@@ -1705,10 +1708,10 @@ impl Scene {
                     // row below, which drops what the cut form does not (a row's detail)
                     let one_line = stale
                         && cx.focused != Some(b.id.as_str())
-                        && matches!(
+                        && crate::kinds::one_line_when_stale(&b.kind).unwrap_or(matches!(
                             b.kind.as_str(),
                             "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs" | "text" | "bullet" | "claim"
-                        );
+                        ));
                     if stale {
                         cx.m = Motion { on: false, ..cx.m };
                         cx.cut = one_line;

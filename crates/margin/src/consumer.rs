@@ -364,6 +364,7 @@ mod tests {
         "highlight",
         "pin",
         "watch",
+        "kinds",
     ];
 
     /// Core files that still name the adapter, with why. In an exempt file the word itself is
