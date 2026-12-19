@@ -1255,7 +1255,11 @@ mod tests {
         assert_eq!(st.load("plan").unwrap().find("ci").unwrap().s("text"), "mine");
         assert!(remove(&st, "plan", "ci", true).unwrap_err().starts_with("no watch \"ci\" on plan"));
         assert_eq!(Registry::load(&st.dir()).watches.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["run-1"]);
-        assert!(crate::doctor::check(&st, 30).iter().all(|f| !f.what.contains("watch")), "nothing left that doctor finds");
+        // the test hands its source in without registering it, which the doctor rightly names
+        assert!(
+            crate::doctor::check(&st, 30).iter().all(|f| !f.what.contains("watch") || f.what.contains("names source \"s\"")),
+            "nothing left that doctor finds"
+        );
         std::fs::remove_dir_all(&st.home).ok();
     }
 

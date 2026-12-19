@@ -366,6 +366,7 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
             fix: Fix::Note,
         });
     }
+    watch_problems(st, &mut out);
     // files margin no longer writes or reads
     old_feeds(st, &mut out);
     for d in &docs {
@@ -378,6 +379,77 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// What keeps watched rows from working, found before the rows fail one by one: a watch that
+/// names a source nobody provides (it breaks on every check and `watch ls` shows `every ?`), a
+/// registered source whose command is gone (every row on it breaks), and a daemon still running
+/// a build that has since been replaced (it does not know the new build's sources: a row on one
+/// breaks with "no source", ran 2026-12-19). The last is said only with nothing pinned; with a
+/// pin the daemon moves to it by itself.
+fn watch_problems(st: &Store, out: &mut Vec<Finding>) {
+    let note = |what: String| Finding { what, fix: Fix::Note };
+    if let Ok(srcs) = crate::source::Registry::load_strict(&st.home) {
+        let watches = crate::watched::Registry::load(&st.dir());
+        for w in &watches.watches {
+            if crate::builtins::get(&w.source).is_none() && srcs.get(&w.source).is_none() {
+                out.push(note(format!(
+                    "watch {}/{} names source {:?}, which is neither built in nor registered, so every check breaks: margin source add {} -- <cmd…>, or margin watch rm {} {}",
+                    w.board, w.id, w.source, w.source, w.board, w.id
+                )));
+            }
+        }
+        for s in &srcs.sources {
+            if crate::builtins::get(&s.name).is_some() {
+                out.push(note(format!(
+                    "source {} is registered under the name of a built-in source added since, and the built-in wins: rows naming {} run margin's own. margin source rm {} and register yours under another name",
+                    s.name, s.name, s.name
+                )));
+                continue;
+            }
+            if let Some(why) = command_missing(&s.cmd, &s.path) {
+                let users: Vec<String> = watches.watches.iter().filter(|w| w.source == s.name).map(|w| format!("{}/{}", w.board, w.id)).collect();
+                let on = if users.is_empty() { String::new() } else { format!(" ({} in this project: {})", users.len(), users.join(" ")) };
+                out.push(note(format!(
+                    "source {}: {why}, so every row on it breaks{on}: margin source rm {} and add it again with a command that exists",
+                    s.name, s.name
+                )));
+            }
+        }
+    }
+    if let Some(pid) = crate::daemon::running(st).filter(|p| *p != 0) {
+        if crate::pin::target(&st.home).is_none() && replaced_exe(pid) {
+            out.push(note(format!(
+                "the daemon (pid {pid}) runs a build of margin that has since been replaced, so it lacks what the new build added (a new built-in source breaks with \"no source\"): kill {pid} (a clean stop; watches stay live), and the next margin watch or handler command starts the new build. margin pin avoids this"
+            )));
+        }
+    }
+}
+
+/// Why a source's argv cannot start, or None when it can: a path that is not an executable
+/// file, or a bare name on none of the directories of the PATH it was registered with. A first
+/// word of `margin` is this store's own binary and always starts.
+pub fn command_missing(cmd: &[String], path: &str) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let first = cmd.first()?;
+    if first == "margin" {
+        return None;
+    }
+    let runnable = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false);
+    if first.contains('/') {
+        return (!runnable(std::path::Path::new(first))).then(|| format!("its command {first} is not an executable file"));
+    }
+    let env_path = std::env::var("PATH").unwrap_or_default();
+    let dirs = if path.is_empty() { env_path.as_str() } else { path };
+    let found = dirs.split(':').filter(|d| !d.is_empty()).any(|d| runnable(&std::path::Path::new(d).join(first)));
+    (!found).then(|| format!("its command {first} is on none of the PATH it was registered with"))
+}
+
+/// Does process `pid` run a file that was replaced since it started? The kernel marks the link
+/// `/proc/PID/exe` ` (deleted)` once the file is unlinked, which a rebuild does by writing a new
+/// file in its place.
+fn replaced_exe(pid: u32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().ends_with(" (deleted)")).unwrap_or(false)
 }
 
 /// The report, and with `fix` the cleanup. Safe at any time: it removes only what `check`
@@ -697,6 +769,75 @@ mod tests {
         assert_eq!(lines.len(), 1, "{report}");
         assert!(lines[0].contains("board odd: holds kinds this margin was not built with: burndown (bd bd2), gauge (g);"), "{report}");
         std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    /// A watch on a source nobody provides and a source whose command is gone break each check
+    /// in silence (`watch ls` says `every ?` and a backoff); the doctor names both with the fix.
+    #[test]
+    fn watches_on_a_missing_source_and_sources_whose_command_is_gone_are_said() {
+        let st = temp_store();
+        let watch = |id: &str, source: &str| {
+            serde_json::from_value::<crate::watched::Watch>(
+                json!({"board": "w", "id": id, "source": source, "added": "2026-12-19T00:00:00Z", "started": "2026-12-19T00:00:00Z"}),
+            )
+            .unwrap()
+        };
+        std::fs::create_dir_all(&st.home).unwrap();
+        let script = st.home.join("ok.sh");
+        std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let source = |name: &str, cmd: &str, path: &str| {
+            serde_json::from_value::<crate::source::Source>(json!({"name": name, "cmd": [cmd], "path": path})).unwrap()
+        };
+        crate::source::Registry {
+            sources: vec![
+                source("fine", script.to_str().unwrap(), ""),
+                source("onpath", "ok.sh", st.home.to_str().unwrap()),
+                source("gone", "/no/such/dir/x.sh", ""),
+                source("nowhere", "no-such-tool-xyz", "/no/such/dir"),
+                source("unit", script.to_str().unwrap(), ""),
+            ],
+        }
+        .save(&st.home)
+        .unwrap();
+        crate::watched::Registry { watches: vec![watch("a", "unit"), watch("b", "fine"), watch("c", "vanished"), watch("d", "gone")] }
+            .save(&st.dir())
+            .unwrap();
+        let report = run_text(&st, false);
+        assert!(report.contains("watch w/c names source \"vanished\"") && report.contains("margin watch rm w c"), "{report}");
+        assert!(!report.contains("w/a names") && !report.contains("w/b names") && !report.contains("w/d names"), "{report}");
+        assert!(
+            report.contains("source gone: its command /no/such/dir/x.sh is not an executable file") && report.contains("(1 in this project: w/d)"),
+            "{report}"
+        );
+        assert!(report.contains("source nowhere: its command no-such-tool-xyz is on none of the PATH"), "{report}");
+        assert!(report.contains("source unit is registered under the name of a built-in") && report.contains("margin source rm unit"), "{report}");
+        assert!(!report.contains("source fine") && !report.contains("source onpath"), "{report}");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(run_text(&st, false).contains("source fine: its command"), "a file that cannot be run is said too");
+        assert_eq!(command_missing(&["margin".into(), "source".into()], "/nowhere"), None, "margin is this store's own binary");
+        std::fs::remove_dir_all(&st.home).ok();
+    }
+
+    #[test]
+    fn a_process_running_a_replaced_file_is_seen() {
+        assert!(!replaced_exe(std::process::id()), "this test binary is still in place");
+        assert!(!replaced_exe(u32::MAX), "no such process");
+        // a copy of `sleep` that is removed while it runs, as a rebuild replaces margin
+        let dir = std::env::temp_dir().join(format!("margin-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sleep = std::process::Command::new("sh").args(["-c", "command -v sleep"]).output().unwrap();
+        let real = std::fs::canonicalize(String::from_utf8_lossy(&sleep.stdout).trim()).unwrap();
+        let copy = dir.join("sleep-copy");
+        std::fs::copy(&real, &copy).unwrap();
+        let mut child = std::process::Command::new(&copy).arg("5").spawn().unwrap();
+        assert!(!replaced_exe(child.id()), "in place");
+        std::fs::remove_file(&copy).unwrap();
+        assert!(replaced_exe(child.id()), "removed under it");
+        child.kill().ok();
+        child.wait().ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn run_text(st: &Store, fix: bool) -> String {
