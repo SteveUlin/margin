@@ -39,6 +39,9 @@ pub const BACKOFF_INTERVALS: f64 = 16.0;
 pub const BACKOFF_MAX: f64 = 3600.0;
 /// After a daemon start, an overdue watch is due within this long (or its interval, if shorter).
 pub const START_SPREAD: f64 = 10.0;
+/// A lifetime that ran out and could not be written as expired is tried again after this long,
+/// or at the next change of the registry.
+pub const EXPIRE_RETRY: f64 = 1.0;
 
 fn d_lifetime() -> Option<f64> {
     Some(LIFETIME)
@@ -642,6 +645,9 @@ impl Scheduler {
         // a watches.json that won't parse is not "every watch was removed": the last that parsed
         // stays in force, and the error is said once
         let (mut reg, mut rerr) = (Registry::default(), String::new());
+        // lifetimes that ran out and could not be written as expired (the lock or the registry
+        // failed): not tried again before this time, or before the registry changes
+        let mut held: HashMap<Key, f64> = HashMap::new();
         while !self.stop.stopped() {
             self.done.drain();
             while let Ok(f) = self.rx.try_recv() {
@@ -649,6 +655,9 @@ impl Scheduler {
             }
             match Registry::load_strict(&dir) {
                 Ok(r) => {
+                    if r != reg || !rerr.is_empty() {
+                        held.clear();
+                    }
                     reg = r;
                     rerr.clear();
                 }
@@ -659,16 +668,34 @@ impl Scheduler {
                 Err(_) => {}
             }
             let now = crate::util::epoch_now();
-            // a lifetime that ran out: expired, and looked at again from the registry it wrote
-            let gone: Vec<Watch> = reg.watches.iter().filter(|w| w.live() && w.ends().is_some_and(|e| e <= now)).cloned().collect();
-            if !gone.is_empty() {
-                for w in &gone {
-                    self.drop_entry(&(w.board.clone(), w.id.clone()));
-                    expire(&self.st, w);
+            // a lifetime that ran out: expired, and looked at again from the registry it wrote (one
+            // that could not be written waits: trying again at once spins while the cause stays)
+            let ended = |w: &Watch| w.ends().is_some_and(|e| e <= now);
+            let gone: Vec<Watch> = reg
+                .watches
+                .iter()
+                .filter(|w| w.live() && ended(w) && !held.get(&(w.board.clone(), w.id.clone())).is_some_and(|t| *t > now))
+                .cloned()
+                .collect();
+            let mut wrote = false;
+            for w in &gone {
+                let k = (w.board.clone(), w.id.clone());
+                self.drop_entry(&k);
+                match expire(&self.st, w) {
+                    Ok(()) => wrote = true,
+                    Err(e) => {
+                        if held.insert(k, now + EXPIRE_RETRY).is_none() {
+                            log(&self.st, w).line(&format!("its lifetime ran out and it could not be marked expired: {e}; trying again"));
+                        }
+                    }
                 }
+            }
+            if wrote {
                 continue;
             }
-            let live: HashMap<Key, &Watch> = reg.watches.iter().filter(|w| w.live()).map(|w| ((w.board.clone(), w.id.clone()), w)).collect();
+            // a watch whose lifetime ran out is never checked again, marked expired or not
+            let live: HashMap<Key, &Watch> =
+                reg.watches.iter().filter(|w| w.live() && !ended(w)).map(|w| ((w.board.clone(), w.id.clone()), w)).collect();
             // removed, paused, failed, expired: no more checks, and the one in flight is stopped
             let dropped: Vec<Key> = self.entries.keys().filter(|k| !live.contains_key(*k)).cloned().collect();
             for k in dropped {
@@ -710,6 +737,7 @@ impl Scheduler {
                 .filter(|e| e.running.is_none() && e.due > now)
                 .map(|e| e.due)
                 .chain(live.values().filter_map(|w| w.ends()))
+                .chain(held.values().copied().filter(|t| *t > now))
                 .min_by(|a, b| a.total_cmp(b));
             fw.wait(next.map(|t| Duration::try_from_secs_f64(t - now).unwrap_or(Duration::ZERO)));
         }
@@ -988,7 +1016,7 @@ fn give_up(st: &Store, w: &Watch, why: &str, prev: &str, iv: f64) {
 
 /// The lifetime (`--for`) ran out: the watch is `expired`, its row is left to grey with its age,
 /// and `watch.expired` is appended.
-fn expire(st: &Store, w: &Watch) {
+fn expire(st: &Store, w: &Watch) -> Result<(), String> {
     let s = read_status(st, &w.board, &w.id).filter(|s| s.started == w.started).unwrap_or_default();
     let v = json!({"source": w.source, "args": w.args, "state": s.state, "result": s.result, "for": w.lifetime});
     let edit = |r: &mut Registry| {
@@ -996,14 +1024,14 @@ fn expire(st: &Store, w: &Watch) {
             x.state = "expired".into();
         }
     };
-    if st.watch_commit(&w.board, &w.id, &w.started, None, edit, &[("watch.expired", v)]).is_ok() {
-        log(st, w).line(&format!(
-            "expired after {}: no more checks (margin watch resume {} {} starts it over)",
-            fmt_len(w.lifetime.unwrap_or(0.0)),
-            w.board,
-            w.id
-        ));
-    }
+    st.watch_commit(&w.board, &w.id, &w.started, None, edit, &[("watch.expired", v)])?;
+    log(st, w).line(&format!(
+        "expired after {}: no more checks (margin watch resume {} {} starts it over)",
+        fmt_len(w.lifetime.unwrap_or(0.0)),
+        w.board,
+        w.id
+    ));
+    Ok(())
 }
 
 #[cfg(test)]

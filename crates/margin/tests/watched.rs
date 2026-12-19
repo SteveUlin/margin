@@ -370,6 +370,40 @@ fn until_and_for_end_a_watch() {
     assert!(show(&t, "e")["stale_after"].is_string());
 }
 
+/// The CPU time a process used so far, in clock ticks (utime + stime, all its threads).
+fn cpu_ticks(pid: u64) -> u64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let v: Vec<u64> = stat.rsplit_once(')').unwrap().1.split_whitespace().skip(11).take(2).map(|x| x.parse().unwrap()).collect();
+    v[0] + v[1]
+}
+
+/// A lifetime that runs out while watches.json won't read cannot be written as `expired`: the
+/// scheduler tries again a second later or when the file changes, and does not spin (it did:
+/// a full core until the file read again, ran 2026-12-19). Once the file reads, it expires.
+#[test]
+fn an_expiry_that_cannot_be_written_does_not_spin() {
+    let t = Tmp::new("expire-spin");
+    new_board(&t);
+    let s = t.script("s.sh", r#"echo '{"state":"running","text":"t","result":"r"}'"#);
+    t.ok(&["source", "add", "s", "--every", "1m", "--", &s]);
+    t.ok(&["watch", "add", "plan", "e", "s", "--for", "2s"]);
+    let added = Instant::now();
+    wait_for("the first check", 20, || checks(&t, "e") >= 1);
+    let pid = t.json(&["daemon", "status", "--json"])["pid"].as_u64().unwrap();
+    let reg = t.home().join("p/watches.json");
+    let good = std::fs::read_to_string(&reg).unwrap();
+    std::fs::write(&reg, "{").unwrap();
+    wait_for("the lifetime to run out", 20, || added.elapsed() > Duration::from_millis(2500));
+    let (c0, w0) = (cpu_ticks(pid), Instant::now());
+    wait_for("a second and a half", 20, || w0.elapsed() > Duration::from_millis(1500));
+    let used = cpu_ticks(pid) - c0;
+    // 100 ticks a second: a spinning thread uses about 150 here, a waiting one a few
+    assert!(used < 50, "the daemon used {used} ticks in 1.5 s while the expiry could not be written");
+    std::fs::write(&reg, good).unwrap();
+    wait_for("e to expire once the file reads", 20, || listed(&t, "e").map(|w| w["state"] == "expired").unwrap_or(false));
+    assert_eq!(watch_events(&t, "e").iter().filter(|(k, _)| k == "watch.expired").count(), 1);
+}
+
 /// Five broken runs in a row: failed, the row says why, one `watch.failed`; resume polls again.
 /// A source that cannot tell (exit 11) any number of times is still live, with no failure.
 #[test]
