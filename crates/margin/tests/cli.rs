@@ -124,7 +124,6 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("ask", s(&["a", "q2", "Again?", "x", "y"]), "", true),
         ("claude propose", s(&["a", "t1", "tick", "done"]), "", true),
         ("diff", s(&["a", "d1", "--old", "/nonexistent-a", "--new", "/nonexistent-b"]), "", false),
-        ("image", s(&["a", "i1", "/nonexistent.png"]), "", false),
         ("show", s(&["a"]), "", true),
         ("ls", s(&[]), "", true),
         ("gc", s(&[]), "", true),
@@ -327,9 +326,7 @@ fn only_new_creates_and_every_write_refuses_a_missing_artifact() {
     assert!(ok && out.trim() == "plan rev 2", "{out}");
     let (ok, out) = run(&["apply", "plan"], r#"{"blocks":[]}"#);
     assert!(ok, "{out}");
-    let png = decoy.join("x.png");
     let want = "no board \"paln\" in project p: create it with margin new paln (did you mean \"plan\"?)";
-    let png_s = png.display().to_string();
     let walk: Vec<(Vec<&str>, &str)> = vec![
         (vec!["apply", "paln"], DOC),
         (vec!["apply", "paln"], r#"{"type":"todo","id":"t9","text":"nine"}"#),
@@ -345,7 +342,6 @@ fn only_new_creates_and_every_write_refuses_a_missing_artifact() {
         (vec!["hints", "paln", "k  key"], ""),
         (vec!["claude", "propose", "paln", "t1", "tick", "done"], ""),
         (vec!["diff", "paln", "d1", "--old", "/nonexistent-a", "--new", "/nonexistent-b"], ""),
-        (vec!["image", "paln", "i1", &png_s], ""),
         (vec!["toast", "paln", "hello"], ""),
     ];
     for (argv, stdin) in &walk {

@@ -17,7 +17,7 @@ in `v`.
 - **Not part of the contract**: the layout of files inside the store (`events.jsonl`,
   `doc.json`, `cursors/`, the registries: read them through the commands); the wording of
   `--help`, of messages on stderr and of non-JSON output; how the pane draws anything; the
-  timing constants; the `parked` commands in `margin --help`.
+  timing constants.
 
 ## No logic in a board
 

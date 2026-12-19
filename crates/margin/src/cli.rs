@@ -88,10 +88,6 @@ reference:
   margin help [<command>|<topic>]
   margin --version | version   the version, and the jj change the build was made from
 
-parked (not part of the documented set; may be removed):
-  margin image <board> <id> <png> [--alt A] [--rows N]                  a PNG in the pane
-  margin demo live [--speed X]                                          plays a turn into the demo board
-
 global, before or after the command: --home DIR  --project NAME  --by you|NAME
 margin <command> --help for each
 
@@ -165,7 +161,6 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\nmargin ask <board> <id> <question> [--lines N] [--placeholder P] [--parent P] [--why W]\n  no options: sulin types the answer into the card (enter or a click opens the field, enter sends,\n  esc leaves and keeps the draft). --lines N: a box of N rows that takes several lines: there enter starts\n  a line and alt-enter sends. Shift-enter sends too where the terminal is set to send alt-enter's bytes\n  for it (ESC CR; in Ghostty: keybind = shift+enter=text:\\x1b\\r); elsewhere it starts a line.\n  It arrives as the event `answer` with the text, and margin show prints it.\nmargin ask <board> <id> <title> --fields '[{\"key\":\"env\",\"kind\":\"choice\",\"options\":[\"staging\",\"prod\"]},{\"key\":\"note\"}]' [--submit Label]\n  a form, answered in one go: text, area, toggle, slider and choice fields (margin schema question);\n  its `answer` event carries an object of the values by key. Tab and shift-tab move between the\n  fields, enter moves to the next (in an area it starts a line and alt-enter moves on) and sends on\n  the button.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev", "--lines", "--placeholder", "--fields", "--submit"], max_pos: None },
     Cmd { name: "propose", help: "margin claude propose <board> <id> <verb> [value] [--why W] [--base-rev N]\n  offer a change to one of the person's decisions: tick done|todo|skipped|next, pick <opt>, strike,\n  approve, reject. It shows on the component; their accept applies it as their decision\n", flags: &["--why", "--base-rev"], max_pos: Some(4) },
     Cmd { name: "diff", help: "margin diff <board> <id> --old A --new B [--parent P] [--path LABEL]\nmargin diff <board> <id> --rev R [--to R2] <file> [--parent P]      jj revisions\n  one file's change as a structural diff block the user approves, rejects or asks about;\n  replaces <id> in place if it exists. --path is the label in the header (default: the new\n  file's path). Narrow panes show one column with - and +, panes of 100 cells or more the two\n  files side by side; the focused block wraps its long lines and shows every row.\n    margin diff plan d1 --old before/retry.cc --new src/retry.cc --path src/retry.cc\n    margin diff plan d1 --rev @- src/retry.cc\n  margin runs difftastic for it and does not include it: $MARGIN_DIFFT, else difft on PATH,\n  else the config key difft, else the path a nix build compiled in. margin help diffs\n", flags: &["--old", "--new", "--parent", "--path", "--rev", "--to", "--base-rev"], max_pos: Some(3) },
-    Cmd { name: "image", help: "margin image <board> <id> <png> [--alt A] [--parent P] [--rows N] [--base-rev N]\n  a PNG in the pane (kitty graphics, else half-blocks); the document stores the file's path\n  not part of the documented set; may be removed\n", flags: &["--alt", "--parent", "--rows", "--base-rev"], max_pos: Some(3) },
     Cmd { name: "show", help: "margin show <board> [--json]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\nmargin show <board> <id> [--json]\n  one block as JSON: {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json"], max_pos: Some(2) },
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
@@ -198,7 +193,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "handle", help: "margin handle open\n  a ready-made handler command: reads events on stdin (one JSON object per line) and opens each\n  event's value.target: a URL with the configured opener (config key opener; default xdg-open, or\n  `opener` over ssh), an mg: token by applying it, mg:open/<board> by showing that board.\n  With $MARGIN_DRY_OPEN=FILE it appends each target to FILE and opens nothing. A target that fails\n  to open is reported on stderr and the run still exits 0 (a retry would open the others twice)\n  The pane never opens anything itself: enter, or a double click on a table row (one click on a\n  link or status row), appends the event <board>.open for a row with a target, and this is the handler for it. Register it once per project:\n    margin handler add open --on '*.open' -- margin handle open\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "data", help: DATA_HELP, flags: &["--cap", "--file", "--owner", "--expect-every", "--as", "--last", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
-    Cmd { name: "demo", help: "margin demo [live [--speed X]]\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\nmargin demo live [--speed X]\n  plays a turn into the demo board: steps tick, a card resolves\n  live: not part of the documented set; may be removed\n", flags: &["--speed"], max_pos: Some(1) },
+    Cmd { name: "demo", help: "margin demo\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\n", flags: &[], max_pos: Some(0) },
     Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\nmargin claude init --undo [--claude-dir DIR] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n  --undo        remove what init wrote, and nothing else: margin's hook entries leave\n                <claude-dir>/settings.json (every other hook and key stays; the file as it was\n                is kept as settings.json.undo.bak) and <claude-dir>/skills/margin/SKILL.md goes,\n                with its directory when that is then empty. margin's own config stays\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run", "--undo"], max_pos: Some(0) },
     Cmd { name: "example", help: "margin example\n  list the bundled example dashboards\nmargin example <name> [--script | --data | --tool]\n  print one: the board (a whole document: margin example reviews | margin new reviews), with\n  the steps to make it live on stderr; --script: the source that keeps it current (margin source add\n  registers it, its watches run it); --data: a sample of the data that source reads. margin help dashboards explains the parts\n", flags: &["--script", "--data", "--tool"], max_pos: Some(1) },
     Cmd { name: "version", help: "margin --version\nmargin version\n  print the crate version and the change this build was made from: margin 0.1.0 (smssknpp 95164da2).\n  The ids are the jj change and commit of the tree it was built from; +changes after them means that\n  tree had edits on top; unknown: the build had no repository to ask\n", flags: &[], max_pos: Some(0) },
@@ -1306,25 +1301,6 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             };
             patch(&st, art, ops, a)?;
         }
-        "image" => {
-            let st = store(a);
-            let (art, id, png) = (a.pos(0, "board")?, a.pos(1, "id")?, a.pos(2, "png")?);
-            if !st.exists(art) {
-                return Err(st.missing(art));
-            }
-            let path = std::fs::canonicalize(png).map_err(|e| format!("{png}: {e}"))?;
-            vellum::image::Image::load_png(&path)?;
-            let mut f = serde_json::Map::new();
-            f.insert("path".into(), json!(path.to_string_lossy()));
-            if let Some(alt) = a.get("--alt") {
-                f.insert("alt".into(), json!(alt));
-            }
-            if let Some(r) = a.get("--rows") {
-                f.insert("rows".into(), json_or_str(r));
-            }
-            let block = Block { kind: "image".into(), id: id.into(), children: vec![], f };
-            patch(&st, art, vec![Op::Add { parent: a.get("--parent").map(String::from), block, before: None, after: None }], a)?;
-        }
         "show" => {
             let st = store(a);
             let art = a.pos(0, "board")?;
@@ -1785,17 +1761,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "demo" => {
             let st = store(a);
-            match a.pos.first().map(|s| s.as_str()) {
-                Some("live") => {
-                    let speed = a.get("--speed").and_then(|s| s.parse().ok()).unwrap_or(1.0);
-                    demo::live(&st, speed);
-                }
-                _ => {
-                    let rev = demo::setup(&st)?;
-                    println!("plan rev {rev} in project {} (the demo's own board: run again, it resets it)", st.project);
-                    println!("next: margin open plan    (in Zellij a split; elsewhere it prints the view command)");
-                }
-            }
+            let rev = demo::setup(&st)?;
+            println!("plan rev {rev} in project {} (the demo's own board: run again, it resets it)", st.project);
+            println!("next: margin open plan    (in Zellij a split; elsewhere it prints the view command)");
         }
         "skill" => print!("{}", claude::skill()),
         "unread" => {
@@ -3699,7 +3667,6 @@ mod tests {
             ("hints", vec!["paln", "k  key"]),
             ("propose", vec!["paln", "t1", "tick", "done"]),
             ("diff", vec!["paln", "d1", "--old", "/nonexistent-a", "--new", "/nonexistent-b"]),
-            ("image", vec!["paln", "i1", "/nonexistent.png"]),
             ("toast", vec!["paln", "hello"]),
             ("show", vec!["paln"]),
             ("link", vec!["paln", "--session", "s"]),
@@ -3935,21 +3902,21 @@ mod tests {
         }
     }
 
-    /// The parked commands keep an accurate help, each marked, and `margin --help` lists them
-    /// apart from the documented set.
+    /// The parked commands are gone: `margin image` and `margin demo live` are refused, and the
+    /// help lists neither. The image kind stays, written like any other block.
     #[test]
-    fn parked_commands_are_marked_in_their_help() {
-        let mark = "not part of the documented set; may be removed";
-        for name in ["image", "demo"] {
-            let c = CMDS.iter().find(|c| c.name == name).unwrap();
-            assert!(c.help.contains(mark), "margin {name} --help");
-        }
-        let lines: Vec<&str> = HELP.lines().collect();
-        let at = lines.iter().position(|l| *l == format!("parked ({mark}):")).expect("a parked heading");
-        for (i, cmd) in ["margin image ", "margin demo live "].iter().enumerate() {
-            assert!(lines[at + 1 + i].trim_start().starts_with(cmd), "{}", lines[at + 1 + i]);
-            assert_eq!(lines.iter().filter(|l| l.contains(cmd.trim_end())).count(), 1, "{cmd} is listed once, under parked");
-        }
+    fn the_parked_commands_are_gone_and_the_image_kind_stays() {
+        assert!(CMDS.iter().all(|c| c.name != "image") && !HELP.contains("parked") && !HELP.contains("margin image"), "{HELP}");
+        let demo = CMDS.iter().find(|c| c.name == "demo").unwrap();
+        assert!(!demo.help.contains("live") && demo.max_pos == Some(0), "{}", demo.help);
+        let (st, f) = tmp_store("parked");
+        assert!(check_args("demo", &args(&["live"]), demo.flags, demo.max_pos).is_err() && go("image", &["pics", "i1", "/x.png"], &f).is_err());
+        mk("pics", &f);
+        go("add", &["pics", "-", "image", "i1", "path=/nonexistent.png", "alt=a graph"], &f).unwrap();
+        let d = st.load("pics").unwrap();
+        let b = d.find("i1").unwrap();
+        assert_eq!((b.kind.as_str(), b.s("alt")), ("image", "a graph"));
+        let _ = std::fs::remove_dir_all(&f[1]);
     }
 
     /// `margin rm <art>`: a preview and a refusal without --yes; with it the artifact is archived

@@ -1,19 +1,15 @@
 //! `margin demo`: a v0 artifact with every component (plan steps, checks, question cards,
-//! assumptions, decided rows, a diff block and an image), and `margin demo live`, which plays a
-//! Claude turn against it so every animation shows: a step completes and the progress bar
-//! springs, a step slides in, a check finishes, a reorder glides, a suggestion lands on a card.
+//! assumptions, decided rows, a diff block and an image).
 //!
 //! The questions teach the current model: a question has no default and nothing is lit until
 //! sulin picks. Claude may mark the answer it recommends with `suggest` (a robot after that
 //! answer), and every card carries a "talk about this" button.
 
-use crate::doc::{Block, Doc, Op};
+use crate::doc::{Block, Doc};
 use crate::store::Store;
 use crate::util::{epoch_now, rfc3339};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::PathBuf;
-use std::thread::sleep;
-use std::time::Duration;
 
 /// The demo's files: `$MARGIN_ASSETS`, else the installed copy a nix build compiled in
 /// (`MARGIN_ASSETS_BUILTIN`, set in flake.nix: a binary that `margin pin` copied out from behind
@@ -25,10 +21,6 @@ pub fn assets() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| option_env!("MARGIN_ASSETS_BUILTIN").map(PathBuf::from).filter(|p| p.is_dir()))
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/demo"))
-}
-
-fn block(v: Value) -> Block {
-    serde_json::from_value(v).expect("demo block")
 }
 
 pub fn doc() -> Result<Doc, String> {
@@ -126,73 +118,6 @@ pub fn setup(st: &Store) -> Result<u64, String> {
     let _ = std::fs::remove_file(st.state_path("plan"));
     let _ = std::fs::remove_dir_all(st.art("plan").join("view"));
     st.put(doc()?, None)
-}
-
-fn step(st: &Store, ops: Vec<Op>, pause: f64, label: &str) {
-    match st.patch("plan", &ops, None) {
-        Ok(rev) => eprintln!("rev {rev}: {label}"),
-        Err(e) => eprintln!("{label}: {e}"),
-    }
-    sleep(Duration::from_secs_f64(pause));
-}
-
-fn set(id: &str, f: &str, v: Value) -> Op {
-    Op::Set { id: id.into(), field: f.into(), value: v }
-}
-
-/// Play one Claude turn against the demo plan. `speed` divides every pause.
-pub fn live(st: &Store, speed: f64) {
-    let p = |s: f64| s / speed.max(0.1);
-    sleep(Duration::from_secs_f64(p(2.0)));
-    step(st, vec![set("c1", "result", json!("15/20")), set("c1", "spark", json!([2, 3, 2, 4, 5, 4, 6, 7, 6, 8, 9, 8, 9]))], p(2.0), "checks climb");
-    step(st, vec![set("t3", "status", json!("done")), set("t4", "status", json!("doing"))], p(3.0), "step 3 done: progress springs");
-    step(
-        st,
-        vec![Op::Add {
-            parent: Some("steps".into()),
-            block: block(json!({"type": "todo", "id": "t5", "text": "Regression test: seeded runs", "note": "new"})),
-            before: None,
-            after: Some("t4".into()),
-        }],
-        p(3.0),
-        "a step slides in",
-    );
-    step(st, vec![set("c1", "state", json!("pass")), set("c1", "result", json!("20/20"))], p(2.5), "check passes");
-    step(st, vec![Op::Move { id: "t5".into(), before: Some("t4".into()), after: None, parent: None }], p(3.0), "reorder glides");
-    step(
-        st,
-        vec![Op::Add {
-            parent: Some("assume".into()),
-            block: block(json!({"type": "claim", "id": "A3", "text": "One chat per tab"})),
-            before: None,
-            after: None,
-        }],
-        p(3.0),
-        "new assumption",
-    );
-    step(
-        st,
-        vec![set("Q2", "suggest", json!("30d")), set("Q2", "why", json!("a month covers a review cycle; older ones are noise"))],
-        p(3.0),
-        "a suggestion lands: a robot on 30d, nothing picked",
-    );
-    step(
-        st,
-        vec![
-            set("t4", "status", json!("done")),
-            set("t5", "status", json!("done")),
-            Op::Add {
-                parent: Some("decided".into()),
-                block: block(
-                    json!({"type": "decided", "id": "D3", "text": "Keep the seeded regression test in the suite", "by": "claude", "at": crate::util::now_rfc3339()}),
-                ),
-                before: Some("D1".into()),
-                after: None,
-            },
-        ],
-        p(2.0),
-        "all steps done",
-    );
 }
 
 #[cfg(test)]

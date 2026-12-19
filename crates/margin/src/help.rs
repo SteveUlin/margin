@@ -439,9 +439,10 @@ mod tests {
         assert!(SKILL.contains("- `diagrams`:") && !SKILL.contains("64 cells"), "the skill points at the topic and names no width cap");
     }
 
-    /// The parked components (image, `demo live`) are not taught: the skill and the topics leave
-    /// them out. Their schema entries stay, each marked. The diff block and the links between
-    /// rows (`after`) are documented: each has its topic.
+    /// The parked image kind is not taught, nor the commands deleted with it (`margin image`,
+    /// `margin demo live`): the skill and the topics leave them out. The kind's schema entry
+    /// stays, marked. The diff block and the links between rows (`after`) are documented: each
+    /// has its topic.
     #[test]
     fn parked_components_are_not_taught() {
         assert!(topic("diffs").is_some() && topic("images").is_none(), "the diff block is documented again; images stay parked");

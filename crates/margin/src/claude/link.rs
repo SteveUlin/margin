@@ -176,7 +176,7 @@ pub fn is_pane_write(tool: &str, input: &serde_json::Value) -> bool {
         return false;
     }
     let cmd = input["command"].as_str().unwrap_or("");
-    const VERBS: &[&str] = &["set", "add", "rm", "move", "apply", "ask", "diff", "image", "title", "link", "open"];
+    const VERBS: &[&str] = &["set", "add", "rm", "move", "apply", "ask", "diff", "title", "link", "open"];
     cmd.split([';', '&', '|', '\n', '(']).map(|part| part.split_whitespace().collect::<Vec<_>>()).any(|w| {
         // the binary by name or path, or a shell variable holding it (`M=…/margin; $M set …`)
         let bin = |t: &str| t.rsplit('/').next() == Some("margin") || (t.starts_with('$') && cmd.contains("margin"));
