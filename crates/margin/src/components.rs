@@ -72,7 +72,11 @@ icons! {
     MOON = "\u{f186}" => "☾",
     TERM = "\u{f120}" => "❯",
     SKIP = "\u{f05e}" => "⊘",
-    UP = "\u{f062}" => "↑",
+    /// A blocked step waits, it has not failed: the circle family's pause, never the cross a
+    /// failed check is drawn with.
+    WAITS = "\u{f28b}" => "‖",
+    /// The next step, in the circle family the other step statuses are drawn in.
+    NEXT = "\u{f0a9}" => "→",
     /// The up chevron of DOWN and RIGHT's family: a folded head.
     CHEVRON_UP = "\u{f077}" => "▲",
 }
@@ -416,7 +420,7 @@ pub fn status_color(p: &Palette, st: &str) -> Rgb {
     match st {
         "done" => p.green,
         "doing" => p.yellow,
-        "blocked" => p.red,
+        "blocked" => p.orange,
         "skipped" => p.grey1,
         "next" => p.purple,
         // open: the lighter grey, so a line fading to or from it stays visible
@@ -1888,9 +1892,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     tick = Some(0.1);
                     (parts::spinner(cx.now, cx.m).to_string(), p.yellow)
                 }
-                "blocked" => (icon::BLOCKED.to_string(), p.red),
+                "blocked" => (icon::WAITS.to_string(), p.orange),
                 "skipped" => (icon::SKIP.to_string(), p.grey1),
-                "next" => (icon::UP.to_string(), p.purple),
+                "next" => (icon::NEXT.to_string(), p.purple),
                 _ => (icon::TODO.to_string(), status_color(p, "todo")),
             };
             // a step resting on a struck claim is stale: red, whatever its status says
@@ -5142,6 +5146,36 @@ mod dash_tests {
         assert!(line("ingest").contains('✗') && line("step").contains('✓') && line("waits").contains('!'), "{text}");
     }
 
+    /// Every step status is drawn in one circle family, and only a failure is red: blocked is
+    /// an orange pause-circle (it waits, it has not failed), next a purple arrow-circle, beside
+    /// the green check, the open circle and the grey skip.
+    #[test]
+    fn step_statuses_are_one_circle_family_and_blocked_is_not_red() {
+        let p = &EVERFOREST;
+        let d = doc(
+            1,
+            json!([
+            {"type": "todo", "id": "a", "text": "done one", "status": "done"},
+            {"type": "todo", "id": "b", "text": "blocked one", "status": "blocked"},
+            {"type": "todo", "id": "c", "text": "next one", "status": "next"},
+            {"type": "todo", "id": "e", "text": "skipped one", "status": "skipped"},
+            {"type": "todo", "id": "f", "text": "open one"}]),
+        );
+        let (text, dr) = render_at(&d, 46, false, 0.0);
+        let mark = |id: &str| {
+            let g = dr[id].grid.as_ref().unwrap();
+            let l: Vec<char> = g.to_text().lines().next().unwrap().chars().collect();
+            let x = l.iter().position(|c| *c != ' ').unwrap();
+            (l[x].to_string(), g.get(x as u16, 0).unwrap().style.fg)
+        };
+        assert_eq!(mark("a"), (icon::DONE.to_string(), Some(p.green)), "{text}");
+        assert_eq!(mark("b"), (icon::WAITS.to_string(), Some(p.orange)), "{text}");
+        assert_eq!(mark("c"), (icon::NEXT.to_string(), Some(p.purple)), "{text}");
+        assert_eq!(mark("e"), (icon::SKIP.to_string(), Some(p.grey1)), "{text}");
+        assert_eq!(mark("f").0, icon::TODO.to_string(), "{text}");
+        assert_eq!(status_color(p, "blocked"), p.orange);
+    }
+
     /// A line item's state mark is followed by a plain blank, never a `widgets::SYMBOL_SPACE` or
     /// text: the blank is what lets a terminal draw the mark two cells wide, its large form
     /// (ran 2026-12-16 in Ghostty 1.4.1-dev, bare and under Zellij 0.46.1: the circle check is 17 px
@@ -5168,7 +5202,7 @@ mod dash_tests {
                     {"type": "tr", "id": "x", "cells": {"st": "done", "n": "alpha backup"}},
                     {"type": "tr", "id": "y", "cells": {"st": "fail", "n": "alpha mailer"}}]}]}]),
         );
-        let marks = [icon::DONE, icon::BLOCKED, icon::SKIP, icon::UP, icon::TODO, icon::BULB];
+        let marks = [icon::DONE, icon::BLOCKED, icon::WAITS, icon::SKIP, icon::NEXT, icon::TODO, icon::BULB];
         for w in [60u16, 30] {
             let (raw, _) = render_at(&d, w, false, 0.0);
             let mut seen = 0;
