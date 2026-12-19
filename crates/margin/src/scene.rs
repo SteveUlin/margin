@@ -1679,7 +1679,10 @@ impl Scene {
                     // row below, which drops what the cut form does not (a row's detail)
                     let one_line = stale
                         && cx.focused != Some(b.id.as_str())
-                        && matches!(b.kind.as_str(), "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs");
+                        && matches!(
+                            b.kind.as_str(),
+                            "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs" | "text" | "bullet" | "claim"
+                        );
                     if stale {
                         cx.m = Motion { on: false, ..cx.m };
                         cx.cut = one_line;
@@ -6860,6 +6863,29 @@ mod tests {
         let (y, _) = row_of(&t, "f Stale todo");
         let rest: String = t.lines().skip(y).take(3).collect::<Vec<_>>().join("\n");
         assert!(rest.contains("surely") && rest.contains("note here") && !rest.contains('…'), "{t}");
+    }
+
+    /// A stale paragraph, bullet or claim is cut to one line as a stale row is: its text ends in
+    /// `…` before the age note and nothing of it draws on the next row. (Review 2026-12-18,
+    /// finding 11: they kept their full height, four rows for a paragraph.)
+    #[test]
+    fn a_stale_text_bullet_or_claim_is_one_line_ending_in_an_ellipsis() {
+        let long = "words that run on well past the width of one row so the block wraps tail";
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "text", "id": "p", "text": format!("Paragraph {long}"), "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+            {"type": "bullet", "id": "u", "text": format!("Bullet {long}"), "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+            {"type": "claim", "id": "c", "text": format!("Claim {long}"), "as_of": "2026-12-01T09:00:00Z", "stale_after": "5m"},
+            {"type": "text", "id": "f", "text": "the end"}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text();
+        for what in ["Paragraph", "Bullet", "Claim"] {
+            let (y, row) = row_of(&t, what);
+            assert_eq!(last_before_note(&row), '…', "{what}: one row ending in …:\n{t}");
+            let next = t.lines().nth(y + 1).unwrap_or("");
+            assert!(!next.contains("tail") && !next.contains("row so"), "{what}: one row only:\n{t}");
+        }
+        assert!(!t.contains("tail"), "{t}");
     }
 
     /// A stale spinner is still (motion off for it) and asks for no frames of its own: only its

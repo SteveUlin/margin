@@ -1632,7 +1632,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let (par, prev) = family(cx, b);
             let gap = prose_gap(par, prev, b).unwrap_or(0);
             let x = ind + 2 * q;
-            let lines = wrap_runs(&markup(b.s("text")), w.saturating_sub(x + 1) as usize);
+            let lines = text_lines(cx, &markup(b.s("text")), w.saturating_sub(x + 1) as usize);
             let url = target_rows(cx, b, x, w);
             let mut g = Grid::new(w, gap + (lines.len() + url.len()) as u16);
             let a = g.area();
@@ -1762,7 +1762,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let gc = if task == Some("open") { p.grey1 } else { gc };
             let gc = tone(p, b.s("tone"), gc);
             let tc = if b.s("tone").is_empty() { tc } else { gc };
-            let lines = wrap_runs(&markup(text), w.saturating_sub(tx + 1) as usize);
+            let lines = text_lines(cx, &markup(text), w.saturating_sub(tx + 1) as usize);
             let url = target_rows(cx, b, tx, w);
             let mut g = Grid::new(w, (lines.len() + url.len()) as u16 + gap);
             let a = g.area();
@@ -2783,7 +2783,7 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     // the text wraps under itself, clear of the control on the right, with `**bold**` and `code`
     let x = ind + TX + id_column(cx, &b.id, &["claim"], false);
     let room = w.saturating_sub(x + 2 + right_w) as usize;
-    let lines = wrap_runs(&markup(b.s("text")), room.max(1));
+    let lines = text_lines(cx, &markup(b.s("text")), room.max(1));
     let rows = (lines.len() as u16).max(1);
     let mut g = Grid::new(w, rows + reason.is_some() as u16 + ack.is_some() as u16);
     let a = g.area();

@@ -6,6 +6,12 @@
       {"type": "todo", "id": "s1", "text": "Re-shoot the gallery pages after the width solver lands, then compare every board picture against its golden and list what moved", "note": "after s0", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"},
       {"type": "todo", "id": "s2", "text": "Re-shoot the gallery pages after the width solver lands, then compare every board picture against its golden and list what moved", "note": "after s0"},
       {"type": "decided", "id": "d1", "text": "Cut a stale row to one line and end its text in an ellipsis, so a cut row reads apart from a short one on every board", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"}
+    ]},
+    {"type": "section", "id": "notes", "title": "notes", "children": [
+      {"type": "text", "id": "n1", "text": "The width solver gives every column its natural width first, then takes cells back from the widest until the table fits the pane", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"},
+      {"type": "bullet", "id": "n2", "text": "A table at eighteen columns keeps its id column whole and cuts its title column with an ellipsis", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"},
+      {"type": "claim", "id": "n3", "text": "Nobody reads a pane narrower than forty columns as a list, so glance mode draws only the head", "as_of": "2026-12-01T09:00:00Z", "stale_after": "10m"},
+      {"type": "text", "id": "n4", "text": "A fresh paragraph keeps the section open and wraps in full, as the stale ones above would"}
     ]}
   ]
 }
