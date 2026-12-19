@@ -181,7 +181,7 @@ fn old_feeds(st: &Store, out: &mut Vec<Finding>) {
             None => String::new(),
         };
         let paused = if f["paused"].as_bool().unwrap_or(false) { ", paused" } else { "" };
-        out.push(Finding { what: format!("old feed {name} ({was}{paused}) is no longer run (margin has no timer, file watch or stream runner); {owned}. What replaces it:\n{now}{health}"), fix: Fix::Note });
+        out.push(Finding { what: format!("old feed {name} ({was}{paused}) is no longer run (margin runs no handler on a timer, a file watch or a stream; the daemon schedules only watched rows); {owned}. What replaces it:\n{now}{health}"), fix: Fix::Note });
     }
     let n = files.len();
     out.push(Finding {
@@ -586,7 +586,7 @@ mod tests {
         .unwrap();
         let report = run_text(&st, false);
         for must in [
-            "note  old feed jj (watch .jj/repo/op_heads, paused) is no longer run (margin has no timer, file watch or stream runner); the ids jj and jj-… in showcase are no longer owned by anyone",
+            "note  old feed jj (watch .jj/repo/op_heads, paused) is no longer run (margin runs no handler on a timer, a file watch or a stream; the daemon schedules only watched rows); the ids jj and jj-… in showcase are no longer owned by anyone",
             "the ids jj and jj-… in showcase are no longer owned by anyone",
             "    cd /work/repo && margin handler add jj --on jj.refresh --board showcase --owns jj -- /opt/providers/jj --limit '5 6'",
             "inotifywait -qm -e close_write,move,create,delete .jj/repo/op_heads | while read -r _; do margin --project proj emit jj.refresh; done",
