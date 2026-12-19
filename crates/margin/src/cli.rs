@@ -83,6 +83,7 @@ panes and screen (host: zellij or plain; config key host):
 reference:
   margin example [<name> [--script|--data]]   complete dashboards to copy from: board, fetch script, sample data
   margin help [<command>|<topic>]
+  margin --version | version   the version, and the jj change the build was made from
 
 parked (not part of the documented set; may be removed):
   margin image <board> <id> <png> [--alt A] [--rows N]                  a PNG in the pane
@@ -196,6 +197,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "demo", help: "margin demo [live [--speed X]]\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\nmargin demo live [--speed X]\n  plays a turn into the demo board: steps tick, a card resolves\n  live: not part of the documented set; may be removed\n", flags: &["--speed"], max_pos: Some(1) },
     Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\nmargin claude init --undo [--claude-dir DIR] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n  --undo        remove what init wrote, and nothing else: margin's hook entries leave\n                <claude-dir>/settings.json (every other hook and key stays; the file as it was\n                is kept as settings.json.undo.bak) and <claude-dir>/skills/margin/SKILL.md goes,\n                with its directory when that is then empty. margin's own config stays\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run", "--undo"], max_pos: Some(0) },
     Cmd { name: "example", help: "margin example\n  list the bundled example dashboards\nmargin example <name> [--script | --data | --tool]\n  print one: the board (a whole document: margin example reviews | margin new reviews), with\n  the steps to make it live on stderr; --script: the script that fetches its rows (a handler runs it); --data: a sample\n  of the data that script reads. margin help dashboards explains the parts\n", flags: &["--script", "--data", "--tool"], max_pos: Some(1) },
+    Cmd { name: "version", help: "margin --version\nmargin version\n  print the crate version and the change this build was made from: margin 0.1.0 (smssknpp 95164da2).\n  The ids are the jj change and commit of the tree it was built from; +changes after them means that\n  tree had edits on top; unknown: the build had no repository to ask\n", flags: &[], max_pos: Some(0) },
     Cmd { name: "skill", help: "margin claude skill\n  print the skill Claude loads, rendered with the configured user_name and this binary's path\n  (margin claude init installs it; margin help <topic> has the reference it points to)\n", flags: &[], max_pos: Some(0) },
 ];
 
@@ -844,6 +846,12 @@ fn apply_cmd(st: &Store, art: &str, input: &str, a: &Args, whole: bool, mode: Wh
 /// Take the global flags written before the subcommand (`margin --home DIR apply …`) off the
 /// front: what is left starts with the command, and the flags are handed back to be read with
 /// the ones written after it. A global flag with no value there is an error.
+/// What `margin --version` prints: the crate version and the change the build was made from
+/// (`build.rs` finds it). The first line; a build that adds more says them on the lines after.
+pub(crate) fn version_text() -> String {
+    format!("margin {} ({})", env!("CARGO_PKG_VERSION"), env!("MARGIN_BUILD_REV_STR"))
+}
+
 fn leading_globals(argv: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut globals = Vec::new();
     let mut i = 0;
@@ -907,7 +915,8 @@ pub(crate) fn main() {
         print!("{}", overview());
         return;
     }
-    let cmd = argv[0].clone();
+    // `--version` is the command `version` spelled as the convention has it
+    let cmd = if argv[0] == "--version" { "version".to_string() } else { argv[0].clone() };
     if cmd == "help" || cmd == "-h" || cmd == "--help" {
         // `margin help <cmd>`, `margin help <topic>`
         match argv.get(1).map(String::as_str) {
@@ -1759,6 +1768,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 }
             }
         }
+        "version" => println!("{}", version_text()),
         "example" => {
             // `--script`/`--data` are switches; written before the name they swallow it as a value
             let script = a.has("--script");
@@ -3266,6 +3276,15 @@ fn set_doc_field(st: &Store, art: &str, change: impl Fn(&mut Doc) -> bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The first line of `margin --version`: the name, the crate's version, then the build's ids in
+    /// parentheses. Which ids it holds depends on where the build ran, so nothing here checks them.
+    #[test]
+    fn version_text_names_the_crate_version_and_a_build() {
+        let v = version_text();
+        let first = v.lines().next().unwrap();
+        assert!(first.starts_with(&format!("margin {} (", env!("CARGO_PKG_VERSION"))), "{first}");
+        assert!(first.ends_with(')') && first.len() > first.find('(').unwrap() + 2, "{first}");
+    }
 
     fn args(v: &[&str]) -> Args {
         Args::parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())

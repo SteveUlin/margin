@@ -90,6 +90,8 @@
             filter = path: type: !(pkgs.lib.hasInfix "/target" path);
           };
           cargoLock.lockFile = ./Cargo.lock;
+          # `margin --version` (build.rs): the sandbox has no repository to ask
+          MARGIN_BUILD_REV = self.shortRev or self.dirtyShortRev or "unknown";
           nativeBuildInputs = [ pkgs.makeWrapper ];
           MARGIN_DIFFT_BUILTIN = "${pkgs.difftastic}/bin/difft";
           MARGIN_ASSETS_BUILTIN = "${placeholder "out"}/share/margin/assets/demo";

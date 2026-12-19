@@ -176,6 +176,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("pin", s(&["--show"]), "", true),
         ("claude init", s(&["--dry-run", "--claude-dir", &claude_dir]), "", true),
         ("example", s(&[]), "", true),
+        ("version", s(&[]), "", true),
         ("claude skill", s(&[]), "", true),
         ("rm", s(&["b", "--yes"]), "", true),
     ];
@@ -2025,4 +2026,16 @@ fn a_plain_dashboard_draws_nothing_of_claude() {
     assert!(linked.contains("Claude is current") && linked.contains("Build the release binary"), "{linked}");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
+}
+
+/// `margin --version` and `margin version` print the same line and exit 0; the ids in it depend
+/// on where the build ran, so only its shape is held.
+#[test]
+fn version_is_printed_by_both_spellings() {
+    let (decoy, home) = (temp("ver-decoy"), temp("ver-home"));
+    let run = |argv: &[&str], stdin: &str| at(&decoy, &home, argv, stdin);
+    let (ok1, a) = run(&["--version"], "");
+    let (ok2, b) = run(&["version"], "");
+    assert!(ok1 && ok2 && a == b, "{a:?} {b:?}");
+    assert!(a.starts_with(&format!("margin {} (", env!("CARGO_PKG_VERSION"))) && a.trim_end().ends_with(')'), "{a:?}");
 }
