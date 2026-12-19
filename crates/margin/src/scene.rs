@@ -2333,9 +2333,10 @@ impl Scene {
             }
             // a note at the row's right edge, over whatever sits there: what the person's action
             // on it came to, else that its writer is overdue
-            // a stale block's age sits on its first content row, in the cells it gave up for it
+            // a stale block's age sits on its first content row, in the cells it gave up for it;
+            // an overdue writer's note there too, not on the blank row a section keeps above it
             let own = inp.doc.find(&it.id).filter(|_| matches!(it.kind, Kind::Block { .. })).and_then(|b| self.stale_note(b, inp.wall));
-            let ny = if own.is_some() && !self.sent.contains_key(&it.id) { sy + d.lead as i32 } else { sy };
+            let ny = if !self.sent.contains_key(&it.id) { sy + d.lead as i32 } else { sy };
             if ny >= vtop as i32 && ny < vbot as i32 && !it.id.starts_with('~') {
                 let sy = ny;
                 let own_note = own.is_some() && !self.sent.contains_key(&it.id);
@@ -7048,6 +7049,25 @@ mod tests {
         let mut sc = Scene::new(&Config::default());
         let t = stale_frame(&mut sc, &all, &View::default(), 0.0, ten_07(), 44, false, "off").grid.to_text();
         assert!(!t.contains("worker one") && row_of(&t, "workers").1.contains("◷ stale · 37m"), "{t}");
+    }
+
+    /// An overdue owner's note sits on its section's header line, as a stale block's own age
+    /// does, and not on the blank line the section keeps above it. Ran before the fix, a row
+    /// then an owner's section at 60 columns: the reason sat alone on the gap row, under the
+    /// row before, which read as that row's.
+    #[test]
+    fn an_overdue_owners_note_sits_on_its_sections_header() {
+        let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "2026-11-01T00:00:00Z", "blocks": [
+            {"type": "row", "id": "r", "text": "checked by hand"},
+            {"type": "section", "id": "f", "title": "feed", "children": [
+                {"type": "row", "id": "f-1", "text": "feed row"}]}]}))
+        .unwrap();
+        let mut sc = Scene::new(&Config::default());
+        sc.stale = vec![("f".into(), "last updated 1h ago, expected every 10m".into())];
+        let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 60, false, "off").grid.to_text();
+        let (y, l) = row_of(&t, "◷ stale · last updated 1h ago");
+        assert!(l.contains("feed"), "on the header's line, not line {y} alone:\n{t}");
+        assert!(row_of(&t, "feed row").1.contains("◷ stale"), "{t}");
     }
 
     /// The pane wakes at the moment a block turns stale, as it does for the next expiry, and
