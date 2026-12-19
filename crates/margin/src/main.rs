@@ -11,6 +11,7 @@
 #![allow(clippy::type_complexity)]
 
 mod app;
+mod builtins;
 mod claude;
 mod components;
 mod config;
