@@ -23,6 +23,8 @@ use vellum::color::Palette;
 use vellum::layout::Rect;
 use vellum::pen::Pen;
 
+mod builtin;
+
 /// A block kind: its schema, its checks, and how it draws. A leaf: it holds no children, and it
 /// stands wherever a `text` may (a section, a `columns` cell), never in a `table` or a `graph`.
 pub trait Kind: Sync {
@@ -69,7 +71,6 @@ pub struct Ctx<'a> {
     pub cut: bool,
     /// The pane's own context: a built-in reads the document and the state through it; a
     /// builder's crate cannot name it.
-    #[allow(dead_code)] // read by the built-ins moved behind the trait
     pub(crate) inner: &'a crate::components::Ctx<'a>,
 }
 
@@ -118,6 +119,12 @@ impl KindSchema {
     /// The kind's name.
     pub fn name(&self) -> &'static str {
         self.name
+    }
+    /// A built-in's row of `doc::SCHEMA` as a `KindSchema` (kinds/builtin.rs): the row stays
+    /// where `margin schema` reads it, and this hands back the same content.
+    pub(crate) fn row(name: &'static str) -> KindSchema {
+        let k = doc::SCHEMA.iter().find(|k| k.name == name).expect("a built-in's row is in doc::SCHEMA");
+        KindSchema { name: k.name, about: k.about, fields: k.fields.to_vec() }
     }
     /// The schema row every reader of the schema takes, leaked: once per kind at registration
     /// (and once per call of `lines`, a test's).
@@ -211,9 +218,37 @@ pub(crate) fn rows() -> impl Iterator<Item = &'static doc::Kind> {
     all().iter().map(|r| r.row)
 }
 
-/// The kind that answers for blocks named `name`: a registered one.
+/// One of margin's own kinds behind the trait (kinds/builtin.rs). What it may ask that a
+/// builder's kind may not is here, crate-private, never a member of the public trait.
+pub(crate) trait Builtin: Kind {
+    /// Blank rows above the block, decided by its neighbours (a labeled rule's breathing room):
+    /// `draw_trait` puts the area below them, and the scene starts the focus highlight there.
+    fn lead(&self, _cx: &crate::components::Ctx, _b: &Block, _depth: usize, _first: bool) -> u16 {
+        0
+    }
+    /// Whether its pen reaches the grid's last cell, one past the area. Only for a built-in that
+    /// drew there before it moved behind the trait (the timer's value, pushed along by a long
+    /// label), so that no picture moved with the move; a builder's kind never does.
+    fn reaches_edge(&self) -> bool {
+        false
+    }
+}
+
+/// margin's own kinds that draw through the trait, consulted before the registry.
+static BUILTINS: &[(&str, &dyn Builtin)] = &[("progress", &builtin::Progress), ("timer", &builtin::Timer), ("rule", &builtin::Rule)];
+
+/// One of margin's own kinds behind the trait, by name.
+pub(crate) fn builtin(name: &str) -> Option<&'static dyn Builtin> {
+    BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+}
+
+/// The kind that answers for blocks named `name`: one of margin's own behind the trait, else a
+/// registered one.
 fn get(name: &str) -> Option<&'static dyn Kind> {
-    registered(name)
+    match builtin(name) {
+        Some(k) => Some(k),
+        None => registered(name),
+    }
 }
 
 /// Whether `b` takes the focus, when a kind behind the trait answers for it (`Scene::flatten`).
@@ -271,7 +306,7 @@ pub fn lines(kind: &dyn Kind, block_json: &str, width: u16) -> Result<Vec<String
     let d: doc::Doc = serde_json::from_value(serde_json::json!({"id": "lines", "blocks": [&b]})).map_err(|e| e.to_string())?;
     let stale = doc::staleness(&d, LINES_WALL).at.contains_key(&b.id);
     let cut = stale && kind.one_line_when_stale();
-    let grid = crate::components::with_still_ctx(&d, LINES_WALL, cut, |cx| crate::components::draw_trait(cx, kind, &b, width, 0, 0).grid);
+    let grid = crate::components::with_still_ctx(&d, LINES_WALL, cut, |cx| crate::components::draw_trait(cx, kind, &b, width, 0, 0, false).grid);
     let mut out: Vec<String> = grid.map(|g| g.to_text().lines().map(String::from).collect()).unwrap_or_default();
     if cut {
         out.truncate(1);
@@ -326,6 +361,23 @@ mod tests {
         assert_eq!(r.fields.iter().map(|f| f.0).collect::<Vec<_>>(), ["values", "target", "actions"]);
         assert!(r.action.starts_with("open"));
         assert_eq!(kind("plain").leak().action, "");
+    }
+
+    /// margin's own kinds behind the trait: each under the name of its row in `doc::SCHEMA`, whose
+    /// content `schema()` hands back; none takes the focus, and a stale progress or timer is cut
+    /// to one line while a stale rule is greyed whole, as `scene.rs`'s lists said before them.
+    #[test]
+    fn the_built_ins_behind_the_trait_keep_their_rows_and_their_place() {
+        for (name, k) in BUILTINS {
+            let s = k.schema();
+            let row = doc::kind(name).unwrap();
+            assert_eq!((s.name, s.about, s.fields.len()), (row.name, row.about, row.fields.len()), "{name}");
+            assert!(s.fields.iter().zip(row.fields).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2), "{name}");
+            let b: Block = serde_json::from_value(serde_json::json!({"type": name, "id": "x", "target": "https://x"})).unwrap();
+            assert_eq!(focusable(&b), Some(false), "{name}");
+            assert_eq!(one_line_when_stale(name), Some(*name != "rule"), "{name}");
+        }
+        assert!(builtin("status").is_none() && focusable(&serde_json::from_str(r#"{"type": "status", "id": "s"}"#).unwrap()).is_none());
     }
 
     /// No unit test registers, so the registry reads empty here: margin's own kinds are all

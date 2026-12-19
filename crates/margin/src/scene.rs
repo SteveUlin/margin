@@ -1083,10 +1083,8 @@ impl Scene {
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
                     // (a kind behind the trait answers for itself: kinds.rs `Kind::focusable`)
                     focusable: crate::kinds::focusable(b).unwrap_or_else(|| {
-                        !matches!(
-                            b.kind.as_str(),
-                            "text" | "progress" | "timer" | "bullet" | "rule" | "table" | "runs" | "timeline" | "meter" | "graph"
-                        ) || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some())
+                        !matches!(b.kind.as_str(), "text" | "bullet" | "table" | "runs" | "timeline" | "meter" | "graph")
+                            || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some())
                     }),
                 });
                 // a table's rows in the order the reader sorted them (or the board declares)
@@ -1710,7 +1708,7 @@ impl Scene {
                         && cx.focused != Some(b.id.as_str())
                         && crate::kinds::one_line_when_stale(&b.kind).unwrap_or(matches!(
                             b.kind.as_str(),
-                            "row" | "status" | "todo" | "tr" | "link" | "decided" | "timer" | "progress" | "runs" | "text" | "bullet" | "claim"
+                            "row" | "status" | "todo" | "tr" | "link" | "decided" | "runs" | "text" | "bullet" | "claim"
                         ));
                     if stale {
                         cx.m = Motion { on: false, ..cx.m };

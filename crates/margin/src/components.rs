@@ -1205,7 +1205,7 @@ fn text_lines(cx: &Ctx, runs: &[(String, Span)], room: usize) -> Vec<Vec<(String
 }
 
 /// A block's parent and the sibling drawn just above it, when the doc holds it.
-fn family<'a>(cx: &'a Ctx, b: &Block) -> (Option<&'a Block>, Option<&'a Block>) {
+pub(crate) fn family<'a>(cx: &'a Ctx, b: &Block) -> (Option<&'a Block>, Option<&'a Block>) {
     let par = cx.doc.parent_of(&b.id);
     let siblings: &[Block] = par.map(|p| p.children.as_slice()).unwrap_or(cx.doc.blocks.as_slice());
     let prev = siblings.iter().position(|c| c.id == b.id).filter(|&i| i > 0).map(|i| &siblings[i - 1]);
@@ -1216,7 +1216,7 @@ fn family<'a>(cx: &'a Ctx, b: &Block) -> (Option<&'a Block>, Option<&'a Block>) 
 /// reads like a document: one between unlike blocks and between paragraphs, none between the
 /// items of one list (a numbered list after a plain one is another list), between a paragraph and the `link` rows that open its links, or under the
 /// section's header. None outside a prose section: there each component keeps its own rule.
-fn prose_gap(par: Option<&Block>, prev: Option<&Block>, b: &Block) -> Option<u16> {
+pub(crate) fn prose_gap(par: Option<&Block>, prev: Option<&Block>, b: &Block) -> Option<u16> {
     par.filter(|p| p.kind == "section" && p.flag("prose"))?;
     let Some(prev) = prev else { return Some(0) };
     // one list: bullets of one flavor (plain, numbered, or a checklist)
@@ -1529,14 +1529,14 @@ fn expired_note(b: &Block) -> String {
 
 /// The width of a status row's text column: the left half of the row, less its indent and
 /// glyph. A timer's label uses the same column (`status_result_x`).
-fn status_text_width(w: u16, ind: u16) -> usize {
+pub(crate) fn status_text_width(w: u16, ind: u16) -> usize {
     (w / 2).saturating_sub(ind + TX) as usize
 }
 
 /// Where a status row's result starts, given how wide its text came out: two cells after the
 /// text column, or after the text where it runs wider. The status rows and the labelled timers
 /// both place their value here, so a run of them shares one left edge.
-fn status_result_x(w: u16, ind: u16, text_w: u16) -> u16 {
+pub(crate) fn status_result_x(w: u16, ind: u16, text_w: u16) -> u16 {
     (ind + TX + status_text_width(w, ind) as u16 + 2).max(ind + TX + text_w + 2)
 }
 
@@ -1545,7 +1545,7 @@ fn status_result_x(w: u16, ind: u16, text_w: u16) -> u16 {
 /// block's indent to one cell short of the grid's edge, as a text row's, `lead` blank rows down.
 /// A `target` makes the area's rows its button with the mouse on, as a status row's; enter
 /// opens it through the app's generic route (app.rs `Act::Activate`).
-pub(crate) fn draw_trait(cx: &Ctx, k: &dyn crate::kinds::Kind, b: &Block, w: u16, depth: usize, lead: u16) -> Drawn {
+pub(crate) fn draw_trait(cx: &Ctx, k: &dyn crate::kinds::Kind, b: &Block, w: u16, depth: usize, lead: u16, edge: bool) -> Drawn {
     let ind = indent(depth);
     let mut kcx = crate::kinds::Ctx {
         area: Rect::new(ind, lead, w.saturating_sub(ind + 1), 0),
@@ -1561,7 +1561,9 @@ pub(crate) fn draw_trait(cx: &Ctx, k: &dyn crate::kinds::Kind, b: &Block, w: u16
     let mut g = Grid::new(w, lead.saturating_add(kcx.area.h));
     let all = g.area();
     Pen::new(&mut g, all, cx.p.bg0, all);
-    let drawn = k.draw(&mut g.pen(cx.p.bg0, kcx.area), b, &kcx);
+    // (a built-in that drew to the grid's last cell before it moved behind the trait keeps doing so)
+    let clip = if edge { Rect::new(kcx.area.x, kcx.area.y, w.saturating_sub(kcx.area.x), kcx.area.h) } else { kcx.area };
+    let drawn = k.draw(&mut g.pen(cx.p.bg0, clip), b, &kcx);
     let a = kcx.area;
     let buttons = match b.opt("target") {
         Some(_) if cx.mouse => (a.y..a.y + a.h).map(|y| (a.x, y, a.w, short("open", &b.id, None))).collect(),
@@ -1610,8 +1612,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     let g0 = cx.p.bg0;
     let ind: u16 = indent(depth);
     let p = cx.p;
+    // the kinds behind the trait (kinds.rs): margin's own first, then a builder's
+    if let Some(k) = crate::kinds::builtin(&b.kind) {
+        return draw_trait(cx, k, b, w, depth, k.lead(cx, b, depth, first), k.reaches_edge());
+    }
     if let Some(k) = crate::kinds::registered(&b.kind) {
-        return draw_trait(cx, k, b, w, depth, 0);
+        return draw_trait(cx, k, b, w, depth, 0, false);
     }
     match b.kind.as_str() {
         "section" => {
@@ -2110,60 +2116,6 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             }
             Drawn { grid: Some(g), tick, buttons, ..Default::default() }
         }
-        "progress" => {
-            let mut g = Grid::new(w, 1);
-            let a = g.area();
-            let mut pen = Pen::new(&mut g, a, g0, a);
-            let (done, total) = progress_counts(cx.doc, cx, b);
-            let target = if total > 0 { done as f32 / total as f32 } else { b.num("value").unwrap_or(0.0) as f32 };
-            let v = cx.progress.get(&b.id).copied().unwrap_or(target);
-            let label = b.s("label");
-            let mut x = ind;
-            if !label.is_empty() {
-                x = pen.put(x, 0, label, Style::fg(p.grey1)) + 1;
-            }
-            let tail = if total > 0 { format!("{done}/{total}") } else { String::new() };
-            let pct = format!("{:>3}%", (target * 100.0).round() as i32);
-            let bw = w.saturating_sub(x + width(&tail) as u16 + width(&pct) as u16 + 5);
-            parts::progress_bar(&mut pen.on(p.bg2), x, 0, bw, v, parts::Ramp { from: p.green, to: p.aqua });
-            let mut tx = x + bw + 2;
-            if !tail.is_empty() {
-                tx = pen.put(tx, 0, &tail, Style::fg(p.fg).bold()) + 1;
-            }
-            let pc = if target >= 1.0 { p.green } else { p.grey1 };
-            pen.put(tx, 0, &pct, Style::fg(pc));
-            Drawn { grid: Some(g), ..Default::default() }
-        }
-        "timer" => {
-            let mut g = Grid::new(w, 1);
-            let a = g.area();
-            let mut pen = Pen::new(&mut g, a, g0, a);
-            let (secs, over) = if let Some(u) = b.opt("until").and_then(parse_rfc3339) {
-                let left = (u - cx.wall).ceil() as i64;
-                (left, left < 0)
-            } else {
-                let s = b.opt("since").and_then(parse_rfc3339).unwrap_or(cx.wall);
-                ((cx.wall - s).floor() as i64, false)
-            };
-            let col = if over { p.red } else { p.grey2 };
-            let value = parts::clock_text(secs);
-            let x = pen.put(ind, 0, icon::CLOCK, Style::fg(col));
-            let label = b.s("label");
-            // labelled, it lays out as a status row: the label in the status text's column, the
-            // value in its result column, so a run of checks and timers shares two left edges
-            let vx = if label.is_empty() {
-                x + 1
-            } else {
-                // a label wider than the text column pushes the value along, as a long command
-                // does; it is cut only where the value would otherwise leave the row
-                let room = (w.saturating_sub(ind + TX + 2 + width(&value) as u16) as usize).max(status_text_width(w, ind));
-                let label = truncate(label, room);
-                pen.put(ind + TX, 0, &label, Style::fg(p.grey2));
-                status_result_x(w, ind, width(&label) as u16)
-            };
-            pen.put(vx, 0, &value, Style::fg(col).bold_if(over));
-            Drawn { grid: Some(g), tick: Some(1.0), ..Default::default() }
-        }
         "status" => {
             let state = b.s("state");
             // focused: the command and its result wrap, each in its own column
@@ -2298,16 +2250,6 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "feed" => draw_feed(cx, b, w, ind),
         "image" => draw_image(cx, b, w, ind),
         "row" => draw_row(cx, b, w, ind),
-        "rule" => {
-            // a labeled rule is a heading: it keeps a blank row above itself, like a section
-            let label = b.s("text");
-            let (par, prev) = family(cx, b);
-            let top = prose_gap(par, prev, b).unwrap_or((depth == 0 && !first && !label.is_empty()) as u16);
-            let mut g = Grid::new(w, 1 + top);
-            let a = g.area();
-            widgets::rule(&mut Pen::new(&mut g, a, g0, a), ind, top, w.saturating_sub(ind + 1), label, &theme::current());
-            Drawn { grid: Some(g), lead: top, ..Default::default() }
-        }
         "table" => draw_table(cx, b, w, depth),
         "tr" => draw_tr(cx, b, w),
         "runs" => draw_runs(cx, b, w, ind),
