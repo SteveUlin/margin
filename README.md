@@ -179,6 +179,44 @@ A personal project, early (0.1), built for one person's daily use. Commands, the
 and the store's file layout change without notice, and nothing is published to crates.io. Issues
 are welcome; expect slow replies.
 
+## What changed on boards you already have
+
+New fields and kinds are in `margin help dashboards`. This list is what moved on a board that
+uses none of them, newest first.
+
+**2026-12-18**
+
+- A status's result that does not fit is cut with `…` (it was clipped at the edge, so `exit 2`
+  read `exit`); with little room the command text gives way first.
+- A row's `aside` takes what a short text leaves, not a fixed third of the row; a row with no
+  aside runs its text to the edge, as a paragraph does.
+- A decision's mark (who decided) with no time beside it sits one cell further in.
+- In a `columns` block: a shown id (`i`) longer than its cell is cut with `…`, and a drag begun
+  on a card's border or a blank in a column selects in that column only.
+- An overdue owner's note sits on its section's header row, not on the blank row above it.
+- A section's count pill is drawn whole or not at all, and a long section title ends in `…`.
+- A number in a code block is one colour, its decimal point included.
+- `margin handler add` and `handler resume` say when the daemon they started was not up in
+  time; `margin doctor` says when `who.json` does not parse (badges then fall back to hashed
+  colours).
+- On stale blocks (`as_of` with `stale_after`): a section is as fresh as the freshest `as_of` in
+  it, so refreshing a row keeps its section open and unexpired; a stale row cut to one line ends
+  in `…`, and stale `text`, `bullet` and `claim` are cut too; a stale table row's age sits beside
+  the table; a top-level block that expired is counted as `+N expired` in the status bar; under
+  40 columns a stale step is not shown as the one in progress, and a `◷ N stale` line says how
+  many are stale.
+
+**2026-12-17**
+
+- A labelled timer reads label, then value, in the status columns.
+- A step's note follows a `·` and is one shade dimmer than its text.
+- An open bordered section stands one row apart from the rows above it.
+- Every badge colour changes once: names get their colours from a registry, `who.json` in the
+  store, in the order they are first seen (it was a hash), and `margin render` writes that file.
+- A focused code or diff line wraps between tokens, not inside them.
+- An image scrolled part-way out shows its visible part, and there is no "loading" placeholder.
+- `margin handler add` returns once the daemon is up, not as soon as it is started.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
