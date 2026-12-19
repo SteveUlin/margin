@@ -732,7 +732,7 @@ pub fn check_block(b: &Block) -> Result<(), String> {
 /// level). The parent matters to a table: a `tr` lives only in one, and its cells are checked
 /// against that table's columns.
 pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
-    check_in(b, parent, None)
+    check_in(b, parent, &[])
 }
 
 /// `check_under` for a write to a board stored as `stored`: a block of a kind this binary does
@@ -740,7 +740,14 @@ pub fn check_under(b: &Block, parent: Option<&Block>) -> Result<(), String> {
 /// because it is carried, not changed. The write paths that have the stored board check through
 /// this (`Doc::apply`, with the board as it was before the op; `Store::put_locked`).
 pub fn check_kept(b: &Block, parent: Option<&Block>, stored: &Doc) -> Result<(), String> {
-    check_in(b, parent, Some(stored))
+    check_in(b, parent, &[stored])
+}
+
+/// `check_kept` against several stored boards: an unknown block is carried when any of them
+/// holds it exactly so. An owner's `--replace` needs two: the board its ops are applied to,
+/// which lacks the owner's rows, and the board with the owner's file as stored.
+pub fn check_kept_in(b: &Block, parent: Option<&Block>, stored: &[&Doc]) -> Result<(), String> {
+    check_in(b, parent, stored)
 }
 
 /// What a change to a stored block of a kind this binary does not know is refused with.
@@ -764,11 +771,10 @@ fn unknown_type(b: &Block) -> String {
 /// refused (as a change when `stored` has a block of that kind under its id, else as a new
 /// block, which a typo is). Its place is still checked (a table and a graph hold their own rows
 /// only); its fields and children are not read, since nothing here knows what they mean.
-fn check_unknown(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Result<(), String> {
-    match stored.and_then(|d| d.find(&b.id)) {
-        Some(s) if s == b => {}
-        Some(s) if s.kind == b.kind => return Err(unknown_change(b)),
-        _ => return Err(unknown_type(b)),
+fn check_unknown(b: &Block, parent: Option<&Block>, stored: &[&Doc]) -> Result<(), String> {
+    let held: Vec<&Block> = stored.iter().filter_map(|d| d.find(&b.id)).collect();
+    if !held.contains(&b) {
+        return Err(if held.iter().any(|s| s.kind == b.kind) { unknown_change(b) } else { unknown_type(b) });
     }
     match parent.map(|p| p.kind.as_str()) {
         Some("table") => Err(format!("{}: a table holds only tr rows, not a {}", b.id, b.kind)),
@@ -777,7 +783,7 @@ fn check_unknown(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Res
     }
 }
 
-fn check_in(b: &Block, parent: Option<&Block>, stored: Option<&Doc>) -> Result<(), String> {
+fn check_in(b: &Block, parent: Option<&Block>, stored: &[&Doc]) -> Result<(), String> {
     let Some(k) = kind(&b.kind) else { return check_unknown(b, parent, stored) };
     for (f, v) in &b.f {
         check_field(k, f, v).map_err(|e| format!("{}: {e}", b.id))?;
@@ -1583,6 +1589,17 @@ impl Doc {
     }
 
     pub fn apply(&mut self, op: &Op) -> Result<(), String> {
+        self.apply_carrying(op, None)
+    }
+
+    /// `apply`, where a block of a kind this binary does not know is carried when the board as
+    /// it was before the op holds it as sent, or when `also` does (an owner's `--replace`
+    /// applies its ops to a board without the owner's rows, and passes the board with them).
+    pub fn apply_carrying(&mut self, op: &Op, also: Option<&Doc>) -> Result<(), String> {
+        let check_kept = |b: &Block, parent: Option<&Block>, this: &Doc| match also {
+            Some(a) => check_kept_in(b, parent, &[this, a]),
+            None => check_kept(b, parent, this),
+        };
         match op {
             Op::Title { value } => self.title = value.clone(),
             Op::Add { parent, block, before, after } => {

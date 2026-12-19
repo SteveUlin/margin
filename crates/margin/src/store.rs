@@ -1771,12 +1771,16 @@ impl Store {
         let empty = Owned::new(c);
         let (mut d, hidden) = compose(&st.layout, &[(c, if replacing { &empty } else { &own })]);
         let w = Writer::Named { by: c.by(), owns: c.owns.clone() };
+        // a row of a kind this binary does not know that `--replace` resends is carried when it
+        // equals the owner's file as stored: `d` lacks the file's rows, so the ops are also
+        // checked against the board composed with it
+        let stored = replacing.then(|| compose(&st.layout, &[(c, &own)]).0);
         let mut errs = Vec::new();
         for g in groups {
             let mut t = d.clone();
             let r: Result<(), String> = g.iter().try_for_each(|op| {
                 check_owner(op, &t, &w, &st.claims)?;
-                t.apply(op)
+                t.apply_carrying(op, stored.as_ref())
             });
             match r {
                 Ok(()) => d = t,
@@ -4388,6 +4392,61 @@ mod unknown_kind_tests {
         let d = s.load("plan").unwrap();
         assert!(d.find("q-2").is_some() && d.find("q-1").is_none());
         assert_eq!(block_json(&s, "bd"), bd);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// An owner whose own rows include one of an unknown kind (written by the binary that knows
+    /// it) resends its whole state with `--replace`: the unknown row sent back as stored is
+    /// carried, a changed one is refused, and one left out is gone as any row left out is.
+    /// `--replace` applies the ops to the layout without the owner's file, so what the row is
+    /// compared with is the owner's file as stored, not the board the ops are applied to.
+    #[test]
+    fn an_owners_replace_carries_its_own_unknown_rows() {
+        let s = stored();
+        let o = crate::owner::Owner {
+            name: "q".into(),
+            board: "plan".into(),
+            owns: "q".into(),
+            expect_every: None,
+            added: "2026-11-10T10:00:00Z".into(),
+            last_write: String::new(),
+        };
+        s.add_owner(o).unwrap();
+        // the owner's file as a binary that registered `burndown` wrote it
+        let c = Claim { feed: "q".into(), owns: "q".into(), kind: "owner" };
+        let unknown = json!({"type": "burndown", "id": "q-bd", "values": [40, 31], "total": 40, "label": "sprint"});
+        let file = json!({"v": 1, "by": "owner:q", "owns": "q", "rev": 1, "updated": "2026-11-10T10:00:00Z", "blocks": [
+            {"parent": "s", "block": unknown},
+            {"parent": "s", "after": "q-bd", "block": {"type": "row", "id": "q-1", "text": "queued"}}]});
+        fs::create_dir_all(s.owned_dir("plan")).unwrap();
+        write_atomic(&s.owned_path("plan", &c), serde_json::to_string_pretty(&file).unwrap().as_bytes()).unwrap();
+        let bd = block_json(&s, "q-bd");
+        let layout = fs::read_to_string(s.doc_path("plan")).unwrap();
+        // stdin as the owner prints it: each row with its parent
+        let state = |bd: &Value, text: &str| {
+            let mut ops = Vec::new();
+            if !bd.is_null() {
+                let mut b = bd.clone();
+                b["parent"] = json!("s");
+                ops.extend(line(b));
+            }
+            ops.extend(line(json!({"type": "row", "id": "q-1", "text": text, "parent": "s"})));
+            ops
+        };
+        // resent as stored, beside a changed ordinary row: carried
+        s.apply_as_replacing("plan", "q", &state(&unknown, "running")).unwrap();
+        assert_eq!(block_json(&s, "q-bd"), bd, "the unknown row is kept byte for byte");
+        assert_eq!(s.load("plan").unwrap().find("q-1").unwrap().s("text"), "running");
+        // resent changed: refused, and nothing written
+        let mut changed = unknown.clone();
+        changed["total"] = json!(50);
+        assert_eq!(s.apply_as_replacing("plan", "q", &state(&changed, "done")).unwrap_err(), kept_msg("q-bd", "burndown"));
+        assert_eq!((block_json(&s, "q-bd"), s.load("plan").unwrap().find("q-1").unwrap().s("text")), (bd, "running"));
+        // left out: removed, as replace removes any row of the owner's it does not send
+        s.apply_as_replacing("plan", "q", &state(&Value::Null, "done")).unwrap();
+        let d = s.load("plan").unwrap();
+        assert!(d.find("q-bd").is_none() && d.find("q-1").unwrap().s("text") == "done");
+        assert_eq!(fs::read_to_string(s.doc_path("plan")).unwrap(), layout, "the layout is not written");
         fs::remove_dir_all(&s.home).ok();
     }
 
