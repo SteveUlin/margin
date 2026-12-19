@@ -51,7 +51,13 @@ impl Tmp {
     /// Run margin as a person's shell would: (exit code, stdout, stderr).
     fn run(&self, argv: &[&str], stdin: &str) -> (i32, String, String) {
         let mut ch = self.cmd(argv).spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        // a refused margin leaves without reading its stdin (`apply --replace` without `--as`):
+        // a closed pipe is its answer, not an error (it failed this test now and then, read
+        // 2026-12-19). guard.rs does the same
+        match ch.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("write margin's stdin: {e}"),
+            _ => {}
+        }
         let out = ch.wait_with_output().unwrap();
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
