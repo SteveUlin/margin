@@ -153,15 +153,11 @@ impl Registry {
     /// Only a missing sources.json is empty; one that won't read or parse is an error, never "no
     /// sources" (a row would then name nothing, and an edit would save an empty registry over it).
     pub fn load_strict(home: &Path) -> Result<Registry, String> {
-        match std::fs::read_to_string(Self::path(home)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
-            Err(e) => Err(format!("{}: {e}", Self::path(home).display())),
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is corrupt ({e}); fix or remove it", Self::path(home).display())),
-        }
+        crate::store::read_registry(&Self::path(home))
     }
     pub fn save(&self, home: &Path) -> Result<(), String> {
         std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
-        crate::store::write_durable(&Self::path(home), serde_json::to_string_pretty(self).unwrap().as_bytes()).map_err(|e| e.to_string())
+        crate::store::write_registry(&Self::path(home), self)
     }
     pub fn get(&self, name: &str) -> Option<&Source> {
         self.sources.iter().find(|s| s.name == name)

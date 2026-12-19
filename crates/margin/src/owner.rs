@@ -96,11 +96,7 @@ impl Registry {
     }
     /// The registry as owners.json holds it.
     fn read(dir: &Path) -> Result<Registry, String> {
-        match std::fs::read_to_string(Self::path(dir)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
-            Err(e) => Err(format!("{}: {e}", Self::path(dir).display())),
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is corrupt ({e}); fix or remove it", Self::path(dir).display())),
-        }
+        crate::store::read_registry(&Self::path(dir))
     }
     /// The registry, with each owner's `last_write` taken from its file on its board
     /// (`<board>/owned/owner.<name>.json`): that file's mtime is the one record of when the
@@ -124,7 +120,7 @@ impl Registry {
                 o.last_write.clear();
             }
         }
-        crate::store::write_durable(&Self::path(dir), serde_json::to_string_pretty(&r).unwrap().as_bytes()).map_err(|e| e.to_string())
+        crate::store::write_registry(&Self::path(dir), &r)
     }
     /// When owner `name` last wrote as owners.json records it (an owner from before owners had
     /// files), else when it was registered: what its new file's mtime starts from.

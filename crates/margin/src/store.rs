@@ -863,6 +863,23 @@ pub fn write_durable(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A registry file (handlers, owners, sources, watches, datasets) read whole. Only a missing
+/// file is the empty registry; one that will not read or parse is an error, never "none", so
+/// an edit cannot save an empty registry over it and an ownership check never reads "nothing
+/// owned".
+pub fn read_registry<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T, String> {
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is corrupt ({e}); fix or remove it", path.display())),
+    }
+}
+
+/// A registry file written whole, pretty-printed and `write_durable`.
+pub fn write_registry<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
+    write_durable(path, serde_json::to_string_pretty(v).unwrap().as_bytes()).map_err(|e| e.to_string())
+}
+
 /// who.json: `{"names": ["grace", "ada", ...]}`.
 #[derive(Default, Serialize, Deserialize)]
 struct WhoRegistry {

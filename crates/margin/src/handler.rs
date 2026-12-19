@@ -129,14 +129,10 @@ impl Registry {
     /// Only a missing handlers.json is empty; one that won't read or parse is an error, so an
     /// edit can't save an empty registry over it and ownership checks can't read "nothing owned".
     pub fn load_strict(dir: &Path) -> Result<Registry, String> {
-        match std::fs::read_to_string(Self::path(dir)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
-            Err(e) => Err(format!("{}: {e}", Self::path(dir).display())),
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{} is corrupt ({e}); fix or remove it", Self::path(dir).display())),
-        }
+        crate::store::read_registry(&Self::path(dir))
     }
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        crate::store::write_durable(&Self::path(dir), serde_json::to_string_pretty(self).unwrap().as_bytes()).map_err(|e| e.to_string())
+        crate::store::write_registry(&Self::path(dir), self)
     }
     pub fn get(&self, name: &str) -> Option<&Handler> {
         self.handlers.iter().find(|h| h.name == name)
