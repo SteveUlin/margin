@@ -220,6 +220,9 @@ pub struct StatusColors {
     pub nugget_fg: Rgb,
     pub nugget_a: Rgb,
     pub nugget_b: Rgb,
+    /// The ground of a quiet nugget: one that states a fact and asks nothing of the reader (a
+    /// mode that is on, a count of what is old or gone), darker than the violet ones.
+    pub nugget_quiet: Rgb,
 }
 
 pub const LIPGLOSS_STATUS: StatusColors = StatusColors {
@@ -230,6 +233,7 @@ pub const LIPGLOSS_STATUS: StatusColors = StatusColors {
     nugget_fg: Rgb::hex("#FFFDF5"),
     nugget_a: Rgb::hex("#A550DF"),
     nugget_b: Rgb::hex("#6124DF"),
+    nugget_quiet: Rgb::hex("#4a4a48"),
 };
 
 #[cfg(test)]

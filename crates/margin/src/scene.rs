@@ -2722,10 +2722,10 @@ impl Scene {
         };
         let mut nuggets: Vec<(String, Rgb)> = Vec::new();
         if !m.on {
-            nuggets.push(("motion off".into(), Rgb::hex("#4a4a48")));
+            nuggets.push(("motion off".into(), LIPGLOSS_STATUS.nugget_quiet));
         }
         if inp.mouse {
-            nuggets.push(("mouse".into(), Rgb::hex("#4a4a48")));
+            nuggets.push(("mouse".into(), LIPGLOSS_STATUS.nugget_quiet));
         }
         if open_q > 0 {
             nuggets.push((format!("{} {open_q} open", icon::QUESTION), LIPGLOSS_STATUS.nugget_a));
@@ -2734,12 +2734,12 @@ impl Scene {
         // on show: what is old on the board, grey like the rows it counts, absent at 0
         let stale_n = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
         if stale_n > 0 {
-            nuggets.push((format!("◷ {stale_n} stale"), Rgb::hex("#4a4a48")));
+            nuggets.push((format!("◷ {stale_n} stale"), LIPGLOSS_STATUS.nugget_quiet));
         }
         // the blocks that expired with no section around them to say so (doc.rs `unexpired`
         // counts them under the empty id): gone, but not silently
         if let Some(n) = self.expired.get("") {
-            nuggets.push((format!("+{n} expired"), Rgb::hex("#4a4a48")));
+            nuggets.push((format!("+{n} expired"), LIPGLOSS_STATUS.nugget_quiet));
         }
         // only on a board a consumer's session keeps: a dashboard nobody is linked to has no
         // one to be current
