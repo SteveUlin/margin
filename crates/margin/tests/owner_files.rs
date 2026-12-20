@@ -6,8 +6,9 @@
 //! These tests look inside the store on purpose (the file layout is not part of the contract:
 //! `margin help contract`); what an outside tool may rely on is in `contract.rs`.
 
+mod common;
+
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -51,13 +52,7 @@ impl Tmp {
     /// Run margin as a person's shell would: (exit code, stdout, stderr).
     fn run(&self, argv: &[&str], stdin: &str) -> (i32, String, String) {
         let mut ch = self.cmd(argv).spawn().unwrap();
-        // a refused margin leaves without reading its stdin (`apply --replace` without `--as`):
-        // a closed pipe is its answer, not an error (it failed this test now and then, read
-        // 2026-12-19). guard.rs does the same
-        match ch.stdin.take().unwrap().write_all(stdin.as_bytes()) {
-            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("write margin's stdin: {e}"),
-            _ => {}
-        }
+        common::feed(&mut ch, stdin);
         let out = ch.wait_with_output().unwrap();
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }

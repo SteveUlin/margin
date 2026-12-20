@@ -3,6 +3,8 @@
 //! lowered for these tests only, through `MARGIN_WATCH_MIN_EVERY`). Every wait polls for its
 //! condition with a deadline; none sleeps a fixed time and then asserts.
 
+mod common;
+
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -194,8 +196,7 @@ fn new_board(t: &Tmp) {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut ch = c.spawn().unwrap();
-        use std::io::Write;
-        ch.stdin.take().unwrap().write_all(BOARD.as_bytes()).unwrap();
+        common::feed(&mut ch, BOARD);
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };

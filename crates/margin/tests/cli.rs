@@ -1,6 +1,8 @@
 //! The CLI from the outside: the global flags on either side of the command, and every command
 //! acting on the store `--home`/`--project` name, never on the one the environment would give.
 
+mod common;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,7 +36,7 @@ fn margin(decoy: &Path, argv: &[String], stdin: &str) -> (bool, String) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut ch = c.spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    common::feed(&mut ch, stdin);
     // drain both pipes while it runs: a pipe may hold as little as a page, and `margin skill`
     // prints more than that
     let drain = |mut r: Box<dyn std::io::Read + Send>| {
@@ -621,7 +623,7 @@ fn bare(decoy: &Path, home: &Path, argv: &[&str]) -> Command {
 /// Run one to its end: (succeeded, stdout, stderr).
 fn plain(decoy: &Path, home: &Path, argv: &[&str], stdin: &str) -> (bool, String, String) {
     let mut ch = bare(decoy, home, argv).spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    common::feed(&mut ch, stdin);
     let o = ch.wait_with_output().unwrap();
     (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
@@ -867,8 +869,7 @@ fn act_and_select_exit_nonzero_when_they_refuse() {
 /// Run one to its end and give its exit code: (code, stdout, stderr).
 fn coded(decoy: &Path, home: &Path, argv: &[&str], stdin: &str) -> (i32, String, String) {
     let mut ch = bare(decoy, home, argv).spawn().unwrap();
-    // a command that refuses before it reads its stdin closes the pipe: that is not the test's failure
-    let _ = ch.stdin.take().unwrap().write_all(stdin.as_bytes());
+    common::feed(&mut ch, stdin);
     let o = ch.wait_with_output().unwrap();
     (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
@@ -1295,7 +1296,7 @@ fn a_row_is_opened_by_the_registered_handler_through_the_daemon() {
     // and `margin handle open` then records the URL instead of starting a browser
     let run = |argv: &[&str], stdin: &str| {
         let mut ch = bare(&decoy, &home, argv).env("MARGIN_DRY_OPEN", &opened).env("MARGIN_WATCH_MIN_EVERY", "0.1s").spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
@@ -1425,7 +1426,7 @@ fn a_session_end_cleans_up_and_the_next_session_finds_the_board() {
     let _daemons = Daemons(home.clone());
     let run = |argv: &[&str], stdin: &str| {
         let mut ch = bare(&decoy, &home, argv).env("XDG_RUNTIME_DIR", &rt).spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
@@ -1932,7 +1933,7 @@ fn the_claude_group_and_the_spellings_from_before_it_run_the_same_code() {
     let _daemons = Daemons(home.clone());
     let run = |argv: &[&str], stdin: &str| {
         let mut ch = bare(&decoy, &home, argv).env("XDG_RUNTIME_DIR", &rt).env("XDG_CONFIG_HOME", decoy.join("config")).spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let o = ch.wait_with_output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };

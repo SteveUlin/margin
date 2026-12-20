@@ -3,8 +3,9 @@
 //! with its own id, the CLI adds and ends spans, and a meter reads its amount and its rate
 //! from a dataset. How each looks cell by cell is vellum's to test (`timeline.rs`, `meter.rs`).
 
+mod common;
+
 use serde_json::Value;
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -48,7 +49,7 @@ impl Tmp {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let out = ch.wait_with_output().unwrap();
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }

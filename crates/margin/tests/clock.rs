@@ -3,7 +3,8 @@
 //! on every run, and what a write stamps (the board's `updated`, a step's `started`) is that
 //! time too, so a fixture's ages are chosen, not measured. Held against the real binary.
 
-use std::io::Write;
+mod common;
+
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -60,7 +61,7 @@ impl Tmp {
             c.env("MARGIN_NOW", n);
         }
         let mut ch = c.spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let out = ch.wait_with_output().unwrap();
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }

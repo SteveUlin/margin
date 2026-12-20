@@ -10,6 +10,8 @@
 //!
 //! Its last line is cargo's summary line, which `tools/check` counts.
 
+mod common;
+
 use margin::vellum::pen::Pen;
 use margin::vellum::style::Style;
 use margin::{kind, lines, Block, Ctx, Drawn, Kind, KindSchema, Ty};
@@ -180,7 +182,6 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn run_as(child: &str, home: &Path, argv: &[&str], stdin: &str) -> Run {
-    use std::io::Write;
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args(argv)
         .current_dir(home)
@@ -198,7 +199,7 @@ fn run_as(child: &str, home: &Path, argv: &[&str], stdin: &str) -> Run {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut ch = c.spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    common::feed(&mut ch, stdin);
     let o = ch.wait_with_output().unwrap();
     Run {
         ok: o.status.success(),

@@ -4,8 +4,9 @@
 //! a board cannot carry a field the schema does not know. Each test also checks that the topic
 //! names what it asserts, so the document and the tool cannot drift apart silently.
 
+mod common;
+
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -56,7 +57,7 @@ impl Tmp {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut ch = c.spawn().unwrap();
-        ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        common::feed(&mut ch, stdin);
         let out = ch.wait_with_output().unwrap();
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }

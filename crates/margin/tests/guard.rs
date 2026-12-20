@@ -7,7 +7,8 @@
 //! rule for the account's own `~/.local/state/margin` is the unit test
 //! `store::tests::the_test_guard_refuses_the_real_store_and_nothing_else`.
 
-use std::io::Write;
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -41,11 +42,7 @@ fn margin(decoy: &Path, env: &[(&str, &Path)], argv: &[&str], stdin: &str) -> (b
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut ch = c.spawn().unwrap();
-    // a refused margin leaves without reading its stdin: a closed pipe is its answer, not an error
-    match ch.stdin.take().unwrap().write_all(stdin.as_bytes()) {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("write margin's stdin: {e}"),
-        _ => {}
-    }
+    common::feed(&mut ch, stdin);
     let o = ch.wait_with_output().unwrap();
     (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
 }

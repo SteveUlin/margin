@@ -5,8 +5,9 @@
 //! clock, give the same bytes at both of the gallery's widths. It also holds the list to its
 //! notes: every fixture has its line in `tools/gallery_notes.txt`, and every line a fixture.
 
+mod common;
+
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -62,7 +63,7 @@ fn margin(root: &Path, now: &str, argv: &[&str], stdin: &str) -> (String, String
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut ch = c.spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    common::feed(&mut ch, stdin);
     let out = ch.wait_with_output().unwrap();
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned(), out.status.code().unwrap_or(-1))
 }
