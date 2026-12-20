@@ -193,6 +193,21 @@ are welcome; expect slow replies.
 New fields and kinds are in `margin help dashboards`. This list is what moved on a board that
 uses none of them, newest first.
 
+**2026-12-20**
+
+- A quieter board. The title is bold text set into the top rule, not a filled pill, and the
+  purpose under it has no pin. A section's count is a plain grey number. A blocked step is a
+  pause-circle (orange, or pink as your own), no longer the red cross a failure uses; next is an
+  arrow-circle. A progress row counting up to 24 steps draws a segment a step and `2/8`, no
+  percent. A status row's result sits at most 24 cells from its name. A table with a `state`
+  column (a watched table) stays one line a row at a third of a screen, its name cut first.
+- New built-in watch sources: `port [HOST:]PORT`, `pid PID`, `tail /abs/log [DONE [FAIL]]`,
+  `df /abs/mount [PCT]` (`margin help watches`). `margin doctor` names watches on a missing
+  source, sources whose command is gone, a registered source a built-in now shadows (and `watch
+  add` warns about it), and a daemon running a replaced build.
+- `margin events --since` and `margin wait --since` take a seq, a length back (`10m`) or a time.
+- `margin show BOARD [ID] --md` prints the board as Markdown, decisions merged in.
+
 **2026-12-19, later the same day**
 
 - Nothing on a board you already have changes.
