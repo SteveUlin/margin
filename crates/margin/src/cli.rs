@@ -53,7 +53,7 @@ events (what the person does in the pane, and anything a program appends):
   margin emit <name> [JSON|-] [--board B] [--id ID]                 append a named event (prints its seq)
   margin act <board> <id> <action> [VALUE]                          what an action's key does, from the CLI
 
-watched rows (a row the daemon keeps current by itself: a CI run, a unit, a file; no tokens per update):
+watched rows (a row the daemon keeps current by itself: a CI run, a unit, a file, a process, a port, a log, a disk; no tokens per update):
   margin watch add <board> <id> <source> [ARGS...] [--every LEN] [--until STATES] [--for LEN] [--in PARENT] [--text T] [--quiet] [--json]
   margin watch ls [<board>] [--json] | rm <board> <id> [--keep-row] | pause | resume <board> <id> | logs <board> <id>
   margin source add <name> [--every 30s] [--check] [--about TEXT] -- <cmd...>   a kind of watcher (once per machine)
@@ -447,6 +447,7 @@ on a timer and writes what it says; no model, no pane and no command of yours ru
       To sleep until it finishes: margin wait watch.done watch.failed watch.expired --board B
       --id ID --since N, in the background (margin wait --help)
     margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now
+    margin watch add plan web port 5173 --until ok          (the dev server is up)
   margin watch ls [<board>] [--json]
       each watch: live, paused, failed or expired; its source and parameters, its last check and
       result, the next check, broken runs in a row

@@ -27,8 +27,9 @@ handler, a script following the log, or a session's hooks can act on.
   from a script or CI.
 - **Watches and handlers** keep a board current and make it act, both run by margin's daemon. A
   *watch* keeps state current: one command makes a row that the daemon keeps by asking a
-  *source* (a unit, a file, a GitHub run or pull request, or a script you register) on a timer,
-  and that ends and notifies when the thing finishes, with no session in the loop:
+  *source* (a unit, a file, a process, a port, a log, a disk, a GitHub run or pull request, or a
+  script you register) on a timer, and that ends and notifies when the thing finishes, with no
+  session in the loop:
   `margin watch add plan ci gh-run SteveUlin/margin 16234567890 --in now`. A source may also
   write a whole set of rows (a review queue), so one watch keeps a table current. `margin wait`
   sleeps until a watch's end is in the log. A *handler* is a command the daemon runs when an

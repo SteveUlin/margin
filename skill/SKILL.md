@@ -122,10 +122,11 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
   saying what you're about to do (not which tool)." Give an implementation or review subagent a
   section (`ag-<name>`, todo ids under `ag-<name>-`); remove it once its result is folded in.
 - **A row can keep itself current**: `margin watch add <board> <id> <source> <args…>` follows a CI
-  run, a PR, a unit or a file (`margin source ls`); the daemon checks it: never poll it, and never
-  `margin source add` unasked. To sleep until it ends, run `margin wait watch.done watch.failed
-  watch.expired --board B --id ID --since "$seq"` in the background (`seq`: `watch add … --json |
-  jq .seq`): exit 0 prints the event, 124 means it still runs; wait again or move on.
+  run, a PR, a unit, a file, a process, a port, a log or a disk (`margin source ls`); the daemon
+  checks it: never poll it, and never `margin source add` unasked. To sleep until it ends, run
+  `margin wait watch.done watch.failed watch.expired --board B --id ID --since "$seq"` in the
+  background (`seq`: `watch add … --json | jq .seq`): exit 0 prints the event, 124 means it still
+  runs; wait again or move on.
 - **Owned ids are read-only**: a write into rows a watch, a handler or an owner keeps fails with "belongs to …"; ask before removing its writer.
 - **Mute what is finished but worth keeping in view**: `margin mute <board> <id>...` draws it quieter, hues kept (`--off` undoes); stale is grey, for what may no longer be true.
 - **A standing dashboard is not a plan pane** (`margin help dashboards`, `margin example`): watches keep
