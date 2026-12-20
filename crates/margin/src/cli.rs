@@ -2509,6 +2509,9 @@ fn watch_cmd(a: &Args) -> Result<(), String> {
             source::check_params(&args)?;
             let src = source::resolve(&st.home, name)?;
             if src.builtin {
+                if let Some(w) = source::shadowed(&st.home, name) {
+                    eprintln!("{w}");
+                }
                 builtins::check_args(name, &args)?;
             }
             let every = duration_flag(a, "--every")?;
@@ -2804,6 +2807,9 @@ fn source_cmd(a: &Args, cmd: Vec<String>) -> Result<(), String> {
             let args: Vec<String> = a.pos[2..].to_vec();
             source::check_params(&args)?;
             if src.builtin {
+                if let Some(w) = source::shadowed(&home, n) {
+                    eprintln!("{w}");
+                }
                 builtins::check_args(n, &args)?;
             }
             let timeout = duration_flag(a, "--timeout")?;

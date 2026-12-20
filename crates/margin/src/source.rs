@@ -209,6 +209,18 @@ pub fn all(home: &Path) -> Result<Vec<Source>, String> {
     Ok(v)
 }
 
+/// The warning for `name` when a built-in of that name shadows a registration (one made before
+/// the built-in was added: `Registry::add` refuses a built-in's name since). The built-in wins
+/// in `resolve`, so without a word the person's own script would never run; `margin doctor`
+/// names every such registration too.
+pub fn shadowed(home: &Path, name: &str) -> Option<String> {
+    crate::builtins::get(name)?;
+    Registry::load_strict(home).ok()?.get(name)?;
+    Some(format!(
+        "margin: {name} is a built-in source and runs as margin's own; your registered {name} is shadowed and never runs: margin source rm {name}, then register it under another name"
+    ))
+}
+
 /// The source `name`: a built-in, else a registered one.
 pub fn resolve(home: &Path, name: &str) -> Result<Source, String> {
     if let Some(b) = crate::builtins::get(name) {
@@ -604,6 +616,20 @@ pub mod tests {
         assert!(resolve(Path::new("/nonexistent-home"), "df").unwrap().builtin);
         assert_eq!(r.remove("df").unwrap().name, "df");
         assert!(r.remove("df").unwrap_err().contains("built in"));
+    }
+
+    /// Running or watching a name a built-in shadows says the registration never runs; a
+    /// built-in with no registration of its name, and a registered name of no built-in, say nothing.
+    #[test]
+    fn a_shadowed_registration_is_said_where_its_name_is_used() {
+        let home = std::env::temp_dir().join(format!("margin-shadowed-{}-{}", std::process::id(), crate::util::epoch_now()));
+        assert_eq!(shadowed(&home, "df"), None, "no registry at all");
+        Registry { sources: vec![script("df", "true"), script("mine", "true")] }.save(&home).unwrap();
+        let w = shadowed(&home, "df").expect("df is shadowed");
+        assert!(w.contains("your registered df is shadowed") && w.contains("margin source rm df"), "{w}");
+        assert_eq!(shadowed(&home, "mine"), None);
+        assert_eq!(shadowed(&home, "port"), None);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     /// The registry: a name that exists or a built-in's is refused, a built-in cannot be removed,
