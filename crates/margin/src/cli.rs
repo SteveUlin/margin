@@ -631,6 +631,8 @@ const BOOL_FLAGS: &[&str] = &[
     "--stay",
     "--fix",
     "--tool",
+    "--script",
+    "--data",
     "--show",
     "--create",
     "--undo",
@@ -1841,9 +1843,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "version" => println!("{}", version_text()),
         "example" => {
-            // `--script`/`--data` are switches; written before the name they swallow it as a value
             let script = a.has("--script");
-            let name = a.pos.first().map(String::as_str).or(a.get("--script")).or(a.get("--data")).or(a.get("--tool"));
+            let name = a.pos.first().map(String::as_str);
             let Some(name) = name else {
                 print!("{}", example::list());
                 return Ok(());
@@ -3512,6 +3513,125 @@ mod tests {
 
     fn args(v: &[&str]) -> Args {
         Args::parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    /// Every flag that takes a value. With `BOOL_FLAGS` it sorts every flag the code reads, so a
+    /// new flag must be put in one of the two: a switch missing from `BOOL_FLAGS` takes the next
+    /// word as its value and swallows a positional (`show plan --md now` ate the id, 2026-12-19).
+    const VALUE_FLAGS: &[&str] = &[
+        "--about",
+        "--after",
+        "--applies",
+        "--artifact",
+        "--as",
+        "--at",
+        "--base-rev",
+        "--before",
+        "--bin",
+        "--board",
+        "--border",
+        "--by",
+        "--cap",
+        "--claude-dir",
+        "--commit",
+        "--countdown",
+        "--cursor",
+        "--days",
+        "--default",
+        "--events",
+        "--every",
+        "--expect-every",
+        "--external",
+        "--fields",
+        "--file",
+        "--focus",
+        "--for",
+        "--from",
+        "--height",
+        "--home",
+        "--id",
+        "--in",
+        "--keep",
+        "--kind",
+        "--last",
+        "--level",
+        "--lines",
+        "--min-every",
+        "--motion",
+        "--name",
+        "--new",
+        "--now",
+        "--old",
+        "--on",
+        "--owner",
+        "--owns",
+        "--pane",
+        "--parent",
+        "--path",
+        "--placeholder",
+        "--project",
+        "--purpose",
+        "--retries",
+        "--rev",
+        "--section",
+        "--session",
+        "--since",
+        "--submit",
+        "--suggest",
+        "--tab",
+        "--tab-id",
+        "--tabs",
+        "--text",
+        "--timeout",
+        "--title",
+        "--to",
+        "--ttl",
+        "--unit-dir",
+        "--until",
+        "--user-name",
+        "--while-pid",
+        "--why",
+        "--width",
+    ];
+
+    /// Every `"--flag"` literal in this file's code (the tests left out) is a switch or takes a value,
+    /// never both and never neither; neither list holds a flag nothing reads; the parser treats
+    /// each as its list says; and no help text shows a switch with a value after it (`--md FILE`).
+    /// `--help` and `--version` are read from the raw arguments before any parse.
+    #[test]
+    fn every_flag_is_a_switch_or_takes_a_value() {
+        let src = include_str!("cli.rs");
+        let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        let mut read = std::collections::BTreeSet::new();
+        for (i, _) in code.match_indices("\"--") {
+            let rest = &code[i + 1..];
+            let end = rest.find('"').unwrap();
+            let f = &rest[..end];
+            if f.len() > 2 && f[2..].bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+                read.insert(f);
+            }
+        }
+        for f in &read {
+            if ["--help", "--version"].contains(f) {
+                continue;
+            }
+            let (switch, value) = (BOOL_FLAGS.contains(f), VALUE_FLAGS.contains(f));
+            assert!(switch != value, "{f} is read in cli.rs: put it in exactly one of BOOL_FLAGS (a switch) and VALUE_FLAGS (takes a value)");
+        }
+        for f in BOOL_FLAGS.iter().chain(VALUE_FLAGS) {
+            assert!(read.contains(f), "{f} is listed but nothing in cli.rs reads it");
+        }
+        for f in BOOL_FLAGS.iter().filter(|f| **f != "--json") {
+            assert_eq!(args(&[f, "x"]).pos, ["x"], "{f} is a switch: the next word stays a positional");
+            let shown = code.match_indices(&format!("{f} ")).any(|(i, _)| {
+                let after = &code[i + f.len() + 1..];
+                after.starts_with(|c: char| c.is_ascii_uppercase() || c == '<') && !code[..i].ends_with('-')
+            });
+            assert!(!shown, "a help text shows the switch {f} with a value after it");
+        }
+        for f in VALUE_FLAGS {
+            assert_eq!(args(&[f, "x"]).get(f), Some("x"), "{f} takes a value");
+        }
     }
 
     /// `events --follow` sleeps on the log's watch, not on a clock: an event is seen as it is
