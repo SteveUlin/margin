@@ -2,14 +2,16 @@
 //!
 //! The writer sends a short story (`Story`: a gist, beats, the code worth reading); margin puts the
 //! beats in reading order, takes the facts (files, counts, code) from version control, and decides
-//! each beat's provenance itself. A beat that cites a note of the trail or a sentence of the
-//! change's own message was recorded; a reason that cites neither is drawn as `rebuilt`; a citation
+//! each beat's provenance itself. A beat that cites a note of the trail, a pick in the
+//! event log or a sentence of the change's own message was recorded; a reason that cites neither is drawn as `rebuilt`; a citation
 //! that is not there is refused. What the walk does not tell is named
 //! at the end. So a walk cannot pass a reason made up afterwards for one that was held at the time.
 
 use crate::diffblock;
 use crate::doc::Block;
+use crate::store::Store;
 use crate::trail::{self, Note};
+use crate::why::Pick;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -67,6 +69,9 @@ pub struct Beat {
     /// the change `quote` is in, when it is another one
     #[serde(default, rename = "in")]
     pub within: Option<String>,
+    /// a pick margin recorded, `plan.Q1`: what it turned down is a `rejected` beat with a source
+    #[serde(default)]
+    pub decision: Option<String>,
     /// what was run just now, for `known: ran` with no note
     #[serde(default)]
     pub cmd: Option<String>,
@@ -179,14 +184,8 @@ pub struct Facts {
 
 impl Repo {
     pub fn find(from: &Path) -> Result<Repo, String> {
-        for d in from.ancestors() {
-            for (dot, jj) in [(".jj", true), (".git", false)] {
-                if d.join(dot).exists() {
-                    return Ok(Repo { root: d.into(), jj });
-                }
-            }
-        }
-        Err(format!("{}: not inside a jj or git repository", from.display()))
+        let (vcs, root) = crate::record::repo_root(from).ok_or_else(|| format!("{}: not inside a jj or git repository", from.display()))?;
+        Ok(Repo { root, jj: vcs == "jj" })
     }
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -319,6 +318,8 @@ fn words(s: &str) -> usize {
 enum Source {
     /// a note taken while the change was made
     Noted,
+    /// an answer the person gave, in the event log
+    Picked,
     /// a sentence of a change's message
     Message,
     /// a line the change adds or removes: a comment, a test's name
@@ -337,6 +338,7 @@ fn warrant(b: &Beat, source: Source, known: Option<&str>) -> (&'static str, &'st
         Some("read") => ("read", "blue"),
         Some("argued") => ("argued, not run", "yellow"),
         _ => match source {
+            Source::Picked => ("your pick", "purple"),
             Source::Message => ("message", "grey"),
             Source::Diff => ("diff", "grey"),
             _ => ("", "grey"),
@@ -345,7 +347,7 @@ fn warrant(b: &Beat, source: Source, known: Option<&str>) -> (&'static str, &'st
 }
 
 /// Check what a beat cites, and find its source and how it is known.
-fn source(b: &Beat, notes: &[Note], f: &Facts) -> Result<(Source, Option<String>), String> {
+fn source(b: &Beat, notes: &[Note], pick: Option<&Pick>, f: &Facts) -> Result<(Source, Option<String>), String> {
     let at = format!("beat {} {:?}", b.beat, b.title);
     if let Some(k) = &b.known {
         if !trail::KNOWN.contains(&k.as_str()) {
@@ -373,7 +375,17 @@ fn source(b: &Beat, notes: &[Note], f: &Facts) -> Result<(Source, Option<String>
     }
     // a reason noted once the change had landed is a reconstruction like any other
     let late = THOUGHT.contains(&b.beat.as_str()) && cited.iter().all(|x| trail::after_landing(notes, x.n));
-    let src = if cited.is_empty() || late { quoted } else { Source::Noted };
+    // a pick says which options were turned down and nothing else a reason could rest on
+    if pick.is_some() && THOUGHT.contains(&b.beat.as_str()) && b.beat != "rejected" {
+        return Err(format!("{at}: a decision records what was turned down; it is a source for a rejected beat"));
+    }
+    let landed = notes.iter().find(|x| x.beat == "landed").map(|x| x.t.as_str());
+    let picked = pick.is_some_and(|p| landed.is_none_or(|t| p.at.as_str() <= t));
+    let src = match (cited.is_empty() || late, picked) {
+        (false, _) => Source::Noted,
+        (_, true) => Source::Picked,
+        _ => quoted,
+    };
     let known = b.known.clone().or_else(|| cited.iter().find_map(|x| x.known.clone()));
     if b.beat == "proof" && known.is_none() {
         return Err(format!("{at}: say how it is known: known ran (what a note or a quote says was run), read or argued"));
@@ -422,12 +434,13 @@ fn drawn_words(v: &Value) -> usize {
 }
 
 /// Build the board of `story` from its facts and notes. `other` finds another change's facts,
-/// `code` a file's change as a block: the two things that ask version control.
+/// `pick` a recorded decision, `code` a file's change as a block.
 pub fn build(
     story: &Story,
     f: &Facts,
     notes: &[Note],
     other: &dyn Fn(&str) -> Result<Facts, String>,
+    pick: &dyn Fn(&str) -> Result<Pick, String>,
     code: &dyn Fn(&str, &str, Option<(u64, u64)>) -> Result<Block, String>,
 ) -> Result<Walk, String> {
     let mut warnings = Vec::new();
@@ -457,14 +470,16 @@ pub fn build(
     }
     beats.sort_by_key(|x| x.0);
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    let mut noted = false;
+    let (mut noted, mut picked) = (false, false);
     for (_, b) in &beats {
         if b.text.trim().is_empty() && b.show.is_empty() {
             return Err(format!("beat {} {:?} says nothing: give it text or show", b.beat, b.title));
         }
         let within = b.within.as_deref().map(other).transpose()?;
-        let (src, known) = source(b, notes, within.as_ref().unwrap_or(f))?;
+        let p = b.decision.as_deref().map(pick).transpose().map_err(|e| format!("beat {} {:?}: {e}", b.beat, b.title))?;
+        let (src, known) = source(b, notes, p.as_ref(), within.as_ref().unwrap_or(f))?;
         noted |= src == Source::Noted;
+        picked |= p.is_some();
         let n = seen.entry(&b.beat).or_default();
         *n += 1;
         let id = if *n == 1 { b.beat.clone() } else { format!("{}-{n}", b.beat) };
@@ -489,11 +504,15 @@ pub fn build(
         if let Some(c) = cmd.filter(|_| b.beat == "proof") {
             kids.push(json!({"type": "text", "id": format!("{id}-cmd"), "text": format!("$ {c}"), "style": "dim"}));
         }
+        // the decision in its own words: an id is used again, and the reader sees which one this is
+        if let Some(p) = &p {
+            kids.push(json!({"type": "text", "id": format!("{id}-pick"), "text": format!("{} → {}", p.question, p.answer), "style": "dim"}));
+        }
         let title = format!("{} {}", b.beat.to_uppercase(), b.title.trim());
         let word = warrant(b, src, known.as_deref());
         if word.0 == "rebuilt" {
             warnings.push(format!(
-                "beat {id} cites no note and no quote, so it is drawn as rebuilt; what you ran or read now does not say what was thought then"
+                "beat {id} cites no note, pick or quote from the time, so it is drawn as rebuilt; what you ran or read now does not say what was thought then"
             ));
         }
         let over = (chars(&title) + if word.0.is_empty() { 0 } else { chars(word.0).max(5) }).saturating_sub(HEAD_CELLS);
@@ -548,6 +567,7 @@ pub fn build(
     }
     tail.push(match (noted, notes.first(), notes.last()) {
         (true, Some(a), Some(z)) => format!("Notes taken while working, {} to {}.", stamp(&a.t), stamp(&z.t)),
+        _ if picked => "No notes were kept while it was made: told from your picks, the message and the diff.".into(),
         _ => "No notes were kept while it was made: told from the message and the diff.".into(),
     });
     blocks.push(json!({"type": "rule", "id": "end"}));
@@ -568,7 +588,7 @@ fn stamp(t: &str) -> String {
 }
 
 /// Compile a story against the repository around `cwd`.
-pub fn compile(story: &Story, notes: &[Note], cwd: &Path) -> Result<Walk, String> {
+pub fn compile(st: &Store, story: &Story, notes: &[Note], cwd: &Path) -> Result<Walk, String> {
     let repo = Repo::find(cwd)?;
     let f = repo.facts(&story.change)?;
     let code = |id: &str, file: &str, lines| {
@@ -581,14 +601,15 @@ pub fn compile(story: &Story, notes: &[Note], cwd: &Path) -> Result<Walk, String
         }
         repo.code(id, &story.change, file, lines)
     };
-    build(story, &f, notes, &|r| repo.facts(r), &code)
+    build(story, &f, notes, &|r| repo.facts(r), &|n| crate::why::pick(st, n), &code)
 }
 
-/// A story to fill in: the change's facts, its hunks, and a beat for each note of the trail. With
-/// no trail, the beats a message can usually answer for.
-pub fn draft(rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) -> Result<Value, String> {
-    let f = Repo::find(cwd)?.facts(rev)?;
-    let beats: Vec<Value> = match trail {
+/// A story to fill in: the change's facts, its hunks, a beat for each note of the trail and for each
+/// pick behind the steps worked on in it. With no trail, the beats a message can usually answer for.
+pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) -> Result<Value, String> {
+    let repo = Repo::find(cwd)?;
+    let f = repo.facts(rev)?;
+    let mut beats: Vec<Value> = match trail {
         Some((_, notes)) => {
             let mut v: Vec<&Note> = notes.iter().filter(|x| x.beat != "landed").collect();
             v.sort_by_key(|x| ORDER.iter().position(|o| *o == x.beat));
@@ -607,6 +628,15 @@ pub fn draft(rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) -> Result<Va
             .map(|n| json!({"beat": n, "title": "", "text": "TODO", "quote": "", "_note": trail::BEATS.iter().find(|b| b.0 == *n).map(|b| b.1)}))
             .collect(),
     };
+    let picks = match repo.jj {
+        true => crate::why::picks_in(st, &f.id, ""),
+        false => crate::why::picks_in(st, "", repo.text(&["rev-parse", "--verify", "--quiet", &format!("{rev}^")]).unwrap_or_default().trim()),
+    };
+    // which, and no word on why: the pick does not hold a reason, so the draft asks for none
+    beats.extend(picks.iter().filter(|p| !p.others.is_empty()).map(|p| {
+        let text = format!("{}, not {}.", p.answer, p.others.join(", "));
+        json!({"beat": "rejected", "title": "", "text": text, "decision": p.name, "_asked": p.question})
+    }));
     let code: Vec<Value> =
         f.files.iter().flat_map(|x| x.hunks.iter().map(move |(a, b)| json!({"file": x.path, "lines": format!("{a}-{b}"), "say": "TODO"}))).collect();
     let mut v = json!({
@@ -655,7 +685,17 @@ mod tests {
         s.as_object_mut().unwrap().extend(story.as_object().unwrap().clone());
         let code = |id: &str, file: &str, _| Ok(diffblock::plain(id, "a\nb\n", "a\nc\n", file, 1));
         let other = |r: &str| Ok(Facts { id: r.into(), message: "fixes the two answers".into(), files: vec![], lines: String::new() });
-        build(&parse(&s.to_string())?, &facts(), notes, &other, &code)
+        let pick = |n: &str| match n {
+            "plan.Q1" => Ok(Pick {
+                name: n.into(),
+                question: "Key by what?".into(),
+                answer: "hash".into(),
+                others: vec!["caller id".into()],
+                at: "2026-01-01T10:02:30Z".into(),
+            }),
+            _ => Err(format!("no answer to {n} is recorded")),
+        };
+        build(&parse(&s.to_string())?, &facts(), notes, &other, &pick, &code)
     }
 
     fn at<'a>(w: &'a Walk, id: &str) -> &'a Value {
@@ -718,6 +758,22 @@ mod tests {
         assert!(err(json!({"beat": "open"})).contains("says nothing"));
         let later = |q: &str| one(json!({"beat": "later", "text": "t", "in": "utwr", "quote": q}));
         assert!(later("fixes the two answers").is_ok() && later("Probing the lock").is_err(), "the quote is looked up in that change");
+    }
+
+    /// A pick margin recorded is a source for what it turned down, and for nothing else; the board
+    /// says which question it was.
+    #[test]
+    fn a_recorded_pick_is_a_source_for_what_it_turned_down() {
+        let beat = |b: &str, d: &str| json!({"beats": [{"beat": b, "text": "t", "decision": d}]});
+        let w = walk(beat("rejected", "plan.Q1"), &[]).unwrap();
+        assert_eq!(at(&w, "rejected")["note"], "your pick");
+        assert_eq!(at(&w, "rejected")["children"][1]["text"], "Key by what? → hash");
+        assert!(at(&w, "sources")["text"].as_str().unwrap().contains("told from your picks"));
+        assert!(walk(beat("rejected", "plan.Q9"), &[]).err().unwrap().contains("no answer to plan.Q9 is recorded"));
+        assert!(walk(beat("surprise", "plan.Q1"), &[]).err().unwrap().contains("what was turned down"));
+        // picked once the change had landed, it is no record of the time
+        let late = walk(beat("rejected", "plan.Q1"), &[note(1, "landed", None)]).unwrap();
+        assert_eq!(at(&late, "rejected")["note"], "rebuilt");
     }
 
     #[test]

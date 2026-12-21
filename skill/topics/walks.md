@@ -25,6 +25,8 @@ margin trail show ensure          # margin trail ls: every trail of the project
   (`proof`), what you are leaving uncertain (`open`). `before` and `after` are optional.
 - `--known` says how you know: `ran` (needs `--cmd`), `read` (the code or a document says so),
   `argued` (reasoned, not checked).
+- Don't note what {{user}} picked, or which step a line is for: margin records both (`margin why`), and a
+  walk cites a pick as it is.
 - Notes are append-only and margin writes the time. After `landed`, a note counts as later.
 
 ## 2. The walk: `margin walk`
@@ -55,7 +57,9 @@ margin open ensure-walk
   has 38 characters.
 - **Say where each beat comes from.** `from`: numbers of the trail's notes. `quote`: words of the
   change's message or of a comment it adds or removes, exactly; `"in": "REV"` looks them up in
-  another change. margin checks each one and refuses a false one. The reason or the surprise is
+  another change. `decision`: `"plan.Q1"`, a pick of {{user}}'s: the source of a `rejected` beat about the
+  options it turned down (`--draft` offers those behind the steps of this change). A pick records which,
+  never why: give a reason only from a note or a quote. margin checks each one and refuses a false one. The reason or the surprise is
   often in a comment the diff **removes** or in an earlier change's message: look there
   (`jj log -r 'files("src/x.rs")'`, `git log -- src/x.rs`) before you leave it out.
 - **Say how it is known** with `known`: `ran`, `read` or `argued`, for a quoted beat too (a message

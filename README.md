@@ -227,7 +227,7 @@ uses none of them, newest first.
   Where nothing was recorded it says so. Lines are known from this version on, by a hash of each
   line the session writes (`edits.jsonl` in the store; never the code).
 - New commands `margin trail` and `margin walk`: one change explained, reasons included (`margin
-  help walks`). New kind `strip`: who did what, in which order, as lanes on shared columns. A section
+  help walks`). It can cite a pick the log holds (`"decision": "plan.Q1"`). New kind `strip`: who did what, in which order, as lanes on shared columns. A section
   takes `note_tone`, its note's color. A diff with `asks` false is there to be read: no buttons, and it
   does not count as waiting for you.
 

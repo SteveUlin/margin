@@ -495,6 +495,55 @@ impl Record<'_> {
     }
 }
 
+/// A decision as a walk may cite it (`walk.rs`): what was asked, what was picked, and what that
+/// turned down.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub name: String,
+    pub question: String,
+    pub answer: String,
+    pub others: Vec<String>,
+    pub at: String,
+}
+
+impl Record<'_> {
+    fn pick(&self, board: &str, id: &str, text: Option<&str>) -> Option<Pick> {
+        let life = self.life(board, id, text);
+        let (answer, _, at) = self.answer(board, id, &life).filter(|_| life.field("type").as_deref() == Some("question"))?;
+        let others = life.list("options").into_iter().filter(|o| *o != answer).collect();
+        Some(Pick { name: format!("{board}.{id}"), question: life.field("text").unwrap_or_default(), answer, others, at })
+    }
+}
+
+/// The pick `name` (`plan.Q1`) stands for, its question on the board or gone. Refused when none is
+/// recorded: a walk may not cite an answer nobody gave.
+pub fn pick(st: &Store, name: &str) -> Result<Pick, String> {
+    let r = Record { st, events: st.history_since(0), now: 0.0 };
+    let (b, id) = name.split_once('.').ok_or_else(|| format!("decision {name:?}: write BOARD.ID, as plan.Q1"))?;
+    r.pick(b, id, None).ok_or_else(|| format!("no answer to {name} is recorded (margin why {b} {id})"))
+}
+
+/// The picks behind the steps worked on while a change was made: `change` starts jj's change id,
+/// `parent` is the commit a git change sits on.
+pub fn picks_in(st: &Store, change: &str, parent: &str) -> Vec<Pick> {
+    let r = Record { st, events: st.history_since(0), now: 0.0 };
+    let mut out: Vec<Pick> = Vec::new();
+    for e in &r.events {
+        let at = &e.about["repo"];
+        let hit = |k: &str, id: &str| !id.is_empty() && at[k].as_str().is_some_and(|x| x.starts_with(id));
+        if !(hit("change", change) || hit("commit", parent)) {
+            continue;
+        }
+        for q in e.about["rests_on"].as_array().into_iter().flatten() {
+            let Some(p) = q["id"].as_str().and_then(|id| r.pick(&e.artifact, id, q["text"].as_str())) else { continue };
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------ a line of code
 
 /// The change a line came with.

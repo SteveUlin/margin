@@ -225,11 +225,12 @@ margin trail ls                        the project's trails
 const WALK_HELP: &str = "margin walk <board> [--replace] [--json] < story.json
   one change explained in the order a reader needs: the gist, before, after, what was tried and
   rejected, the proof, the surprise, what is open, then the code. margin orders the beats, takes the
-  files and the code from jj or git, and checks what each beat cites: a note of the trail, or the
-  change's own message. A reason that cites nothing is drawn as rebuilt. A board that exists is
-  refused without --replace
+  files and the code from jj or git, and checks what each beat cites: a note of the trail, a pick of
+  sulin's (decision plan.Q1), or the change's own message. A reason that cites nothing is drawn as
+  rebuilt. A board that exists is refused without --replace
 margin walk --draft REV [--trail NAME]
-  print a story to fill in: the change's facts, its hunks, and a beat for each note of the trail
+  print a story to fill in: the change's facts, its hunks, a beat for each note of the trail and for
+  each pick behind the steps worked on in it
     margin walk --draft 40049 40049 --trail fix > story.json
     margin walk fix-walk < story.json && margin open fix-walk
   the story's fields and how to write a short one: margin help walks
@@ -1402,7 +1403,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             if a.has("--draft") {
                 let rev = a.get("--draft").ok_or("--draft needs a revision")?;
                 let notes = a.get("--trail").map(|n| trail::load(&st, n).map(|v| (n, v))).transpose()?;
-                let v = walk::draft(rev, notes.as_ref().map(|(n, v)| (*n, v.as_slice())), &cwd)?;
+                let v = walk::draft(&st, rev, notes.as_ref().map(|(n, v)| (*n, v.as_slice())), &cwd)?;
                 println!("{}", serde_json::to_string_pretty(&v).unwrap());
                 return Ok(());
             }
@@ -1418,7 +1419,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 Some(n) => trail::load(&st, n)?,
                 None => vec![],
             };
-            let w = walk::compile(&story, &notes, &cwd)?;
+            let w = walk::compile(&st, &story, &notes, &cwd)?;
             eprintln!("{} words", w.words);
             w.warnings.iter().for_each(|l| eprintln!("{l}"));
             let mode = if a.has("--replace") { Whole::Replace } else { Whole::Create };
