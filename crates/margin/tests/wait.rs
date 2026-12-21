@@ -241,6 +241,8 @@ fn a_missing_board_is_3_and_a_bad_flag_is_1() {
         (vec!["x", "--timeout", "-5s"], "--timeout"),
         (vec!["x", "--nope", "1"], "unknown flag --nope"),
         (vec!["x", "--board"], "--board needs"),
+        // a name margin never writes would only time out
+        (vec!["watch.finished"], "a watch writes watch.done"),
     ] {
         let (code, out, err) = finish(t.spawn(&argv), 20);
         assert_eq!((code, out.as_str()), (1, ""), "{argv:?}: {err}");

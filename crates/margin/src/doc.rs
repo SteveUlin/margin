@@ -131,7 +131,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "bullet", about: "a bullet; children are sub-bullets", children: true, action: "",
         fields: &[("text", Ty::Text, "one idea; wraps; markup as in text"), ("tone", Ty::Enum(TONES), "the text's color"), ("task", Ty::Enum(&["open", "done"]), "a checklist item of a note: a box in place of the bullet (content; a step you track is a todo)"), ("target", Ty::Text, "URL or mg: token, as on text")] },
     Kind { name: "todo", about: "a plan step", children: false, action: "tick (mg:todo/<id>, space)",
-        fields: &[("text", Ty::Text, "the step; wraps; **bold** `code` @[name]"), ("note", Ty::Text, "dim text after the step, set off by a dot (under it when the row is full): a result, a reason"), ("status", Ty::Enum(STATUSES), "default todo; next: sulin's mark for what to do next"), ("after", Ty::Any, LINKS_NOTE), ("rests_on", Ty::List, "ids of the claims this step assumes; striking one flags the step"), ("owner", Ty::Enum(&["you", "claude"]), "you: sulin's own step; Claude stops there and they mark it done"), PROPOSAL] },
+        fields: &[("text", Ty::Text, "the step; wraps; **bold** `code` @[name]"), ("note", Ty::Text, "dim text after the step, set off by a dot (under it when the row is full): a result, a reason"), ("status", Ty::Enum(STATUSES), "default todo; next: sulin's mark for what to do next"), ("after", Ty::Any, LINKS_NOTE), ("rests_on", Ty::List, "ids of the claims this step assumes and the questions that decided it (rests_on=A1,Q2); striking a claim flags the step"), ("owner", Ty::Enum(&["you", "claude"]), "you: sulin's own step; Claude stops there and they mark it done"), PROPOSAL] },
     Kind { name: "progress", about: "a bar: a section's done todos, or a value", children: false, action: "",
         fields: &[("of", Ty::Text, "a section id"), ("value", Ty::Num, "0-1"), ("label", Ty::Text, "text before the bar")] },
     Kind { name: "timer", about: "elapsed since, or left until", children: false, action: "",
@@ -288,7 +288,7 @@ pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
         return Err(format!(
             "unknown field {field:?} on {}{}; its fields: {}",
             k.name,
-            did_you_mean(field, fields.iter().copied()),
+            if field == "text" && fields.contains(&"title") { " (did you mean title?)".into() } else { did_you_mean(field, fields.iter().copied()) },
             fields.join(" ")
         ));
     };
@@ -331,7 +331,16 @@ pub fn check_field(k: &Kind, field: &str, v: &Value) -> Result<(), String> {
 pub fn coerce(kind_name: &str, field: &str, raw: &str) -> Value {
     match kind(kind_name).and_then(|k| field_of(k, field)).map(|f| f.1) {
         Some(Ty::Text) | Some(Ty::Enum(_)) => Value::String(raw.into()),
-        _ => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.into())),
+        _ => serde_json::from_str(raw).unwrap_or_else(|_| match raw.split(',').map(str::trim).collect::<Vec<_>>() {
+            // ids need no JSON around them: after=t1,t2 and rests_on=A1 are lists
+            ids if matches!(field, "after" | "rests_on")
+                && (field == "rests_on" || ids.len() > 1)
+                && ids.iter().all(|i| crate::util::valid_id(i)) =>
+            {
+                serde_json::json!(ids)
+            }
+            _ => Value::String(raw.into()),
+        }),
     }
 }
 
@@ -725,6 +734,63 @@ pub fn action_warnings(d: &Doc) -> Vec<String> {
         let each: Vec<String> = keys.iter().map(|(k, at)| format!("{k:?} on {}", listed(at))).collect();
         out.push(format!("the action {name:?} has different keys: {}; each appends the same event {}.{name}, and where two of these lists apply to one block only the nearer one's key works", each.join(", "), d.id));
     }
+    out
+}
+
+/// References on a board that point at nothing: a step `after` a row that is not beside it, a
+/// step resting on (`rests_on`) an id that is no assumption or question, a bar `of` no section.
+/// Each draws as if the field were not there, so the write that made it says so, one line each.
+/// `was`: the board before that write; an id that was there then was taken off on purpose (a
+/// finished step tidied away) and is not a mistake. A table's rows come and go with whatever
+/// writes them, so their `after` is not looked at.
+pub fn link_warnings(d: &Doc, was: Option<&Doc>) -> Vec<String> {
+    let mut out = Vec::new();
+    let gone = |id: &str| was.is_some_and(|w| w.find(id).is_some()) && d.find(id).is_none();
+    let mut say = |b: &Block, field: &str, id: &str, want: &str, ids: Vec<&str>| {
+        if gone(id) {
+            return;
+        }
+        let why = match d.find(id) {
+            Some(x) => format!("is a {}, not {want}", x.kind),
+            None if id.contains(',') => format!("is one id; for several, write {field}=a,b or a list"),
+            None => format!("is not on the board{}", did_you_mean(id, ids)),
+        };
+        out.push(format!("{} {field} {id:?} does nothing: {id:?} {why}", b.id));
+    };
+    walk(&d.blocks, &mut |b, parent, _| {
+        if b.kind == "todo" {
+            let beside: Vec<&str> =
+                parent.map(|p| &p.children).unwrap_or(&d.blocks).iter().filter(|x| x.kind == "todo" && x.id != b.id).map(|x| x.id.as_str()).collect();
+            for id in row_links(b).iter().filter(|id| !beside.contains(&id.as_str())) {
+                say(b, "after", id, "a step in the same section", beside.clone());
+            }
+            for id in b.strs("rests_on") {
+                if !d.find(&id).is_some_and(|x| RESTS_ON.contains(&x.kind.as_str())) {
+                    say(b, "rests_on", &id, "an assumption or a question", ids_of(d, RESTS_ON));
+                }
+            }
+        }
+        if let Some(id) = b.opt("of").filter(|id| b.kind == "progress" && !d.find(id).is_some_and(|x| x.kind == "section")) {
+            say(b, "of", id, "a section", ids_of(d, &["section"]));
+        }
+    });
+    out
+}
+
+/// What a step can rest on.
+const RESTS_ON: &[&str] = &["claim", "question"];
+
+fn ids_of<'a>(d: &'a Doc, kinds: &[&str]) -> Vec<&'a str> {
+    fn go<'a>(bs: &'a [Block], kinds: &[&str], out: &mut Vec<&'a str>) {
+        for b in bs {
+            if kinds.contains(&b.kind.as_str()) {
+                out.push(&b.id);
+            }
+            go(&b.children, kinds, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(&d.blocks, kinds, &mut out);
     out
 }
 

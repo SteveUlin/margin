@@ -889,6 +889,59 @@ fn wait_for(what: &str, secs: u64, f: impl Fn() -> bool) {
 
 /// The queries an outside tool reads margin through: JSON on stdout, and exit code 3 for
 /// "not there" apart from 1 for "refused".
+/// A reference that points at nothing is said by the write that made it, with the id it was
+/// probably meant to be; the id lists need no JSON; a section's words are its title; a
+/// suggestion can be the option's number.
+#[test]
+fn a_reference_to_nothing_is_said_and_the_plain_spellings_work() {
+    let (decoy, home) = (temp("refs-decoy"), temp("refs-home"));
+    let _daemons = Daemons(home.clone());
+    let run = |argv: &[&str]| coded(&decoy, &home, argv, "");
+    let quiet = |argv: &[&str]| {
+        let (code, _, err) = run(argv);
+        assert_eq!((code, err.as_str()), (0, ""), "{argv:?}");
+    };
+    let says = |argv: &[&str], want: &[&str]| {
+        let (code, _, err) = run(argv);
+        assert_eq!(code, 0, "{argv:?}: {err}");
+        assert_eq!(err.lines().count(), 1, "{argv:?}: {err}");
+        for w in want {
+            assert!(err.contains(w), "{argv:?}: {err}");
+        }
+    };
+    let field = |id: &str, f: &str| {
+        let v: serde_json::Value = serde_json::from_str(&run(&["show", "plan", id, "--json"]).1).unwrap();
+        v["block"][f].clone()
+    };
+    quiet(&["new", "plan", "--title", "T"]);
+    quiet(&["add", "plan", "-", "section", "now", "Right", "now"]);
+    assert_eq!(field("now", "title"), "Right now");
+    quiet(&["add", "plan", "now", "claim", "A1", "it holds"]);
+    quiet(&["add", "plan", "now", "todo", "t1", "one"]);
+    quiet(&["add", "plan", "now", "todo", "t2", "two", "after=t1", "rests_on=A1"]);
+    quiet(&["add", "plan", "now", "todo", "t3", "three", "after=t1,t2"]);
+    assert_eq!(
+        (field("t2", "after"), field("t2", "rests_on"), field("t3", "after")),
+        ("t1".into(), serde_json::json!(["A1"]), serde_json::json!(["t1", "t2"]))
+    );
+    says(&["add", "plan", "now", "todo", "t4", "four", "rests_on=A2"], &["t4 rests_on \"A2\"", "did you mean A1?"]);
+    says(&["set", "plan", "t3", "after=tt2"], &["t3 after \"tt2\"", "did you mean t2?"]);
+    says(&["add", "plan", "now", "progress", "p", "of=nwo"], &["p of \"nwo\"", "did you mean now?"]);
+    // one command ticks a step and starts the next
+    quiet(&["set", "plan", "t1", "status=done", "t2", "status=doing", "note=on it"]);
+    assert_eq!(field("t2", "note"), "on it");
+    assert!(run(&["show", "plan"]).1.contains("t2 [doing]"));
+    assert_eq!(run(&["set", "plan", "t1", "status=done", "t9", "status=doing"]).0, 3);
+    assert_eq!(run(&["set", "plan", "t1", "status=done", "t2"]).0, 1);
+    // said once, by the write that made it; and a finished step taken off is no mistake
+    quiet(&["set", "plan", "t1", "text=uno"]);
+    quiet(&["rm", "plan", "t1"]);
+    quiet(&["ask", "plan", "Q1", "Which?", "red", "blue", "--suggest", "2"]);
+    assert_eq!(field("Q1", "suggest"), "blue");
+    let (code, _, err) = run(&["ask", "plan", "Q2", "Which?", "red", "blue", "--suggest", "3"]);
+    assert!(code == 1 && err.contains("red · blue"), "{err}");
+}
+
 /// A store file cut off mid-write by something other than margin (a full disk, a copy) is named
 /// by every command that would read it; none of them prints a board as if nothing were done.
 #[test]

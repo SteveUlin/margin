@@ -59,7 +59,7 @@ margin new plan <<'EOF'                    # create: the only command that makes
     {"type": "todo", "id": "t4", "text": "Run the suite 200 times in CI"}]}]}
 EOF
 margin open plan                           # a split in your tab, never moves focus
-cargo test && margin set plan t1 status=done note="fails 1 run in 40" && margin set plan t2 status=doing
+cargo test && margin set plan t1 status=done note="fails 1 run in 40" t2 status=doing
 margin add plan now todo t3 "Regression test for the seed"    # add creates, set changes; also rm, move
 margin add plan - section ask title="Needs you" --after now   # only now that there is a question
 margin ask plan Q1 "Seed from what?" test-name run-id --suggest test-name --why "the same on a rerun" --parent ask

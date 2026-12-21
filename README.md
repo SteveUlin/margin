@@ -200,6 +200,12 @@ uses none of them, newest first.
   What was removed before this version is not brought back.
 - A store file that no longer parses is said. `show`, `render`, `ls` and `margin doctor` name it, and
   the pane keeps what it last read under a warning; before, every finished step read as not done.
+- A reference to nothing is said by the write that makes it (`after`, `rests_on`, a bar's `of`).
+  `rests_on=A1,A2`, `after=t1,t2`, `--suggest 2`, `add plan - section now "Now"` and
+  `set plan t1 status=done t2 status=doing` all work.
+- A watch that cannot check says why from its first failure, and a followed log with no text to look
+  for has a neutral mark, not a tick. `margin wait watch.finished` is refused: no watch writes it.
+- One `after` in a section no longer turns every step's mark into a dot.
 
 **2026-12-20**
 

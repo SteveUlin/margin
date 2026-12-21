@@ -154,7 +154,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "new", help: "margin new <board> [--title T] [--purpose P] [--kind K] [--json] [< doc.json]\n  create: the one command that makes a board. With a document on stdin ({\"title\", \"purpose\",\n  \"hints\", \"blocks\"}, or a bare array of blocks) it starts with that content; with a terminal, an\n  empty or a closed stdin it starts empty, titled <board> unless --title says otherwise; it never\n  waits on a stdin that stays open and silent (after 500 ms it starts empty and says so). A board that exists\n  is refused: change it with margin apply/add/set, or remove it with margin rm <board> --yes. Every\n  other writing command refuses a board that does not exist, so a mistyped name is an error\n  (with the nearest name), not a second board\n    margin new plan --title 'Fix flaky CI' --purpose 'test_sync passes 200 runs'\n    margin example reviews | margin new reviews\n", flags: &["--title", "--purpose", "--kind", "--json"], max_pos: Some(1) },
     Cmd { name: "schema", help: "margin schema [type|document] [--json]\n  the document's own fields (title, purpose, hints, kind, blocks), then the component types:\n  each field, its type, its allowed values and what it is (what every write is checked against)\n", flags: &["--json"], max_pos: Some(1) },
     Cmd { name: "add", help: "margin add <board> <parent|-> <type> <id> [text] [k=v ...] [--json '{...}'] [--before X|--after X] [--base-rev N]\n  create: one component under <parent> (- = top level). An id that exists is refused (change it\n  with margin set); the board must exist (margin new)\n", flags: &["--json", "--before", "--after", "--base-rev"], max_pos: None },
-    Cmd { name: "set", help: "margin set <board> <id> <field> <value> [--base-rev N]\nmargin set <board> <id> <field>=<value>... [--base-rev N]\n  change: set fields of a component that exists (a missing id is refused; create it with margin add); text fields keep the value as typed, others read it as JSON (margin schema);\n  an empty value (field=) removes the field\n", flags: &["--base-rev", "--json"], max_pos: None },
+    Cmd { name: "set", help: "margin set <board> <id> <field> <value> [--base-rev N]\nmargin set <board> <id> <field>=<value>... [<id> <field>=<value>...]... [--base-rev N]\n  change: set fields of a component that exists (a missing id is refused; create it with margin add); text fields keep the value as typed, others read it as JSON (margin schema);\n  an empty value (field=) removes the field\n    margin set plan t1 status=done t2 status=doing\n", flags: &["--base-rev", "--json"], max_pos: None },
     Cmd { name: "rm", help: "margin rm <board> <id> [--base-rev N] [--json]\n  change: remove a component that exists, and its children\nmargin rm <board> [--yes]\n  remove a whole board. Without --yes it prints what would go (title, rev, the panes\n  showing it) and removes nothing. With --yes the board moves to\n  the project's .archive/ directory (the store never deletes; margin gc archives the same way,\n  and moving the directory back restores it). Panes are left\n  open: margin close <board>\n", flags: &["--base-rev", "--json", "--yes"], max_pos: Some(2) },
     Cmd { name: "move", help: "margin move <board> <id> --before X|--after X|--parent P [--base-rev N] [--json]\n  change: move a component that exists\n", flags: &["--before", "--after", "--parent", "--base-rev", "--json"], max_pos: Some(2) },
     Cmd { name: "title", help: "margin title <board> <title> [--base-rev N]\n  change: rename a board that exists (its header line)\n", flags: &["--base-rev"], max_pos: Some(2) },
@@ -1158,7 +1158,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 }
             }
             if !words.is_empty() {
-                f.insert("text".into(), json!(words.join(" ")));
+                // a section's words are its title
+                let has = |f: &str| doc::kind(kind).is_some_and(|k| k.fields.iter().any(|x| x.0 == f));
+                let field = if !has("text") && has("title") && !f.contains_key("title") { "title" } else { "text" };
+                f.insert(field.into(), json!(words.join(" ")));
             }
             let block = Block { kind: kind.into(), id: id.into(), children: vec![], f };
             let parent = (parent != "-").then(|| parent.to_string());
@@ -1171,10 +1174,22 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let k = st.load(art)?.find(id).map(|b| b.kind.clone()).ok_or_else(|| format!("no component {id:?} in {art}"))?;
             let rest = &a.pos[2..];
             let ops = if rest.first().map(|w| w.contains('=')).unwrap_or(false) {
-                // set <art> <id> k=v [k=v ...]
-                rest.iter()
-                    .map(|p| p.split_once('=').map(|(f, v)| Op::Set { id: id.into(), field: f.into(), value: set_value(&k, f, v) }).ok_or_else(|| format!("{p:?}: write field=value")))
-                    .collect::<Result<Vec<_>, _>>()?
+                // set <board> <id> k=v [k=v ...] [<id> k=v ...]: a word with no = is the next block
+                let d = st.load(art)?;
+                let (mut id, mut k, mut ops) = (id, k, Vec::new());
+                for (i, p) in rest.iter().enumerate() {
+                    match p.split_once('=') {
+                        Some((f, v)) => ops.push(Op::Set { id: id.into(), field: f.into(), value: set_value(&k, f, v) }),
+                        None => {
+                            k = d.find(p).map(|b| b.kind.clone()).ok_or_else(|| format!("no component {p:?} in {art}: write field=value, and quote a value with spaces"))?;
+                            id = p;
+                            if !rest.get(i + 1).is_some_and(|n| n.contains('=')) {
+                                return Err(format!("nothing to set on {p}: write field=value after it"));
+                            }
+                        }
+                    }
+                }
+                ops
             } else {
                 let (field, val) = (a.pos(2, "field")?, a.pos(3, "value")?);
                 if rest.len() > 2 {
@@ -1250,12 +1265,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 return Err("--fields, --lines and --placeholder are for a typed answer: leave the options out".into());
             }
             // no default unless asked for one: the card waits for sulin, and `--suggest` only names
-            // your recommendation
+            // your recommendation: an option, or its number on the card (the key that picks it)
+            let mut named: Vec<(&str, &String)> = Vec::new();
             for flag in ["--default", "--suggest"] {
                 if let Some(v) = a.get(flag) {
-                    if !opts.iter().any(|o| o == v) {
-                        return Err(format!("{} {v:?} isn't one of the options", &flag[2..]));
-                    }
+                    let nth = v.parse::<usize>().ok().and_then(|n| opts.get(n.checked_sub(1)?));
+                    let o = opts.iter().find(|o| *o == v).or(nth);
+                    named.push((&flag[2..], o.ok_or_else(|| format!("{} {v:?} isn't one of the options: {}", &flag[2..], opts.join(" · ")))?));
                 }
             }
             let mut f = serde_json::Map::new();
@@ -1274,10 +1290,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     f.insert(flag[2..].into(), json!(v));
                 }
             }
-            for flag in ["--default", "--suggest"] {
-                if let Some(v) = a.get(flag) {
-                    f.insert(flag[2..].into(), json!(v));
-                }
+            for (field, o) in named {
+                f.insert(field.into(), json!(o));
             }
             if let Some(w) = a.get("--why") {
                 f.insert("why".into(), json!(w));
@@ -2117,6 +2131,15 @@ fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
             return Err(st.missing(b));
         }
     }
+    // margin's own names are a closed set: waiting for one it never writes would only time out
+    let logged = |p: &str| st.events().iter().any(|e| util::glob_match(p, &e.kind));
+    if let Some(p) = pats.iter().find(|p| p.starts_with("watch.") && !watched::EVENTS.iter().any(|k| util::glob_match(p, k)) && !logged(p)) {
+        return Err(format!(
+            "no event is named {p:?}{}; a watch writes {}",
+            doc::did_you_mean(p, watched::EVENTS.iter().copied()),
+            watched::EVENTS.join(" ")
+        ));
+    }
     daemon::trap_signals();
     // armed before the first read of the log, so nothing appended after that read is missed
     let mut w = st.watch_events().interrupt(daemon::exit_fd()).hangup(1);
@@ -2141,8 +2164,12 @@ fn wait_cmd(st: &Store, a: &Args) -> Result<i32, String> {
         let left = end.map(|t| t.saturating_duration_since(Instant::now()));
         if left == Some(Duration::ZERO) {
             let about = [board.map(|b| format!(" on {b}")), id.map(|i| format!(" about {i}")), a.get("--since").map(|s| format!(" since {s}"))];
+            let absent = match (board, id) {
+                (Some(b), Some(i)) if st.load(b).is_ok_and(|d| d.find(i).is_none()) => format!(" ({b} has no block {i:?})"),
+                _ => String::new(),
+            };
             eprintln!(
-                "margin wait: timed out after {}: no {}{} yet",
+                "margin wait: timed out after {}: no {}{} yet{absent}",
                 owner::fmt_secs(timeout.unwrap_or(0.0)),
                 pats.join(" or "),
                 about.into_iter().flatten().collect::<String>()

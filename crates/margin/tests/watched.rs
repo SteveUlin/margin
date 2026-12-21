@@ -454,6 +454,20 @@ fn a_broken_source_gives_up_and_a_later_one_does_not() {
     assert!(toasts.contains("\"at\": \"b\""), "it recovered: {toasts}");
 }
 
+/// A source that has never answered says why on its row from the first failure, not "checking…"
+/// until the fifth.
+#[test]
+fn a_first_check_that_breaks_says_why_at_once() {
+    let t = Tmp::new("first-break");
+    new_board(&t);
+    let f = file_source(&t, "job");
+    std::fs::write(&f, "\n3\n").unwrap();
+    t.ok(&["watch", "add", "plan", "b", "job", "--every", "30s"]);
+    wait_for("the row to say why", 20, || show(&t, "b")["aside"].as_str().unwrap_or("").starts_with("cannot check (1 of 5): exit 3"));
+    assert_eq!((show(&t, "b")["glyph"].clone(), listed(&t, "b").unwrap()["state"].clone()), (json!("idle"), json!("live")));
+    assert!(watch_events(&t, "b").is_empty(), "not a change of state");
+}
+
 /// A watch that answered and then broke gives up with its row's own text, target and since,
 /// and `watch.failed` carries that text: not `SOURCE ARGS` (it did, read 2026-12-19).
 #[test]

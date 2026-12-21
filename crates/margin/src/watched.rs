@@ -34,6 +34,8 @@ pub const LIFETIME: f64 = 86400.0;
 /// Broken runs in a row before a watch gives up (`failed`). A `cannot tell now` (exit 11) is
 /// never one of them.
 pub const GIVE_UP: u32 = 5;
+/// Every event a watch writes.
+pub const EVENTS: &[&str] = &["watch.done", "watch.changed", "watch.failed", "watch.expired"];
 /// Backoff: at most this many intervals, and at most an hour, between two checks.
 pub const BACKOFF_INTERVALS: f64 = 16.0;
 pub const BACKOFF_MAX: f64 = 3600.0;
@@ -929,6 +931,11 @@ impl Scheduler {
                 log.line(&format!("check {n}: broken: {why}; gave up after {} broken runs in a row", s.fails));
                 give_up(st, &w, &why, &s, iv);
             } else {
+                // a row that never had an answer has nothing to go stale: it says why instead of
+                // "checking…" until the watch gives up
+                if s.state.is_empty() {
+                    cannot_check(st, &w, &why, s.fails, iv, timeout);
+                }
                 log.line(&format!(
                     "check {n}: broken: {why} ({} of {GIVE_UP}); again in {} ({took})",
                     s.fails,
@@ -989,6 +996,16 @@ fn apply(st: &Store, w: &Watch, o: &Output, prev: &str, done: bool, iv: f64, tim
         },
         &events,
     )
+}
+
+/// A check broke before any had answered: the row says why, and that it is still being tried.
+fn cannot_check(st: &Store, w: &Watch, why: &str, fails: u32, iv: f64, timeout: f64) {
+    let result = format!("cannot check ({fails} of {GIVE_UP}): {why}");
+    let o = Output { state: "idle".into(), result: crate::source::clean(&result, crate::source::CUT_RESULT, false), ..Output::default() };
+    let Some(place) = st.load(&w.board).ok().and_then(|d| place_in(&d, w.parent.as_deref()).ok()) else { return };
+    let fresh = Fresh { as_of: st.stamp(), stale_after: Some(stale_after(backoff(iv, fails), timeout)), expires_after: None };
+    let op = Op::Replace { block: block_for(w, &o, &place, &fresh), parent: w.parent.clone() };
+    let _ = st.watch_commit(&w.board, &w.id, &w.started, Some(&op), |_| {}, &[]);
 }
 
 /// The source gave up: the row says so as a failure (when the board is still there), the watch

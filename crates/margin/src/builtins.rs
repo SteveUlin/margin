@@ -675,7 +675,8 @@ fn tail(path: &str, done: Option<&str>, fail: Option<&str>, t: Result<Option<Tai
     if holds(done) {
         return Answer::Final(row("ok", path, last, &more));
     }
-    let state = if done.is_some() || fail.is_some() { "running" } else { "ok" };
+    // with nothing to look for, a log says nothing of how it went: no tick on a job still going
+    let state = if done.is_some() || fail.is_some() { "running" } else { "idle" };
     Answer::Now(row(state, path, last, &more))
 }
 
@@ -1621,7 +1622,7 @@ mod tests {
     fn tail_reports_the_last_line_and_finishes_on_its_texts() {
         let t = |lines: &[&str]| Ok(Some(Tail { lines: lines.iter().map(|l| l.to_string()).collect(), mtime: Some(1_797_000_000.0) }));
         let a = tail("/tmp/b.log", None, None, t(&["Compiling x", "Compiling y"]));
-        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("ok", "/tmp/b.log", "Compiling y"));
+        assert_eq!((field(&a, "state"), field(&a, "text"), field(&a, "result")), ("idle", "/tmp/b.log", "Compiling y"));
         assert_eq!(field(&a, "detail"), "Compiling x\nCompiling y");
         assert_eq!(a.exit(), 0);
         let a = tail("/tmp/b.log", Some("test result: ok"), Some("FAILED"), t(&["running 3 tests", "test a ... ok"]));

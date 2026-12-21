@@ -1547,6 +1547,7 @@ impl Store {
             let rev = self.save_doc_locked(&mut d, None, &self.author)?;
             // after the save: what the lists say read together is advice, never a refusal
             warn(&d.id, crate::doc::action_warnings(&d));
+            warn(&d.id, crate::doc::link_warnings(&d, None));
             // a new board that comes with rows under a prefix already claimed: into that
             // owner's file at once
             self.settle_locked(&d.id)?;
@@ -1597,6 +1598,7 @@ impl Store {
         }
         let rev = self.save_doc_locked(&mut d, Some(&st.layout), &self.author)?;
         warn(&d.id, crate::doc::action_warnings(&d));
+        self.warn_links(&d.id, Some(&st.layout));
         Ok((rev, kept))
     }
 
@@ -2002,6 +2004,14 @@ impl Store {
         Ok(())
     }
 
+    /// The references a layout write brought in that point at nothing (`doc::link_warnings`), read
+    /// with the owners' rows in place: a step may follow one of theirs.
+    fn warn_links(&self, a: &str, old: Option<&Doc>) {
+        let Ok(d) = self.load(a) else { return };
+        let had = old.map(|o| crate::doc::link_warnings(o, None)).unwrap_or_default();
+        warn(a, crate::doc::link_warnings(&d, old).into_iter().filter(|m| !had.contains(m)).collect());
+    }
+
     fn patch_locked(&self, a: &str, ops: &[Op], base_rev: Option<u64>) -> Result<u64, String> {
         // the layout alone: an owner's rows are not this writer's to read, move or remove, and
         // a container may go from under them (they stay in their file; `margin doctor` says so)
@@ -2043,6 +2053,7 @@ impl Store {
         if content_changed {
             let had = crate::doc::action_warnings(&old);
             warn(a, crate::doc::action_warnings(&d).into_iter().filter(|m| !had.contains(m)).collect());
+            self.warn_links(a, Some(&old));
         }
         if !status_writes.is_empty() {
             let mut st = self.state_rw(a)?;

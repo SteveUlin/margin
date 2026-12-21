@@ -4892,6 +4892,31 @@ mod tests {
         );
     }
 
+    /// One link in a section leaves every other step its own mark, and a blocked, running or
+    /// skipped step keeps its mark with a link too: only the plain open and done steps that are
+    /// linked become nodes.
+    #[test]
+    fn one_link_does_not_change_the_other_steps_marks() {
+        let doc = |links: serde_json::Value| -> Doc {
+            let mut kids = Vec::new();
+            for (id, st) in [("a", "done"), ("b", "doing"), ("c", "todo"), ("d", "blocked"), ("e", "skipped")] {
+                kids.push(json!({"type": "todo", "id": id, "text": "step", "status": st, "after": links[id]}));
+            }
+            serde_json::from_value(json!({"id": "x", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "S", "children": kids}]})).unwrap()
+        };
+        let marks = |d: &Doc| -> Vec<String> {
+            let t = frame_text_w(&mut Scene::new(&Config::default()), d, 0.0, 44);
+            t.lines().filter(|l| l.contains(" step")).map(|l| l.split_whitespace().next().unwrap().to_string()).collect()
+        };
+        let plain = marks(&doc(json!({})));
+        let one = marks(&doc(json!({"c": "b"})));
+        assert_eq!(plain.len(), 5);
+        assert_eq!((&one[0], &one[1], &one[3], &one[4]), (&plain[0], &plain[1], &plain[3], &plain[4]));
+        let all = marks(&doc(json!({"b": "a", "c": "b", "d": "c", "e": "d"})));
+        assert_eq!((&all[1], &all[3], &all[4]), (&plain[1], &plain[3], &plain[4]));
+        assert_eq!((all[0].as_str(), all[2].as_str()), ("●", "○"));
+    }
+
     #[test]
     fn graph_lines_blend_their_ends() {
         // a (done) → c (open) passes b's row halfway; a → b is done → done

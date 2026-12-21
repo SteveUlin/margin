@@ -74,6 +74,8 @@ watch rm BOARD ID`)", as a handler's row is. Ids `run-1` and `run-12` do not col
 - **Done** (exit 10, `done: true`, or a state named by `--until`): the final state is written
   with `as_of` and no `stale_after`, because a finished run stays true. The watch is removed
   and the row becomes ordinary content: whoever keeps the board can edit or `margin rm` it.
+- **Cannot check yet** (it broke before it ever answered): the result says why at once, `cannot
+  check (1 of 5): <reason>`, with the neutral mark.
 - **Failed** (the source broke 5 times in a row): the row keeps the text, `target` and `since`
   the source last gave, and is `fail` with `watch failed: <reason>` as its result; the watch
   stays registered, not polled, until `resume` or `rm`.
@@ -94,7 +96,7 @@ as any source, and they only read. Each checks its parameters by shape (a unit n
 | `gh-pr` | `OWNER/REPO NUMBER` | `gh pr view --json … statusCheckRollup`, one call | merged or closed |
 | `port` | `[HOST:]PORT` | a TCP connect (3 s): `listening` is `ok`, `closed` and no answer are `idle` | never (`--until ok`: when a server is up) |
 | `pid` | `PID` | reads `/proc/PID`: its command line, `running`, `since` its start | it exits (`idle`, `exited`: margin cannot see its exit status) |
-| `tail` | `/abs/path [DONE_TEXT [FAIL_TEXT]]` | the log's last line as `result`, its last 20 lines as `detail` | one of the last 20 lines holds DONE_TEXT (`ok`) or FAIL_TEXT (`fail`, wins) |
+| `tail` | `/abs/path [DONE_TEXT [FAIL_TEXT]]` | the log's last line as `result`, its last 20 lines as `detail`; `idle` with no texts to look for | one of the last 20 lines holds DONE_TEXT (`ok`) or FAIL_TEXT (`fail`, wins) |
 | `df` | `/abs/mount [PCT]` | `statvfs`: `73% used · 27 GB free`, `fail` at PCT (90) | never |
 
 Defaults: `unit` every 15 s (floor 5 s), `file` 10 s (2 s), `gh-run` and `gh-pr` 1 m (floor 30 s),

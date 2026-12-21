@@ -1909,8 +1909,9 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 col
             };
             let f = fl(cx, &b.id);
-            // in a section with `after` edges the status glyph becomes the graph's node: filled
-            // done, hollow open, coloured by status, with the lanes drawn around it (graph.rs)
+            // in a section with `after` edges the status glyph is the graph's node, with the lanes
+            // drawn around it (graph.rs): one link in a section must not cost its other steps their
+            // marks. An open or done step with a link is drawn as a node that joins its lines
             let lane = b.f.get("_graph").cloned();
             let gx0 = ind;
             // the lanes that leave this row downward: (column, color), drawn again as plain
@@ -1929,15 +1930,19 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                         left: gv["l"].as_bool().unwrap_or(false),
                         right: gv["r"].as_bool().unwrap_or(false),
                     };
-                    let node = crate::graph::node_glyph(&row, matches!(st.as_str(), "done" | "doing"));
+                    let linked = row.up || row.down || row.left || row.right;
+                    let joined = (linked && matches!(st.as_str(), "todo" | "done")).then(|| crate::graph::node_glyph(&row, st == "done"));
+                    let node = joined.map(|c| crate::graph::glyph(c, cx.flog).to_string()).unwrap_or_else(|| gl.clone());
                     for (i, c) in row.cells.iter().enumerate() {
                         // a line takes its edge's colour (the scene blends the two steps')
                         let lc = colors.get(i).copied().flatten().unwrap_or(p.grey0);
                         let c = *c;
-                        let (ch, stl) = if c == crate::graph::NODE { (node, Style::fg(col.mix(p.purple, f)).bold()) } else { (c, Style::fg(lc)) };
-                        let ch = crate::graph::glyph(ch, cx.flog);
-                        let mut buf = [0u8; 4];
-                        pen.put(gx0 + i as u16, 0, ch.encode_utf8(&mut buf), stl);
+                        if c == crate::graph::NODE {
+                            pen.put(gx0 + i as u16, 0, &node, Style::fg(col.mix(p.purple, f)).bold());
+                        } else {
+                            let mut buf = [0u8; 4];
+                            pen.put(gx0 + i as u16, 0, crate::graph::glyph(c, cx.flog).encode_utf8(&mut buf), Style::fg(lc));
+                        }
                         if crate::graph::continues_down(c) {
                             through.push((gx0 + i as u16, lc));
                         } else if c == crate::graph::NODE && row.down {
