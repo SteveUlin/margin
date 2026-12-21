@@ -1372,16 +1372,37 @@ impl Store {
         }
     }
 
-    /// For display: an unparseable state.json reads as empty. Never write this back.
-    /// A verdict given on a diff's earlier content is not in the diff's slot (`earlier_key`).
+    /// `state_read` for a reader that has nowhere to say it failed (a hook, a badge on a tab): an
+    /// unreadable state.json is an empty one. Never write this back, and never show a person a
+    /// board from it: every finished step reads as not done.
     pub fn state(&self, a: &str) -> State {
-        let mut st: State = read_json(&self.state_path(a));
+        self.state_read(a).unwrap_or_default()
+    }
+
+    /// The decisions and step statuses of board `a`, for display. A missing state.json is an empty
+    /// one (nothing decided yet); one that will not read or parse is an error.
+    /// A verdict given on a diff's earlier content is not in the diff's slot (`earlier_key`).
+    pub fn state_read(&self, a: &str) -> Result<State, String> {
+        let mut st: State = match fs::read(self.state_path(a)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+            Err(e) => return Err(format!("{a}/state.json cannot be read ({e})")),
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| {
+                format!("{a}/state.json is damaged ({e}): the decisions and step statuses in it are unknown; mend the file or move it aside")
+            })?,
+        };
         if st.decisions.values().any(|v| v.kind == "verdict" && v.hash.is_some()) {
             if let Ok(d) = self.load(a) {
                 set_aside_earlier_verdicts(&mut st, &d);
             }
         }
-        st
+        Ok(st)
+    }
+
+    /// Every board directory of the project, readable or not (`list` has the readable ones).
+    pub fn boards(&self) -> Vec<String> {
+        let mut v = self.names();
+        v.sort();
+        v
     }
 
     /// For a read-modify-write of state.json (call it before anything else is written).

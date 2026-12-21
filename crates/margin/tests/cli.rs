@@ -889,6 +889,41 @@ fn wait_for(what: &str, secs: u64, f: impl Fn() -> bool) {
 
 /// The queries an outside tool reads margin through: JSON on stdout, and exit code 3 for
 /// "not there" apart from 1 for "refused".
+/// A store file cut off mid-write by something other than margin (a full disk, a copy) is named
+/// by every command that would read it; none of them prints a board as if nothing were done.
+#[test]
+fn a_damaged_store_file_is_named_and_never_read_as_empty() {
+    let (decoy, home) = (temp("damage-decoy"), temp("damage-home"));
+    let _daemons = Daemons(home.clone());
+    let run = |argv: &[&str], stdin: &str| coded(&decoy, &home, argv, stdin);
+    assert_eq!(run(&["new", "plan"], DOC).0, 0);
+    assert_eq!(run(&["new", "other"], DOC).0, 0);
+    assert_eq!(run(&["set", "plan", "t1", "status=done"], "").0, 0);
+    let file = |name: &str| {
+        let mut v: Vec<PathBuf> =
+            std::fs::read_dir(&home).unwrap().flatten().map(|p| p.path().join("plan").join(name)).filter(|p| p.exists()).collect();
+        v.pop().unwrap_or_else(|| panic!("no plan/{name} under {}", home.display()))
+    };
+    let state = file("state.json");
+    let good = std::fs::read(&state).unwrap();
+    std::fs::write(&state, "{\"decisions\": {\"t1").unwrap();
+    for argv in [&["show", "plan"][..], &["show", "plan", "--json"], &["show", "plan", "--md"], &["show", "plan", "t1"], &["render", "plan"]] {
+        let (code, out, err) = run(argv, "");
+        assert_eq!((code, out.as_str()), (1, ""), "{argv:?}");
+        assert!(err.contains("plan/state.json is damaged"), "{argv:?}: {err}");
+    }
+    let (_, out, _) = run(&["doctor"], "");
+    assert!(out.contains("DAMAGED plan/state.json"), "{out}");
+    std::fs::write(&state, good).unwrap();
+    assert_eq!(run(&["show", "plan"], "").0, 0);
+
+    std::fs::write(file("doc.json"), "{\"v\": 1, \"id").unwrap();
+    let (code, out, err) = run(&["ls"], "");
+    assert!(code == 1 && out.contains("other") && err.contains("plan/doc.json"), "{code} {out} {err}");
+    let (_, out, _) = run(&["doctor"], "");
+    assert!(out.contains("DAMAGED plan/doc.json") && !out.contains("other/"), "{out}");
+}
+
 #[test]
 fn queries_are_json_and_not_found_is_exit_3() {
     let (decoy, home) = (temp("query-decoy"), temp("query-home"));

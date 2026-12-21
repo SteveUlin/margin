@@ -198,6 +198,8 @@ uses none of them, newest first.
 - The event log remembers. A decision is stored with the words it was about, a finished or removed
   step and an answered card stay in `margin events`, and neither is dropped when the log rotates.
   What was removed before this version is not brought back.
+- A store file that no longer parses is said. `show`, `render`, `ls` and `margin doctor` name it, and
+  the pane keeps what it last read under a warning; before, every finished step read as not done.
 
 **2026-12-20**
 

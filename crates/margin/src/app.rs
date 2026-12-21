@@ -35,6 +35,9 @@ struct Live {
     /// The board (or its whole project) is not there: the line the tab shows instead. Nothing is
     /// written to that project while this is set, so a mistyped name creates no directory.
     gone: Option<String>,
+    /// What of the board could not be read at the last load: said on the first row, over what was
+    /// last read well.
+    damage: Option<String>,
     /// What this tab's files are changed since the watches were built (a missing board appeared,
     /// or went): the pane builds them again.
     rewatch: bool,
@@ -463,6 +466,7 @@ impl Live {
             key: art.to_string(),
             foreign: false,
             gone: None,
+            damage: None,
             rewatch: false,
             cfg: cfg.clone(),
             pane: pane.to_string(),
@@ -542,7 +546,7 @@ impl Live {
         }
         snap.gen = crate::data::next_gen();
         self.data = std::rc::Rc::new(snap);
-        self.doc = crate::data::expand(&self.raw, &self.data);
+        self.doc = self.shown();
         self.register_who();
         true
     }
@@ -595,10 +599,23 @@ impl Live {
         };
     }
 
+    /// The document as drawn: the board with its datasets' rows in, and over it, while a file of
+    /// the board does not read, one line that says so.
+    fn shown(&self) -> crate::doc::Doc {
+        let mut d = crate::data::expand(&self.raw, &self.data);
+        if let Some(why) = &self.damage {
+            let text = format!("**Damaged:** {why}. Below is what was last read well.");
+            let b = json!({"type": "text", "id": "margin-damage", "style": "warn", "text": text});
+            d.blocks.insert(0, serde_json::from_value(b).expect("a text block"));
+        }
+        d
+    }
+
     fn reload(&mut self, now: f64) {
         // the board composed (store.rs): the layout and each owner's file, each read again only
         // when that file changed. An owner's write leaves the board's rev (the layout's) where it
         // was and moves its own, in `owned`
+        let damage = self.damage.take();
         let mut owner_wrote = false;
         match self.st.load(&self.art) {
             Ok(d) => {
@@ -616,7 +633,16 @@ impl Live {
                     self.rewatch = true;
                 }
             }
-            Err(_) => {}
+            Err(_) if !self.st.exists(&self.art) => {}
+            // files are renamed into place whole, so one that does not parse stays that way
+            Err(e) => self.damage = Some(e),
+        }
+        match self.st.state_read(&self.art) {
+            Ok(s) => self.state = s,
+            // the decisions stay as last read: an empty state would show every finished step undone
+            Err(e) => {
+                self.damage.get_or_insert(e);
+            }
         }
         // the tab on screen reads its datasets with the document (a binding added by this
         // revision draws at once); a tab out of view keeps the rows it had until it is shown.
@@ -631,13 +657,12 @@ impl Live {
         // data generation. An owner's rows changed on the same rev, so they get a generation:
         // the scene then reconciles them by id as content (change bars, the unseen count), which
         // is what tells them from a dataset's rows
-        if owner_wrote && self.data.gen == gen {
+        if (owner_wrote || damage != self.damage) && self.data.gen == gen {
             self.data = std::rc::Rc::new(crate::data::Snapshot { sets: self.data.sets.clone(), gen: crate::data::next_gen() });
         }
-        self.doc = crate::data::expand(&self.raw, &self.data);
+        self.doc = self.shown();
         self.register_who();
         self.scene.data_gen = self.data.gen;
-        self.state = self.st.state(&self.art);
         // who is working on this board, through the seam (consumer.rs): nobody, unless a
         // consumer's session keeps it
         // (the pane's own project only: a consumer's sessions are not followed into another)
@@ -2930,6 +2955,36 @@ mod action_tests {
             })
             .grid;
         (g.to_text(), g)
+    }
+
+    /// A store file that does not parse is said on the first row, over what was last read well,
+    /// and the row goes once the file is whole again. An unreadable state.json read as an empty
+    /// one would draw every finished step as not done.
+    #[test]
+    fn a_damaged_file_keeps_what_was_read_and_says_so() {
+        let st = crate::store::tests::temp_store();
+        let doc = json!({"id": "plan", "title": "Plan", "blocks": [{"type": "todo", "id": "t1", "text": "Seed the db"}]});
+        st.put(serde_json::from_value(doc).unwrap(), None).unwrap();
+        st.decide("plan", "t1", "check", json!("done"), "click", None).unwrap();
+        let cfg = Config { motion: "off".into(), ..Config::default() };
+        let mut pn = Pane::open(&st, "plan", &[], &cfg, "tty", false, true).unwrap();
+        pn.reload(0.0);
+        let status = |pn: &mut Pane| pn.lv().state.decisions.get("t1").map(|d| d.value.clone());
+        let whole = status(&mut pn);
+        assert!(whole.is_some());
+        for file in ["state.json", "doc.json"] {
+            let p = st.dir().join("plan").join(file);
+            let good = std::fs::read(&p).unwrap();
+            std::fs::write(&p, "{\"v\": 1, \"cut").unwrap();
+            pn.reload(1.0);
+            let (text, _) = frame(pn.lv(), 90);
+            assert!(text.contains("Damaged:") && text.contains(file), "{file}: {text}");
+            assert!(text.contains("Seed the db"), "{file}: {text}");
+            assert_eq!(status(&mut pn), whole, "{file}");
+            std::fs::write(&p, good).unwrap();
+            pn.reload(2.0);
+            assert!(!frame(pn.lv(), 90).0.contains("Damaged:"), "{file} is whole again");
+        }
     }
 
     /// A section folded by itself because it is stale opens on one press of the fold key:

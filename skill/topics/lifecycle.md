@@ -68,3 +68,6 @@ margin gc                   # archive boards untouched for archive_days; drop cu
 - The log rotates at 4 MB and keeps two older generations. Decisions and the plan's history move
   to `events.kept.jsonl` before a generation is dropped, so they are never lost to a chatty watch.
 - A document from a newer margin is refused, never rewritten.
+- A file that does not parse (a full disk, a bad copy) is named, never read as empty: `margin show`,
+  `render` and `ls` exit 1 with its name, `margin doctor` lists it as DAMAGED, and a pane keeps what it
+  last read. Mend the file or move it aside.

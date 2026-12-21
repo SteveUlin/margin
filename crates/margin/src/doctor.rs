@@ -215,6 +215,8 @@ fn archive_files(st: &Store, files: &[PathBuf]) -> Result<PathBuf, String> {
 /// pane's view file or a session's activity entry may go untouched before it counts as left over.
 pub fn check(st: &Store, days: u32) -> Vec<Finding> {
     let mut out = Vec::new();
+    // first of what cannot be read: the rest of the report is about the boards that can
+    damaged(st, &mut out);
     let mut leftover = |what: String, p: PathBuf| out.push(Finding { what, fix: Fix::Remove(p) });
     // what the board's consumer left behind: runtime files of sessions that crashed
     for (what, p) in crate::consumer::leftovers(st) {
@@ -379,6 +381,24 @@ pub fn check(st: &Store, days: u32) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// Files of the store that do not read: a board's layout or decisions, and the registries. A board
+/// whose doc.json is damaged is in no list, so nothing else here would name it. (An owner's file
+/// is named with the board's other owned files.)
+fn damaged(st: &Store, out: &mut Vec<Finding>) {
+    let dir = st.dir();
+    let boards = st.boards().into_iter().flat_map(|b| st.load(&b).err().into_iter().chain(st.state_read(&b).err()).collect::<Vec<_>>());
+    let registries = [
+        crate::handler::Registry::load_strict(&dir).err(),
+        crate::owner::Registry::load_strict(&dir).err(),
+        crate::watched::Registry::load_strict(&dir).err(),
+        crate::data::Registry::load_strict(&dir).err(),
+        crate::source::Registry::load_strict(&st.home).err(),
+    ];
+    for e in boards.chain(registries.into_iter().flatten()) {
+        out.push(Finding { what: format!("DAMAGED {e}"), fix: Fix::Note });
+    }
 }
 
 /// What keeps watched rows from working, found before the rows fail one by one: a watch that

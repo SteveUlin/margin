@@ -1358,7 +1358,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let st = store(a);
             let art = a.pos(0, "board")?;
             let d = st.load(art)?;
-            let mut s = st.state(art);
+            let mut s = st.state_read(art)?;
+            for line in st.inspect(art).corrupt {
+                eprintln!("margin show: {line}: its rows are left out");
+            }
             // a verdict on a diff's earlier content is not a verdict on what is there now
             s.decisions.retain(|k, _| !k.ends_with("#earlier"));
             if a.has("--md") {
@@ -1391,10 +1394,18 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             if a.has("--json") {
                 let v: Vec<Value> = docs.iter().map(|d| json!({"id": d.id, "rev": d.rev, "updated": d.updated, "title": d.title, "kind": d.kind})).collect();
                 println!("{}", json!({"v": 1, "artifacts": v}));
-                return Ok(());
+            } else {
+                for d in &docs {
+                    println!("{:<16} rev {:<4} {:<20} {}", d.id, d.rev, d.updated, d.title);
+                }
             }
-            for d in docs {
-                println!("{:<16} rev {:<4} {:<20} {}", d.id, d.rev, d.updated, d.title);
+            // a board whose file will not read is still a board: listed as that, never left out
+            let bad: Vec<String> = st.boards().into_iter().filter(|b| !docs.iter().any(|d| d.id == *b)).collect();
+            for b in &bad {
+                eprintln!("margin ls: {}", st.load(b).err().unwrap_or_else(|| format!("{b} cannot be read")));
+            }
+            if !bad.is_empty() {
+                return Err(format!("{} not listed above; margin doctor", if bad.len() == 1 { "a damaged board is".to_string() } else { format!("{} damaged boards are", bad.len()) }));
             }
         }
         "gc" => {
@@ -1731,7 +1742,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             data::install(snap.clone());
             // the names it draws get their badges from the project's registry, as in the pane
             theme::assign(&who::register(&st, &d, &[]).unwrap_or_default());
-            let s = st.state(art);
+            let s = st.state_read(art)?;
             let mut v = st.view(art, a.get("--pane").unwrap_or("tty"));
             v.detail |= a.has("--detail");
             render_view(&d, &mut v, a.all("--section"), a.get("--focus"))?;
