@@ -2070,7 +2070,18 @@ impl Store {
         // the same reference, whatever the id it is told it may have meant
         let what = |m: &str| m.split(" does nothing").next().unwrap_or("").to_string();
         let had: Vec<String> = old.map(|o| crate::doc::link_warnings(o, None)).unwrap_or_default().iter().map(|m| what(m)).collect();
-        warn(a, crate::doc::link_warnings(&d, old).into_iter().filter(|m| !had.contains(&what(m))).collect());
+        let mut new: Vec<String> = crate::doc::link_warnings(&d, old).into_iter().filter(|m| !had.contains(&what(m))).collect();
+        // a question answered and tidied away earlier is still in the record: resting on it says
+        // why the block is here, though there is nothing to draw
+        if new.iter().any(|m| m.contains(" rests_on ")) {
+            let known = self.history_since(0);
+            new.retain(|m| {
+                let id = m.split('"').nth(1).unwrap_or("");
+                let was = |e: &Event| e.artifact == a && e.id == id && matches!(e.about["type"].as_str(), Some("claim" | "question"));
+                !m.contains(" rests_on ") || d.find(id).is_some() || !known.iter().any(was)
+            });
+        }
+        warn(a, new);
     }
 
     fn patch_locked(&self, a: &str, ops: &[Op], base_rev: Option<u64>) -> Result<u64, String> {
@@ -2232,7 +2243,11 @@ impl Store {
     pub fn decide(&self, a: &str, id: &str, kind: &str, value: Value, via: &str, reason: Option<String>) -> Result<Event, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
         let d = self.load(a)?;
-        let about = d.find(id).map(|b| crate::record::about(&d, b)).ok_or_else(|| format!("no component {id:?} in {a}"))?;
+        let mut about = d.find(id).map(|b| crate::record::about(&d, b)).ok_or_else(|| format!("no component {id:?} in {a}"))?;
+        // the person's words outlive the block too
+        if let Some(r) = &reason {
+            about["reason"] = Value::String(r.clone());
+        }
         if let Some(c) = self.claims_strict(a)?.iter().find(|c| owns(&c.owns, id)) {
             return Err(format!("{id:?} is kept current by {} `{}`; its components are read-only", c.kind, c.feed));
         }

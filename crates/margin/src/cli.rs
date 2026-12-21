@@ -48,6 +48,7 @@ boards: creating and changing are different commands, for a board and inside one
 events (what the person does in the pane, and anything a program appends):
   margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--follow] [--json]   the event log
   margin events --seq                                               the log's last seq
+  margin why FILE:LINE | BOARD [ID]                                 why it is so, from what was recorded
   margin wait <pattern>... [--board B] [--id ID] [--since N|10m|TIME] [--timeout 1h|never]   block until such an
                                 event is in the log, print it, exit 0 (124: timed out); run it in the background
   margin emit <name> [JSON|-] [--board B] [--id ID]                 append a named event (prints its seq)
@@ -168,6 +169,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
     Cmd { name: "events", help: EVENTS_HELP, flags: &["--unread", "--session", "--board", "--artifact", "--since", "--kind", "--name", "--all", "--json", "--follow", "--cursor", "--no-commit", "--commit", "--seq"], max_pos: Some(0) },
+    Cmd { name: "why", help: WHY_HELP, flags: &[], max_pos: Some(2) },
     Cmd { name: "wait", help: WAIT_HELP, flags: &["--board", "--id", "--since", "--timeout"], max_pos: None },
     Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a handler registered with --on 'deploy.*' is run for them (margin help handlers)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
     Cmd { name: "act", help: "margin act <board> <id> <action> [VALUE]\n  what an action's key does in the pane, from the command line: append the event\n  <board>.<action> with id <id> and a snapshot of that block (a table row's cells, target and\n  detail; any other block's fields), and print its seq. <id> - is the board itself. VALUE (JSON,\n  or text) rides along as value.arg. A handler registered with --on '<board>.<action>' handles it\n  (margin help handlers). Works on rows someone else owns: it changes no content\n  refused, with exit 1 and the reason: a missing board or id, an action the block does not offer\n    margin act reviews pr-4812 open\n", flags: &["--json"], max_pos: Some(4) },
@@ -223,6 +225,22 @@ const PIN_HELP: &str = "margin pin [--show]
   margin doctor lists the running panes and daemons and whether each runs the pin
 ";
 
+const WHY_HELP: &str = "margin why <file>:<line> | <file> | <board> | <board> <id>
+  why something is the way it is, from what was recorded; where there is no record it says so
+  <file>:<line>  the step that line was written for and what the step rested on (a question
+                 with its answer, an assumption with how it stands), then the change the line
+                 came with in jj or git and its description
+  <file>         the steps that wrote to it, the latest first
+  <board> <id>   a question: what was offered, what was chosen, by whom. An assumption: how it
+                 stands, and what rests on it. A step: what it rested on, what became of it,
+                 the files written for it. A panel: what is in it and which program keeps it.
+                 A removed block is still answered for
+  <board>        what the board is for, every decision and assumption on it so far, and the files
+                 written while no step was in progress (off the plan)
+  a line is known by the edits the chat made with its editing tools while a step was doing
+  (kept as hashes, never as code); one written by hand or by a command has its change only
+    margin why src/queue.rs:41
+    margin why plan Q1\n";
 const EVENTS_HELP: &str = "margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--kind K] [--board B]
               [--follow] [--all] [--json]
 margin events --cursor NAME --commit SEQ
@@ -767,7 +785,7 @@ fn set_value(kind: &str, field: &str, raw: &str) -> Value {
 }
 
 /// An event's time for a person: local `HH:MM:SS`, with the date in front when it isn't today.
-fn local_stamp(at: &str, now: f64) -> String {
+pub(crate) fn local_stamp(at: &str, now: f64) -> String {
     let Some(t) = util::parse_rfc3339(at) else { return at.to_string() };
     let tm = |epoch: f64| unsafe {
         let t = epoch as libc::time_t;
@@ -1463,6 +1481,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             print!("{}", pin::report(&st.home));
         }
         "events" => events_cmd(&store(a), a)?,
+        "why" => {
+            let (st, cwd) = (store(a), std::env::current_dir().map_err(|e| e.to_string())?);
+            print!("{}", crate::why::answer(&st, &cwd, a.pos(0, "file, board or component")?, a.pos.get(1).map(|s| s.as_str()), util::epoch_now())?);
+        }
         // its own exit codes: 0 matched, 124 timed out, 130 interrupted (a refusal is 1 or 3)
         "wait" => std::process::exit(wait_cmd(&store(a), a)?),
         "emit" => {

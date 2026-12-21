@@ -67,6 +67,9 @@ margin gc                   # archive boards untouched for archive_days; drop cu
   they are rewritten in the normal course of things.
 - The log rotates at 4 MB and keeps two older generations. Decisions and the plan's history move
   to `events.kept.jsonl` before a generation is dropped, so they are never lost to a chatty watch.
+- `edits.jsonl` is what `margin why FILE:LINE` reads: for each edit a linked session makes with its
+  editing tools, the file, the steps doing at the time and a hash of each new line, never the line.
+  Past 8 MB it starts again and keeps one older file. Delete it and only that answer is lost.
 - A document from a newer margin is refused, never rewritten.
 - A file that does not parse (a full disk, a bad copy) is named, never read as empty: `margin show`,
   `render` and `ls` exit 1 with its name, `margin doctor` lists it as DAMAGED, and a pane keeps what it

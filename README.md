@@ -63,6 +63,8 @@ handler, a script following the log, or a session's hooks can act on.
   of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
   tokens they used. Each one's header gives the lines that register it: a handler for a refresh
   event, or an owner for the one that loops.
+- **Why.** `margin why FILE:LINE` (or a board, or a block on it, even one long removed) says which
+  step, pick and assumption led there, from what was recorded, and "no record" where there is none.
 - Also: long-form notes (`margin doc`), and toasts.
 
 ## Install
@@ -212,6 +214,12 @@ uses none of them, newest first.
   check='has consumer.yaml "idempotent: true"'`: the daemon asks, the claim shows a green tick or a
   red cross with what it found, and the steps resting on it turn red. New sources `has PATH TEXT` and
   `lacks PATH TEXT`; any source works. A claim without a check is as it was.
+- **`margin why` answers from the record.** `margin why src/queue.rs:41` names the step the line was
+  written for, the question or assumption that step rested on and what was picked, and the change it
+  came with; `margin why plan Q1` does it for a decision, a step or a panel, on the board or gone.
+  `margin why plan` lists every pick and assumption, and the files written while no step was doing.
+  Where nothing was recorded it says so. Lines are known from this version on, by a hash of each
+  line the session writes (`edits.jsonl` in the store; never the code).
 
 **2026-12-20**
 

@@ -66,7 +66,7 @@ margin ask plan Q1 "Seed from what?" test-name run-id --suggest test-name --why 
 margin add plan ask claim A1 "CI runs the tests in one process"
 # they picked test-name and left A1 standing: fold both in, remove the cards and the empty section
 margin set plan t2 text="Seed the RNG from the test name" && margin rm plan ask
-margin add plan - section rules title="Rules in force" && margin add plan rules bullet r1 "1. **Seeds** come from the test name, never the clock"
+margin add plan - section rules title="Rules in force" && margin add plan rules bullet r1 "1. **Seeds** come from the test name, never the clock" rests_on=Q1
 margin set plan r1 text="1. **Seeds** come from the test name and the shard"    # a rule changed: in place
 margin set plan t2 status=done && margin rm plan t1 && margin rm plan t2        # finished steps leave
 margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm plan next && margin show plan   # the pane as text, with {{user}}'s decisions merged in
@@ -127,8 +127,8 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
   `margin wait watch.done watch.failed watch.expired --board B --id ID --since "$seq"` in the
   background (`seq`: `watch add … --json | jq .seq`): exit 0 prints the event, 124 means it still
   runs; wait again or move on.
-- **Owned ids are read-only**: a write into rows a watch, a handler or an owner keeps fails with "belongs to …"; ask before removing its writer.
-- **Mute what is finished but worth keeping in view**: `margin mute <board> <id>...` draws it quieter, hues kept (`--off` undoes); stale is grey, for what may no longer be true.
+- **Asked why something is so, run `margin why`** (`src/q.rs:41`, `plan Q1`, `plan`) before you answer: it reads the record. Where it says "no record", say that; never supply a reason. A step or rule that comes from an answer says so: `rests_on=Q1`.
+- **Owned ids are read-only**: a write into rows a watch, a handler or an owner keeps fails with "belongs to …"; ask before removing its writer. **Mute** what is finished but worth keeping in view: `margin mute <board> <id>...` draws it quieter, hues kept (`--off` undoes); stale is grey, for what may no longer be true.
 - **A standing dashboard is not a plan pane** (`margin help dashboards`, `margin example`): watches keep
   its rows current, a key on a row is a handler's (`margin help handlers`), numbers go in `margin data`.
 

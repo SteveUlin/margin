@@ -47,6 +47,9 @@ finishes them: the one place they set done. When one is next in your plan, don't
 route around it: say "your step: t4", work on what doesn't depend on it, and pick up when
 "{{user}} finished their step t4" arrives.
 
+A rule (`bullet`) takes `rests_on` too, and there it may name a question already answered and removed
+(`margin add plan rules bullet r1 "…" rests_on=Q1`): nothing is drawn, `margin why plan r1` reads it.
+
 **A step can name the claims it rests on**: `"rests_on": ["A1"]` (on the
 command line `rests_on=A1` or `rests_on=A1,Q2`, as `after=t1,t2`). The pane tags the step with the
 claim's id; when {{user}} strikes A1, every open step resting on it turns red, and the strike

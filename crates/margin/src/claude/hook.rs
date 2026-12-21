@@ -424,6 +424,14 @@ pub fn run(kind: &str) -> Result<(), String> {
             link::save(&st, l);
         }
     }
+    // which step the lines just written were for: what `margin why FILE:LINE` answers from. A
+    // subagent's edits too: it works on its session's plan. Never a reason to fail the call
+    if let ("post-tool", Some(l)) = (kind, link.as_ref()) {
+        if let Some((file, lines)) = wrote(&v) {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let _ = crate::why::note_edit(&st, &l.art, std::path::Path::new(&file), &lines);
+        }
+    }
     match (kind, link.as_mut()) {
         ("start", Some(l)) => {
             lines.push(link::status_line(&st, l));
@@ -512,6 +520,38 @@ pub fn run(kind: &str) -> Result<(), String> {
         _ => println!("{text}"),
     }
     Ok(())
+}
+
+/// The file an editing tool just wrote and the lines that are new in it, from a post-tool payload:
+/// from the tool's own patch when it reports one, else from what it was asked to write. A line
+/// taken out and put back (moved, indented) is not new. None when nothing says which lines are.
+fn wrote(v: &Value) -> Option<(String, Vec<String>)> {
+    let (tool, i, r) = (v["tool_name"].as_str()?, &v["tool_input"], &v["tool_response"]);
+    if !matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit") {
+        return None;
+    }
+    let file = [&i["file_path"], &i["notebook_path"], &r["filePath"]].iter().find_map(|f| f.as_str())?.to_string();
+    let lines = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
+    if let Some(hunks) = r["structuredPatch"].as_array().filter(|h| !h.is_empty()) {
+        let all: Vec<&str> = hunks.iter().filter_map(|h| h["lines"].as_array()).flatten().filter_map(|l| l.as_str()).collect();
+        let gone: Vec<&str> = all.iter().filter_map(|l| l.strip_prefix('-')).map(str::trim).collect();
+        let new = all.iter().filter_map(|l| l.strip_prefix('+')).filter(|l| !gone.contains(&l.trim()));
+        return Some((file, new.map(String::from).collect()));
+    }
+    if tool == "Write" {
+        // a file made just now is new from end to end; one written over, without a patch, is not
+        return (r["type"] == "create").then(|| Some((file, lines(i["content"].as_str()?))))?;
+    }
+    let one = |e: &Value| {
+        let old = lines(e["old_string"].as_str().unwrap_or(""));
+        let new = lines(e["new_string"].as_str().or(e["new_source"].as_str()).unwrap_or(""));
+        new.into_iter().filter(|l| !old.iter().any(|o| o.trim() == l.trim())).collect::<Vec<_>>()
+    };
+    let added = match i["edits"].as_array() {
+        Some(es) => es.iter().flat_map(one).collect(),
+        None => one(i),
+    };
+    Some((file, added))
 }
 
 #[cfg(test)]
@@ -710,5 +750,21 @@ mod tests {
         assert!(line.contains("finished their step") && line.contains("try the build"), "{line}");
         let ev = s.decide_own("plan", "t4", false, "key").unwrap();
         assert!(describe(&s, &ev).contains("handed"));
+    }
+
+    /// The lines an edit is remembered by: the new ones, from the tool's patch; a line moved or
+    /// indented is not new, and a rewrite with no patch claims nothing.
+    #[test]
+    fn an_edit_is_remembered_by_the_lines_it_added() {
+        let patch = json!({"tool_name": "Edit", "tool_input": {"file_path": "/a.rs", "old_string": "x", "new_string": "y"},
+            "tool_response": {"filePath": "/a.rs", "structuredPatch": [{"lines": [" keep()", "-moved()", "+    moved()", "+added()"]}]}});
+        let some = |l: &[&str]| Some(("/a.rs".to_string(), l.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+        assert_eq!(wrote(&patch), some(&["added()"]));
+        let bare = json!({"tool_name": "Edit", "tool_input": {"file_path": "/a.rs", "old_string": "a()\nb()", "new_string": "a()\nc()"}});
+        assert_eq!(wrote(&bare), some(&["c()"]));
+        let write = |kind: &str| json!({"tool_name": "Write", "tool_input": {"file_path": "/a.rs", "content": "one\ntwo"}, "tool_response": {"type": kind, "structuredPatch": []}});
+        assert_eq!(wrote(&write("create")), some(&["one", "two"]));
+        assert_eq!(wrote(&write("update")), None);
+        assert_eq!(wrote(&json!({"tool_name": "Bash", "tool_input": {"command": "ls"}})), None);
     }
 }

@@ -62,7 +62,7 @@ Every field is always present, except `about`.
 | `by` | string | who appended it: `you` (the person), `claude`, a name given with `--by`, `handler:<name>`, `owner:<name>` |
 | `via` | string | how: `key`, `mouse`, `pane`, `select`, `cli`, `act`, `emit`, `handler` (more may be added) |
 | `rev` | number | the board's revision (its layout's, see below) when it was appended; 0 with no board |
-| `about` | object | on a decision and on the plan's own history (below): the block as it was then: `type`, `text`, a question's `options` and `suggest`, `rests_on` (each with its `text`), `in` (its section), and on a write `repo`, the change the code was at (`vcs`, `root`, and `change` and `on` for jj or `commit` for git). Absent on everything else, and on events from before 2026-12-21 |
+| `about` | object | on a decision and on the plan's own history (below): the block as it was then: `type`, `text`, a question's `options` and `suggest`, `rests_on` (each with its `text`), `in` (its section), `reason` (what the person said with it), and on a write `repo`, the change the code was at (`vcs`, `root`, and `change` and `on` for jj or `commit` for git). Absent on everything else, and on events from before 2026-12-21 |
 
 **Names.** A `kind` is letters, digits and `. _ - :`, starting with a letter or digit, at most
 128 characters. Three families:

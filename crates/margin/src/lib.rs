@@ -72,6 +72,7 @@ mod util;
 mod watch;
 mod watched;
 mod who;
+mod why;
 mod zj;
 
 pub use doc::{Block, Ty};

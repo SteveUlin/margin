@@ -129,7 +129,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "code", about: "monospace lines, colored by language: a fenced block (margin doc makes them)", children: false, action: "",
         fields: &[("text", Ty::Text, "lines, kept as written; a line too long is cut with … and wraps while the block has the focus, between tokens (never inside a word or an operator like ->), a dotted bar marking the rows that continue it"), ("language", Ty::Text, "the language, shown as a label and used to color the code: a name (cpp python json jsonnet starlark bazel rust sh toml yaml markdown diff, and more), an extension (cc, bzl, libsonnet) or a file name (BUILD, MODULE.bazel, main.rs); anything else draws plain. Config highlight: false turns the colors off")] },
     Kind { name: "bullet", about: "a bullet; children are sub-bullets", children: true, action: "",
-        fields: &[("text", Ty::Text, "one idea; wraps; markup as in text"), ("tone", Ty::Enum(TONES), "the text's color"), ("task", Ty::Enum(&["open", "done"]), "a checklist item of a note: a box in place of the bullet (content; a step you track is a todo)"), ("target", Ty::Text, "URL or mg: token, as on text")] },
+        fields: &[("text", Ty::Text, "one idea; wraps; markup as in text"), ("tone", Ty::Enum(TONES), "the text's color"), ("task", Ty::Enum(&["open", "done"]), "a checklist item of a note: a box in place of the bullet (content; a step you track is a todo)"), ("target", Ty::Text, "URL or mg: token, as on text"), ("rests_on", Ty::List, "ids of the questions and claims a rule comes from (rests_on=Q1), on the board or gone; never drawn, `margin why` reads it")] },
     Kind { name: "todo", about: "a plan step", children: false, action: "tick (mg:todo/<id>, space)",
         fields: &[("text", Ty::Text, "the step; wraps; **bold** `code` @[name]"), ("note", Ty::Text, "dim text after the step, set off by a dot (under it when the row is full): a result, a reason"), ("status", Ty::Enum(STATUSES), "default todo; next: sulin's mark for what to do next"), ("after", Ty::Any, LINKS_NOTE), ("rests_on", Ty::List, "ids of the claims this step assumes and the questions that decided it (rests_on=A1,Q2); striking a claim flags the step"), ("owner", Ty::Enum(&["you", "claude"]), "you: sulin's own step; Claude stops there and they mark it done"), PROPOSAL] },
     Kind { name: "progress", about: "a bar: a section's done todos, or a value", children: false, action: "",
@@ -764,10 +764,10 @@ pub fn link_warnings(d: &Doc, was: Option<&Doc>) -> Vec<String> {
             for id in row_links(b).iter().filter(|id| !beside.contains(&id.as_str())) {
                 say(b, "after", id, "a step in the same section", beside.clone());
             }
-            for id in b.strs("rests_on") {
-                if !d.find(&id).is_some_and(|x| RESTS_ON.contains(&x.kind.as_str())) {
-                    say(b, "rests_on", &id, "an assumption or a question", ids_of(d, RESTS_ON));
-                }
+        }
+        for id in b.strs("rests_on") {
+            if !d.find(&id).is_some_and(|x| RESTS_ON.contains(&x.kind.as_str())) {
+                say(b, "rests_on", &id, "an assumption or a question", ids_of(d, RESTS_ON));
             }
         }
         if let Some(id) = b.opt("of").filter(|id| b.kind == "progress" && !d.find(id).is_some_and(|x| x.kind == "section")) {
@@ -777,7 +777,7 @@ pub fn link_warnings(d: &Doc, was: Option<&Doc>) -> Vec<String> {
     out
 }
 
-/// What a step can rest on.
+/// What a step or a rule can rest on.
 const RESTS_ON: &[&str] = &["claim", "question"];
 
 fn ids_of<'a>(d: &'a Doc, kinds: &[&str]) -> Vec<&'a str> {

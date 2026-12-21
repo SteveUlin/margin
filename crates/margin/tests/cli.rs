@@ -131,6 +131,7 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("ls", s(&[]), "", true),
         ("gc", s(&[]), "", true),
         ("events", s(&["--all"]), "", true),
+        ("why", s(&["a", "t1"]), "", true),
         ("emit", s(&["walk.done", r#"{"n":1}"#, "--board", "a"]), "", true),
         ("wait", s(&["walk.*", "--board", "a", "--since", "0", "--timeout", "5s"]), "", true),
         ("act", s(&["a", "t1", "poke"]), "", true),
@@ -2250,4 +2251,28 @@ fn show_md_prints_the_board_and_one_block_as_markdown() {
     assert!(!ok && err.contains("no component \"nope\""), "{err}");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
+}
+
+/// What a session's hook sees written is what `margin why` answers from: a new file, while a step
+/// was doing, asked about by line.
+#[test]
+fn a_line_the_session_wrote_says_which_step_it_was_for() {
+    let d = temp("why");
+    let run = |argv: &[&str], stdin: &str| {
+        let (ok, out) = margin(&d, &argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(), stdin);
+        assert!(ok, "{argv:?}: {out}");
+        out
+    };
+    run(&["new", "plan", "--title", "p"], "");
+    run(&["add", "plan", "-", "todo", "t1", "Drop duplicates"], "");
+    run(&["claude", "link", "plan"], "");
+    run(&["set", "plan", "t1", "status=doing"], "");
+    std::fs::write(d.join("q.rs"), "let key = hash(&job);\n").unwrap();
+    let file = d.join("q.rs").display().to_string();
+    let call = serde_json::json!({"session_id": "walk", "tool_name": "Write", "agent_id": "a1",
+        "tool_input": {"file_path": file, "content": "let key = hash(&job);\n"}, "tool_response": {"type": "create", "structuredPatch": []}});
+    run(&["claude", "hook", "post-tool"], &call.to_string());
+    let said = run(&["why", "q.rs:1"], "");
+    assert!(said.contains("written for  plan.t1 “Drop duplicates”") && said.contains("rests on     nothing recorded"), "{said}");
+    let _ = std::fs::remove_dir_all(&d);
 }
