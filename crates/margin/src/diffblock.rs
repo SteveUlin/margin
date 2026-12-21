@@ -113,6 +113,11 @@ pub fn plain(id: &str, old: &str, new: &str, path: &str, context: usize) -> Bloc
         .expect("a diff block")
 }
 
+/// Whether a diff asks for a verdict: every one does, unless `asks` is false.
+pub fn asks(b: &Block) -> bool {
+    b.f.get("asks").and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
 /// The block for difftastic's JSON `v` and the two files' lines.
 pub fn build(id: &str, v: &Value, lt: &[String], rt: &[String], path: &str, context: usize) -> Block {
     // changed spans per line, per side: byte ranges with difftastic's highlight class
@@ -449,7 +454,9 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     // a verdict given on other content does not stand; one line under the buttons says there was one
     let earlier =
         cx.state.decisions.get(&crate::store::earlier_key(&b.id)).and_then(|d| d.value.as_str().map(String::from)).filter(|_| verdict.is_none());
-    let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + 1 + earlier.is_some() as u16;
+    // shown to be read: no buttons, until a verdict is given anyway (the keys still give one)
+    let read = !asks(b) && verdict.is_none();
+    let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + !read as u16 + earlier.is_some() as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
@@ -517,7 +524,8 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
         None => {
             let mut x = x0;
-            if cx.mouse {
+            if read {
+            } else if cx.mouse {
                 // buttons, always shown: the verdict is the whole point of the block
                 for (verb, c) in [("approve", p.green), ("reject", p.red), ("ask", p.yellow)] {
                     let x1 = parts::tag(&mut pen, x, y, &format!(" {verb} "), c);
@@ -530,7 +538,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 }
             }
             if let Some(v) = &earlier {
-                pen.put(x0, y + 1, &format!("you {v} an earlier version"), Style::fg(p.grey1));
+                pen.put(x0, y + !read as u16, &format!("you {v} an earlier version"), Style::fg(p.grey1));
             }
         }
     }
@@ -543,6 +551,17 @@ mod tests {
     use crate::store::State;
     use vellum::anim::Motion;
     use vellum::color::EVERFOREST;
+
+    /// A diff shown to be read has no buttons and is one row shorter; it counts nowhere as waiting.
+    #[test]
+    fn a_diff_that_asks_nothing_has_no_buttons() {
+        let mut b = sample();
+        let asked = text(&b, 60, None).0;
+        b.f.insert("asks".into(), json!(false));
+        let read = text(&b, 60, None).0;
+        assert!(asked.contains("mg:approve/d1") && !read.contains("mg:"), "{read}");
+        assert_eq!(read.lines().count() + 1, asked.lines().count());
+    }
 
     /// What `difft --display json` prints for the two files of `sample`: one line changed, one added.
     const DIFFT: &str = r#"{"aligned_lines":[[0,0],[1,1],[2,2],[null,3],[3,4]],"chunks":[[

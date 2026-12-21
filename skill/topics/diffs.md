@@ -23,6 +23,8 @@ margin diff plan d1 --rev @-- --to @- src/retry.cc
 - A verdict is on the content it was given on. A new diff under the same id shows no verdict
   and waits for one again (`margin show` too), with a dim "you approved an earlier version"
   under the buttons. The same content written again keeps its verdict.
+- `asks` false (`margin set plan d1 asks=false`): the diff is there to be read. It has no buttons and
+  never counts as waiting for {{user}}.
 - margin runs difftastic (`difft`) to compute the diff and does not include it: `$MARGIN_DIFFT`,
   else `difft` on PATH, else the config key `difft`, else the path the nix build compiled in.
   Without it `margin diff` fails with one line that says so, and writes nothing.

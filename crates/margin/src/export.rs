@@ -209,6 +209,12 @@ impl Writer<'_> {
                 self.children(b, level, depth + 1);
             }
             "timeline" => self.children(b, level, depth),
+            // in order, as the narrow pane lists it: one step an item, its lane first
+            "strip" => {
+                for (n, lane, text) in crate::kinds::strip_steps(b) {
+                    self.item(depth, &format!("{n}. {}: {}", one_line(&lane), one_line(&text)));
+                }
+            }
             "table" => self.table(b),
             "progress" => {
                 let label = b.opt("label").map(|l| format!("{} ", one_line(l))).unwrap_or_default();

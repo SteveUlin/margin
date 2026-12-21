@@ -449,7 +449,9 @@ fn head_lines(inp: &Input, stale: &crate::doc::Staleness) -> Vec<HeadLine> {
             }
         }
         "question" if !components_resolved(inp, b) && !inp.state.decisions.contains_key(&b.id) => needs.push(b.id.clone()),
-        "diff" if !inp.state.decisions.get(&b.id).map(|d| d.kind == "verdict").unwrap_or(false) => needs.push(b.id.clone()),
+        "diff" if crate::diffblock::asks(b) && !inp.state.decisions.get(&b.id).map(|d| d.kind == "verdict").unwrap_or(false) => {
+            needs.push(b.id.clone())
+        }
         _ => {}
     });
     if let Some(b) = doing.first() {

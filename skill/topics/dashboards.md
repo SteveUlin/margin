@@ -323,6 +323,20 @@ and a drag follow the columns as drawn.
 {"type": "rule", "id": "waiting", "text": "Waiting on you"}
 ```
 
+**strip**: who did what, in which order. A lane an actor; every lane stands on the same columns, so
+an act sits over the state another lane was in. It says "stop ran while the daemon was still
+starting" as a picture. An order, not a clock: a column is as wide as its words need. Too narrow
+for the words side by side, it draws as a numbered list. `look` is `act` (default), `soft` (a
+state), `solid` (the state it is about) or `say` (an outcome in words).
+
+```json
+{"type": "strip", "id": "race", "lanes": [
+  {"name": "cli", "steps": [{"at": 0, "text": "add"}, {"at": 1, "text": "stop", "tone": "red"},
+    {"at": 2, "text": "finds nothing", "look": "say", "tone": "red"}]},
+  {"name": "daemon", "steps": [{"at": 0, "to": 2, "text": "starting", "look": "soft"},
+    {"at": 2, "text": "up", "look": "solid"}]}]}
+```
+
 **graph** and **node**: a map of parts, such as a code base's crates and modules: a tree of
 `node` blocks (a node's children are the parts it contains), each row with `→n`, how many parts
 it uses (`uses`: ids of other nodes), and `←n`, how many use it. Focus a node and it names both;

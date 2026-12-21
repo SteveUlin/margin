@@ -118,7 +118,7 @@ pub fn attention(doc: &Doc, state: &State) -> (bool, bool) {
             }
         }
         "question" if !b.flag("applied") && !state.decisions.contains_key(&b.id) => needs = true,
-        "diff" if !state.decisions.get(&b.id).map(|d| d.kind == "verdict").unwrap_or(false) => needs = true,
+        "diff" if crate::diffblock::asks(b) && !state.decisions.get(&b.id).map(|d| d.kind == "verdict").unwrap_or(false) => needs = true,
         "status" if b.s("state") == "fail" => failed = true,
         "row" if b.s("glyph") == "fail" => failed = true,
         "tr" => {

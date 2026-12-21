@@ -234,8 +234,11 @@ pub(crate) trait Builtin: Kind {
     }
 }
 
+pub(crate) use builtin::strip_steps;
+
 /// margin's own kinds that draw through the trait, consulted before the registry.
-static BUILTINS: &[(&str, &dyn Builtin)] = &[("progress", &builtin::Progress), ("timer", &builtin::Timer), ("rule", &builtin::Rule)];
+static BUILTINS: &[(&str, &dyn Builtin)] =
+    &[("progress", &builtin::Progress), ("timer", &builtin::Timer), ("rule", &builtin::Rule), ("strip", &builtin::Strip)];
 
 /// One of margin's own kinds behind the trait, by name.
 pub(crate) fn builtin(name: &str) -> Option<&'static dyn Builtin> {
@@ -262,9 +265,9 @@ pub(crate) fn one_line_when_stale(name: &str) -> Option<bool> {
     get(name).map(|k| k.one_line_when_stale())
 }
 
-/// A block of a registered kind, past its field types: the kind's own `check`, named by the id.
+/// A block of a kind behind the trait, past its field types: the kind's own `check`, named by the id.
 pub(crate) fn check(b: &Block) -> Result<(), String> {
-    match registered(&b.kind) {
+    match get(&b.kind) {
         Some(k) => k.check(b).map_err(|e| format!("{}: {e}", b.id)),
         None => Ok(()),
     }
@@ -284,6 +287,11 @@ const LINES_WALL: f64 = 1_767_225_600.0;
 pub fn lines(kind: &dyn Kind, block_json: &str, width: u16) -> Result<Vec<String>, String> {
     let schema = kind.schema();
     validate(std::slice::from_ref(&schema))?;
+    drawn(kind, schema, block_json, width)
+}
+
+/// `lines` for a kind already allowed: margin's own carry names `validate` keeps for them.
+pub(crate) fn drawn(kind: &dyn Kind, schema: KindSchema, block_json: &str, width: u16) -> Result<Vec<String>, String> {
     let mut v: serde_json::Value = serde_json::from_str(block_json).map_err(|e| format!("the block is not JSON: {e}"))?;
     let o = v.as_object_mut().ok_or("the block is a JSON object: {\"type\": …, \"id\": …, fields…}")?;
     o.entry("type").or_insert_with(|| schema.name.into());
@@ -379,7 +387,7 @@ mod tests {
 
     /// margin's own kinds behind the trait: each under the name of its row in `doc::SCHEMA`, whose
     /// content `schema()` hands back; none takes the focus, and a stale progress or timer is cut
-    /// to one line while a stale rule is greyed whole, as `scene.rs`'s lists said before them.
+    /// to one line while a stale rule or strip is greyed whole, as `scene.rs`'s lists said before them.
     #[test]
     fn the_built_ins_behind_the_trait_keep_their_rows_and_their_place() {
         for (name, k) in BUILTINS {
@@ -389,7 +397,7 @@ mod tests {
             assert!(s.fields.iter().zip(row.fields).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2), "{name}");
             let b: Block = serde_json::from_value(serde_json::json!({"type": name, "id": "x", "target": "https://x"})).unwrap();
             assert_eq!(focusable(&b), Some(false), "{name}");
-            assert_eq!(one_line_when_stale(name), Some(*name != "rule"), "{name}");
+            assert_eq!(one_line_when_stale(name), Some(!matches!(*name, "rule" | "strip")), "{name}");
         }
         assert!(builtin("status").is_none() && focusable(&serde_json::from_str(r#"{"type": "status", "id": "s"}"#).unwrap()).is_none());
     }

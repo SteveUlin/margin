@@ -227,7 +227,7 @@ pub fn step_secs(state: &State, b: &Block, st: &str, wall: f64) -> Option<f64> {
     Some((end - start).max(0.0))
 }
 
-fn tone(p: &Palette, name: &str, dflt: Rgb) -> Rgb {
+pub(crate) fn tone(p: &Palette, name: &str, dflt: Rgb) -> Rgb {
     match name {
         "green" | "ok" => p.green,
         "yellow" | "warn" => p.yellow,
@@ -1424,8 +1424,17 @@ pub fn section_look<'a>(p: &Palette, b: &'a Block, depth: usize, open: bool, sum
         corners: parts::Corners::Round,
         title_ink: if variant(b) == "emphasis" { emphasis_ink(p, b) } else { tone(p, b.s("tone"), if depth > 0 { p.blue } else { p.green }) },
         mark_ink: if open { p.purple } else { p.grey1 },
-        summary_ink: p.grey1,
+        summary_ink: note_ink(p, b),
     }
+}
+
+/// The ink of a section's note: its `note_tone`, grey without one, and grey for what stands in
+/// the note's place when the section is stale (its age).
+fn note_ink(p: &Palette, b: &Block) -> Rgb {
+    if stale_section_note(b).is_some() {
+        return p.grey1;
+    }
+    tone(p, b.s("note_tone"), p.grey1)
 }
 
 /// Does the section say how many blocks it holds? Yes, unless its author wrote `count: false`.
@@ -1720,7 +1729,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 room = 0;
             }
             if !note.is_empty() && room > 4 {
-                right(&mut pen, y, &truncate(&note, room), Style::fg(p.grey1), end);
+                right(&mut pen, y, &truncate(&note, room), Style::fg(note_ink(p, b)), end);
             }
             Drawn { grid: Some(g), lead: top, ..Default::default() }
         }
