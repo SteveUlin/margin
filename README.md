@@ -198,6 +198,8 @@ uses none of them, newest first.
 - The event log remembers. A decision is stored with the words it was about, a finished or removed
   step and an answered card stay in `margin events`, and neither is dropped when the log rotates.
   What was removed before this version is not brought back.
+- A new question under an id used before starts open. `Q1` asked again showed the pick the first
+  `Q1` was given, when no session had been handed that pick yet.
 - A store file that no longer parses is said. `show`, `render`, `ls` and `margin doctor` name it, and
   the pane keeps what it last read under a warning; before, every finished step read as not done.
 - A reference to nothing is said by the write that makes it (`after`, `rests_on`, a bar's `of`).

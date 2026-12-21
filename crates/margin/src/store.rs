@@ -2022,7 +2022,8 @@ impl Store {
     /// error here, and it says that.
     fn record_after(&self, a: &str, before: Option<(Doc, State)>, repo: Value, rev: u64) -> Result<(), String> {
         let Some((old, old_st)) = before else { return Ok(()) };
-        let (Ok(new), Ok(new_st)) = (self.load(a), self.state_rw(a)) else { return Ok(()) };
+        let (Ok(new), Ok(mut new_st)) = (self.load(a), self.state_rw(a)) else { return Ok(()) };
+        self.forget_reused_locked(a, &old, &new, &mut new_st)?;
         for mut c in crate::record::changes(&old, &old_st, &new, &new_st) {
             if !repo.is_null() {
                 c.about["repo"] = repo.clone();
@@ -2031,6 +2032,35 @@ impl Store {
                 .map_err(|e| format!("{a} was written (rev {rev}), but its history was not: {e}"))?;
         }
         Ok(())
+    }
+
+    /// A block just added under an id the person decided on before starts undecided. Their
+    /// decision on a removed row is kept until a session has been handed it (`prune_orphans`), and
+    /// a new `Q1` showed the old one's pick as its own answer: an answer nobody gave (2026-12-21).
+    /// The decision's event says which words it was about: the same words are the same card, put
+    /// back; an event from before the log kept words cannot say, and the decision is left.
+    fn forget_reused_locked(&self, a: &str, old: &Doc, new: &Doc, st: &mut State) -> Result<(), String> {
+        let mut came: Vec<(String, u64, Value)> = Vec::new();
+        crate::doc::walk(&new.blocks, &mut |b, _, _| {
+            if let Some(d) = st.decisions.get(&b.id).filter(|d| crate::who::is_human(&d.by) && old.find(&b.id).is_none()) {
+                came.push((b.id.clone(), d.seq, crate::record::about(new, b)["text"].clone()));
+            }
+        });
+        if came.is_empty() {
+            return Ok(());
+        }
+        let log = self.history_since(0);
+        let before = st.decisions.len();
+        for (id, seq, text) in came {
+            let was = log.iter().find(|e| e.seq == seq && e.id == id && e.artifact == a).map(|e| &e.about["text"]);
+            if was.is_some_and(|w| w.is_string() && *w != text) {
+                st.decisions.remove(&id);
+            }
+        }
+        if st.decisions.len() == before {
+            return Ok(());
+        }
+        self.save_state_locked(a, st)
     }
 
     /// The references a layout write brought in that point at nothing (`doc::link_warnings`), read
@@ -2901,6 +2931,30 @@ pub mod tests {
         }
         assert!(owns("ag-", "ag-feed") && !owns("ag-", "ag"));
         assert!(owns("*", "anything") && !owns("", "x"));
+    }
+
+    /// `Q1` again, before anybody was handed the first one's pick: the new question is open. The
+    /// same question put back keeps its answer.
+    #[test]
+    fn a_new_card_does_not_inherit_the_answer_its_id_had() {
+        let s = temp_store();
+        s.put(plan(), None).unwrap();
+        s.decide("plan", "Q1", "pick", json!("mcp"), "key", None).unwrap();
+        let card = plan().find("Q1").unwrap().clone();
+        let rm = || s.patch("plan", &[Op::Rm { id: "Q1".into() }], None).unwrap();
+        let put = |text: &str| {
+            let mut d = s.load("plan").unwrap();
+            let mut b = card.clone();
+            b.f.insert("text".into(), json!(text));
+            d.blocks.push(b);
+            s.replace(d, None).unwrap();
+            s.state("plan").decisions.contains_key("Q1")
+        };
+        rm();
+        assert!(put("MCP?"), "the same card, put back");
+        rm();
+        assert!(!put("Which port?"), "another question, unanswered");
+        std::fs::remove_dir_all(&s.home).ok();
     }
 
     /// who.json keeps the project's names in the order they were first seen, lowercased and
