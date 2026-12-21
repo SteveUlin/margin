@@ -17,7 +17,7 @@ handler, a script following the log, or a session's hooks can act on.
 
 - **Boards.** `margin new` creates one, `margin add/set/rm/move` and `margin apply` change it,
   and every write is checked against a schema (`margin schema`). Plan steps, questions with
-  options, claims you can strike, sections, text, tables, run strips, name badges, plots,
+  options, claims you can strike and that can test themselves, sections, text, tables, run strips, name badges, plots,
   timelines, budget meters, code maps (a tree of parts with what each uses and is used by).
 - **A pane that only reads.** `margin view` watches the store and redraws; tabs show several
   boards (`margin view plan reviews`, `margin tab`); a detail panel shows the focused row in
@@ -206,6 +206,10 @@ uses none of them, newest first.
 - A watch that cannot check says why from its first failure, and a followed log with no text to look
   for has a neutral mark, not a tick. `margin wait watch.finished` is refused: no watch writes it.
 - One `after` in a section no longer turns every step's mark into a dot.
+- **Assumptions can test themselves.** `margin add plan now claim A1 "The consumer is idempotent"
+  check='has consumer.yaml "idempotent: true"'`: the daemon asks, the claim shows a green tick or a
+  red cross with what it found, and the steps resting on it turn red. New sources `has PATH TEXT` and
+  `lacks PATH TEXT`; any source works. A claim without a check is as it was.
 
 **2026-12-20**
 

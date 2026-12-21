@@ -85,6 +85,9 @@ Every field is always present, except `about`.
   (`value.from` holds what changed, as it was) and `removed` (`value.was`: the step's status, the
   question's answer or `null`, `struck` or `stood` for a claim). Nobody is told of them and they
   are passive, as the next kind is; a plain `margin events` lists them, `--json` only with `--all`.
+- **An assumption's check**: `broke`, and `held` once it holds again, with `by: "check:<id>"`, `via:
+  "check"` and what was found as `value`; `about.steps` lists the open steps resting on it. A
+  handler may take them (`--on broke`).
 - **Passive events**, the pane's bookkeeping: `seen`, `view`, `fold`, `unfold`, and the view
   events. They are never handed to a Claude session, are not decisions, are left out of `margin
   events` unless `--all`, `--name` or `--kind` asks, and reach a handler only when its `--on`
@@ -150,8 +153,8 @@ that holds an id prefix on it, which only that owner writes. Every read gives th
 - A block: always `type` and `id` (strings; an id is unique in its board); `children` (list)
   on a block that holds some; every other key is one of the type's fields, as `margin schema
   <type>` lists them (`margin schema --json` for all, with each field's type).
-- `state.decisions`: by block id (`<id>#…` for margin's own bookkeeping such as `t1#time`:
-  ignore keys with a `#` you do not know). Each: `kind`, `value`, `by`, `at`, `seq` (the event
+- `state.decisions`: by block id (`<id>#…` for margin's own bookkeeping such as `t1#time`
+  and `A1#check`, whose `value` is `{is: holds|broke|unsure, said, seen, check}`: ignore keys with a `#` you do not know). Each: `kind`, `value`, `by`, `at`, `seq` (the event
   that recorded it; 0 when none did); `via` and `reason` when known. A todo's status lives here,
   not in the block.
 - Rows a table reads from a dataset (`"rows": "<name>"`) are not in the document: read the

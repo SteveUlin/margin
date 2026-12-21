@@ -186,7 +186,7 @@ fn wait_up(dir: &std::path::Path, child: &mut std::process::Child, limit: Durati
 pub fn wake(st: &Store) {
     let dir = st.dir();
     let handler = crate::handler::Registry::path(&dir).exists() && crate::handler::Registry::load(&dir).handlers.iter().any(|h| !h.paused);
-    if handler || crate::watched::any_live(&dir) {
+    if handler || crate::watched::any_live(&dir) || crate::checks::any(&dir) {
         let _ = ensure(st);
     }
 }
@@ -253,9 +253,14 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
     // on its own, and (as the wait's deadline) the idle exit. Armed before the first read of the
     // registry, so a change between that read and the wait is not missed.
     let ended = Arc::new(Waker::new());
-    let mut watch = Watch::new().dir(&st.dir(), &["handlers.json", "watches.json"]).interrupt(exit_fd()).interrupt(ended.fd());
-    // the watched rows: their own thread, which stops (and kills its checks) with the daemon
-    let mut sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
+    let mut watch = Watch::new().dir(&st.dir(), &["handlers.json", "watches.json", "checks.json"]).interrupt(exit_fd()).interrupt(ended.fd());
+    // the watched rows, and the assumptions that carry a check: their own threads, which stop (and
+    // kill what they run) with the daemon
+    let threads = || -> Result<_, String> {
+        let own = || Store::new(st.home.clone(), st.project.clone());
+        Ok([crate::watched::spawn(own())?, crate::checks::spawn(own())?])
+    };
+    let mut sched = Some(threads()?);
     // The pin (pin.rs): its link is replaced in `<home>/bin`; before anything is pinned that
     // directory is not there, and its appearing in the home is the news. Nothing is created.
     let bin = crate::pin::dir(&st.home);
@@ -305,7 +310,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 let _ = w.join.join();
             }
             // a check is a read: the one in flight is killed, and runs again in the new image
-            if let Some((stop, join)) = sched.take() {
+            for (stop, join) in sched.take().into_iter().flatten() {
                 stop.stop();
                 let _ = join.join();
             }
@@ -323,7 +328,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 own.display()
             );
             tried = Some(target);
-            sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
+            sched = Some(threads()?);
             ended.drain();
         }
         // reconcile against handlers.json: stop what was removed, paused or changed
@@ -381,7 +386,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
         // how long to sleep: until something changes, or until the idle exit is due
         let mut sleep = None;
         // a watches.json that won't parse counts as live: stay up until it reads again
-        let watching = crate::watched::Registry::load_strict(&st.dir()).map(|r| r.any_live()).unwrap_or(true);
+        let watching = crate::watched::Registry::load_strict(&st.dir()).map(|r| r.any_live()).unwrap_or(true) || crate::checks::any(&st.dir());
         if handlers.is_empty() && !watching && !stay {
             let now = crate::util::epoch_now();
             // a short grace absorbs `handler rm x` followed at once by `handler add x`
@@ -393,7 +398,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 // never run.
                 // The scheduler stops first, outside the lock (its writes take that lock): with
                 // no live watch it has nothing in flight, and it starts again if we stay.
-                if let Some((stop, join)) = sched.take() {
+                for (stop, join) in sched.take().into_iter().flatten() {
                     stop.stop();
                     let _ = join.join();
                 }
@@ -401,14 +406,15 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
                 // a registry that won't parse is not "no handlers": stay up until it reads again
                 // (`watch add` and `watch resume` register under the same lock too)
                 let idle = crate::handler::Registry::load_strict(&st.dir()).map(|r| r.handlers.iter().all(|h| h.paused)).unwrap_or(false)
-                    && crate::watched::Registry::load_strict(&st.dir()).map(|r| !r.any_live()).unwrap_or(false);
+                    && crate::watched::Registry::load_strict(&st.dir()).map(|r| !r.any_live()).unwrap_or(false)
+                    && !crate::checks::any(&st.dir());
                 if idle {
                     let _ = std::fs::remove_file(&pid_path);
                     drop(lock);
                     eprintln!("{} margin daemon {} down: no handler and no live watch left", crate::util::now_rfc3339(), std::process::id());
                     return Ok(());
                 }
-                sched = Some(crate::watched::spawn(Store::new(st.home.clone(), st.project.clone()))?);
+                sched = Some(threads()?);
                 idle_since = None;
                 // a handler or a watch was added as the grace ran out (the next pass starts it), or the
                 // registry does not parse (the next look is a grace away, or when it changes)
@@ -435,7 +441,7 @@ pub fn run(st: Store, stay: bool) -> Result<(), String> {
         let _ = w.join.join();
     }
     // the scheduler saw the signal too: it kills its checks and leaves every watch live
-    if let Some((stop, join)) = sched.take() {
+    for (stop, join) in sched.take().into_iter().flatten() {
         stop.stop();
         let _ = join.join();
     }

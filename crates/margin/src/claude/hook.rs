@@ -101,6 +101,13 @@ pub fn describe(st: &Store, e: &Event) -> String {
                 },
             }
         }
+        // an assumption's own check (checks.rs): nobody did it, so it says what is so and what it is for
+        "broke" if crate::record::is_tested(e) => {
+            let steps: Vec<&str> = e.about["steps"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+            let rest = if steps.is_empty() { String::new() } else { format!("; resting on it: {}", steps.join(", ")) };
+            format!("assumption {at} {text} is broken: {v}{rest}")
+        }
+        "held" if crate::record::is_tested(e) => format!("assumption {at} {text} holds again: {v}"),
         "stop" => "sulin pressed stop in the pane: stop what you're doing, say where you are, and wait for them".to_string(),
         "stop-agent" => format!("sulin stopped subagent {v} from the pane: it was told to report what it has and end; don't restart it unless they ask"),
         "unnote" => format!("sulin took back a note on {}.{}", e.artifact, crate::store::note_row(&e.id)),
@@ -204,6 +211,35 @@ pub fn pending(all: &[Event], from: u64, now: f64, settle: f64) -> (Vec<Event>, 
         .cloned()
         .collect();
     (net, cursor)
+}
+
+/// What the checks on board `art` found since `from`, for the session that keeps it: a line for
+/// each assumption whose answer is another than the session last heard, and how far its cursor may
+/// move. Nothing at or past `until` (a decision still settling) is taken, so the cursor never
+/// passes one. It rides along with what a hook says anyway: no check wakes a session.
+pub fn tested(st: &Store, all: &[Event], art: &str, from: u64, until: u64) -> (Vec<String>, Option<u64>) {
+    let of: Vec<&Event> = all.iter().filter(|e| e.artifact == art && e.seq < until && crate::record::is_tested(e)).collect();
+    let fresh = || of.iter().filter(|e| e.seq > from);
+    let Some(cursor) = of.last().filter(|e| e.seq > from).map(|e| e.seq) else { return (vec![], None) };
+    let doc = st.load(art).ok();
+    let lines = fresh()
+        .filter(|e| !fresh().any(|x| x.id == e.id && x.seq > e.seq))
+        .filter(|e| {
+            let heard = of.iter().rfind(|x| x.id == e.id && x.seq <= from).is_some_and(|x| x.kind == "broke");
+            (e.kind == "broke") != heard && doc.as_ref().is_some_and(|d| d.find(&e.id).is_some())
+        })
+        .map(|e| {
+            let act = if e.kind == "broke" { ". Re-plan what rests on it, or correct the assumption, before going on" } else { "" };
+            format!("margin: {}{act}.", describe(st, e))
+        })
+        .collect();
+    (lines, Some(cursor))
+}
+
+/// The first of the person's unread decisions that is not in what a hook hands over now: it waits
+/// for its next look, and the cursor stays before it. `u64::MAX`: none waits.
+pub fn held_back(all: &[Event], from: u64, cursor: Option<u64>) -> u64 {
+    all.iter().filter(|e| e.seq > cursor.unwrap_or(from) && crate::store::is_decision(e)).map(|e| e.seq).min().unwrap_or(u64::MAX)
 }
 
 /// One note in a review line: `less r3doc-5eea “…”`, or with the quote he picked.
@@ -447,6 +483,14 @@ pub fn run(kind: &str) -> Result<(), String> {
         cursor = cursor.max(acts.last().map(|e| e.seq));
         evs.extend(acts);
         evs.sort_by_key(|e| e.seq);
+    }
+    if let (true, Some(l)) = (kind != "start" && !subagent, link.as_ref()) {
+        let (all, from) = (st.events(), st.delivered(&session));
+        let (found, upto) = tested(&st, &all, &l.art, from, held_back(&all, from, cursor));
+        cursor = cursor.max(upto);
+        for t in found.into_iter().rev() {
+            lines.insert(0, t);
+        }
     }
     if !evs.is_empty() {
         lines.insert(0, brief(&st, &evs));

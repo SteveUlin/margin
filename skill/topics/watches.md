@@ -98,9 +98,14 @@ as any source, and they only read. Each checks its parameters by shape (a unit n
 | `pid` | `PID` | reads `/proc/PID`: its command line, `running`, `since` its start | it exits (`idle`, `exited`: margin cannot see its exit status) |
 | `tail` | `/abs/path [DONE_TEXT [FAIL_TEXT]]` | the log's last line as `result`, its last 20 lines as `detail`; `idle` with no texts to look for | one of the last 20 lines holds DONE_TEXT (`ok`) or FAIL_TEXT (`fail`, wins) |
 | `df` | `/abs/mount [PCT]` | `statvfs`: `73% used · 27 GB free`, `fail` at PCT (90) | never |
+| `has` | `PATH TEXT` | whether the file, or any file under the directory, holds TEXT exactly: `“TEXT” at decode.rs:41`, or `fail` | never |
+| `lacks` | `PATH TEXT` | the other way round: `fail` once TEXT is there, with the place | never |
 
 Defaults: `unit` every 15 s (floor 5 s), `file` 10 s (2 s), `gh-run` and `gh-pr` 1 m (floor 30 s),
-`port` and `pid` 10 s (2 s), `tail` 5 s (1 s), `df` 5 m (10 s).
+`port` and `pid` 10 s (2 s), `tail` 5 s (1 s), `df` 5 m (10 s),
+`has` and `lacks` 30 s (2 s). Those two pass over hidden entries, links, `target`, `node_modules`,
+`dist`, `build` and `__pycache__`, and give no answer (never a wrong one) for a path that is not
+there, a file over 8 MB or more than 20,000 files.
 
 ```sh
 margin watch add plan build pid 41233 --text "release build"        # a background job, until it exits
@@ -109,6 +114,31 @@ margin watch add plan web port 5173 --until ok                      # the dev se
 ```
 The `gh` sources need `gh` installed and logged in; without it the row fails as `watch failed:
 gh: not logged in`, and a network error or a rate limit is not counted as a failure.
+
+## An assumption that tests itself
+
+A `claim` takes a `check`: a source and its parameters, as a watch does. The daemon asks it on a
+timer and the claim says whether it holds.
+
+```sh
+margin add plan now claim A1 "The consumer is idempotent" check='has consumer.yaml "idempotent: true"'
+margin add plan now claim A2 "Nothing in src dedups by hand" check='lacks src "dedup("'
+margin add plan now claim A3 "The database is up" check='port 5432'
+margin add plan now todo t1 "Retry on a timeout" rests_on=A1,A2
+```
+
+- `ok` holds (a green tick in place of the bulb). `fail` and `idle` are broken: a red cross, what
+  was found under it, and every open step resting on it turns red. Anything else, or no answer, is
+  `cannot check`, and says why.
+- Broken takes two answers in a row, three seconds apart, so a file caught half written breaks
+  nothing. Holding again takes one. An answer that stays the same is asked for less often, up to
+  every five minutes; a tick more than twenty minutes old (the daemon is down) is not shown.
+- You hear of it once, at your next tool call or prompt: `assumption plan.A2 … is broken: “dedup("
+  at decode.rs:41; resting on it: t1`. No toast, and it wakes nobody. The events are `broke` and
+  `held`.
+- It names a source, never a command; an unknown one is refused as you write it. For a command of
+  your own, {{user}} registers it once (`margin source add NAME --check -- cmd`). A relative path
+  counts from the directory you write it in. Ending: `margin set plan A1 check=`, or remove the claim.
 
 ## Write a source
 

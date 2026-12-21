@@ -81,6 +81,11 @@ fn every_fixture_board_draws_the_same_frame_from_two_stores() {
                 let root = base.join(name).join(store);
                 let (_, err, code) = margin(&root, T0, &["new", name], json);
                 assert_eq!(code, 0, "margin new {name}: {err}");
+                // as tools/gallery.py: what was decided and found on the board, in a file beside it
+                let state = repo().join("tests/shot/boards").join(format!("{name}.state"));
+                if state.exists() {
+                    std::fs::copy(state, root.join("home/demo").join(name).join("state.json")).unwrap();
+                }
                 WIDTHS
                     .iter()
                     .map(|w| {

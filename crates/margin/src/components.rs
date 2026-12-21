@@ -428,18 +428,23 @@ pub fn status_color(p: &Palette, st: &str) -> Rgb {
     }
 }
 
-/// The claims a step rests on (`rests_on`), each with whether sulin has struck it.
+/// What a step rests on (`rests_on`), each with whether it fell: sulin struck it, or its own check
+/// found it broken.
 pub fn rests_on(state: &State, b: &Block) -> Vec<(String, bool)> {
     b.strs("rests_on")
         .into_iter()
         .map(|c| {
-            let struck = state.decisions.get(&c).map(|d| d.kind == "strike").unwrap_or(false);
-            (c, struck)
+            let fell = struck(state, &c) || crate::checks::broke(state, &c);
+            (c, fell)
         })
         .collect()
 }
 
-/// A step is stale when a claim it rests on is struck and the step isn't finished.
+pub fn struck(state: &State, id: &str) -> bool {
+    state.decisions.get(id).is_some_and(|d| d.kind == "strike")
+}
+
+/// A step is stale when a claim it rests on fell and the step isn't finished.
 pub fn stale(state: &State, b: &Block) -> bool {
     !matches!(status_of(state, b).as_str(), "done" | "skipped") && rests_on(state, b).iter().any(|(_, s)| *s)
 }
@@ -2072,11 +2077,17 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 x = parts::tag(&mut pen, x + 1, ly, &t, if held { p.purple } else { p.yellow });
                 after_icon = false;
             }
-            // the claims it rests on: a dim id while they stand, red and crossed once struck
+            // the claims it rests on: a dim id while they stand, red and crossed once struck or broken
+            let mut fallen: Vec<String> = Vec::new();
             for (c, struck) in rests_on(cx.state, b) {
                 let edge = w.saturating_sub(right_w);
                 let t = if struck { format!("✗ {c}") } else { c.clone() };
                 if x + width(&t) as u16 + 4 > edge {
+                    // why a step is red is never left out: with no room here it goes below
+                    if struck {
+                        fallen.push(t);
+                        continue;
+                    }
                     break;
                 }
                 x = if struck { parts::tag(&mut pen, x + 1, ly, &t, p.red) } else { pen.put(x + 2, ly, &t, Style::fg(p.grey0).italic()) };
@@ -2088,6 +2099,14 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // already grey1, so its note goes to grey0 or the two read as one sentence
             let note_ink = if matches!(st.as_str(), "done" | "skipped") { p.grey0 } else { p.grey1 };
             let mut used = ly + 1;
+            let mut fx = tx;
+            for t in fallen.iter().filter(|_| !cx.cut) {
+                if fx > tx && fx + width(t) as u16 + 4 > edge {
+                    (fx, used) = (tx, used + 1);
+                }
+                fx = parts::tag(&mut pen, fx, used, t, p.red) + 1;
+            }
+            used += (!fallen.is_empty() && !cx.cut) as u16;
             if !aside.is_empty() {
                 // the note follows the text when it fits whole, set apart by a dim middle dot
                 // (text, blank, dot, blank, note): the dimmer ink alone still read as one
@@ -2823,18 +2842,49 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let reason = dec.and_then(|d| d.reason.clone());
     let f = fl(cx, &b.id);
     let struck = dec.is_some();
+    // what its own check found, unless sulin has already struck it: the glyph says holds or broken,
+    // and only an answer that needs reading takes a line
+    use crate::checks::Verdict;
+    let found = crate::checks::verdict(cx.state, b, cx.wall).filter(|_| !struck);
+    let said = found.and_then(|(v, said, seen)| match v {
+        Verdict::Holds => None,
+        Verdict::Broke => Some((format!("broken: {said}"), p.red)),
+        Verdict::Unsure => Some((format!("cannot check: {said}"), p.yellow)),
+        Verdict::Unchecked => {
+            Some((seen.map(|t| format!("not checked for {}", age_short(cx.wall - t))).unwrap_or_else(|| "not checked yet".into()), p.grey1))
+        }
+    });
     // the control: with the mouse on, a strike pill that is always there, and the glyph itself
     // (bulb, or the ✕ once struck) toggles, so unstrike is a click on the ✕ with no pill; with
     // the mouse off, the `mg:strike` token, which toggles
     let t = short("strike", &b.id, None);
     let right_w = if cx.mouse { 1 } else { width(&t) as u16 + 2 };
-    let (gl, gc) = if struck { (icon::BLOCKED, p.red) } else { (icon::BULB, p.yellow) };
+    let (gl, gc) = match found {
+        _ if struck => (icon::BLOCKED, p.red),
+        Some((Verdict::Holds, ..)) => (icon::DONE, p.green),
+        Some((Verdict::Broke, ..)) => (icon::BLOCKED, p.red),
+        _ => (icon::BULB, p.yellow),
+    };
     // the text wraps under itself, clear of the control on the right, with `**bold**` and `code`
     let x = ind + TX + id_column(cx, &b.id, &["claim"], false);
     let room = w.saturating_sub(x + 2 + right_w) as usize;
     let lines = text_lines(cx, &markup(b.s("text")), room.max(1));
     let rows = (lines.len() as u16).max(1);
-    let mut g = Grid::new(w, rows + reason.is_some() as u16 + ack.is_some() as u16);
+    // what was found, the reason and the reply wrap in the text's column: each is a sentence whose
+    // last word (a host, a line number) is as often the one that matters
+    let under = w.saturating_sub(x + 2) as usize;
+    let mut notes: Vec<(String, Style)> = Vec::new();
+    if let Some((t, ink)) = &said {
+        notes.extend(wrap(t, under).into_iter().map(|l| (l, Style::fg(*ink))));
+    }
+    if let Some(r) = &reason {
+        notes.extend(wrap(&format!("you: “{r}”"), under).into_iter().map(|l| (l, Style::fg(p.purple).italic())));
+    }
+    // the reply hangs after its name
+    let name = if cx.consumer.is_empty() { "reply" } else { cx.consumer };
+    let ax = x + 1 + TX + width(name) as u16;
+    let replies = ack.map(|a| wrap(a, w.saturating_sub(ax + 2) as usize)).unwrap_or_default();
+    let mut g = Grid::new(w, rows + (notes.len() + replies.len()) as u16);
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
 
@@ -2860,15 +2910,17 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         parts::token(&mut pen, w.saturating_sub(width(&t) as u16 + 1), 0, &t, p, f);
     }
     let mut y = rows;
-    if let Some(r) = reason {
-        pen.put(ind + 4, y, &truncate(&format!("you: “{r}”"), w.saturating_sub(ind + 5) as usize), Style::fg(p.purple).italic());
+    for (l, ink) in &notes {
+        pen.put(x + 1, y, l, *ink);
         y += 1;
     }
-    if let Some(ac) = ack {
-        pen.put(ind + 4, y, icon::ROBOT, Style::fg(p.blue));
-        // the answer to a struck claim: under the consumer's name, or a plain label with nobody linked
-        let x = pen.put(ind + 4 + TX, y, if cx.consumer.is_empty() { "reply" } else { cx.consumer }, Style::fg(p.aqua).bold());
-        pen.put(x + 1, y, &truncate(ac, w.saturating_sub(x + 2) as usize), Style::fg(p.grey2));
+    // the answer to a struck claim: under the consumer's name, or a plain label with nobody linked
+    for (i, l) in replies.iter().enumerate() {
+        if i == 0 {
+            pen.put(x + 1, y, icon::ROBOT, Style::fg(p.blue));
+            pen.put(x + 1 + TX, y, name, Style::fg(p.aqua).bold());
+        }
+        pen.put(ax + 1, y + i as u16, l, Style::fg(p.grey2));
     }
     Drawn { grid: Some(g), buttons, ..Default::default() }
 }

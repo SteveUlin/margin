@@ -1,0 +1,20 @@
+{
+  "title": "Retry the consumer",
+  "purpose": "Assumptions that test themselves, and the steps that rest on them",
+  "kind": "plan",
+  "blocks": [
+    {"type": "section", "id": "assume", "title": "Assumptions", "children": [
+      {"type": "claim", "id": "A1", "text": "The consumer is **idempotent**, so a retry is safe", "check": "has /srv/api/consumer.yaml \"idempotent: true\""},
+      {"type": "claim", "id": "A2", "text": "Nothing in `src/` dedups by hand", "check": "lacks /srv/api/src \"dedup(\""},
+      {"type": "claim", "id": "A3", "text": "The staging queue is up", "check": "port staging:5672"},
+      {"type": "claim", "id": "A4", "text": "The dead-letter queue is empty", "check": "lacks /srv/api/dlq.log message"},
+      {"type": "claim", "id": "A5", "text": "Ops is fine with five tries"},
+      {"type": "claim", "id": "A6", "text": "Nobody else reads this topic"}
+    ]},
+    {"type": "section", "id": "now", "title": "Steps", "children": [
+      {"type": "todo", "id": "t1", "text": "Retry on a timeout", "status": "doing", "rests_on": ["A1"]},
+      {"type": "todo", "id": "t2", "text": "Drop the seen-set", "rests_on": ["A1", "A2"]},
+      {"type": "todo", "id": "t3", "text": "Move the topic to the new cluster", "rests_on": ["A6"]}
+    ]}
+  ]
+}

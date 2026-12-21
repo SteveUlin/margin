@@ -7,8 +7,8 @@
 //! to it and plugs it into the core's seam (`consumer.rs`) at start-up. No core module names it.
 
 use crate::{
-    app, builtins, claude, components, config, consumer, daemon, data, demo, diffblock, doc, doctor, example, handler, help, host, mdoc, owner, pin,
-    scene, select, source, store, tabs, theme, toast, util, watch, watched, who, zj,
+    app, builtins, checks, claude, components, config, consumer, daemon, data, demo, diffblock, doc, doctor, example, handler, help, host, mdoc,
+    owner, pin, scene, select, source, store, tabs, theme, toast, util, watch, watched, who, zj,
 };
 // The adapter's modules this file dispatches to. No core file reaches them: the core asks
 // through `consumer` (its test `no_core_file_names_the_adapter` reads the sources).
@@ -3436,8 +3436,14 @@ fn show_text(d: &Doc, s: &store::State, claims: &[store::Claim], delivered: u64)
         let dec = s.decisions.get(&b.id);
         let st = match (b.kind.as_str(), dec) {
             ("todo", _) => {
-                let rests: Vec<String> =
-                    components::rests_on(s, b).into_iter().map(|(c, struck)| if struck { format!("{c} STRUCK") } else { c }).collect();
+                let rests: Vec<String> = components::rests_on(s, b)
+                    .into_iter()
+                    .map(|(c, fell)| match (fell, components::struck(s, &c)) {
+                        (true, true) => format!("{c} STRUCK"),
+                        (true, false) => format!("{c} BROKEN"),
+                        _ => c,
+                    })
+                    .collect();
                 let r = if rests.is_empty() { String::new() } else { format!(" [rests on {}]", rests.join(", ")) };
                 format!("[{}]{r}", components::status_of(s, b))
             }
@@ -3462,6 +3468,13 @@ fn show_text(d: &Doc, s: &store::State, claims: &[store::Claim], delivered: u64)
             ("claim", Some(d)) if d.kind == "strike" => {
                 format!("[STRUCK by sulin{}]", d.reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default())
             }
+            ("claim", _) => match checks::verdict(s, b, util::epoch_now()) {
+                None => String::new(),
+                Some((checks::Verdict::Holds, ..)) => "[holds]".into(),
+                Some((checks::Verdict::Broke, said, _)) => format!("[BROKEN: {said}]"),
+                Some((checks::Verdict::Unsure, said, _)) => format!("[cannot check: {said}]"),
+                Some((checks::Verdict::Unchecked, ..)) => "[not checked]".into(),
+            },
             ("diff", Some(d)) => format!("[{}]", d.value.as_str().unwrap_or("")),
             ("status", _) => format!("[{} {}]", b.s("state"), b.s("result")),
             ("row", _) => {

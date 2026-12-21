@@ -1,4 +1,4 @@
-//! Built-in watcher sources: `unit`, `file`, `gh-run`, `gh-pr`, `port`, `pid`, `tail`, `df`.
+//! Built-in watcher sources: `unit`, `file`, `gh-run`, `gh-pr`, `port`, `pid`, `tail`, `df`, `has`, `lacks`.
 //!
 //! Each one answers for one watched row with one read-only look at one thing, and speaks the
 //! source protocol (`margin help watches`): one flat JSON object on stdout with `state`
@@ -91,7 +91,26 @@ pub const ALL: &[Builtin] = &[
         min_every: 10.0,
         timeout: 10.0,
     },
+    Builtin {
+        name: "has",
+        args: "PATH TEXT",
+        about: "whether a file, or a file in a directory, holds TEXT exactly; fail when none does",
+        every: 30.0,
+        min_every: 2.0,
+        timeout: 20.0,
+    },
+    Builtin {
+        name: "lacks",
+        args: "PATH TEXT",
+        about: "the other way round: fail once TEXT is there, with the file and line",
+        every: 30.0,
+        min_every: 2.0,
+        timeout: 20.0,
+    },
 ];
+
+/// The ones whose first parameter is a path.
+pub const PATHS: &[&str] = &["file", "tail", "df", "has", "lacks"];
 
 pub fn get(name: &str) -> Option<&'static Builtin> {
     ALL.iter().find(|b| b.name == name)
@@ -210,6 +229,13 @@ pub fn check_args(name: &str, args: &[String]) -> Result<(), String> {
                 if p.parse::<u8>().map_or(true, |n| n == 0 || n > 100) {
                     return Err(usage(format!("PCT is a whole number from 1 to 100, not {:?}", one_line(p))));
                 }
+            }
+        }
+        "has" | "lacks" => {
+            count(2, 2)?;
+            abs_path(&args[0]).map_err(usage)?;
+            if args[1].is_empty() || args[1].chars().any(char::is_control) {
+                return Err(usage(format!("TEXT is non-empty, on one line, not {:?}", one_line(&args[1]))));
             }
         }
         _ => unreachable!("every built-in in ALL is matched"),
@@ -333,6 +359,7 @@ pub fn answer(name: &str, args: &[String], call: Call, stat: Stat) -> Answer {
         "pid" => pid(arg(0), arg(0).parse().ok().and_then(real_proc)),
         "tail" => tail(arg(0), args.get(1).map(String::as_str), args.get(2).map(String::as_str), real_tail(arg(0))),
         "df" => disk(arg(0), args.get(1).and_then(|p| p.parse().ok()).unwrap_or(90), real_statvfs(arg(0))),
+        "has" | "lacks" => search(name == "has", arg(0), arg(1), real_search(arg(0), arg(1))),
         _ => Answer::Broken(format!("no built-in source {:?}", one_line(name))),
     }
 }
@@ -680,6 +707,77 @@ fn tail(path: &str, done: Option<&str>, fail: Option<&str>, t: Result<Option<Tai
     Answer::Now(row(state, path, last, &more))
 }
 
+// ---- has, lacks ----
+
+/// What a search looks at: a file up to this many bytes, and in a directory at most this many
+/// files. Past either there is no answer, never a wrong one.
+const SEARCH_BYTES: u64 = 8 * 1024 * 1024;
+const SEARCH_FILES: usize = 20_000;
+/// Directories that hold what a build or a tool wrote, not what a person did.
+const SKIPPED: &[&str] = &["target", "node_modules", "dist", "build", "__pycache__"];
+
+/// Where `text` is first found at or under `path`, as (file, line): `Ok(None)` when it is not
+/// there. Hidden entries, links and `SKIPPED` directories are passed over; a file that is not
+/// text is searched all the same.
+fn real_search(path: &str, text: &str) -> Result<Option<(String, usize)>, String> {
+    let root = std::path::Path::new(path);
+    let find = |p: &std::path::Path| -> Result<Option<usize>, String> {
+        let m = std::fs::metadata(p).map_err(|e| e.to_string())?;
+        if m.len() > SEARCH_BYTES {
+            return Err(format!("{} is over {}", p.file_name().unwrap_or_default().to_string_lossy(), fmt_size(SEARCH_BYTES)));
+        }
+        let b = std::fs::read(p).map_err(|e| e.to_string())?;
+        let at = b.windows(text.len()).position(|w| w == text.as_bytes());
+        Ok(at.map(|i| 1 + b[..i].iter().filter(|c| **c == b'\n').count()))
+    };
+    let m = std::fs::metadata(root).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "no such file".into() } else { e.to_string() })?;
+    if !m.is_dir() {
+        let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        return Ok(find(root)?.map(|l| (name, l)));
+    }
+    let (mut dirs, mut seen) = (vec![root.to_path_buf()], 0);
+    while let Some(d) = dirs.pop() {
+        let mut es: Vec<_> = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?.flatten().collect();
+        // the same place is named every time it is asked
+        es.sort_by_key(|e| e.file_name());
+        for e in es {
+            let (name, Ok(t)) = (e.file_name(), e.file_type()) else { continue };
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || t.is_symlink() {
+                continue;
+            }
+            if t.is_dir() {
+                if !SKIPPED.contains(&&*name) {
+                    dirs.push(e.path());
+                }
+            } else if t.is_file() {
+                seen += 1;
+                if seen > SEARCH_FILES {
+                    return Err(format!("over {SEARCH_FILES} files: name a smaller directory"));
+                }
+                // one file that cannot be read makes "not there" a guess
+                if let Some(l) = find(&e.path())? {
+                    return Ok(Some((e.path().strip_prefix(root).unwrap_or(&e.path()).display().to_string(), l)));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `has`: ok while the text is there; `lacks`: ok while it is not. Which place, or that there is
+/// none, is the result either way.
+fn search(want: bool, path: &str, text: &str, found: Result<Option<(String, usize)>, String>) -> Answer {
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
+    let quoted = format!("“{}”", one_line(text));
+    let label = format!("{name} {} {quoted}", if want { "has" } else { "lacks" });
+    match found {
+        Err(e) => Answer::Broken(format!("cannot search {}: {}", one_line(path), one_line(&e))),
+        Ok(Some((file, line))) => Answer::Now(row(if want { "ok" } else { "fail" }, &label, &format!("{quoted} at {}:{line}", one_line(&file)), &[])),
+        Ok(None) => Answer::Now(row(if want { "fail" } else { "ok" }, &label, &format!("no {quoted} in {name}"), &[])),
+    }
+}
+
 // ---- disk ----
 
 /// A filesystem's size as `df` counts it, in bytes: used (blocks less free blocks) and what an
@@ -1007,7 +1105,7 @@ mod tests {
     #[test]
     fn the_four_builtins_with_their_defaults_and_floors() {
         let names: Vec<&str> = ALL.iter().map(|b| b.name).collect();
-        assert_eq!(names, ["unit", "file", "gh-run", "gh-pr", "port", "pid", "tail", "df"]);
+        assert_eq!(names, ["unit", "file", "gh-run", "gh-pr", "port", "pid", "tail", "df", "has", "lacks"]);
         let u = get("unit").unwrap();
         assert_eq!((u.every, u.min_every, u.timeout), (15.0, 5.0, 20.0));
         let f = get("file").unwrap();
@@ -1674,5 +1772,35 @@ mod tests {
         let root = real_statvfs("/").unwrap().expect("/ is mounted");
         assert!(root.used + root.avail > 0, "{root:?}");
         assert_eq!(real_statvfs("/no/such/mount/here"), Ok(None));
+    }
+
+    // ---- has, lacks ----
+
+    #[test]
+    fn has_and_lacks_say_where_or_that_it_is_nowhere() {
+        let d = std::env::temp_dir().join(format!("margin-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for sub in ["src/a", "src/target", "src/.git"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("src/a/x.rs"), "one\ntwo dedup(\n").unwrap();
+        std::fs::write(d.join("src/target/y.rs"), "built\n").unwrap();
+        std::fs::write(d.join("src/.git/z"), "built\n").unwrap();
+        let ask = |name: &str, p: &str, t: &str| {
+            let p = d.join(p).display().to_string();
+            let a = answer(name, &[p, t.into()], &|_, _| panic!("runs nothing"), &|_| panic!("stats nothing"));
+            (field(&a, "state").to_string(), field(&a, "result").to_string())
+        };
+        let is = |s: &str, r: &str| (s.to_string(), r.to_string());
+        assert_eq!(ask("has", "src/a/x.rs", "dedup("), is("ok", "“dedup(” at x.rs:2"));
+        assert_eq!(ask("lacks", "src", "dedup("), is("fail", "“dedup(” at a/x.rs:2"));
+        assert_eq!(ask("has", "src", "built"), is("fail", "no “built” in src"), "what a build wrote is not the source");
+        assert_eq!(ask("lacks", "src", "nope"), is("ok", "no “nope” in src"));
+        // a file that moved is no answer: `lacks` must not hold because of a typo
+        for name in ["has", "lacks"] {
+            let a = answer(name, &[d.join("gone").display().to_string(), "x".into()], &|_, _| panic!(), &|_| panic!());
+            assert!(matches!(&a, Answer::Broken(e) if e.contains("no such file")), "{a:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

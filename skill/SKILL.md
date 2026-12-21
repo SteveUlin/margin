@@ -102,9 +102,9 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
   the card. You decide everything else; a decision that keeps governing the work becomes a bullet in
   Rules in force. **Why:** a dialog takes over the chat; a card waits until they're ready (2026-11-08).
 - **"Talk about this" means talk** ("{{user}} wants to talk about Q1 …"): raise the question and what would change your suggestion in chat; leave the card open.
-- **State an assumption as a `claim` when being wrong would change your plan.** Clicking a claim
-  strikes it. On a strike: re-check, re-plan any step listed as resting on it, then
-  `margin set <board> <id> ack "…"`. A claim that has held and no longer matters is removed.
+- **State an assumption as a `claim` when being wrong would change your plan**, and give it a `check` when a file, port or
+  unit can tell: `check='has consumer.yaml "idempotent: true"'`, `lacks src "dedup("`, `port 5432` (`watches`). Struck by {{user}} or
+  broken by its check: re-plan the steps resting on it, then `margin set <board> <id> ack "…"`. Remove one that no longer matters.
 - **Stop means stop.** `S` in the pane (or `margin claude stop`) refuses your next tool call. Run nothing:
   say in two or three lines where you are, and wait. It lifts with their next message.
 - **Done is yours; next, skip and stop are theirs.** In the pane {{user}} can mark an open step next

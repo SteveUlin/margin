@@ -671,3 +671,92 @@ fn a_source_writes_a_set_of_rows_as_their_owner() {
     assert!(t.err(&["set", "plan", "sync", "text", "x"]).contains("belongs to watch `sync`"));
     assert_eq!(listed(&t, "sync").unwrap()["fails"], json!(0));
 }
+
+// ------------------------------------------------------------------ assumptions with a check
+
+/// What `margin claude hook KIND` prints for session `s1`.
+fn hook(t: &Tmp, kind: &str) -> String {
+    let mut ch = Command::new(BIN)
+        .args(["claude", "hook", kind])
+        .current_dir(t.work())
+        .env("HOME", &t.root)
+        .env("MARGIN_HOME", t.home())
+        .env("MARGIN_PROJECT", "p")
+        .env("MARGIN_HOST", "plain")
+        .env("XDG_RUNTIME_DIR", t.path("run"))
+        .env("XDG_CONFIG_HOME", t.root.join("config"))
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ZELLIJ")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::feed(&mut ch, &json!({"cwd": t.work(), "session_id": "s1", "tool_name": "Read", "tool_input": {}}).to_string());
+    String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).into_owned()
+}
+
+/// An assumption with a check says whether it holds, flags the steps resting on it when it
+/// breaks, and says so once to the session that keeps the board, at its next tool call: no
+/// toast, no decision of the person's, nothing that wakes anyone. It mends the same way.
+#[test]
+fn an_assumption_tests_itself() {
+    let t = Tmp::new("check");
+    new_board(&t);
+    let f = file_source(&t, "db");
+    let set = |s: &str, r: &str| std::fs::write(&f, json!({"state": s, "result": r}).to_string()).unwrap();
+    set("ok", "listening");
+    t.ok(&["claude", "link", "plan", "--session", "s1"]);
+    hook(&t, "prompt");
+    t.ok(&["add", "plan", "-", "claim", "A1", "The database is up", "check=db"]);
+    t.ok(&["add", "plan", "-", "todo", "s1", "Migrate", "rests_on=A1"]);
+    let shows = |w: &str| t.ok(&["show", "plan"]).contains(w);
+    wait_for("the check to hold", 20, || shows("claim A1 [holds] The database is up"));
+    assert!(!hook(&t, "post-tool").contains("A1"), "holding is no news");
+    set("idle", "closed on db.internal:5432");
+    wait_for("the check to break", 30, || shows("claim A1 [BROKEN: closed on db.internal:5432]"));
+    assert!(shows("todo s1 [todo] [rests on A1 BROKEN]"));
+    assert_eq!(t.ok(&["events", "--name", "broke"]).lines().count(), 1);
+    assert_eq!(t.ok(&["events", "--json"]), "", "nobody decided anything");
+    assert!(!t.home().join("p/toasts/plan.json").exists(), "no toast");
+    let said = hook(&t, "post-tool");
+    assert!(said.contains("assumption plan.A1 “The database is up” is broken: closed on db.internal:5432; resting on it: s1"), "{said}");
+    // narrow, what was found wraps: its last word is the one that matters
+    assert!(t.ok(&["render", "plan", "--width", "42"]).contains("db.internal:5432"));
+    assert!(!hook(&t, "post-tool").contains("A1") && !hook(&t, "prompt").contains("is broken"), "said once");
+    set("ok", "listening");
+    wait_for("the check to hold again", 20, || shows("claim A1 [holds]"));
+    assert!(hook(&t, "prompt").contains("assumption plan.A1 “The database is up” holds again"));
+    // another check is another question; and with the claim gone nothing runs
+    t.ok(&["set", "plan", "A1", "check="]);
+    assert!(shows("claim A1  The database is up"));
+    let reg = std::fs::read_to_string(t.home().join("p/checks.json")).unwrap();
+    assert!(!reg.contains("A1"), "{reg}");
+    wait_for("the daemon to leave with its last check", 20, || t.ok(&["daemon", "status"]).contains("not running"));
+}
+
+/// A check names a source: a command, a source nobody registered and a bad parameter are
+/// refused before the write lands. A relative path counts from where it was written.
+#[test]
+fn a_check_is_refused_or_resolved_as_it_is_written() {
+    let t = Tmp::new("check-refused");
+    new_board(&t);
+    for (check, why) in [
+        ("sh -c true", "names a source, never a command"),
+        ("has f.txt", "2 parameters"),
+        ("has f.txt \"open", "a \" is not closed"),
+        ("port nope", "[HOST:]PORT"),
+    ] {
+        let e = t.err(&["add", "plan", "-", "claim", "A1", "x", &format!("check={check}")]);
+        assert!(e.contains(why) && e.contains("A1: check"), "{check}: {e}");
+    }
+    assert!(t.err(&["show", "plan", "A1"]).contains("no component"));
+    std::fs::write(t.work().join("c.yaml"), "a: 1\nidempotent: true\n").unwrap();
+    t.ok(&["add", "plan", "-", "claim", "A1", "safe to retry", "check=has c.yaml 'idempotent: true'"]);
+    wait_for("it to hold", 20, || t.ok(&["show", "plan"]).contains("A1 [holds]"));
+    // one that is false from the start is found out in seconds
+    t.ok(&["add", "plan", "-", "claim", "A2", "nothing dedups", "check=lacks c.yaml idempotent"]);
+    wait_for("it to break", 30, || t.ok(&["show", "plan"]).contains("A2 [BROKEN: “idempotent” at c.yaml:2]"));
+    let md = t.ok(&["show", "plan", "--md"]);
+    assert!(md.contains("nothing dedups _(assumed; broken)_"), "{md}");
+}

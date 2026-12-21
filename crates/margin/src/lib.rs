@@ -31,6 +31,7 @@
 
 mod app;
 mod builtins;
+mod checks;
 mod claude;
 mod cli;
 mod components;

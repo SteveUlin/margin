@@ -179,6 +179,7 @@ impl Writer<'_> {
                         let why = d.reason.as_deref().map(|r| format!(": {}", one_line(r))).unwrap_or_default();
                         format!("~~{text}~~ _(struck{why})_")
                     }
+                    _ if crate::checks::broke(self.s, &b.id) => format!("{text} _(assumed; broken)_"),
                     _ => format!("{text} _(assumed)_"),
                 };
                 let ack = b.opt("ack").map(|a| format!(" — {}", one_line(a))).unwrap_or_default();

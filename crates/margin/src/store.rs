@@ -1406,7 +1406,33 @@ impl Store {
     }
 
     /// For a read-modify-write of state.json (call it before anything else is written).
-    fn state_rw(&self, a: &str) -> Result<State, String> {
+    /// Write the decisions of board `a`, under the lock the caller holds.
+    pub(crate) fn save_state_locked(&self, a: &str, s: &State) -> Result<(), String> {
+        write_durable(&self.state_path(a), serde_json::to_string_pretty(s).unwrap().as_bytes())
+            .map_err(|e| format!("{}: {e}", self.state_path(a).display()))
+    }
+
+    /// Bring checks.json in step with board `a` as a write left it: `new` are the checks that
+    /// write brought in (`checks::fresh`, asked before it landed). Under the lock.
+    fn sync_checks_locked(&self, a: &str, new: Vec<crate::checks::Check>) -> Result<(), String> {
+        let dir = self.dir();
+        if new.is_empty() && !crate::checks::Registry::path(&dir).exists() {
+            return Ok(());
+        }
+        let r = crate::checks::Registry::load_strict(&dir)?;
+        let d = if self.exists(a) { Some(self.layout(a, true)?) } else { None };
+        let is = crate::checks::synced(r.clone(), a, d.as_deref(), new);
+        if is != r {
+            is.save(&dir)?;
+            // under a handed clock (a picture) nothing runs beside it
+            if !cfg!(test) && self.now.is_none() && !is.checks.is_empty() {
+                crate::daemon::wake(self);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn state_rw(&self, a: &str) -> Result<State, String> {
         read_json_strict(&self.state_path(a))
     }
 
@@ -1458,8 +1484,8 @@ impl Store {
         // sulin's decision on a removed row stays only until Claude has been handed it: the
         // orphan exists to say "Claude removed this before reading what you decided"
         let handed = self.delivered_max();
-        // a removed step's times go with it
-        st.decisions.retain(|k, v| v.kind != "time" || k.split('#').next().map(|id| ids.contains(id)).unwrap_or(false));
+        // a removed step's times go with it, and what a removed claim's check found
+        st.decisions.retain(|k, v| !matches!(v.kind.as_str(), "time" | "tested") || k.split('#').next().map(|id| ids.contains(id)).unwrap_or(false));
         st.decisions.retain(|k, v| k.contains('#') || ids.contains(k) || (crate::who::is_human(&v.by) && v.seq > handed));
         if st.decisions.len() != before {
             let _ = write_durable(&self.state_path(&d.id), serde_json::to_string_pretty(&st).unwrap().as_bytes());
@@ -1538,6 +1564,7 @@ impl Store {
         // each block is checked alone above; a length needs an as_of from the blocks around it
         d.check_freshness()?;
         crate::doc::parse_actions(&d.actions, "the document", &crate::app::reserved_keys())?;
+        let checks = crate::checks::fresh(&self.home, self.cwd.as_deref(), &d, stored.as_ref())?;
         // a doc that exists but won't parse is not a missing doc: replacing it would reset the rev
         // and skip archiving what was there
         if !self.doc_path(&d.id).exists() {
@@ -1545,6 +1572,7 @@ impl Store {
             // the registries must read even here: a claim on this name may be waiting
             self.claims_strict(&d.id)?;
             let rev = self.save_doc_locked(&mut d, None, &self.author)?;
+            self.sync_checks_locked(&d.id, checks)?;
             // after the save: what the lists say read together is advice, never a refusal
             warn(&d.id, crate::doc::action_warnings(&d));
             warn(&d.id, crate::doc::link_warnings(&d, None));
@@ -1597,6 +1625,7 @@ impl Store {
             }
         }
         let rev = self.save_doc_locked(&mut d, Some(&st.layout), &self.author)?;
+        self.sync_checks_locked(&d.id, checks)?;
         warn(&d.id, crate::doc::action_warnings(&d));
         self.warn_links(&d.id, Some(&st.layout));
         Ok((rev, kept))
@@ -2008,8 +2037,10 @@ impl Store {
     /// with the owners' rows in place: a step may follow one of theirs.
     fn warn_links(&self, a: &str, old: Option<&Doc>) {
         let Ok(d) = self.load(a) else { return };
-        let had = old.map(|o| crate::doc::link_warnings(o, None)).unwrap_or_default();
-        warn(a, crate::doc::link_warnings(&d, old).into_iter().filter(|m| !had.contains(m)).collect());
+        // the same reference, whatever the id it is told it may have meant
+        let what = |m: &str| m.split(" does nothing").next().unwrap_or("").to_string();
+        let had: Vec<String> = old.map(|o| crate::doc::link_warnings(o, None)).unwrap_or_default().iter().map(|m| what(m)).collect();
+        warn(a, crate::doc::link_warnings(&d, old).into_iter().filter(|m| !had.contains(&what(m))).collect());
     }
 
     fn patch_locked(&self, a: &str, ops: &[Op], base_rev: Option<u64>) -> Result<u64, String> {
@@ -2047,7 +2078,11 @@ impl Store {
             self.state_rw(a)?;
         }
         let content_changed = d.blocks != old.blocks || d.title != old.title;
+        let checks = if content_changed { crate::checks::fresh(&self.home, self.cwd.as_deref(), &d, Some(&old))? } else { Vec::new() };
         let rev = if content_changed { self.save_doc_locked(&mut d, Some(&old), &self.author)? } else { old.rev };
+        if content_changed {
+            self.sync_checks_locked(a, checks)?;
+        }
         // ops are told what they brought in, not what the board already had: a script that
         // sets one field a minute would otherwise hear the same line a minute
         if content_changed {
@@ -2439,7 +2474,17 @@ impl Store {
 
     /// `append_event_locked` for an event that remembers its block (record.rs `about`).
     #[allow(clippy::too_many_arguments)]
-    fn append_about_locked(&self, a: &str, id: &str, kind: &str, value: Value, by: &str, via: &str, rev: u64, about: Value) -> Result<Event, String> {
+    pub(crate) fn append_about_locked(
+        &self,
+        a: &str,
+        id: &str,
+        kind: &str,
+        value: Value,
+        by: &str,
+        via: &str,
+        rev: u64,
+        about: Value,
+    ) -> Result<Event, String> {
         let path = self.events_path();
         let mut len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let side = self.seq_file();
@@ -2782,6 +2827,8 @@ impl Store {
         let base = format!("{a}-{}", &self.stamp()[..10]);
         let dest = (1..).map(|n| dir.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| !p.exists()).unwrap();
         fs::rename(self.art(a), &dest).map_err(|e| format!("archive {a}: {e}"))?;
+        // nothing is checked for a board that is not here
+        self.sync_checks_locked(a, Vec::new())?;
         Ok(dest)
     }
 

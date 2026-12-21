@@ -23,7 +23,8 @@ whole pane each: every board in tests/shot/boards/ is written into a store of it
 pinned time and shot in `margin view` at a later one, at a wide and a narrow pane width
 (`margin.board--plan--wide`). They are new, matched, changed, listed and blessed like any other
 picture. A board is a JSON document (`margin schema`); a new file there is two new pictures,
-and needs its line under `[margin::board]` in tools/gallery_notes.txt. A board can also name
+and needs its line under `[margin::board]` in tools/gallery_notes.txt. NAME.state beside it is
+the board's state.json, for what a document does not carry (a strike, what a check found). A board can also name
 the binaries that write and draw it (KIND_BOARDS): a block kind added from outside margin is
 shot in the example binary that knows it (`margin.kind--burndown--wide`) and in the stock one
 (`margin.kind--unknown--wide`).
@@ -185,6 +186,10 @@ def board_entries() -> list[dict]:
             home = os.path.join(work, key)
             os.makedirs(os.path.join(home, "cwd"))
             run([write, "new", name], f"{writer} new {name} ({rel})", env=board_env(home, BOARD_T0), input=doc)
+            # what was decided and found on the board, which no document carries: NAME.state beside it
+            found = os.path.join(REPO, rel[: -len(".json")] + ".state")
+            if os.path.exists(found):
+                shutil.copy(found, os.path.join(home, "store", "demo", name, "state.json"))
             render = lambda rows: run([view, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"{viewer} render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
             extent = board_extent(render(200))
             rows = min(max(sum(extent), BOARD_ROWS[0]), BOARD_ROWS[1])

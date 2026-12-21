@@ -573,11 +573,15 @@ pub struct Stop {
 }
 
 impl Stop {
+    /// Readable once stopped: what a wait is interrupted by.
+    pub fn fd(&self) -> i32 {
+        self.wake.fd()
+    }
     pub fn stop(&self) {
         self.flag.store(true, Ordering::Relaxed);
         self.wake.wake();
     }
-    fn stopped(&self) -> bool {
+    pub fn stopped(&self) -> bool {
         self.flag.load(Ordering::Relaxed) || crate::daemon::exiting()
     }
 }

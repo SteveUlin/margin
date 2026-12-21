@@ -393,6 +393,7 @@ fn damaged(st: &Store, out: &mut Vec<Finding>) {
         crate::handler::Registry::load_strict(&dir).err(),
         crate::owner::Registry::load_strict(&dir).err(),
         crate::watched::Registry::load_strict(&dir).err(),
+        crate::checks::Registry::load_strict(&dir).err(),
         crate::data::Registry::load_strict(&dir).err(),
         crate::source::Registry::load_strict(&st.home).err(),
     ];

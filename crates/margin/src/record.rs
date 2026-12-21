@@ -25,9 +25,14 @@ use std::time::{Duration, Instant};
 pub const KINDS: &[&str] = &["asked", "assumed", "set-status", "reworded", "removed"];
 
 /// Is this event part of the record: one of `KINDS`, appended by a write (not a name somebody
-/// happened to give `margin emit`)?
+/// happened to give `margin emit`), or what a check found?
 pub fn is_record(e: &Event) -> bool {
-    KINDS.contains(&e.kind.as_str()) && e.via == "cli"
+    (KINDS.contains(&e.kind.as_str()) && e.via == "cli") || is_tested(e)
+}
+
+/// Is this what an assumption's own check found (checks.rs): it broke, or holds again?
+pub fn is_tested(e: &Event) -> bool {
+    matches!(e.kind.as_str(), "broke" | "held") && e.via == "check"
 }
 
 /// Does this event outlive a rotation? A person's decision, a status that went over one, and the

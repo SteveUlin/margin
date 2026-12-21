@@ -102,8 +102,19 @@ impl Watch {
         if !wake::done(&self.net, now, wake::reviewing(&self.st), open) {
             return None;
         }
-        let text = crate::who::say(&hook::brief(&self.st, &self.net));
-        if let Some(c) = self.cursor {
+        // what an assumption's check found comes along: the cursor is about to pass it
+        let mut text = hook::brief(&self.st, &self.net);
+        let mut cursor = self.cursor;
+        if let Some(l) = super::link::get(&self.st, &self.session) {
+            let (all, from) = (self.st.events(), self.st.delivered(&self.session));
+            let (found, upto) = hook::tested(&self.st, &all, &l.art, from, hook::held_back(&all, from, cursor));
+            cursor = cursor.max(upto);
+            for t in found {
+                text = format!("{text}\n{t}");
+            }
+        }
+        let text = crate::who::say(&text);
+        if let Some(c) = cursor {
             self.st.set_delivered(&self.session, c);
         }
         // this batch has its wake-up: the pane's inbox message stays unsent
