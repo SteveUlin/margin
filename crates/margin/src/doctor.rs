@@ -831,7 +831,8 @@ mod tests {
         let real = std::fs::canonicalize(String::from_utf8_lossy(&sleep.stdout).trim()).unwrap();
         let copy = dir.join("sleep-copy");
         std::fs::copy(&real, &copy).unwrap();
-        let mut child = std::process::Command::new(&copy).arg("5").spawn().unwrap();
+        // by its own name: coreutils built as one program picks the tool by argv[0]
+        let mut child = std::os::unix::process::CommandExt::arg0(&mut std::process::Command::new(&copy), "sleep").arg("5").spawn().unwrap();
         assert!(!replaced_exe(child.id()), "in place");
         std::fs::remove_file(&copy).unwrap();
         assert!(replaced_exe(child.id()), "removed under it");
