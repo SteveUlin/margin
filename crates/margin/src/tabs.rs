@@ -71,7 +71,10 @@ pub fn normalize(own: &str, name: &str) -> String {
 /// The store and board id a tab entry names, seen from the pane's own store.
 pub fn store_for(own: &Store, entry: &str) -> (Store, String) {
     let (p, b) = split(entry);
-    (Store { home: own.home.clone(), project: p.unwrap_or(&own.project).to_string(), author: own.author.clone(), now: own.now }, b.to_string())
+    (
+        Store { home: own.home.clone(), project: p.unwrap_or(&own.project).to_string(), author: own.author.clone(), now: own.now, cwd: None },
+        b.to_string(),
+    )
 }
 
 /// Which tab of `set` does `name` mean? The entry itself (`board`, `project:board`), else the

@@ -4,6 +4,8 @@
 //! $MARGIN_HOME (~/.local/state/margin)/<project>/
 //!   events.jsonl          append-only, every artifact; past EVENTS_CAP it rotates to
 //!                         events.1.jsonl, events.2.jsonl (seq goes on counting across them)
+//!   events.kept.jsonl     the decisions and the plan's history out of the generations a rotation
+//!                         dropped (record.rs `keep`); never rotated
 //!   events.seq            the last seq handed out and the log's length then (the append's fast path)
 //!   .lock                 flock: every write takes it
 //!   cursors/<name>        a named position in the log: the last seq a consumer has taken
@@ -120,6 +122,11 @@ pub struct Event {
     pub via: String,
     #[serde(default)]
     pub rev: u64,
+    /// The block as it was when this happened (record.rs `about`), on a decision and on a record
+    /// event; `repo` in it says which change the code was at. Absent on every other event, and
+    /// on one appended before 2026-12-21.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub about: Value,
 }
 
 /// The view events the pane appends about a board (`<board>.shown`, `<board>.hidden`,
@@ -137,7 +144,9 @@ pub fn is_view(kind: &str) -> bool {
 /// Passive kinds are logged but never pushed into the prompt (design §2), never counted as one
 /// of the person's decisions, and given to a handler only when its `--on` names them exactly.
 pub fn is_passive(kind: &str) -> bool {
-    matches!(kind, "fold" | "unfold" | "seen" | "open" | "close" | "focus" | "view" | "feed" | "toasttest") || is_view(kind)
+    matches!(kind, "fold" | "unfold" | "seen" | "open" | "close" | "focus" | "view" | "feed" | "toasttest")
+        || crate::record::KINDS.contains(&kind)
+        || is_view(kind)
 }
 
 /// Is this one of the person's decisions in a pane (a tick, a pick, a strike…): what the hooks
@@ -212,6 +221,9 @@ pub struct Store {
     /// a write stamps (a board's `updated`, a step's `started`, an event's `at`) is that time, so a
     /// board written at a chosen time draws chosen ages. None: the wall clock.
     pub now: Option<f64>,
+    /// Where the writing command was run, so the record can say which change of the code a
+    /// decision was made on (record.rs `repo_at`). None: not asked (the pane, the daemon, tests).
+    pub cwd: Option<PathBuf>,
 }
 
 /// Who is writing content. sulin's decisions go through `decide`, never through here.
@@ -946,7 +958,7 @@ fn session_key(session: &str) -> String {
 
 impl Store {
     pub fn new(home: PathBuf, project: String) -> Store {
-        Store { home, project, author: "claude".into(), now: None }
+        Store { home, project, author: "claude".into(), now: None, cwd: None }
     }
 
     /// The time a write is stamped with: the handed clock, else the wall clock.
@@ -962,7 +974,7 @@ impl Store {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         // the handed clock, like the home, comes with the environment (main refuses a bad one)
         let now = std::env::var("MARGIN_NOW").ok().and_then(|s| crate::util::parse_now(&s).ok());
-        Store { now, ..Store::new(default_home(), project_for(&cwd)) }
+        Store { now, cwd: Some(cwd.clone()), ..Store::new(default_home(), project_for(&cwd)) }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -1441,7 +1453,7 @@ impl Store {
     /// rev differs.
     pub fn put(&self, d: Doc, base_rev: Option<u64>) -> Result<u64, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
-        self.put_locked(d, base_rev).map(|(rev, _)| rev)
+        self.put_recorded_locked(d, base_rev, Value::Null).map(|(rev, _)| rev)
     }
 
     /// `margin new`: create an artifact, refusing one that exists. Decided under the lock, so
@@ -1449,13 +1461,14 @@ impl Store {
     /// outside it, both took the create branch and the second replaced the first's document:
     /// 2026-11-09 review, 39 of 40 parallel runs).
     pub fn create(&self, d: Doc) -> Result<u64, String> {
+        let repo = self.repo_for(true);
         let _l = self.lock().map_err(|e| e.to_string())?;
         if self.exists(&d.id) {
             let a = &d.id;
             let rev = self.load(a).map(|o| format!(" (rev {})", o.rev)).unwrap_or_default();
             return Err(format!("{a} already exists{rev}; change it with margin apply/add/set, or remove it with margin rm {a} --yes"));
         }
-        self.put_locked(d, None).map(|(rev, _)| rev)
+        self.put_recorded_locked(d, None, repo).map(|(rev, _)| rev)
     }
 
     /// A whole-document `margin apply`: replace the layout of an artifact that exists. A missing
@@ -1463,11 +1476,26 @@ impl Store {
     /// layout's and stay as they are: returned with the rev is each owner that holds rows, and
     /// how many (the caller says so: `kept_line`).
     pub fn replace(&self, d: Doc, base_rev: Option<u64>) -> Result<(u64, Vec<(Claim, usize)>), String> {
+        let repo = self.repo_for(true);
         let _l = self.lock().map_err(|e| e.to_string())?;
         if !self.exists(&d.id) {
             return Err(self.missing(&d.id));
         }
-        self.put_locked(d, base_rev)
+        self.put_recorded_locked(d, base_rev, repo)
+    }
+
+    /// `put_locked`, and what it changed in the plan logged (`record_after`). A new board starts
+    /// from an empty one, so its questions and claims are asked and made here.
+    fn put_recorded_locked(&self, d: Doc, base_rev: Option<u64>, repo: Value) -> Result<(u64, Vec<(Claim, usize)>), String> {
+        let a = d.id.clone();
+        let before = if self.exists(&a) {
+            self.record_before(&a)
+        } else {
+            serde_json::from_value(json!({"id": a, "blocks": []})).ok().map(|d| (d, State::default()))
+        };
+        let out = self.put_locked(d, base_rev)?;
+        self.record_after(&a, before, repo, out.0)?;
+        Ok(out)
     }
 
     fn put_locked(&self, mut d: Doc, base_rev: Option<u64>) -> Result<(u64, Vec<(Claim, usize)>), String> {
@@ -1911,8 +1939,46 @@ impl Store {
     /// is `missing`'s error, never a create). A todo's `status` is a shared field (design §2):
     /// it goes to state.json with `by: claude`, and overruling sulin's own tick is logged.
     pub fn patch(&self, a: &str, ops: &[Op], base_rev: Option<u64>) -> Result<u64, String> {
+        // before the lock: it runs a program
+        let repo = self.repo_for(ops.iter().any(|op| match op {
+            Op::Set { field, .. } => matches!(field.as_str(), "status" | "text" | "rests_on" | "options" | "check"),
+            Op::Move { .. } | Op::Title { .. } => false,
+            _ => true,
+        }));
         let _l = self.lock().map_err(|e| e.to_string())?;
-        self.patch_locked(a, ops, base_rev)
+        let before = self.record_before(a);
+        let rev = self.patch_locked(a, ops, base_rev)?;
+        self.record_after(a, before, repo, rev)?;
+        Ok(rev)
+    }
+
+    /// Which change of the code this write was made on, when the writing command said where it
+    /// ran and the write may belong in the record.
+    fn repo_for(&self, wanted: bool) -> Value {
+        self.cwd.as_deref().filter(|_| wanted).map(crate::record::repo_at).unwrap_or_default()
+    }
+
+    /// The board `a` (its owners' rows too: one that moves into its owner's file is not gone) and its
+    /// decisions before a write, for `record_after`. The write
+    /// itself is what refuses a file that will not read, so here it is only "nothing known".
+    fn record_before(&self, a: &str) -> Option<(Doc, State)> {
+        Some((self.load(a).ok()?, self.state_rw(a).ok()?))
+    }
+
+    /// Log what a layout write changed in the plan (record.rs `changes`), under the lock the
+    /// write held. The write has landed by now, so a log that will not take the event is the one
+    /// error here, and it says that.
+    fn record_after(&self, a: &str, before: Option<(Doc, State)>, repo: Value, rev: u64) -> Result<(), String> {
+        let Some((old, old_st)) = before else { return Ok(()) };
+        let (Ok(new), Ok(new_st)) = (self.load(a), self.state_rw(a)) else { return Ok(()) };
+        for mut c in crate::record::changes(&old, &old_st, &new, &new_st) {
+            if !repo.is_null() {
+                c.about["repo"] = repo.clone();
+            }
+            self.append_about_locked(a, &c.id, c.kind, c.value, &self.author, "cli", rev, c.about)
+                .map_err(|e| format!("{a} was written (rev {rev}), but its history was not: {e}"))?;
+        }
+        Ok(())
     }
 
     fn patch_locked(&self, a: &str, ops: &[Op], base_rev: Option<u64>) -> Result<u64, String> {
@@ -1962,7 +2028,16 @@ impl Store {
             for (id, v) in status_writes {
                 if let Some(prev) = st.decisions.get(&id) {
                     if crate::who::is_human(&prev.by) && !crate::who::is_human(&self.author) && prev.value != v {
-                        self.append_event_locked(a, &id, "overruled", v.clone(), &self.author, "cli", rev)?;
+                        self.append_about_locked(
+                            a,
+                            &id,
+                            "overruled",
+                            v.clone(),
+                            &self.author,
+                            "cli",
+                            rev,
+                            d.find(&id).map(|b| crate::record::about(&d, b)).unwrap_or_default(),
+                        )?;
                     }
                 }
                 // when the step started and finished, kept beside its status under `<id>#time`,
@@ -2032,7 +2107,7 @@ impl Store {
         let (kind, value) =
             if reaction.is_empty() { ("unnote", Value::Null) } else { ("note", json!({"r": reaction, "quote": quote, "h": row_hash(b)})) };
         let mut st = self.state_rw(a)?;
-        let ev = self.append_event_locked(a, &key, kind, value.clone(), crate::who::HUMAN, via, d.rev)?;
+        let ev = self.append_about_locked(a, &key, kind, value.clone(), crate::who::HUMAN, via, d.rev, crate::record::about(&d, b))?;
         if reaction.is_empty() {
             st.decisions.remove(&key);
         } else {
@@ -2060,14 +2135,12 @@ impl Store {
     pub fn decide(&self, a: &str, id: &str, kind: &str, value: Value, via: &str, reason: Option<String>) -> Result<Event, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
         let d = self.load(a)?;
-        if d.find(id).is_none() {
-            return Err(format!("no component {id:?} in {a}"));
-        }
+        let about = d.find(id).map(|b| crate::record::about(&d, b)).ok_or_else(|| format!("no component {id:?} in {a}"))?;
         if let Some(c) = self.claims_strict(a)?.iter().find(|c| owns(&c.owns, id)) {
             return Err(format!("{id:?} is kept current by {} `{}`; its components are read-only", c.kind, c.feed));
         }
         let mut st = self.state_rw(a)?;
-        let ev = self.append_event_locked(a, id, kind, value.clone(), crate::who::HUMAN, via, d.rev)?;
+        let ev = self.append_about_locked(a, id, kind, value.clone(), crate::who::HUMAN, via, d.rev, about)?;
         let prev = st.decisions.get(id).cloned();
         let mut dec = Decision {
             kind: kind.into(),
@@ -2139,7 +2212,16 @@ impl Store {
         let d = self.load(a)?;
         let mut st = self.state_rw(a)?;
         let v = json!({"accepted": accepted, "verb": proposal["verb"], "value": proposal["value"]});
-        let ev = self.append_event_locked(a, id, "proposal", v, crate::who::HUMAN, via, d.rev)?;
+        let ev = self.append_about_locked(
+            a,
+            id,
+            "proposal",
+            v,
+            crate::who::HUMAN,
+            via,
+            d.rev,
+            d.find(id).map(|b| crate::record::about(&d, b)).unwrap_or_default(),
+        )?;
         let dec = Decision {
             kind: "proposal".into(),
             value: json!({"at": proposal["at"], "accepted": accepted}),
@@ -2162,11 +2244,10 @@ impl Store {
     pub fn decide_own(&self, a: &str, id: &str, own: bool, via: &str) -> Result<Event, String> {
         let _l = self.lock().map_err(|e| e.to_string())?;
         let d = self.load(a)?;
-        if d.find(id).map(|b| b.kind != "todo").unwrap_or(true) {
-            return Err(format!("{id} isn't a todo in {a}"));
-        }
+        let about =
+            d.find(id).filter(|b| b.kind == "todo").map(|b| crate::record::about(&d, b)).ok_or_else(|| format!("{id} isn't a todo in {a}"))?;
         let mut st = self.state_rw(a)?;
-        let ev = self.append_event_locked(a, id, if own { "own" } else { "unown" }, json!(own), crate::who::HUMAN, via, d.rev)?;
+        let ev = self.append_about_locked(a, id, if own { "own" } else { "unown" }, json!(own), crate::who::HUMAN, via, d.rev, about)?;
         st.decisions.insert(
             format!("{id}#own"),
             Decision {
@@ -2321,6 +2402,12 @@ impl Store {
     // each argument is a field of the event it writes
     #[allow(clippy::too_many_arguments)]
     fn append_event_locked(&self, a: &str, id: &str, kind: &str, value: Value, by: &str, via: &str, rev: u64) -> Result<Event, String> {
+        self.append_about_locked(a, id, kind, value, by, via, rev, Value::Null)
+    }
+
+    /// `append_event_locked` for an event that remembers its block (record.rs `about`).
+    #[allow(clippy::too_many_arguments)]
+    fn append_about_locked(&self, a: &str, id: &str, kind: &str, value: Value, by: &str, via: &str, rev: u64, about: Value) -> Result<Event, String> {
         let path = self.events_path();
         let mut len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let side = self.seq_file();
@@ -2342,6 +2429,7 @@ impl Store {
             by: by.into(),
             via: via.into(),
             rev,
+            about,
         };
         let mut line = serde_json::to_string(&ev).unwrap() + "\n";
         if len >= events_cap() {
@@ -2385,17 +2473,66 @@ impl Store {
     }
 
     /// events.jsonl becomes events.1.jsonl, the older generations move up one, and the one past
-    /// EVENTS_KEEP goes. Seq goes on counting (the sidecar keeps it), so a cursor is a position
-    /// in the whole log and stays valid; a cursor older than every kept generation has lost the
-    /// events in between.
+    /// EVENTS_KEEP goes, except what is worth keeping (`record::keep`: the decisions, the plan's
+    /// own history): that is appended to events.kept.jsonl first, which never rotates. Seq goes
+    /// on counting (the sidecar keeps it), so a cursor is a position in the whole log and stays
+    /// valid; a cursor older than every kept generation has lost the events in between.
+    ///
+    /// When they cannot be put there (a full disk) nothing is rotated: the log grows past its
+    /// cap and the next append tries again. Why: a long log is a slow read, a lost decision is lost.
     fn rotate_events_locked(&self) -> Result<(), String> {
-        let _ = fs::remove_file(self.events_gen(EVENTS_KEEP));
+        let last = self.events_gen(EVENTS_KEEP);
+        if self.keep_from(&last).is_err() {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&last);
         for n in (0..EVENTS_KEEP).rev() {
             if self.events_gen(n).exists() {
                 fs::rename(self.events_gen(n), self.events_gen(n + 1)).map_err(|e| format!("rotate events: {e}"))?;
             }
         }
         Ok(())
+    }
+
+    /// Append what `record::keep` keeps of the log generation at `p` to events.kept.jsonl, synced.
+    /// A crash after it and before the generation is removed puts the same events there twice;
+    /// `history_since` reads each seq once.
+    fn keep_from(&self, p: &Path) -> std::io::Result<()> {
+        let bytes = match fs::read(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            r => r?,
+        };
+        let lines: String =
+            parse_events(&bytes).iter().filter(|e| crate::record::keep(e)).map(|e| serde_json::to_string(e).unwrap() + "\n").collect();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let to = self.kept_path();
+        // a torn last line (a crash mid-append) must not swallow the first of these
+        let lead = if fs::metadata(&to).is_ok_and(|m| m.len() > 0) && !ends_with_newline(&to) { "\n" } else { "" };
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&to)?;
+        f.write_all(format!("{lead}{lines}").as_bytes())?;
+        f.sync_all()
+    }
+
+    fn kept_path(&self) -> PathBuf {
+        self.dir().join("events.kept.jsonl")
+    }
+
+    /// Everything the log still knows after `since`, oldest first: what rotations kept, then
+    /// `events_since`. For a person's or an agent's questions about the past (`margin events`,
+    /// `margin why`); a consumer following the log reads `events_since`.
+    pub fn history_since(&self, since: u64) -> Vec<Event> {
+        let recent = self.events_since(since);
+        let first = recent.first().map(|e| e.seq).unwrap_or(u64::MAX);
+        if first == since + 1 {
+            return recent;
+        }
+        let mut out = parse_events(&fs::read(self.kept_path()).unwrap_or_default());
+        let mut seen = HashSet::new();
+        out.retain(|e| e.seq > since && e.seq < first && seen.insert(e.seq));
+        out.extend(recent);
+        out
     }
 
     /// Every event still kept, oldest first (the rotated generations, then the live file).
@@ -2784,7 +2921,7 @@ pub mod tests {
         let s = temp_store();
         s.put(plan(), None).unwrap();
         let ev = s.decide("plan", "Q1", "pick", json!("mcp"), "select", None).unwrap();
-        assert_eq!(ev.seq, 1);
+        assert_eq!(ev.seq, 2, "the first event is the question itself");
         assert_eq!(s.state("plan").decisions["Q1"].value, json!("mcp"));
         s.decide("plan", "t1", "tick", json!("done"), "key", None).unwrap();
         // Claude marks t1 doing: lands in state, and logs that it overruled sulin
@@ -2792,7 +2929,7 @@ pub mod tests {
         let st = s.state("plan");
         assert_eq!(st.decisions["t1"].by, "claude");
         let kinds: Vec<String> = s.events().into_iter().map(|e| e.kind).collect();
-        assert_eq!(kinds, vec!["pick", "tick", "overruled"]);
+        assert_eq!(kinds, vec!["asked", "pick", "tick", "overruled", "set-status"]);
         // status writes don't bump the content rev
         assert_eq!(s.load("plan").unwrap().rev, 1);
         assert!(s.decide("plan", "nope", "pick", json!(1), "select", None).is_err());
@@ -2985,7 +3122,7 @@ pub mod tests {
         fs::write(s.state_path("plan"), torn).unwrap();
         let untouched = |what: &str| {
             assert_eq!(fs::read_to_string(s.state_path("plan")).unwrap(), torn, "{what} rewrote state.json");
-            assert_eq!(s.events().len(), 1, "{what} logged an event for a write that failed");
+            assert_eq!(s.events().len(), 2, "{what} logged an event for a write that failed");
         };
         let e = s.decide("plan", "t1", "tick", json!("done"), "key", None).unwrap_err();
         assert!(e.contains("state.json") && e.contains("EOF") && e.contains("nothing was written"), "{e}");
@@ -3040,17 +3177,17 @@ pub mod tests {
         s.put(plan(), None).unwrap();
         s.decide("plan", "Q1", "pick", json!("mcp"), "select", None).unwrap();
         let mut f = fs::OpenOptions::new().append(true).open(s.events_path()).unwrap();
-        f.write_all(br#"{"v":1,"seq":2,"at":"2026-11-09T10:00:0"#).unwrap();
+        f.write_all(br#"{"v":1,"seq":3,"at":"2026-11-09T10:00:0"#).unwrap();
         let a = s.decide("plan", "t1", "tick", json!("done"), "key", None).unwrap();
         let b = s.decide("plan", "t2", "tick", json!("next"), "key", None).unwrap();
-        assert_eq!((a.seq, b.seq), (2, 3));
-        let got: Vec<(u64, String)> = s.events().into_iter().map(|e| (e.seq, e.id)).collect();
-        assert_eq!(got, [(1, "Q1".to_string()), (2, "t1".to_string()), (3, "t2".to_string())]);
+        assert_eq!((a.seq, b.seq), (3, 4));
+        let got: Vec<(u64, String)> = s.events_since(1).into_iter().map(|e| (e.seq, e.id)).collect();
+        assert_eq!(got, [(2, "Q1".to_string()), (3, "t1".to_string()), (4, "t2".to_string())]);
         // a junk line after a good one never lowers the next seq, bad UTF-8 included
         f.write_all(b"\xff\xfe not json\n{\"seq\": \"x\"}\n").unwrap();
-        assert_eq!(s.last_seq(), 3);
-        assert_eq!(s.decide("plan", "t2", "untick", Value::Null, "key", None).unwrap().seq, 4);
-        assert_eq!(s.events().len(), 4);
+        assert_eq!(s.last_seq(), 4);
+        assert_eq!(s.decide("plan", "t2", "untick", Value::Null, "key", None).unwrap().seq, 5);
+        assert_eq!(s.events().len(), 5);
         fs::remove_dir_all(&s.home).ok();
     }
 
@@ -3116,14 +3253,14 @@ pub mod tests {
         let s = temp_store();
         s.put(plan(), None).unwrap();
         let e = s.emit("deploy.finished", "", "", json!({"ok": true}), "you", "emit").unwrap();
-        assert_eq!((e.seq, e.kind.as_str(), e.by.as_str(), e.via.as_str(), e.artifact.as_str()), (1, "deploy.finished", "you", "emit", ""));
+        assert_eq!((e.seq, e.kind.as_str(), e.by.as_str(), e.via.as_str(), e.artifact.as_str()), (2, "deploy.finished", "you", "emit", ""));
         let e = s.emit("ci.red", "plan", "t1", Value::Null, "cron", "emit").unwrap();
-        assert_eq!((e.seq, e.artifact.as_str(), e.id.as_str(), e.rev), (2, "plan", "t1", 1));
+        assert_eq!((e.seq, e.artifact.as_str(), e.id.as_str(), e.rev), (3, "plan", "t1", 1));
         for bad in ["", "two words", "-x", "a/b", "a=b"] {
             assert!(s.emit(bad, "", "", Value::Null, "you", "emit").unwrap_err().contains("bad event name"), "{bad}");
         }
         assert!(s.emit("x", "nope", "", Value::Null, "you", "emit").unwrap_err().contains("no board"));
-        assert_eq!(s.events().len(), 2);
+        assert_eq!(s.events_since(1).len(), 2);
         // an emitted event is nobody's decision: the hooks never hand it to a Claude session
         assert!(s.events().iter().all(|e| !is_decision(e)));
         fs::remove_dir_all(&s.home).ok();
@@ -3216,6 +3353,56 @@ pub mod tests {
         fs::remove_dir_all(&s.home).ok();
     }
 
+    /// A rotation drops what ages out of the last generation, except the decisions and the
+    /// plan's own history: a pick is still there, with its question, however much a chatty
+    /// program wrote since (2026-12-21: it went with the third generation, about 12 MB on).
+    #[test]
+    fn a_rotation_keeps_the_decisions_and_the_plans_history() {
+        let s = temp_store();
+        s.put(plan(), None).unwrap();
+        s.decide("plan", "Q1", "pick", json!("mcp"), "key", None).unwrap();
+        s.patch("plan", &[Op::Set { id: "t1".into(), field: "status".into(), value: json!("done") }], None).unwrap();
+        s.patch("plan", &[Op::Rm { id: "t1".into() }, Op::Rm { id: "Q1".into() }], None).unwrap();
+        s.log("plan", "", "seen", Value::Null, "pane").unwrap();
+        let rotate = |n: usize| {
+            for i in 0..n {
+                s.emit("ci.tick", "", "", json!(i), "cron", "emit").unwrap();
+                let _l = s.lock().unwrap();
+                s.rotate_events_locked().unwrap();
+            }
+        };
+        rotate(1);
+        assert!(!s.kept_path().exists(), "nothing is dropped yet");
+        assert_eq!(s.history_since(0), s.events());
+        rotate(4);
+        assert_eq!(s.events().iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["ci.tick", "ci.tick"], "a follower reads the generations alone");
+        let kept: Vec<Event> = s.history_since(0).into_iter().filter(|e| e.kind != "ci.tick").collect();
+        let kinds: Vec<(&str, &str)> = kept.iter().map(|e| (e.id.as_str(), e.kind.as_str())).collect();
+        assert_eq!(kinds, [("Q1", "asked"), ("Q1", "pick"), ("t1", "set-status"), ("t1", "removed"), ("Q1", "removed")]);
+        assert_eq!((&kept[1].about["text"], &kept[1].about["options"]), (&json!("MCP?"), &json!(["cli", "mcp"])));
+        assert_eq!(kept[4].value, json!({"was": "mcp"}), "the card is gone, its answer is not");
+        // a crash after the copy and before the removal leaves a generation in both: read once
+        fs::copy(s.kept_path(), s.events_gen(2)).unwrap();
+        s.keep_from(&s.events_gen(2)).unwrap();
+        assert_eq!(s.history_since(0).iter().filter(|e| e.kind == "pick").count(), 1);
+        fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// When what is worth keeping cannot be kept, the log grows instead of losing it.
+    #[test]
+    fn a_rotation_that_cannot_keep_the_decisions_does_not_happen() {
+        let s = temp_store();
+        s.put(plan(), None).unwrap();
+        s.decide("plan", "Q1", "pick", json!("mcp"), "key", None).unwrap();
+        fs::rename(s.events_path(), s.events_gen(EVENTS_KEEP)).unwrap();
+        s.emit("ci.tick", "", "", Value::Null, "cron", "emit").unwrap();
+        // a directory in its place: an append to it fails for any user, root included
+        fs::create_dir(s.kept_path()).unwrap();
+        s.rotate_events_locked().unwrap();
+        assert!(s.events_path().exists() && s.events().iter().any(|e| e.kind == "pick"));
+        fs::remove_dir_all(&s.home).ok();
+    }
+
     /// The size cap rotates on the append itself.
     #[test]
     fn the_log_rotates_at_its_cap() {
@@ -3277,6 +3464,7 @@ pub mod tests {
             by: by.into(),
             via: via.into(),
             rev: 0,
+            about: Value::Null,
         };
         for k in ["reviews.shown", "reviews.hidden", "reviews.detail", "a.b.detail"] {
             assert!(is_view(k) && is_passive(k), "{k}");

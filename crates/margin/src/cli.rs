@@ -226,13 +226,14 @@ const PIN_HELP: &str = "margin pin [--show]
 const EVENTS_HELP: &str = "margin events [--since N|10m|TIME | --cursor NAME [--no-commit]] [--name GLOB] [--kind K] [--board B]
               [--follow] [--all] [--json]
 margin events --cursor NAME --commit SEQ
-  the project's event log. Without a filter: sulin's decisions and actions, in local time (with
-  the date when not today)
+  the project's event log. Without a filter: sulin's decisions and actions, and what became of
+  the plan (a question asked, a step's status, what was removed and where it stood), in local time
+  (with the date when not today); with --json, sulin's alone
   --name GLOB    events whose kind matches (quote it: 'reviews.*'), whoever made them
   --kind K       one kind, exactly
   --all          everyone's events and the passive kinds too (view, seen, fold...)
   --board B      one board's
-  --json         one JSON object per line: {\"v\", \"seq\", \"at\", \"artifact\" (the board's name), \"id\", \"kind\", \"value\", \"by\", \"via\", \"rev\"}
+  --json         one JSON object per line: {\"v\", \"seq\", \"at\", \"artifact\" (the board's name), \"id\", \"kind\", \"value\", \"by\", \"via\", \"rev\", \"about\"?}
   --since N      the events after seq N (--since 0: everything still kept); or a length back
                  from now (10m, 2h, 1d: a unit is needed) or an RFC 3339 time: the events
                  since then. margin wait --since takes the same
@@ -255,7 +256,8 @@ margin events --cursor NAME --commit SEQ
     margin events --follow --cursor mine --no-commit --json | while read -r e; do
       handle \"$e\" && margin events --cursor mine --commit \"$(jq .seq <<<\"$e\")\"; done
   A handler does the second for you (margin help handlers). The log rotates past a few MB and
-  keeps two older generations; seq goes on counting, so a cursor stays valid across a rotation
+  keeps two older generations; seq goes on counting, so a cursor stays valid across a rotation.
+  Decisions and the plan's history are never dropped: a read without a cursor finds them all
   To sleep until one event arrives, without a loop of your own: margin wait
 ";
 
@@ -1981,10 +1983,14 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
             && a.get("--board").or(a.get("--artifact")).map(|x| e.artifact == x).unwrap_or(true)
             && a.get("--kind").map(|k| e.kind == k).unwrap_or(true)
             && a.get("--name").map(|g| util::glob_match(g, &e.kind)).unwrap_or(true)
-            // by default the person's decisions only: the passive kinds (view, seen, fold…) and
-            // other writers' events buried them (2026-11-10)
-            && (a.has("--all") || a.has("--kind") || a.has("--name") || (who::is_human(&e.by) && !store::is_passive(&e.kind)))
     };
+    // by default the person's decisions and what became of the plan: the passive kinds (view,
+    // seen, fold…) and other writers' events buried them (2026-11-10)
+    let everything = a.has("--all") || a.has("--kind") || a.has("--name");
+    // (a program that reads JSON asked for the person's decisions before the record existed)
+    let shown =
+        |e: &store::Event| everything || (!a.has("--json") && crate::record::is_record(e)) || (who::is_human(&e.by) && !store::is_passive(&e.kind));
+    let mut hidden = 0;
     // armed before the first read of the log, so nothing appended after that read is missed
     let mut watch = follow.then(|| {
         daemon::trap_signals();
@@ -1999,13 +2005,18 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
         let evs = if unread {
             let sess = a.get("--session").map(String::from).or_else(claude::session_here).unwrap_or("default".into());
             hook::unread(st, &sess).into_iter().filter(|e| e.seq > from).collect()
-        } else {
+        } else if watch.is_some() || cursor.is_some() {
             st.events_since(from)
+        } else {
+            // a read of the past goes back further than a rotation: the decisions kept from it too
+            st.history_since(from)
         };
         let now = util::epoch_now();
         for e in &evs {
             from = from.max(e.seq);
-            if keep(e) {
+            if keep(e) && !shown(e) {
+                hidden += 1;
+            } else if keep(e) {
                 let line = if a.has("--json") {
                     serde_json::to_string(e).unwrap()
                 } else {
@@ -2025,7 +2036,15 @@ fn events_cmd(st: &Store, a: &Args) -> Result<(), String> {
         if let (Some(c), Some(_)) = (commit, evs.last()) {
             st.set_cursor(c, from);
         }
-        let Some(w) = watch.as_mut() else { return Ok(()) };
+        let Some(w) = watch.as_mut() else {
+            if hidden > 0 && !a.has("--json") && !unread {
+                eprintln!(
+                    "margin events: {hidden} more event{} not shown (the pane's bookkeeping, other programs): --all",
+                    if hidden == 1 { "" } else { "s" }
+                );
+            }
+            return Ok(());
+        };
         if !follow_next(st, from, w) {
             return Ok(());
         }

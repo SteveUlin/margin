@@ -1,0 +1,4 @@
+{"v":1,"seq":1,"at":"2026-12-21T21:10:22Z","artifact":"plan","id":"Q1","kind":"pick","value":"test-name","by":"you","via":"select","rev":1}
+{"v":1,"seq":2,"at":"2026-12-21T21:10:22Z","artifact":"plan","id":"A1","kind":"strike","value":true,"by":"you","via":"select","rev":1}
+{"v":1,"seq":3,"at":"2026-12-19T10:00:00Z","artifact":"","id":"","kind":"deploy.done","value":{"n":1},"by":"claude","via":"emit","rev":0}
+{"v":1,"seq":4,"at":"2026-12-21T21:10:22Z","artifact":"gone","id":"Q7","kind":"pick","value":"yes","by":"you","via":"select","rev":2}

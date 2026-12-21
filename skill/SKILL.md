@@ -22,7 +22,7 @@ One shape for every plan pane, top to bottom, under one pinned `purpose` line (`
 
 - **The pane holds the present and nothing else.** No Done section and no log of finished
   threads; no archive of resolved questions; never a "superseded" or "earlier" version of
-  anything. History is in version control and the event log (`margin events`). **Why:** "our views
+  anything. History is in version control and the event log (`margin events`: what you remove stays, words and answer). **Why:** "our views
   should be constantly updated and refined, i have a human context window too" (2026-11-10).
 - **Before adding anything, ask what it replaces, and remove that.**
   - A thread in Now finishes: `margin rm` its steps and promote the next from Next.

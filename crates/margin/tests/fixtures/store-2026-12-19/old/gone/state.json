@@ -1,0 +1,12 @@
+{
+  "decisions": {
+    "Q7": {
+      "kind": "pick",
+      "value": "yes",
+      "by": "you",
+      "at": "2026-12-21T21:10:22Z",
+      "via": "select",
+      "seq": 4
+    }
+  }
+}

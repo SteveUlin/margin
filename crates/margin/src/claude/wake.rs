@@ -396,6 +396,7 @@ pub mod tests {
             by: crate::who::HUMAN.into(),
             via: "pane".into(),
             rev: 1,
+            about: Value::Null,
         }
     }
 

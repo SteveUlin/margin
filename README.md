@@ -93,7 +93,7 @@ margin ask plan Q1 "Seed from the test name?" yes no --suggest yes
 margin ask plan Q2 "What should the tag be called?"     # no options: the answer is typed into the card (enter opens it, enter sends)
 margin open plan        # in Zellij: a split beside the tab you ran it from; elsewhere it prints the `margin view` command to run
 margin set plan t1 status done
-margin events           # what you did in the pane
+margin events           # what you did in the pane, and what became of the plan
 ```
 
 Typing an answer: in a one-line answer `Enter` sends. In a box of several rows (`--lines N`)
@@ -192,6 +192,12 @@ are welcome; expect slow replies.
 
 New fields and kinds are in `margin help dashboards`. This list is what moved on a board that
 uses none of them, newest first.
+
+**2026-12-21**
+
+- The event log remembers. A decision is stored with the words it was about, a finished or removed
+  step and an answered card stay in `margin events`, and neither is dropped when the log rotates.
+  What was removed before this version is not brought back.
 
 **2026-12-20**
 

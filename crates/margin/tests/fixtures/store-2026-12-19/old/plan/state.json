@@ -1,0 +1,56 @@
+{
+  "decisions": {
+    "A1": {
+      "kind": "strike",
+      "value": true,
+      "by": "you",
+      "at": "2026-12-21T21:10:22Z",
+      "via": "select",
+      "seq": 2
+    },
+    "Q1": {
+      "kind": "pick",
+      "value": "test-name",
+      "by": "you",
+      "at": "2026-12-21T21:10:22Z",
+      "via": "select",
+      "seq": 1
+    },
+    "t1": {
+      "kind": "status",
+      "value": "done",
+      "by": "claude",
+      "at": "2026-12-19T10:00:00Z",
+      "via": "cli",
+      "seq": 0
+    },
+    "t1#time": {
+      "kind": "time",
+      "value": {
+        "done": "2026-12-19T10:00:00Z"
+      },
+      "by": "claude",
+      "at": "2026-12-19T10:00:00Z",
+      "via": "cli",
+      "seq": 0
+    },
+    "t2": {
+      "kind": "status",
+      "value": "doing",
+      "by": "claude",
+      "at": "2026-12-19T10:00:00Z",
+      "via": "cli",
+      "seq": 0
+    },
+    "t2#time": {
+      "kind": "time",
+      "value": {
+        "started": "2026-12-19T10:00:00Z"
+      },
+      "by": "claude",
+      "at": "2026-12-19T10:00:00Z",
+      "via": "cli",
+      "seq": 0
+    }
+  }
+}

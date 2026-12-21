@@ -251,7 +251,7 @@ fn missing_doc(art: &str, why: &str) -> crate::doc::Doc {
 }
 
 fn store_like(st: &Store) -> Store {
-    Store { home: st.home.clone(), project: st.project.clone(), author: st.author.clone(), now: st.now }
+    Store { home: st.home.clone(), project: st.project.clone(), author: st.author.clone(), now: st.now, cwd: None }
 }
 
 /// What a reaction lands on in review mode: a row, and the text sulin selected in it (empty for

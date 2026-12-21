@@ -65,4 +65,6 @@ margin gc                   # archive boards untouched for archive_days; drop cu
   flush on every key). A power loss can cost the last moments' events; a torn last line is
   skipped and never reused. View files, status files and the activity records are not synced:
   they are rewritten in the normal course of things.
+- The log rotates at 4 MB and keeps two older generations. Decisions and the plan's history move
+  to `events.kept.jsonl` before a generation is dropped, so they are never lost to a chatty watch.
 - A document from a newer margin is refused, never rewritten.

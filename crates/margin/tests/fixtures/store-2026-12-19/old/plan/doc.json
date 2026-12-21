@@ -1,0 +1,54 @@
+{
+  "v": 1,
+  "id": "plan",
+  "title": "fix the flake",
+  "kind": "",
+  "rev": 1,
+  "blocks": [
+    {
+      "type": "section",
+      "id": "now",
+      "children": [
+        {
+          "type": "todo",
+          "id": "t1",
+          "text": "Reproduce the flaky test"
+        },
+        {
+          "type": "todo",
+          "id": "t2",
+          "text": "Seed the RNG",
+          "rests_on": [
+            "A1"
+          ]
+        }
+      ],
+      "title": "Now"
+    },
+    {
+      "type": "section",
+      "id": "ask",
+      "children": [
+        {
+          "type": "question",
+          "id": "Q1",
+          "text": "Seed from what?",
+          "options": [
+            "test-name",
+            "run-id"
+          ],
+          "suggest": "test-name"
+        },
+        {
+          "type": "claim",
+          "id": "A1",
+          "text": "CI runs the tests in one process"
+        }
+      ],
+      "title": "Needs you"
+    }
+  ],
+  "updated": "2026-12-19T10:00:00Z",
+  "by": "claude",
+  "purpose": "CI green"
+}

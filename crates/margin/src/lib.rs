@@ -58,6 +58,7 @@ mod mdoc;
 mod meter;
 mod owner;
 mod pin;
+mod record;
 mod scene;
 mod select;
 mod source;

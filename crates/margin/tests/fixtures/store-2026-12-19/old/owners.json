@@ -1,0 +1,10 @@
+{
+  "owners": [
+    {
+      "name": "ci",
+      "board": "plan",
+      "owns": "ci",
+      "added": "2026-12-21T21:10:22Z"
+    }
+  ]
+}

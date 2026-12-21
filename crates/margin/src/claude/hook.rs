@@ -22,7 +22,9 @@ fn quote(s: &str) -> String {
 pub fn describe(st: &Store, e: &Event) -> String {
     let doc = st.load(&e.artifact).ok();
     let b = doc.as_ref().and_then(|d| d.find(&e.id));
-    let text = b.map(|b| quote(b.s("text"))).unwrap_or_default();
+    // the words it was about then: the block may be gone, or its id be another step's by now
+    let was = e.about["text"].as_str().or(e.about["title"].as_str());
+    let text = was.or(b.map(|b| b.s("text"))).map(quote).unwrap_or_default();
     let v = e.value.as_str().map(String::from).unwrap_or_else(|| e.value.to_string());
     let at = format!("{}.{}", e.artifact, e.id);
     match e.kind.as_str() {
@@ -77,6 +79,28 @@ pub fn describe(st: &Store, e: &Event) -> String {
         "talk" => format!("sulin wants to talk about {at} {text} before picking: raise it in chat now (the tradeoff as you see it, and what would change your suggestion), and treat it as still open"),
         "untalk" => format!("sulin took back \"talk about this\" on {at} {text}: it waits for their pick"),
         "unhold" => format!("sulin released their hold on {at} {text}: take the default as planned unless they pick"),
+        "asked" | "assumed" | "set-status" | "reworded" | "removed" if crate::record::is_record(e) => {
+            let who = if crate::who::is_human(&e.by) { "sulin" } else { &e.by };
+            let list = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
+            match e.kind.as_str() {
+                "asked" => {
+                    let opts = list(&e.about["options"]);
+                    let sug = e.about["suggest"].as_str().map(|s| format!(" (suggested {s})")).unwrap_or_default();
+                    format!("{who} asked {at} {text}{}{opts}{sug}", if opts.is_empty() { "" } else { ": " })
+                }
+                "assumed" => format!("{who} assumed {at} {text}"),
+                "set-status" => format!("{who} set {at} {text} {v}"),
+                "removed" => match &e.value["was"] {
+                    Value::Null if e.about["type"] == "question" => format!("{who} removed {at} {text}, unanswered"),
+                    Value::Null => format!("{who} removed {at} {text}"),
+                    w => format!("{who} removed {at} {text} ({})", w.as_str().map(String::from).unwrap_or_else(|| crate::entry::told(w))),
+                },
+                _ => match e.value["from"]["text"].as_str() {
+                    Some(t) => format!("{who} reworded {at} {} to {text}", quote(t)),
+                    None => format!("{who} changed what {at} {text} {}", if e.value["from"].get("rests_on").is_some() { "rests on" } else { "offers" }),
+                },
+            }
+        }
         "stop" => "sulin pressed stop in the pane: stop what you're doing, say where you are, and wait for them".to_string(),
         "stop-agent" => format!("sulin stopped subagent {v} from the pane: it was told to report what it has and end; don't restart it unless they ask"),
         "unnote" => format!("sulin took back a note on {}.{}", e.artifact, crate::store::note_row(&e.id)),
@@ -462,6 +486,7 @@ mod tests {
             by: crate::who::HUMAN.into(),
             via: "pane".into(),
             rev: 1,
+            about: Value::Null,
         }
     }
     fn ids(v: &[Event]) -> Vec<String> {
@@ -547,13 +572,13 @@ mod tests {
         st.decide("plan", "t1", "tick", json!("next"), "key", None).unwrap();
         // what every session is handed: the decision, and none of the board's traffic
         let (net, cur) = pending(&st.events(), 0, crate::util::epoch_now(), 0.0);
-        assert_eq!((ids(&net), cur), (vec!["t1:tick".to_string()], Some(4)));
+        assert_eq!((ids(&net), cur), (vec!["t1:tick".to_string()], Some(5)));
         assert!(unread(&st, "any").iter().all(|e| e.kind == "tick"));
         // the session linked to the board hears its action, not its open; one linked elsewhere hears neither
         assert_eq!(ids(&actions_for_session(&st, "ci", 0)), ["j1:ci.retry"]);
         assert!(actions_for_session(&st, "plan", 0).is_empty());
-        assert!(actions_for_session(&st, "ci", 1).is_empty(), "from the session's cursor on");
-        let line = describe(&st, &st.events()[0]);
+        assert!(actions_for_session(&st, "ci", 2).is_empty(), "from the session's cursor on");
+        let line = describe(&st, &st.events_since(1)[0]);
         assert_eq!(line, "sulin used the action `retry` on ci.j1 “build”");
         std::fs::remove_dir_all(&st.home).ok();
     }

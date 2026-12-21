@@ -48,7 +48,7 @@ handler's stdin:
 {"v":1,"seq":1,"at":"2026-11-11T17:43:06Z","artifact":"reviews","id":"pr-7","kind":"reviews.approve","value":{"target":"https://example.com/pr/7","detail":"Fails one run in five.","cells":{"title":"Fix the flaky test"}},"by":"you","via":"act","rev":1}
 ```
 
-Every field is always present.
+Every field is always present, except `about`.
 
 | field | type | meaning |
 |---|---|---|
@@ -62,6 +62,7 @@ Every field is always present.
 | `by` | string | who appended it: `you` (the person), `claude`, a name given with `--by`, `handler:<name>`, `owner:<name>` |
 | `via` | string | how: `key`, `mouse`, `pane`, `select`, `cli`, `act`, `emit`, `handler` (more may be added) |
 | `rev` | number | the board's revision (its layout's, see below) when it was appended; 0 with no board |
+| `about` | object | on a decision and on the plan's own history (below): the block as it was then: `type`, `text`, a question's `options` and `suggest`, `rests_on` (each with its `text`), `in` (its section), and on a write `repo`, the change the code was at (`vcs`, `root`, and `change` and `on` for jj or `commit` for git). Absent on everything else, and on events from before 2026-12-21 |
 
 **Names.** A `kind` is letters, digits and `. _ - :`, starting with a letter or digit, at most
 128 characters. Three families:
@@ -79,6 +80,11 @@ Every field is always present.
   runner's: `handler.failed` (`value`: `handler`, `error`, `stderr`, `attempts`, `skipped`
   as `{from, to, count}`). Emit nothing under `handler.`: a handler's emit
   line and `margin emit` both refuse it.
+- **The plan's history**, bare words appended by the write that made the change: `asked` (a
+  question), `assumed` (a claim), `set-status` (a step; `value` is the status), `reworded`
+  (`value.from` holds what changed, as it was) and `removed` (`value.was`: the step's status, the
+  question's answer or `null`, `struck` or `stood` for a claim). Nobody is told of them and they
+  are passive, as the next kind is; a plain `margin events` lists them, `--json` only with `--all`.
 - **Passive events**, the pane's bookkeeping: `seen`, `view`, `fold`, `unfold`, and the view
   events. They are never handed to a Claude session, are not decisions, are left out of `margin
   events` unless `--all`, `--name` or `--kind` asks, and reach a handler only when its `--on`

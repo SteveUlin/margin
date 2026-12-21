@@ -162,13 +162,17 @@ fn an_event_has_every_documented_field() {
     t.ok(&["emit", "ci.report", r#"{"ok":true}"#, "--board", "reviews", "--id", "pr-7"], "");
     t.ok(&["--by", "you", "set", "reviews", "t1", "status", "done"], "");
     let evs = t.events(&["--all"]);
-    assert_eq!(evs.len(), 3, "{evs:?}");
+    assert_eq!(evs.len(), 4, "{evs:?}");
     for e in &evs {
         has(e, EVENT, "an event");
-        assert_eq!(e.as_object().unwrap().len(), EVENT.len(), "a field the contract does not list: {e}");
+        // `about` is there on the plan's own history (the step set done) and on a decision only
+        let about = e.get("about").is_some();
+        assert_eq!(about, e["kind"] == "set-status", "{e}");
+        assert_eq!(e.as_object().unwrap().len(), EVENT.len() + about as usize, "a field the contract does not list: {e}");
         assert!(e["v"] == json!(1) && rfc3339(&e["at"]), "{e}");
     }
-    assert_eq!(evs.iter().map(|e| e["seq"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(evs.iter().map(|e| e["seq"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3, 4]);
+    assert_eq!((&evs[3]["value"], &evs[3]["about"]["text"]), (&json!("done"), &json!("Review the queue")));
     // an action: the board's name, the block, a snapshot of it, who and how
     let a = &evs[0];
     assert_eq!(

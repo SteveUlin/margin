@@ -931,6 +931,7 @@ mod tests {
             by: by.into(),
             via: "emit".into(),
             rev: 0,
+            about: Value::Null,
         };
         let h = handler("h", &["reviews.*", "ci.red"], "true");
         assert!(h.wants(&ev("reviews.open", "you")) && h.wants(&ev("ci.red", "cron")));
