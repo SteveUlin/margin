@@ -43,6 +43,7 @@ use vellum::plot::{
 };
 use vellum::run::{self, App, Frame, Next, Screen};
 use vellum::select::{self, Look, Selection};
+use vellum::strip::{self, Inks, Lane as StripLane, Look as StripLook, Step};
 use vellum::style::Style;
 use vellum::term::{Modes, Terminal};
 use vellum::timeline::{Lane, Span, Status, Timeline, TimelineStyle, Window};
@@ -925,6 +926,39 @@ const SHARES: [Segment; 4] = [
     Segment { label: "tester", value: 58e3, color: None },
 ];
 
+const INKS: Inks = Inks { name: P.grey1, text: P.fg, dark: P.bg0 };
+
+fn act(from: u16, to: u16, text: &str, look: StripLook, ink: Rgb) -> Step<'_> {
+    Step { from, to, text, look, ink }
+}
+
+/// "stop" runs while the daemon is still starting.
+fn race() -> Vec<StripLane<'static>> {
+    vec![
+        StripLane {
+            name: "cli",
+            steps: vec![
+                act(0, 1, "add", StripLook::Act, P.blue),
+                act(1, 2, "stop", StripLook::Act, P.red),
+                act(2, 3, "finds nothing", StripLook::Say, P.red),
+            ],
+        },
+        StripLane { name: "daemon", steps: vec![act(0, 2, "starting", StripLook::Soft, P.yellow), act(2, 3, "up", StripLook::Solid, P.green)] },
+    ]
+}
+
+/// An act over two columns, a wait and a state with no words.
+fn handover() -> Vec<StripLane<'static>> {
+    vec![
+        StripLane { name: "writer", steps: vec![act(0, 2, "lock", StripLook::Act, P.blue), act(2, 3, "release", StripLook::Act, P.blue)] },
+        StripLane {
+            name: "reader",
+            steps: vec![act(1, 3, "waits", StripLook::Soft, P.orange), act(3, 4, "reads all of it", StripLook::Act, P.green)],
+        },
+        StripLane { name: "file", steps: vec![act(0, 2, "", StripLook::Soft, P.grey1), act(2, 4, "whole", StripLook::Solid, P.aqua)] },
+    ]
+}
+
 /// Four budgets of one session, as a group that shares its columns: under its thresholds, past
 /// one, near the limit with a rate, and over the limit.
 fn budgets() -> [Meter<'static>; 4] {
@@ -1213,6 +1247,10 @@ fn entries() -> Vec<Entry> {
         entry!(owns(Rect::new(s.x, s.y, widgets::table_width(&widgets::table_layout(&cols(), s.w)), 2)), "widgets::table_footer", "alone", Fixed([(64, 2), (44, 2), (18, 2)]), |s| widgets::table_footer(&mut s.g.pen(GROUND, s.clip), s.x, s.y, &cols(), &widgets::table_layout(&cols(), s.w), &totals(), &th())),
         // muting: a pass over drawn cells, shown on a strip of the palette, normal over muted
         entry!(rect, "mute::region", "palette", Fixed([(52, 6), (40, 6), (14, 6)]), |s| { s.palette_rows(); mute::region(&mut s.g, Rect::new(s.x, s.y + 3, s.w, 3), GROUND, Mute::DONE) }),
+        // strip: last, for the same reason
+        entry!(rect, "strip::draw", "an-act-in-a-state", Fixed([(64, 2), (40, 2), (24, 5)]), |s| strip::draw(&mut s.g.pen(GROUND, s.clip), s.clip, &race(), &INKS)),
+        entry!(rect, "strip::draw", "three-lanes", Fixed([(58, 3), (44, 3), (26, 5)]), |s| strip::draw(&mut s.g.pen(GROUND, s.clip), s.clip, &handover(), &INKS)),
+        entry!(rect, "strip::draw", "no-steps", Fixed([(40, 1), (20, 1), (6, 1)]), |s| strip::draw(&mut s.g.pen(GROUND, s.clip), s.clip, &[], &INKS)),
     ]
 }
 

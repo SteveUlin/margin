@@ -61,6 +61,7 @@ pub mod raster;
 pub mod retained;
 pub mod run;
 pub mod select;
+pub mod strip;
 pub mod style;
 pub mod term;
 pub mod text;

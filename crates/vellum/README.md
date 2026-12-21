@@ -30,6 +30,7 @@ Bottom up; each file's `//!` header says more.
 | `plot` | Sparklines, heat strips, bar, column and line charts, histograms, scatter: on braille or blocks, or with the marks as a picture. |
 | `raster` | An RGBA canvas for those pictures: anti-aliased strokes, discs, rectangles and filled areas. |
 | `timeline` | Who ran when: lanes of spans on one time axis, to the eighth of a cell, with a now line and a shape for each status. |
+| `strip` | Who did what, in which order: lanes of acts and states on shared columns, a numbered list where the words do not fit. An order, not a clock (`timeline` has the clock). |
 | `meter` | Budget meters: used of a limit as a slim bar with threshold zones, a projection, segments, and shared columns for a stack. |
 | `image` | PNG loading, kitty graphics placement, the layer that keeps a frame's pictures on the terminal, and the halfblock fallback with the tag that names it. |
 | `keymap` | Vim-style key sequences with counts and a timeout, generic over the app's actions. `keys` parses a binding (`gg`, `<C-d>`, `<F5>`, `<S-Tab>`); a `<Name>` that names no key is a `KeyError` naming the binding and the name. |

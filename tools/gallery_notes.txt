@@ -221,6 +221,11 @@ many-lanes: More lanes than rows. Lanes with work still going keep their rows an
 max-lanes: Capped at three lanes on purpose. Check the "and N more" row. The researcher's 24-second "notes" starts right after "read plot.rs" ends: at natural it shares the bar's last cell and must show there as a brighter sliver, not vanish.
 no-spans: Nothing to show. Check it is a tidy empty state.
 
+[strip::draw] A strip: who did what, in which order. One lane a row, all lanes on the same columns, so an act stands exactly over the state the other lane was in. An order, not a clock.
+an-act-in-a-state: The red "stop" must stand over the soft yellow "starting", and the green "up" must begin only after it, under "finds nothing". Too narrow for the words side by side, it is a numbered list in the same order: steps of one moment share a number, and nothing is cut.
+three-lanes: A writer holds a lock over two columns (a line runs on inside the bars), a reader waits, then reads. The file's grey stretch has no words. Acts never touch each other. Too narrow, a numbered list of five lines; the stretch with no words is left out of it.
+no-steps: Nothing to show: one blank row, no mark.
+
 [meter::draw_group] A budget meter: a label, a bar of what is used against a limit, and the amounts. Several stack in shared columns.
 plain: 412k of 1M tokens. Check the bar's fill matches the numbers beside it.
 thresholds-ahead: Soft thresholds at 750k and 900k, not yet reached. They should show as marks on the bar ahead of the fill.
