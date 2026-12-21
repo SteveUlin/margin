@@ -169,7 +169,7 @@ fn last_word(st: &State, b: &Block) -> Value {
 
 /// The most time a write waits for the version control tool to say where it is. Past it the
 /// event goes without: a write must never hang on a repository.
-const PATIENCE: Duration = Duration::from_millis(1500);
+const PATIENCE: Duration = Duration::from_millis(1000);
 
 /// The repository around `dir`: its root and which tool keeps it. A jj repository first: one
 /// that shares its directory with git has both.
@@ -183,6 +183,28 @@ pub fn repo_root(dir: &Path) -> Option<(&'static str, PathBuf)> {
             None
         }
     })
+}
+
+/// Settings of the reader's own that change what git prints, put back: a signature or a color in a
+/// commit's text, a file's name in octal. Before the subcommand.
+pub const GIT: &[&str] = &["-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "color.ui=false"];
+
+/// Which repository `root` is a checkout of: the directory that holds its history, which its other
+/// worktrees (git) and workspaces (jj) name too.
+pub fn repo_id(vcs: &str, root: &Path) -> String {
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string());
+    let dir = match vcs {
+        "jj" => {
+            let at = root.join(".jj");
+            read(at.join("repo")).map(|p| at.join(p)).unwrap_or_else(|| at.join("repo"))
+        }
+        _ => {
+            let at = root.join(".git");
+            let dir = read(at.clone()).and_then(|s| Some(root.join(s.strip_prefix("gitdir:")?.trim()))).unwrap_or(at);
+            read(dir.join("commondir")).map(|c| dir.join(c)).unwrap_or(dir)
+        }
+    };
+    std::fs::canonicalize(&dir).unwrap_or(dir).display().to_string()
 }
 
 /// Which change was being worked on in `dir`: `{vcs, root, change, on}` in a jj repository (the

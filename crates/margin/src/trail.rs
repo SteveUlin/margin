@@ -64,7 +64,13 @@ pub fn load(st: &Store, name: &str) -> Result<Vec<Note>, String> {
     let p = path(st, name)?;
     let s = std::fs::read_to_string(&p)
         .map_err(|_| format!("no trail {name:?} in project {}: margin trail add {name} before \"…\" starts it", st.project))?;
-    s.lines().enumerate().map(|(i, l)| serde_json::from_str(l).map_err(|e| format!("{}, line {}: {e}", p.display(), i + 1))).collect()
+    s[..whole(&s)].lines().enumerate().map(|(i, l)| serde_json::from_str(l).map_err(|e| format!("{}, line {}: {e}", p.display(), i + 1))).collect()
+}
+
+/// How much of a trail's text is whole notes: a last line without its newline was cut off by a crash
+/// as it was written, and `add` never said it was taken.
+fn whole(s: &str) -> usize {
+    s.rfind('\n').map(|i| i + 1).unwrap_or(0)
 }
 
 /// Add one note, stamped with `now` (RFC 3339); returns it as written.
@@ -86,6 +92,10 @@ pub fn add(st: &Store, name: &str, beat: &str, text: &str, known: Option<&str>, 
     let note = Note { n, t: now.into(), beat: beat.into(), text: text.into(), known: known.map(Into::into), cmd: cmd.map(Into::into) };
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let had = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    if whole(&had) < had.len() {
+        f.set_len(whole(&had) as u64).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
     let line = format!("{}\n", serde_json::to_string(&note).unwrap());
     f.write_all(line.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(note)
@@ -141,6 +151,12 @@ mod tests {
         assert!(!after_landing(&v, 2) && after_landing(&v, 4));
         assert_eq!(names(&s), ["fix"]);
         assert!(s.list().is_empty(), "a trail is no board");
+        // a note a crash cut short was never taken: it blocks nothing, and the next one is whole
+        let p = path(&s, "fix").unwrap();
+        std::fs::write(&p, format!("{}{{\"n\":5,\"t", std::fs::read_to_string(&p).unwrap())).unwrap();
+        assert_eq!(load(&s, "fix").unwrap().len(), 4);
+        assert_eq!(add(&s, "fix", "open", "again", None, None, "2026-01-02T10:00:00Z").unwrap().n, 5);
+        assert_eq!(load(&s, "fix").unwrap().len(), 5);
         assert!(text(&v).contains("  2  2026-01-01T11:00:00Z  proof     0 of 200 fail [ran]\n"), "{}", text(&v));
         let _ = std::fs::remove_dir_all(&s.home);
     }

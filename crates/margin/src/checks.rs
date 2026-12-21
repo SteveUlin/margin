@@ -154,6 +154,38 @@ pub fn synced(mut r: Registry, board: &str, d: Option<&Doc>, new: Vec<Check>) ->
     r
 }
 
+/// The checks of board `d` that `r` does not know: checks.json was lost or damaged, or the board
+/// came back from the archive. As far as they can be told: a relative path counted from where it
+/// was written, so one that leads nowhere from `cwd` is left, with a line that says so.
+pub fn lost(r: &Registry, home: &Path, cwd: Option<&Path>, d: &Doc) -> (Vec<Check>, Vec<String>) {
+    let (mut found, mut left) = (Vec::new(), Vec::new());
+    for (id, text) in wanted(d) {
+        if r.checks.iter().any(|c| c.board == d.id && c.id == id) {
+            continue;
+        }
+        let there = |c: &Check| !crate::builtins::PATHS.contains(&c.source.as_str()) || c.args.first().is_none_or(|p| Path::new(p).exists());
+        match parse(home, cwd, &d.id, &id, &text).ok().filter(there) {
+            Some(c) => found.push(c),
+            None => left.push(format!("nothing runs the check of {id} any more ({text}): write the check again, with a full path")),
+        }
+    }
+    (found, left)
+}
+
+/// Is what check `c` was for gone: its board, its claim, or that check on it? A margin from before
+/// checks takes a board away and leaves its checks. A board that will not read is not gone.
+fn stray(st: &Store, c: &Check) -> bool {
+    !st.exists(&c.board) || st.load(&c.board).is_ok_and(|d| d.find(&c.id).and_then(text_of) != Some(c.check.as_str()))
+}
+
+/// Take `c` off the list, if it is still stray under the lock.
+fn forget(st: &Store, c: &Check) -> Result<(), String> {
+    let _l = st.lock().map_err(|e| e.to_string())?;
+    let mut r = Registry::load_strict(&st.dir())?;
+    r.checks.retain(|x| x != c || !stray(st, x));
+    r.save(&st.dir())
+}
+
 // ------------------------------------------------------------------ what it found
 
 pub fn key(id: &str) -> String {
@@ -315,6 +347,11 @@ fn run(st: &Store, stop: &Stop) {
             fw.wait(Some(Duration::try_from_secs_f64(e.due - now).unwrap_or(Duration::ZERO)));
             continue;
         }
+        if stray(st, c) && forget(st, c).is_ok() {
+            // read again at the top; should the list not have changed, not at once
+            e.due = now + SLOWEST;
+            continue;
+        }
         if !look(st, stop, c, e) {
             return;
         }
@@ -390,6 +427,36 @@ mod tests {
 
     fn found(st: &Store, wall: f64) -> Verdict {
         verdict(&st.state("b"), st.load("b").unwrap().find("A1").unwrap(), wall).unwrap().0
+    }
+
+    /// A list that will not read stops no write and is not written over; once it is gone, the next
+    /// write brings back what the board asks for, and says what it could not.
+    #[test]
+    fn a_lost_list_comes_back_and_a_damaged_one_stops_no_write() {
+        let st = temp_store();
+        let c = board(&st, "port 5432");
+        let p = Registry::path(&st.dir());
+        let set = |t: &str| st.patch("b", &[crate::doc::Op::Set { id: "t2".into(), field: "text".into(), value: json!(t) }], None);
+        std::fs::write(&p, "{\"che").unwrap();
+        let at = st.last_seq();
+        set("landed").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"che", "left to be mended");
+        assert_eq!(st.events_since(at).len(), 1, "and its history was written");
+        std::fs::remove_file(&p).unwrap();
+        set("again").unwrap();
+        assert_eq!(Registry::load_strict(&st.dir()).unwrap().checks, std::slice::from_ref(&c));
+        let d: Doc =
+            serde_json::from_value(json!({"id": "b", "blocks": [{"type": "claim", "id": "A1", "text": "x", "check": "has no/such.yaml x"}]}))
+                .unwrap();
+        let (found, left) = lost(&Registry::default(), &st.home, Some(Path::new("/")), &d);
+        assert!(found.is_empty() && left[0].contains("nothing runs the check of A1"), "{left:?}");
+        // the board taken away by a margin that knows no checks
+        assert!(!stray(&st, &c));
+        std::fs::rename(st.dir().join("b"), st.dir().join(".gone")).unwrap();
+        assert!(stray(&st, &c));
+        forget(&st, &c).unwrap();
+        assert!(!any(&st.dir()));
+        std::fs::remove_dir_all(&st.home).ok();
     }
 
     /// Only a change of answer is an event; `held` only after a `broke`, also with a spell of no

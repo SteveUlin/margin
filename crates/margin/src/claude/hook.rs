@@ -478,11 +478,13 @@ pub fn run(kind: &str) -> Result<(), String> {
     // sulin's actions are for the main session: a subagent shares its id, and handing them to the
     // subagent marked them read where Claude never saw them (2026-11-08: two skips went missing)
     let subagent = !v["agent_id"].as_str().unwrap_or("").is_empty();
+    // read once: on a full log it is most of what this hook costs
+    let all = if kind == "start" || subagent { vec![] } else { st.events() };
     let (mut evs, mut cursor) = if kind == "start" || subagent {
         (vec![], None)
     } else {
         let settle = if kind == "post-tool" { SETTLE_SECS } else { 0.0 };
-        pending(&st.events(), st.delivered(&session), crate::util::epoch_now(), settle)
+        pending(&all, st.delivered(&session), crate::util::epoch_now(), settle)
     };
     // actions on this session's own pane ride along with a prompt (not mid-turn, and never
     // another board's)
@@ -493,7 +495,7 @@ pub fn run(kind: &str) -> Result<(), String> {
         evs.sort_by_key(|e| e.seq);
     }
     if let (true, Some(l)) = (kind != "start" && !subagent, link.as_ref()) {
-        let (all, from) = (st.events(), st.delivered(&session));
+        let from = st.delivered(&session);
         let (found, upto) = tested(&st, &all, &l.art, from, held_back(&all, from, cursor));
         cursor = cursor.max(upto);
         for t in found.into_iter().rev() {

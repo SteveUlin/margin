@@ -1414,22 +1414,34 @@ impl Store {
 
     /// Bring checks.json in step with board `a` as a write left it: `new` are the checks that
     /// write brought in (`checks::fresh`, asked before it landed). Under the lock.
-    fn sync_checks_locked(&self, a: &str, new: Vec<crate::checks::Check>) -> Result<(), String> {
+    ///
+    /// The write has landed by now, so nothing here is an error: a list that will not read is said
+    /// and left as it is (`margin doctor` names it too), and one that lost a board's checks gets
+    /// them back.
+    fn sync_checks_locked(&self, a: &str, new: Vec<crate::checks::Check>) {
         let dir = self.dir();
-        if new.is_empty() && !crate::checks::Registry::path(&dir).exists() {
-            return Ok(());
+        let d = if self.exists(a) { self.layout(a, true).ok() } else { None };
+        let there = crate::checks::Registry::path(&dir).exists();
+        let r = match crate::checks::Registry::load_strict(&dir) {
+            Ok(r) => r,
+            Err(e) => return warn(a, vec![format!("written, but no check was registered or taken off: {e}")]),
+        };
+        let mut is = crate::checks::synced(r.clone(), a, d.as_deref(), new);
+        if let Some(d) = &d {
+            let (found, left) = crate::checks::lost(&is, &self.home, self.cwd.as_deref(), d);
+            is.checks.extend(found);
+            warn(a, left);
         }
-        let r = crate::checks::Registry::load_strict(&dir)?;
-        let d = if self.exists(a) { Some(self.layout(a, true)?) } else { None };
-        let is = crate::checks::synced(r.clone(), a, d.as_deref(), new);
-        if is != r {
-            is.save(&dir)?;
-            // under a handed clock (a picture) nothing runs beside it
-            if !cfg!(test) && self.now.is_none() && !is.checks.is_empty() {
-                crate::daemon::wake(self);
-            }
+        if is == r || (is.checks.is_empty() && !there) {
+            return;
         }
-        Ok(())
+        if let Err(e) = is.save(&dir) {
+            return warn(a, vec![format!("written, but its checks were not registered: {e}")]);
+        }
+        // under a handed clock (a picture) nothing runs beside it
+        if !cfg!(test) && self.now.is_none() && !is.checks.is_empty() {
+            crate::daemon::wake(self);
+        }
     }
 
     pub(crate) fn state_rw(&self, a: &str) -> Result<State, String> {
@@ -1572,7 +1584,7 @@ impl Store {
             // the registries must read even here: a claim on this name may be waiting
             self.claims_strict(&d.id)?;
             let rev = self.save_doc_locked(&mut d, None, &self.author)?;
-            self.sync_checks_locked(&d.id, checks)?;
+            self.sync_checks_locked(&d.id, checks);
             // after the save: what the lists say read together is advice, never a refusal
             warn(&d.id, crate::doc::action_warnings(&d));
             warn(&d.id, crate::doc::link_warnings(&d, None));
@@ -1625,7 +1637,7 @@ impl Store {
             }
         }
         let rev = self.save_doc_locked(&mut d, Some(&st.layout), &self.author)?;
-        self.sync_checks_locked(&d.id, checks)?;
+        self.sync_checks_locked(&d.id, checks);
         warn(&d.id, crate::doc::action_warnings(&d));
         self.warn_links(&d.id, Some(&st.layout));
         Ok((rev, kept))
@@ -2122,7 +2134,7 @@ impl Store {
         let checks = if content_changed { crate::checks::fresh(&self.home, self.cwd.as_deref(), &d, Some(&old))? } else { Vec::new() };
         let rev = if content_changed { self.save_doc_locked(&mut d, Some(&old), &self.author)? } else { old.rev };
         if content_changed {
-            self.sync_checks_locked(a, checks)?;
+            self.sync_checks_locked(a, checks);
         }
         // ops are told what they brought in, not what the board already had: a script that
         // sets one field a minute would otherwise hear the same line a minute
@@ -2873,7 +2885,7 @@ impl Store {
         let dest = (1..).map(|n| dir.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| !p.exists()).unwrap();
         fs::rename(self.art(a), &dest).map_err(|e| format!("archive {a}: {e}"))?;
         // nothing is checked for a board that is not here
-        self.sync_checks_locked(a, Vec::new())?;
+        self.sync_checks_locked(a, Vec::new());
         Ok(dest)
     }
 

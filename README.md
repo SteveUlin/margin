@@ -220,6 +220,9 @@ uses none of them, newest first.
   check='has consumer.yaml "idempotent: true"'`: the daemon asks, the claim shows a green tick or a
   red cross with what it found, and the steps resting on it turn red. New sources `has PATH TEXT` and
   `lacks PATH TEXT`; any source works. A claim without a check is as it was.
+- A daemon still running the build before this one runs no checks, and hands the new history events to
+  a handler registered for every event (`--on '*'`). `margin pin` moves a running daemon to the new
+  build; without a pin, stop it and the next command that needs one starts it.
 - **`margin why` answers from the record.** `margin why src/queue.rs:41` names the step the line was
   written for, the question or assumption that step rested on and what was picked, and the change it
   came with; `margin why plan Q1` does it for a decision, a step or a panel, on the board or gone.

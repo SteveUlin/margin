@@ -39,6 +39,9 @@ pub struct Edit {
     pub file: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rel: String,
+    /// Which repository that is (`record::repo_id`): two may hold a `src/lib.rs`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
     pub lines: Vec<u32>,
 }
 
@@ -76,7 +79,9 @@ pub fn note_edit(st: &Store, board: &str, file: &Path, lines: &[&str]) -> Result
             steps.push(Step { id: b.id.clone(), text: b.s("text").into() });
         }
     });
-    let e = Edit { at: st.stamp(), board: board.into(), steps, file: file.display().to_string(), rel: under_root(file), lines: marks };
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.into());
+    let (repo, rel) = in_repo(&file);
+    let e = Edit { at: st.stamp(), board: board.into(), steps, file: file.display().to_string(), rel, repo, lines: marks };
     let _l = st.lock().map_err(|e| e.to_string())?;
     let p = edits_path(st, false);
     if std::fs::metadata(&p).is_ok_and(|m| m.len() > EDITS_CAP) {
@@ -86,27 +91,36 @@ pub fn note_edit(st: &Store, board: &str, file: &Path, lines: &[&str]) -> Result
     f.write_all(format!("{}\n", serde_json::to_string(&e).unwrap()).as_bytes()).map_err(|e| e.to_string())
 }
 
-fn under_root(file: &Path) -> String {
-    let root = file.parent().and_then(crate::record::repo_root).map(|r| r.1);
-    root.and_then(|r| Some(file.strip_prefix(r).ok()?.display().to_string())).unwrap_or_default()
+/// The repository a file is in, and its path under the root. Both empty outside one.
+fn in_repo(file: &Path) -> (String, String) {
+    let at = || {
+        let (vcs, root) = file.parent().and_then(crate::record::repo_root)?;
+        Some((crate::record::repo_id(vcs, &root), file.strip_prefix(&root).ok()?.display().to_string()))
+    };
+    at().unwrap_or_default()
 }
 
 /// The edits of `file`, oldest first. A line of the record that does not parse is passed over.
 fn edits_of(st: &Store, file: &Path) -> Vec<Edit> {
-    let (name, rel) = (file.display().to_string(), under_root(file));
+    let (name, (repo, rel)) = (file.display().to_string(), in_repo(file));
     [true, false]
         .iter()
         .filter_map(|old| std::fs::read_to_string(edits_path(st, *old)).ok())
         .flat_map(|t| t.lines().filter_map(|l| serde_json::from_str::<Edit>(l).ok()).collect::<Vec<_>>())
-        .filter(|e| e.file == name || (!rel.is_empty() && e.rel == rel))
+        .filter(|e| e.file == name || (!repo.is_empty() && e.repo == repo && e.rel == rel))
         .collect()
 }
 
-/// The edit that wrote `line`: the last that named it as new.
-fn wrote<'a>(edits: &'a [Edit], line: &str) -> Option<&'a Edit> {
+/// The edit that wrote `line`: the last that named it as new, of those from before `by`, when the
+/// change that holds the line was finished. An edit after that added another line like it.
+fn wrote<'a>(edits: &'a [Edit], line: &str, by: f64) -> Option<&'a Edit> {
     let m = mark(line)?;
-    edits.iter().rfind(|e| e.lines.contains(&m))
+    let before = |e: &Edit| crate::util::parse_rfc3339(&e.at).is_none_or(|t| t <= by + SLACK);
+    edits.iter().rfind(|e| e.lines.contains(&m) && before(e))
 }
+
+/// Seconds two clocks that both cut to a second may differ by.
+const SLACK: f64 = 1.0;
 
 // ------------------------------------------------------------------ the answer
 
@@ -152,8 +166,20 @@ fn who(by: &str) -> &str {
     }
 }
 
+/// Which life of an id: the block on the board now, else the last there was; the one in which it
+/// said this; the one at this event of the log.
+#[derive(Clone, Copy)]
+enum Which<'a> {
+    Last,
+    Said(&'a str),
+    At(u64),
+}
+
 /// A block from when its id came to mean it until it was removed, or until now.
 struct Life<'a> {
+    /// The seqs it spans: from its first event (0: the first life) to before the next one's.
+    from: u64,
+    until: u64,
     /// The block, when it is on the board now.
     now: Option<Block>,
     events: Vec<&'a Event>,
@@ -217,36 +243,46 @@ impl Record<'_> {
     }
 
     /// Block `id` of `board` over one life. Ids are used again, so a history starts where the id
-    /// was removed or asked anew. `text`: the life in which it said that; none, the block on the
-    /// board now, else the last there was. Events from before the log kept words (2026-12-21)
-    /// name an id and not what it was, so they are only counted.
-    fn life(&self, board: &str, id: &str, text: Option<&str>) -> Life<'_> {
-        let mut lives: Vec<Vec<&Event>> = vec![vec![]];
+    /// was removed or asked anew. Events from before the log kept words (2026-12-21) name an id
+    /// and not what it was, so they are only counted.
+    fn life(&self, board: &str, id: &str, which: Which) -> Life<'_> {
+        let mut lives: Vec<(u64, Vec<&Event>)> = vec![(0, vec![])];
         let mut wordless = 0;
         for e in self.events.iter().filter(|e| e.artifact == board && e.id == id && crate::record::keep(e)) {
             if e.about.is_null() {
                 wordless += 1;
                 continue;
             }
-            if matches!(e.kind.as_str(), "asked" | "assumed") && !lives.last().unwrap().is_empty() {
-                lives.push(vec![]);
+            if matches!(e.kind.as_str(), "asked" | "assumed") && !lives.last().unwrap().1.is_empty() {
+                lives.push((e.seq, vec![]));
             }
-            lives.last_mut().unwrap().push(e);
+            let first = lives.len() == 1;
+            let l = lives.last_mut().unwrap();
+            if l.1.is_empty() && !first {
+                l.0 = e.seq;
+            }
+            l.1.push(e);
             if e.kind == "removed" {
-                lives.push(vec![]);
+                lives.push((e.seq + 1, vec![]));
             }
         }
-        let last = lives.pop().unwrap();
         let now = self.st.load(board).ok().and_then(|d| d.find(id).cloned());
-        let said = |l: &[&Event]| text.is_none_or(|t| l.iter().any(|e| e.about["text"] == t));
-        match now {
-            Some(b) if text.is_none_or(|t| b.s("text") == t) || (!last.is_empty() && said(&last)) => Life { now: Some(b), events: last, wordless },
-            _ => {
-                lives.push(last);
-                let events = lives.into_iter().rfind(|l| !l.is_empty() && said(l)).unwrap_or_default();
-                Life { now: None, events, wordless }
-            }
+        if now.is_none() && lives.last().is_some_and(|l| l.1.is_empty()) {
+            lives.pop();
         }
+        let last = lives.len().wrapping_sub(1);
+        let said = |i: usize, t: &str| {
+            let is_now = i == last && now.as_ref().is_some_and(|b| b.s("text") == t);
+            is_now || lives[i].1.iter().any(|e| e.about["text"] == t)
+        };
+        let at = match which {
+            Which::Last => lives.len().checked_sub(1),
+            Which::Said(t) => (0..lives.len()).rev().find(|i| said(*i, t)),
+            Which::At(seq) => (0..lives.len()).rev().find(|i| lives[*i].0 <= seq),
+        };
+        let Some(i) = at else { return Life { from: 0, until: 0, now: None, events: vec![], wordless } };
+        let until = lives.get(i + 1).map(|l| l.0).unwrap_or(u64::MAX);
+        Life { from: lives[i].0, until, now: now.filter(|_| i == last), events: lives.swap_remove(i).1, wordless }
     }
 
     /// The answer a question was given: (the answer, by whom, when). A question on the board has
@@ -262,9 +298,9 @@ impl Record<'_> {
 
     /// One thing something rests on, in one line: a question with its answer, an assumption and
     /// how it stands, or that nothing is recorded of it.
-    fn ground(&self, board: &str, id: &str, text: Option<&str>) -> String {
-        let life = self.life(board, id, text);
-        let (kind, words) = (life.field("type").unwrap_or_default(), life.field("text").or(text.map(String::from)).unwrap_or_default());
+    fn ground(&self, board: &str, id: &str, which: Which) -> String {
+        let life = self.life(board, id, which);
+        let (kind, words) = (life.field("type").unwrap_or_default(), life.field("text").unwrap_or_default());
         let head = if words.is_empty() { id.to_string() } else { format!("{id} {}", q(&words)) };
         match kind.as_str() {
             "question" => match self.answer(board, id, &life) {
@@ -312,13 +348,9 @@ impl Record<'_> {
         }
     }
 
-    /// What a block rests on, one line each. The words each thing had when that was recorded
-    /// find the right one when its id has been used again since.
+    /// What a block rests on, one line each: each thing as its id was used when the block came to
+    /// rest on it.
     fn grounds(&self, board: &str, life: &Life) -> Vec<String> {
-        let then = |id: &str| {
-            let of = |e: &&Event| e.about["rests_on"].as_array()?.iter().find(|r| r["id"] == id)?["text"].as_str().map(String::from);
-            life.events.iter().rev().find_map(of)
-        };
         let ids: Vec<String> = match &life.now {
             Some(b) => b.strs("rests_on"),
             None => {
@@ -326,12 +358,13 @@ impl Record<'_> {
                 of.iter().filter_map(|r| r["id"].as_str().map(String::from)).collect()
             }
         };
-        ids.iter().map(|id| self.ground(board, id, then(id).as_deref())).collect()
+        let at = |id: &str| life.events.iter().find(|e| names(e, id)).map(|e| Which::At(e.seq)).unwrap_or(Which::Last);
+        ids.iter().map(|id| self.ground(board, id, at(id))).collect()
     }
 
-    /// Everything recorded of block `id` of `board`, in the life where it said `text`.
-    fn about_block(&self, board: &str, id: &str, text: Option<&str>) -> Result<(String, Vec<Fact>), String> {
-        let life = self.life(board, id, text);
+    /// Everything recorded of block `id` of `board`.
+    fn about_block(&self, board: &str, id: &str) -> Result<(String, Vec<Fact>), String> {
+        let life = self.life(board, id, Which::Last);
         if life.now.is_none() && life.events.is_empty() {
             let old = if life.wordless > 0 { " (only events from before the log kept words)" } else { "" };
             return Err(format!("no component {id:?} on {board}, and no record of one{old}"));
@@ -383,7 +416,7 @@ impl Record<'_> {
         if !said.is_empty() {
             f.push(fact("since", said.join("\n")));
         }
-        let on = self.resting_on(board, id);
+        let on = self.resting_on(board, id, &life);
         if !on.is_empty() {
             f.push(fact("carries", on.join("\n")));
         }
@@ -397,7 +430,7 @@ impl Record<'_> {
                 let mut inside = Vec::new();
                 crate::doc::walk(&b.children, &mut |c, _, _| {
                     if matches!(c.kind.as_str(), "question" | "claim") {
-                        inside.push(self.ground(board, &c.id, None));
+                        inside.push(self.ground(board, &c.id, Which::Last));
                     } else if c.kind == "decided" {
                         inside.push(format!("{} {}", c.id, q(c.s("text"))));
                     } else if !c.strs("rests_on").is_empty() {
@@ -425,25 +458,34 @@ impl Record<'_> {
         Ok((title, f))
     }
 
-    /// The blocks that name `id` in `rests_on`, on the board now and in the record.
-    fn resting_on(&self, board: &str, id: &str) -> Vec<String> {
+    /// The blocks that came to rest on `id` during `life`, on the board now and gone.
+    fn resting_on(&self, board: &str, id: &str, life: &Life) -> Vec<String> {
+        let within = |seq: u64| life.from <= seq && seq < life.until;
+        // each block that names it: the event that first did, until the block is removed
+        let mut open: Vec<(&str, u64)> = Vec::new();
+        let mut gone: Vec<String> = Vec::new();
+        for e in self.events.iter().filter(|e| e.artifact == board) {
+            if names(e, id) && !open.iter().any(|o| o.0 == e.id) {
+                open.push((&e.id, e.seq));
+            }
+            if let (true, Some(i)) = (e.kind == "removed", open.iter().position(|o| o.0 == e.id)) {
+                if within(open.remove(i).1) {
+                    let was = e.value["was"].as_str().unwrap_or("removed");
+                    gone.push(format!("{} {} · {was}", e.id, q(e.about["text"].as_str().unwrap_or(""))));
+                }
+            }
+        }
         let mut out: Vec<String> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
         if let Ok(d) = self.st.load(board) {
             crate::doc::walk(&d.blocks, &mut |b, _, _| {
-                if b.strs("rests_on").iter().any(|r| r == id) {
+                // one no event tells of rests on what is there now
+                let seq = open.iter().find(|o| o.0 == b.id).map(|o| o.1).unwrap_or(u64::MAX - 1);
+                if b.strs("rests_on").iter().any(|r| r == id) && within(seq) {
                     out.push(format!("{} {}", b.id, q(b.s("text"))));
-                    seen.push(b.id.clone());
                 }
             });
         }
-        for e in self.events.iter().rev().filter(|e| e.artifact == board && e.kind == "removed") {
-            let on = e.about["rests_on"].as_array().is_some_and(|a| a.iter().any(|r| r["id"] == id));
-            if on && !seen.contains(&e.id) {
-                out.push(format!("{} {} · {}", e.id, q(e.about["text"].as_str().unwrap_or("")), e.value["was"].as_str().unwrap_or("removed")));
-                seen.push(e.id.clone());
-            }
-        }
+        out.extend(gone.into_iter().rev());
         out
     }
 
@@ -488,7 +530,7 @@ impl Record<'_> {
     /// A step as the heading of the facts under it.
     fn step(&self, e: &Edit, s: &Step) -> Vec<Fact> {
         let mut f = vec![fact("written for", format!("{}.{} {} · {}", e.board, s.id, q(&s.text), self.when(&e.at)))];
-        let life = self.life(&e.board, &s.id, Some(&s.text));
+        let life = self.life(&e.board, &s.id, Which::Said(&s.text));
         let g = self.grounds(&e.board, &life);
         f.push(fact("rests on", if g.is_empty() { "nothing recorded".to_string() } else { g.join("\n") }));
         f
@@ -507,41 +549,59 @@ pub struct Pick {
 }
 
 impl Record<'_> {
-    fn pick(&self, board: &str, id: &str, text: Option<&str>) -> Option<Pick> {
-        let life = self.life(board, id, text);
+    fn pick(&self, board: &str, id: &str, which: Which) -> Option<Pick> {
+        let life = self.life(board, id, which);
         let (answer, _, at) = self.answer(board, id, &life).filter(|_| life.field("type").as_deref() == Some("question"))?;
         let others = life.list("options").into_iter().filter(|o| *o != answer).collect();
         Some(Pick { name: format!("{board}.{id}"), question: life.field("text").unwrap_or_default(), answer, others, at })
     }
 }
 
-/// The pick `name` (`plan.Q1`) stands for, its question on the board or gone. Refused when none is
-/// recorded: a walk may not cite an answer nobody gave.
-pub fn pick(st: &Store, name: &str) -> Result<Pick, String> {
+/// The pick `name` (`plan.Q1`) stands for, its question on the board or gone. `asked`: the
+/// question's words, needed when the id was used for more than one. Refused when no answer is
+/// recorded: a walk may not cite one nobody gave.
+pub fn pick(st: &Store, name: &str, asked: Option<&str>) -> Result<Pick, String> {
     let r = Record { st, events: st.history_since(0), now: 0.0 };
     let (b, id) = name.split_once('.').ok_or_else(|| format!("decision {name:?}: write BOARD.ID, as plan.Q1"))?;
-    r.pick(b, id, None).ok_or_else(|| format!("no answer to {name} is recorded (margin why {b} {id})"))
+    let of = r.events.iter().filter(|e| e.artifact == b && e.id == id && matches!(e.kind.as_str(), "pick" | "answer"));
+    let mut said: Vec<&str> = of.filter_map(|e| e.about["text"].as_str()).collect();
+    said.dedup();
+    if let (None, true) = (asked, said.len() > 1) {
+        let all = said.iter().map(|t| q(t)).collect::<Vec<_>>().join(", ");
+        return Err(format!("{name} was more than one question: {all}. Say which with \"asked\""));
+    }
+    let which = asked.map(Which::Said).unwrap_or(Which::Last);
+    r.pick(b, id, which)
+        .ok_or_else(|| format!("no answer to {name}{} is recorded (margin why {b} {id})", asked.map(|t| format!(" {}", q(t))).unwrap_or_default()))
 }
 
-/// The picks behind the steps worked on while a change was made: `change` starts jj's change id,
+/// The picks behind the steps set going while a change was made: `change` starts jj's change id,
 /// `parent` is the commit a git change sits on.
 pub fn picks_in(st: &Store, change: &str, parent: &str) -> Vec<Pick> {
     let r = Record { st, events: st.history_since(0), now: 0.0 };
     let mut out: Vec<Pick> = Vec::new();
-    for e in &r.events {
-        let at = &e.about["repo"];
-        let hit = |k: &str, id: &str| !id.is_empty() && at[k].as_str().is_some_and(|x| x.starts_with(id));
-        if !(hit("change", change) || hit("commit", parent)) {
-            continue;
-        }
-        for q in e.about["rests_on"].as_array().into_iter().flatten() {
-            let Some(p) = q["id"].as_str().and_then(|id| r.pick(&e.artifact, id, q["text"].as_str())) else { continue };
+    for e in r.events.iter().filter(|e| began_in(e, change, parent)) {
+        for id in e.about["rests_on"].as_array().into_iter().flatten().filter_map(|q| q["id"].as_str()) {
+            let Some(p) = r.pick(&e.artifact, id, Which::At(e.seq)) else { continue };
             if !out.contains(&p) {
                 out.push(p);
             }
         }
     }
     out
+}
+
+/// Did `e` set a step going while this change was being made? Only `doing` tells: a step is often
+/// ticked just after its work was committed, and by then the repository is at the next change.
+fn began_in(e: &Event, change: &str, parent: &str) -> bool {
+    let at = &e.about["repo"];
+    let hit = |k: &str, id: &str| !id.is_empty() && at[k].as_str().is_some_and(|x| x.starts_with(id));
+    e.kind == "set-status" && e.value == "doing" && (hit("change", change) || hit("commit", parent))
+}
+
+/// Does event `e` say its block rested on `id`?
+fn names(e: &Event, id: &str) -> bool {
+    e.about["rests_on"].as_array().is_some_and(|a| a.iter().any(|r| r["id"] == id))
 }
 
 // ------------------------------------------------------------------ a line of code
@@ -554,6 +614,8 @@ struct Came {
     /// line was being written).
     change: String,
     parent: String,
+    /// When it was last written, in epoch seconds: no line in it is younger.
+    at: f64,
 }
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -563,7 +625,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 fn came(file: &Path, n: usize, line: &str) -> Result<Came, String> {
     let (vcs, root) = file.parent().and_then(crate::record::repo_root).ok_or("it is in no repository")?;
     let rel = file.strip_prefix(&root).map_err(|e| e.to_string())?.display().to_string();
-    let none = || Came { id: None, change: String::new(), parent: String::new() };
+    let none = || Came { id: None, change: String::new(), parent: String::new(), at: f64::MAX };
     if vcs == "jj" {
         let t = r#"commit.change_id() ++ " " ++ content"#;
         let base = ["--ignore-working-copy", "--no-pager", "--color=never"];
@@ -572,21 +634,26 @@ fn came(file: &Path, n: usize, line: &str) -> Result<Came, String> {
         // the snapshot jj reads may be older than the file: the same text, nearest to the line
         let Some(i) = (0..rows.len()).filter(|i| rows[*i].1 == line).min_by_key(|i| i.abs_diff(n - 1)) else { return Ok(none()) };
         let change = rows[i].0.to_string();
-        let desc = tool(&root, PATIENCE, "jj", &[&["log", "--no-graph"][..], &base, &["-r", &change, "-T", "description"]].concat())?;
-        return Ok(Came { id: Some((change.chars().take(8).collect(), desc)), change, parent: String::new() });
+        let t = r#"committer.timestamp().format("%s") ++ "\n" ++ description"#;
+        let log = tool(&root, PATIENCE, "jj", &[&["log", "--no-graph"][..], &base, &["-r", &change, "-T", t]].concat())?;
+        let (at, desc) = log.split_once('\n').unwrap_or((&log, ""));
+        let id = Some((change.chars().take(8).collect(), desc.to_string()));
+        return Ok(Came { id, change, parent: String::new(), at: at.trim().parse().unwrap_or(f64::MAX) });
     }
     let at = format!("{n},{n}");
-    let out = tool(&root, PATIENCE, "git", &["blame", "--porcelain", "-L", &at, "--", &rel])?;
+    let out = tool(&root, PATIENCE, "git", &[crate::record::GIT, &["blame", "--porcelain", "-L", &at, "--", &rel]].concat())?;
     let sha = out.split_whitespace().next().unwrap_or("").to_string();
     if sha.is_empty() || sha.bytes().all(|b| b == b'0') {
         return Ok(none());
     }
-    let log = tool(&root, PATIENCE, "git", &["show", "-s", "--format=%P%n%B", &sha])?;
-    let (parent, desc) = log.split_once('\n').unwrap_or((&log, ""));
+    let log = tool(&root, PATIENCE, "git", &[crate::record::GIT, &["show", "-s", "--format=%P%n%ct%n%B", &sha]].concat())?;
+    let (parent, rest) = log.split_once('\n').unwrap_or((&log, ""));
+    let (at, desc) = rest.split_once('\n').unwrap_or((rest, ""));
     Ok(Came {
         id: Some((sha.chars().take(8).collect(), desc.to_string())),
         change: String::new(),
         parent: parent.split(' ').next().unwrap_or("").to_string(),
+        at: at.trim().parse().unwrap_or(f64::MAX),
     })
 }
 
@@ -604,14 +671,12 @@ fn described(d: &str) -> String {
 }
 
 impl Record<'_> {
-    /// The steps set going or finished while the change a line came with was being made.
+    /// The steps set going while the change a line came with was being made.
     fn in_change(&self, c: &Came) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for e in self.events.iter().filter(|e| e.kind == "set-status" && matches!(e.value.as_str(), Some("doing" | "done"))) {
-            let r = &e.about["repo"];
-            let hit = (!c.change.is_empty() && r["change"] == c.change.as_str()) || (!c.parent.is_empty() && r["commit"] == c.parent.as_str());
+        for e in self.events.iter().filter(|e| began_in(e, &c.change, &c.parent)) {
             let s = format!("{}.{} {}", e.artifact, e.id, q(e.about["text"].as_str().unwrap_or("")));
-            if hit && !out.contains(&s) {
+            if !out.contains(&s) {
                 out.push(s);
             }
         }
@@ -625,7 +690,8 @@ impl Record<'_> {
         let line = text.lines().nth(n.wrapping_sub(1)).ok_or_else(|| format!("{shown} has {count} lines, no line {n}"))?;
         let mut f = Vec::new();
         let edits = edits_of(self.st, file);
-        let edit = wrote(&edits, line);
+        let from = came(file, n, line);
+        let edit = wrote(&edits, line, from.as_ref().map(|c| c.at).unwrap_or(f64::MAX));
         match edit {
             Some(e) if e.steps.is_empty() => {
                 f.push(fact("written", format!("{} · with no step in progress on {}", self.when(&e.at), e.board)));
@@ -635,7 +701,7 @@ impl Record<'_> {
                     f.extend(self.step(e, s));
                 }
                 if e.steps.len() > 1 {
-                    f.push(fact("", "(both steps were in progress: which one the line is for is not recorded)"));
+                    f.push(fact("", "(these steps were all in progress: which one the line is for is not recorded)"));
                 }
             }
             None => {}
@@ -644,7 +710,7 @@ impl Record<'_> {
         if edit.is_some() && same > 1 {
             f.push(fact("", format!("(this line stands {same} times in the file: which of them was written then is not recorded)")));
         }
-        match came(file, n, line) {
+        match from {
             Ok(c) => {
                 match &c.id {
                     Some((id, d)) if described(d).is_empty() => f.push(fact("change", format!("{id}, which has no description"))),
@@ -654,7 +720,10 @@ impl Record<'_> {
                 if edit.is_none() {
                     let steps = self.in_change(&c);
                     if !steps.is_empty() {
-                        f.push(fact("same change", format!("{}\n(worked on in it; which one the line is for is not recorded)", steps.join("\n"))));
+                        f.push(fact(
+                            "same change",
+                            format!("{}\n(set going during it; which one the line is for is not recorded)", steps.join("\n")),
+                        ));
                     }
                 }
             }
@@ -691,17 +760,17 @@ impl Record<'_> {
         if !d.purpose.is_empty() {
             f.push(fact("for", d.purpose.clone()));
         }
-        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut seen: Vec<(String, u64)> = Vec::new();
         let (mut chosen, mut assumed) = (Vec::new(), Vec::new());
         let known = self.events.iter().filter(|e| e.artifact == d.id && matches!(e.kind.as_str(), "asked" | "pick" | "answer" | "assumed"));
         for e in known {
-            let text = e.about["text"].as_str().unwrap_or("").to_string();
-            if text.is_empty() || seen.contains(&(e.id.clone(), text.clone())) {
+            let one = (e.id.clone(), self.life(&d.id, &e.id, Which::At(e.seq)).from);
+            if e.about.is_null() || seen.contains(&one) {
                 continue;
             }
-            let line = self.ground(&d.id, &e.id, Some(&text));
+            let line = self.ground(&d.id, &e.id, Which::At(e.seq));
             if e.kind == "assumed" { &mut assumed } else { &mut chosen }.push(line);
-            seen.push((e.id.clone(), text));
+            seen.push(one);
         }
         for (k, v) in [("decided", chosen), ("assumed", assumed)] {
             if !v.is_empty() {
@@ -726,7 +795,7 @@ pub fn answer(st: &Store, cwd: &Path, target: &str, id: Option<&str>, now: f64) 
         if !st.exists(target) && !r.events.iter().any(|e| e.artifact == target) {
             return Err(st.missing(target));
         }
-        return r.about_block(target, id, None).map(|(t, f)| print(&t, &f));
+        return r.about_block(target, id).map(|(t, f)| print(&t, &f));
     }
     // a file first: it is there or it is not
     let (path, line) = match target.rsplit_once(':') {
@@ -750,12 +819,12 @@ pub fn answer(st: &Store, cwd: &Path, target: &str, id: Option<&str>, now: f64) 
         return Ok(print(&t, &f));
     }
     if let Some((b, id)) = target.split_once('.').filter(|(b, _)| st.exists(b)) {
-        return r.about_block(b, id, None).map(|(t, f)| print(&t, &f));
+        return r.about_block(b, id).map(|(t, f)| print(&t, &f));
     }
     // an id alone, when one board has it
     let on: Vec<String> = st.list().into_iter().filter(|d| d.find(target).is_some()).map(|d| d.id).collect();
     match on.as_slice() {
-        [b] => r.about_block(b, target, None).map(|(t, f)| print(&t, &f)),
+        [b] => r.about_block(b, target).map(|(t, f)| print(&t, &f)),
         [] => Err(format!("{target:?} is no file here, no board and no component: margin why FILE:LINE, or margin why BOARD ID")),
         _ => Err(format!("{target:?} is on {}: margin why BOARD {target}", on.join(", "))),
     }
@@ -899,6 +968,66 @@ mod tests {
         let said = why(&s, "src/q.rs:1", None);
         assert!(said.contains("Retries came with new ids.") && !said.contains("Co-Authored"), "{said}");
         assert!(why(&s, "src/q.rs:3", None).contains("not committed yet"));
+        std::fs::remove_dir_all(&s.home).ok();
+    }
+    /// What rested on the first `Q1` is not said to rest on the second, whichever is asked about,
+    /// and a walk must say which of them it cites.
+    #[test]
+    fn each_use_of_an_id_carries_its_own() {
+        let (s, _) = told();
+        put(
+            &s,
+            json!([{"type": "question", "id": "Q1", "text": "Which log?", "options": ["file", "journal"]},
+            {"type": "bullet", "id": "r1", "text": "Log to a file", "rests_on": ["Q1"]}]),
+        );
+        let now = why(&s, "plan", Some("Q1"));
+        assert!(now.contains("carries  r1") && !now.contains("Drop duplicates"), "{now}");
+        assert_eq!(pick(&s, "plan.Q1", Some("Key jobs by what?")).unwrap().answer, "hash");
+        assert!(pick(&s, "plan.Q1", Some("Which log?")).unwrap_err().contains("no answer to plan.Q1 “Which log?”"));
+        s.decide("plan", "Q1", "pick", json!("file"), "key", None).unwrap();
+        assert!(pick(&s, "plan.Q1", None).unwrap_err().contains("more than one question"));
+        // reworded before it was picked, it is still one question on the board's own list
+        put(&s, json!([{"type": "question", "id": "Q2", "text": "one?", "options": ["a", "b"]}]));
+        set(&s, "Q2", "text", json!("two?"));
+        s.decide("plan", "Q2", "pick", json!("a"), "key", None).unwrap();
+        assert_eq!(why(&s, "plan", None).matches("Q2").count(), 1);
+        std::fs::remove_dir_all(&s.home).ok();
+    }
+
+    /// Beside each other in time or name is not a reason: a step ticked after its commit is not of
+    /// the next change, a file of the same name in another repository is another file, and a line
+    /// committed before an edit was not written by it.
+    #[test]
+    fn what_only_looks_alike_is_not_a_record() {
+        let e = |v: &str, commit: &str| -> Event {
+            let about = json!({"text": "x", "repo": {"vcs": "git", "commit": commit}});
+            serde_json::from_value(json!({"v": 1, "seq": 1, "at": "2026-12-21T10:00:00Z", "artifact": "p", "id": "t1", "kind": "set-status", "value": v, "by": "claude", "via": "cli", "rev": 1, "about": about})).unwrap()
+        };
+        assert!(began_in(&e("doing", "aaa"), "", "aaa"));
+        assert!(!began_in(&e("done", "bbb"), "", "bbb") && !began_in(&e("doing", "aaa"), "", ""));
+
+        let edit = |at: &str| Edit { at: at.into(), lines: vec![mark("let a = 1;").unwrap()], ..Edit::default() };
+        let edits = [edit("2026-01-01T00:00:00Z"), edit("2026-12-01T00:00:00Z")];
+        let by = |t: &str| wrote(&edits, " let a = 1;", crate::util::parse_rfc3339(t).unwrap()).map(|e| e.at.as_str());
+        assert_eq!((by("2025-06-01T00:00:00Z"), by("2026-06-01T00:00:00Z")), (None, Some("2026-01-01T00:00:00Z")));
+
+        let s = temp_store();
+        put(&s, json!([{"type": "todo", "id": "t1", "text": "x"}]));
+        let (a, b) = (s.home.join("a"), s.home.join("a/sub"));
+        for r in [&a, &b] {
+            std::fs::create_dir_all(r.join(".git")).unwrap();
+            std::fs::write(r.join("lib.rs"), "let a = 1;\n").unwrap();
+        }
+        note_edit(&s, "plan", &b.join("lib.rs"), &["let a = 1;"]).unwrap();
+        assert_eq!((edits_of(&s, &a.join("lib.rs")).len(), edits_of(&s, &b.join("lib.rs")).len()), (0, 1));
+        // a worktree of the same repository is the same file
+        let w = s.home.join("w");
+        std::fs::create_dir_all(b.join(".git/worktrees/w")).unwrap();
+        std::fs::create_dir_all(&w).unwrap();
+        std::fs::write(b.join(".git/worktrees/w/commondir"), "../..\n").unwrap();
+        std::fs::write(w.join(".git"), format!("gitdir: {}\n", b.join(".git/worktrees/w").display())).unwrap();
+        std::fs::write(w.join("lib.rs"), "").unwrap();
+        assert_eq!(edits_of(&s, &w.join("lib.rs")).len(), 1);
         std::fs::remove_dir_all(&s.home).ok();
     }
 }

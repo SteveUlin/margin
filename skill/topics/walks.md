@@ -57,7 +57,7 @@ margin open ensure-walk
   has 38 characters.
 - **Say where each beat comes from.** `from`: numbers of the trail's notes. `quote`: words of the
   change's message or of a comment it adds or removes, exactly; `"in": "REV"` looks them up in
-  another change. `decision`: `"plan.Q1"`, a pick of {{user}}'s: the source of a `rejected` beat about the
+  another change. `decision`: `"plan.Q1"` with `asked`, the question's words, a pick of {{user}}'s: the source of a `rejected` beat about the
   options it turned down (`--draft` offers those behind the steps of this change). A pick records which,
   never why: give a reason only from a note or a quote. margin checks each one and refuses a false one. The reason or the surprise is
   often in a comment the diff **removes** or in an earlier change's message: look there

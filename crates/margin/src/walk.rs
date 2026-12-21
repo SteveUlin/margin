@@ -72,6 +72,9 @@ pub struct Beat {
     /// a pick margin recorded, `plan.Q1`: what it turned down is a `rejected` beat with a source
     #[serde(default)]
     pub decision: Option<String>,
+    /// the words of that question: its id may have been another question's before or since
+    #[serde(default)]
+    pub asked: Option<String>,
     /// what was run just now, for `known: ran` with no note
     #[serde(default)]
     pub cmd: Option<String>,
@@ -176,6 +179,8 @@ pub struct Facts {
     /// the id a reader can type
     pub id: String,
     pub message: String,
+    /// when it was last written, in epoch seconds: what was decided later did not shape it
+    pub at: f64,
     pub files: Vec<Changed>,
     /// the added and removed lines, comment marks taken off: what a quote is looked up in after
     /// the message
@@ -190,7 +195,8 @@ impl Repo {
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let bin = if self.jj { "jj" } else { "git" };
-        let o = Command::new(bin).args(args).current_dir(&self.root).output().map_err(|e| format!("{bin}: {e}"))?;
+        let own: &[&str] = if self.jj { &[] } else { crate::record::GIT };
+        let o = Command::new(bin).args(own).args(args).current_dir(&self.root).output().map_err(|e| format!("{bin}: {e}"))?;
         match o.status.success() {
             true => Ok(o.stdout),
             false => Err(format!("{bin}: {}", String::from_utf8_lossy(&o.stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim())),
@@ -201,32 +207,49 @@ impl Repo {
         self.run(args).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
-    /// The short id and the message of the one change `rev` names.
-    fn log(&self, rev: &str) -> Result<(String, String), String> {
+    /// The short id, the time (epoch seconds; none: still being made) and the message of the one
+    /// change `rev` names.
+    fn log(&self, rev: &str) -> Result<(String, f64, String), String> {
         if rev.starts_with('-') {
             return Err(format!("{rev:?} names no change"));
         }
         let s = match self.jj {
             true => {
-                self.text(&["log", "--no-graph", "--color", "never", "-r", rev, "-T", "change_id.short(8) ++ \"\\n\" ++ description ++ \"\\0\""])?
+                self.text(&["log", "--no-graph", "--color", "never", "-r", rev, "-T", "change_id.short(8) ++ \"\\n\" ++ if(current_working_copy, \"\", committer.timestamp().format(\"%s\")) ++ \"\\n\" ++ description ++ \"\\0\""])?
             }
-            false => self.text(&["log", "--no-walk", "--format=%h%n%B%x00", rev, "--"])?,
+            false => self.text(&["log", "--no-walk", "--format=%h%n%ct%n%B%x00", rev, "--"])?,
         };
         let mut all = s.split('\0').map(|x| x.trim_start_matches('\n')).filter(|x| !x.trim().is_empty());
         match (all.next(), all.next()) {
-            (Some(x), None) => Ok(x.split_once('\n').map(|(a, b)| (a.into(), b.trim().into())).unwrap_or((x.into(), String::new()))),
+            (Some(x), None) => {
+                let mut l = x.splitn(3, '\n');
+                let mut part = || l.next().unwrap_or("").trim().to_string();
+                let (id, at) = (part(), part().parse().unwrap_or(f64::MAX));
+                Ok((id, at, part()))
+            }
             (None, _) => Err(format!("{rev:?} names no change")),
             _ => Err(format!("{rev:?} names more than one change; a walk is about one")),
         }
     }
 
     pub fn facts(&self, rev: &str) -> Result<Facts, String> {
-        let (id, message) = self.log(rev)?;
+        let (id, at, message) = self.log(rev)?;
         let diff = match self.jj {
             true => self.text(&["diff", "--git", "--context", "0", "--color", "never", "-r", rev])?,
-            false => self.text(&["show", "--format=", "--unified=0", "--no-color", "--no-ext-diff", "--first-parent", rev, "--"])?,
+            false => self.text(&[
+                "show",
+                "--format=",
+                "--unified=0",
+                "--no-color",
+                "--no-ext-diff",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--first-parent",
+                rev,
+                "--",
+            ])?,
         };
-        Ok(Facts { id, message, files: changed(&diff), lines: said(&diff) })
+        Ok(Facts { id, message, at, files: changed(&diff), lines: said(&diff) })
     }
 
     /// A file before and after the change; empty where it did not exist.
@@ -380,7 +403,9 @@ fn source(b: &Beat, notes: &[Note], pick: Option<&Pick>, f: &Facts) -> Result<(S
         return Err(format!("{at}: a decision records what was turned down; it is a source for a rejected beat"));
     }
     let landed = notes.iter().find(|x| x.beat == "landed").map(|x| x.t.as_str());
-    let picked = pick.is_some_and(|p| landed.is_none_or(|t| p.at.as_str() <= t));
+    // picked once the change was made, it did not shape it (a second for clocks cut to one)
+    let made = |p: &Pick| crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0);
+    let picked = pick.is_some_and(|p| made(p) && landed.is_none_or(|t| p.at.as_str() <= t));
     let src = match (cited.is_empty() || late, picked) {
         (false, _) => Source::Noted,
         (_, true) => Source::Picked,
@@ -440,7 +465,7 @@ pub fn build(
     f: &Facts,
     notes: &[Note],
     other: &dyn Fn(&str) -> Result<Facts, String>,
-    pick: &dyn Fn(&str) -> Result<Pick, String>,
+    pick: &dyn Fn(&str, Option<&str>) -> Result<Pick, String>,
     code: &dyn Fn(&str, &str, Option<(u64, u64)>) -> Result<Block, String>,
 ) -> Result<Walk, String> {
     let mut warnings = Vec::new();
@@ -476,10 +501,10 @@ pub fn build(
             return Err(format!("beat {} {:?} says nothing: give it text or show", b.beat, b.title));
         }
         let within = b.within.as_deref().map(other).transpose()?;
-        let p = b.decision.as_deref().map(pick).transpose().map_err(|e| format!("beat {} {:?}: {e}", b.beat, b.title))?;
+        let p = b.decision.as_deref().map(|n| pick(n, b.asked.as_deref())).transpose().map_err(|e| format!("beat {} {:?}: {e}", b.beat, b.title))?;
         let (src, known) = source(b, notes, p.as_ref(), within.as_ref().unwrap_or(f))?;
         noted |= src == Source::Noted;
-        picked |= p.is_some();
+        picked |= src == Source::Picked;
         let n = seen.entry(&b.beat).or_default();
         *n += 1;
         let id = if *n == 1 { b.beat.clone() } else { format!("{}-{n}", b.beat) };
@@ -601,7 +626,7 @@ pub fn compile(st: &Store, story: &Story, notes: &[Note], cwd: &Path) -> Result<
         }
         repo.code(id, &story.change, file, lines)
     };
-    build(story, &f, notes, &|r| repo.facts(r), &|n| crate::why::pick(st, n), &code)
+    build(story, &f, notes, &|r| repo.facts(r), &|n, asked| crate::why::pick(st, n, asked), &code)
 }
 
 /// A story to fill in: the change's facts, its hunks, a beat for each note of the trail and for each
@@ -633,9 +658,9 @@ pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) 
         false => crate::why::picks_in(st, "", repo.text(&["rev-parse", "--verify", "--quiet", &format!("{rev}^")]).unwrap_or_default().trim()),
     };
     // which, and no word on why: the pick does not hold a reason, so the draft asks for none
-    beats.extend(picks.iter().filter(|p| !p.others.is_empty()).map(|p| {
+    beats.extend(picks.iter().filter(|p| !p.others.is_empty() && crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0)).map(|p| {
         let text = format!("{}, not {}.", p.answer, p.others.join(", "));
-        json!({"beat": "rejected", "title": "", "text": text, "decision": p.name, "_asked": p.question})
+        json!({"beat": "rejected", "title": "", "text": text, "decision": p.name, "asked": p.question})
     }));
     let code: Vec<Value> =
         f.files.iter().flat_map(|x| x.hunks.iter().map(move |(a, b)| json!({"file": x.path, "lines": format!("{a}-{b}"), "say": "TODO"}))).collect();
@@ -675,6 +700,7 @@ mod tests {
         Facts {
             id: "pxqtspzl".into(),
             message: MESSAGE.into(),
+            at: crate::util::parse_rfc3339("2026-01-01T12:00:00Z").unwrap(),
             files: vec![Changed { path: "src/daemon.rs".into(), adds: 69, dels: 2, hunks: vec![(3, 9)] }],
             lines: said("+    // the pipe was\n+    // too slow\n-/// ran in both"),
         }
@@ -684,14 +710,14 @@ mod tests {
         let mut s = json!({"change": "@", "title": "T", "gist": "It was wrong. It is right."});
         s.as_object_mut().unwrap().extend(story.as_object().unwrap().clone());
         let code = |id: &str, file: &str, _| Ok(diffblock::plain(id, "a\nb\n", "a\nc\n", file, 1));
-        let other = |r: &str| Ok(Facts { id: r.into(), message: "fixes the two answers".into(), files: vec![], lines: String::new() });
-        let pick = |n: &str| match n {
-            "plan.Q1" => Ok(Pick {
+        let other = |r: &str| Ok(Facts { id: r.into(), message: "fixes the two answers".into(), at: 0.0, files: vec![], lines: String::new() });
+        let pick = |n: &str, _: Option<&str>| match n {
+            "plan.Q1" | "plan.Q2" => Ok(Pick {
                 name: n.into(),
                 question: "Key by what?".into(),
                 answer: "hash".into(),
                 others: vec!["caller id".into()],
-                at: "2026-01-01T10:02:30Z".into(),
+                at: if n == "plan.Q1" { "2026-01-01T10:02:30Z" } else { "2026-01-01T13:00:00Z" }.into(),
             }),
             _ => Err(format!("no answer to {n} is recorded")),
         };
@@ -771,6 +797,8 @@ mod tests {
         assert!(at(&w, "sources")["text"].as_str().unwrap().contains("told from your picks"));
         assert!(walk(beat("rejected", "plan.Q9"), &[]).err().unwrap().contains("no answer to plan.Q9 is recorded"));
         assert!(walk(beat("surprise", "plan.Q1"), &[]).err().unwrap().contains("what was turned down"));
+        let after = walk(beat("rejected", "plan.Q2"), &[]).unwrap();
+        assert_eq!(at(&after, "rejected")["note"], "rebuilt", "picked an hour after the commit");
         // picked once the change had landed, it is no record of the time
         let late = walk(beat("rejected", "plan.Q1"), &[note(1, "landed", None)]).unwrap();
         assert_eq!(at(&late, "rejected")["note"], "rebuilt");
