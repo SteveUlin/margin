@@ -8,8 +8,7 @@ description: Keep the state of the work in a margin pane beside the chat (Zellij
 margin is a pane next to this chat. You write typed components with the `margin` CLI; {{user}} reads
 it at a glance and acts on it with clicks or keys; what they do comes back to you as `margin:` lines
 at the start of your next turn, or mid-turn after a tool call. **Why:** chat is a log and the work
-needs a state: a plan in a pane stays current, and a question on a card never takes over the chat.
-**Binary:** `margin` when it is on PATH, else `{{bin}}`.
+needs a state: a plan in a pane stays current, and a question on a card never takes over the chat. **Binary:** `margin` when it is on PATH, else `{{bin}}`.
 
 ## The pane shows what is true now
 
@@ -143,6 +142,7 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
 - `lifecycle`: what survives a session end, a closed pane, a reboot; `margin doctor`, `daemon status`.
 - `toasts`: `margin toast`, news that matters for a moment (a test result, a failure).
 - `diffs`: `margin diff`, a file's change as a structural diff they approve or reject.
+- `walks`: `margin walk`, one change explained as a journey; `margin trail add` keeps the reasons for it. Read it **before** the work when {{user}} will want the thinking: a reason not noted is gone.
 - `graphs`: `after` (a row names the rows it follows; lanes join them), `owner`, `rests_on`.
 - `diagrams`: the house style for a diagram typed by hand: boxes, edges, arrowheads, width.
 - `kinds`: a block kind of your own: one Rust type, a binary built on margin, tests with `margin::lines`.

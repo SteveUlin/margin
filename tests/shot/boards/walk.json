@@ -1,0 +1,1209 @@
+{
+  "title": "ensure() returns once the daemon is up",
+  "kind": "walk",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "title",
+      "text": "**ensure() returns once the daemon is up**"
+    },
+    {
+      "type": "text",
+      "id": "gist",
+      "text": "\"daemon started\" could print before the daemon held its lock. A stop in that gap found nothing. Then the daemon came up."
+    },
+    {
+      "type": "text",
+      "id": "meta",
+      "text": "pxqtspzl · daemon.rs +66 −3 · contract.rs +7 −2",
+      "style": "dim"
+    },
+    {
+      "type": "section",
+      "id": "before",
+      "children": [
+        {
+          "type": "strip",
+          "id": "before-s1",
+          "lanes": [
+            {
+              "name": "cli",
+              "steps": [
+                {
+                  "at": 0,
+                  "text": "add",
+                  "tone": "blue"
+                },
+                {
+                  "at": 1,
+                  "text": "stop",
+                  "tone": "red"
+                },
+                {
+                  "at": 2,
+                  "text": "finds nothing",
+                  "look": "say",
+                  "tone": "red"
+                }
+              ]
+            },
+            {
+              "name": "daemon",
+              "steps": [
+                {
+                  "at": 0,
+                  "to": 2,
+                  "text": "starting",
+                  "look": "soft",
+                  "tone": "yellow"
+                },
+                {
+                  "at": 2,
+                  "text": "up",
+                  "look": "solid",
+                  "tone": "green"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "title": "BEFORE",
+      "tone": "fg",
+      "count": false
+    },
+    {
+      "type": "section",
+      "id": "after",
+      "children": [
+        {
+          "type": "strip",
+          "id": "after-s1",
+          "lanes": [
+            {
+              "name": "cli",
+              "steps": [
+                {
+                  "at": 0,
+                  "to": 2,
+                  "text": "add waits",
+                  "tone": "blue"
+                },
+                {
+                  "at": 2,
+                  "text": "stop",
+                  "tone": "green"
+                },
+                {
+                  "at": 3,
+                  "text": "finds it",
+                  "look": "say",
+                  "tone": "green"
+                }
+              ]
+            },
+            {
+              "name": "daemon",
+              "steps": [
+                {
+                  "at": 0,
+                  "to": 1,
+                  "text": "starting",
+                  "look": "soft",
+                  "tone": "yellow"
+                },
+                {
+                  "at": 1,
+                  "to": 4,
+                  "text": "up",
+                  "look": "solid",
+                  "tone": "green"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "after-t",
+          "text": "add polls daemon.pid, for at most 5 s."
+        }
+      ],
+      "title": "AFTER",
+      "tone": "fg",
+      "count": false
+    },
+    {
+      "type": "section",
+      "id": "rejected",
+      "children": [
+        {
+          "type": "text",
+          "id": "rejected-t",
+          "text": "The probe can take the lock first; the daemon then exits. The check would cause the failure."
+        }
+      ],
+      "title": "REJECTED probe the lock",
+      "tone": "fg",
+      "count": false,
+      "note": "argued, not run",
+      "note_tone": "yellow"
+    },
+    {
+      "type": "section",
+      "id": "proof",
+      "children": [
+        {
+          "type": "meter",
+          "id": "proof-s1",
+          "label": "before",
+          "used": 42,
+          "limit": 200,
+          "thresholds": [
+            1,
+            2
+          ]
+        },
+        {
+          "type": "meter",
+          "id": "proof-s2",
+          "label": "after",
+          "used": 0,
+          "limit": 200,
+          "thresholds": [
+            1,
+            2
+          ]
+        },
+        {
+          "type": "text",
+          "id": "proof-t",
+          "text": "Runs that failed, under the same load."
+        }
+      ],
+      "title": "PROOF",
+      "tone": "fg",
+      "count": false,
+      "note": "ran",
+      "note_tone": "green"
+    },
+    {
+      "type": "section",
+      "id": "surprise",
+      "children": [
+        {
+          "type": "text",
+          "id": "surprise-t",
+          "text": "41 failures were this one. 1 was the test itself: it read the status before the worker had saved it. The test now waits."
+        }
+      ],
+      "title": "SURPRISE it was two races",
+      "tone": "fg",
+      "count": false,
+      "note": "ran",
+      "note_tone": "green"
+    },
+    {
+      "type": "section",
+      "id": "open",
+      "children": [
+        {
+          "type": "text",
+          "id": "open-t",
+          "text": "ensure() answers None both when another daemon holds the lock and when 5 s run out."
+        }
+      ],
+      "title": "OPEN",
+      "tone": "fg",
+      "count": false,
+      "note": "read",
+      "note_tone": "blue"
+    },
+    {
+      "type": "section",
+      "id": "later",
+      "children": [
+        {
+          "type": "text",
+          "id": "later-t",
+          "text": "A review found that None the next day; ensure() now gives three answers (utwrrvun)."
+        }
+      ],
+      "title": "LATER",
+      "tone": "fg",
+      "count": false,
+      "note": "message",
+      "note_tone": "grey"
+    },
+    {
+      "type": "section",
+      "id": "code",
+      "children": [
+        {
+          "type": "section",
+          "id": "c1-s",
+          "children": [
+            {
+              "type": "diff",
+              "id": "c1",
+              "path": "crates/margin/src/daemon.rs",
+              "language": "Rust",
+              "adds": 6,
+              "dels": 2,
+              "rows": [
+                {
+                  "l": 128,
+                  "r": 130,
+                  "lt": "    let ch = c.spawn().map_err(|e| format!(\"start daemon: {e}\"))?;",
+                  "rt": "    let mut ch = c.spawn().map_err(|e| format!(\"start daemon: {e}\"))?;",
+                  "lc": [],
+                  "rc": [
+                    [
+                      8,
+                      11,
+                      "keyword"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 131,
+                  "lt": null,
+                  "rt": "    // Return once it is up, not while it starts: a caller that asks `daemon status` next, or",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      93,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 132,
+                  "lt": null,
+                  "rt": "    // stops it, must see the daemon it was told was started (ran 2026-12-17: the contract test",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      95,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 133,
+                  "lt": null,
+                  "rt": "    // `a_view_event_reaches_only_…` stopped \"nothing\" and then met the daemon 21 runs in 100).",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      97,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 134,
+                  "lt": null,
+                  "rt": "    // One that left found another holding the lock: that one is running, and this started nothing.",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      99,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": 129,
+                  "r": 135,
+                  "lt": "    Ok(Some(ch.id()))",
+                  "rt": "    Ok(wait_up(&st.dir(), &mut ch, START_WAIT).then(|| ch.id()))",
+                  "lc": [
+                    [
+                      7,
+                      11,
+                      "type"
+                    ]
+                  ],
+                  "rc": [
+                    [
+                      7,
+                      14,
+                      "normal"
+                    ],
+                    [
+                      14,
+                      15,
+                      "delimiter"
+                    ],
+                    [
+                      15,
+                      16,
+                      "keyword"
+                    ],
+                    [
+                      16,
+                      18,
+                      "normal"
+                    ],
+                    [
+                      18,
+                      19,
+                      "normal"
+                    ],
+                    [
+                      19,
+                      22,
+                      "normal"
+                    ],
+                    [
+                      22,
+                      23,
+                      "delimiter"
+                    ],
+                    [
+                      23,
+                      24,
+                      "delimiter"
+                    ],
+                    [
+                      24,
+                      25,
+                      "normal"
+                    ],
+                    [
+                      26,
+                      27,
+                      "keyword"
+                    ],
+                    [
+                      27,
+                      30,
+                      "keyword"
+                    ],
+                    [
+                      31,
+                      33,
+                      "normal"
+                    ],
+                    [
+                      33,
+                      34,
+                      "normal"
+                    ],
+                    [
+                      35,
+                      45,
+                      "type"
+                    ],
+                    [
+                      45,
+                      46,
+                      "delimiter"
+                    ],
+                    [
+                      46,
+                      47,
+                      "normal"
+                    ],
+                    [
+                      47,
+                      51,
+                      "normal"
+                    ],
+                    [
+                      52,
+                      53,
+                      "delimiter"
+                    ],
+                    [
+                      53,
+                      54,
+                      "delimiter"
+                    ]
+                  ]
+                }
+              ],
+              "max_rows": 16,
+              "asks": false
+            }
+          ],
+          "title": "ensure() waits for the child's pid",
+          "tone": "fg",
+          "count": false,
+          "summary": "daemon.rs",
+          "folded": false
+        },
+        {
+          "type": "section",
+          "id": "c2-s",
+          "children": [
+            {
+              "type": "diff",
+              "id": "c2",
+              "path": "crates/margin/tests/contract.rs",
+              "language": "Rust",
+              "adds": 7,
+              "dels": 2,
+              "rows": [
+                {
+                  "l": null,
+                  "r": 227,
+                  "lt": null,
+                  "rt": "    // the worker commits the block and its cursor together and writes its status just after",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      92,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 228,
+                  "lt": null,
+                  "rt": "    // (handler.rs, the run's end): wait for that status before reading it (ran 2026-12-17: read",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      96,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 229,
+                  "lt": null,
+                  "rt": "    // too early, `last_outcome` was \"\" in 1 run of 200 under load)",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      67,
+                      "comment"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 230,
+                  "lt": null,
+                  "rt": "    let more_of = |ls: &Value| ls[\"handlers\"].as_array().unwrap().iter().find(|h| h[\"name\"] == json!(\"more\")).cloned().unwrap();",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      7,
+                      "keyword"
+                    ],
+                    [
+                      8,
+                      15,
+                      "normal"
+                    ],
+                    [
+                      16,
+                      17,
+                      "normal"
+                    ],
+                    [
+                      18,
+                      19,
+                      "delimiter"
+                    ],
+                    [
+                      19,
+                      21,
+                      "normal"
+                    ],
+                    [
+                      21,
+                      22,
+                      "normal"
+                    ],
+                    [
+                      23,
+                      24,
+                      "keyword"
+                    ],
+                    [
+                      24,
+                      29,
+                      "type"
+                    ],
+                    [
+                      29,
+                      30,
+                      "delimiter"
+                    ],
+                    [
+                      31,
+                      33,
+                      "normal"
+                    ],
+                    [
+                      33,
+                      34,
+                      "delimiter"
+                    ],
+                    [
+                      34,
+                      44,
+                      "string"
+                    ],
+                    [
+                      44,
+                      45,
+                      "delimiter"
+                    ],
+                    [
+                      45,
+                      46,
+                      "normal"
+                    ],
+                    [
+                      46,
+                      54,
+                      "normal"
+                    ],
+                    [
+                      54,
+                      55,
+                      "delimiter"
+                    ],
+                    [
+                      55,
+                      56,
+                      "delimiter"
+                    ],
+                    [
+                      56,
+                      57,
+                      "normal"
+                    ],
+                    [
+                      57,
+                      63,
+                      "normal"
+                    ],
+                    [
+                      63,
+                      64,
+                      "delimiter"
+                    ],
+                    [
+                      64,
+                      65,
+                      "delimiter"
+                    ],
+                    [
+                      65,
+                      66,
+                      "normal"
+                    ],
+                    [
+                      66,
+                      70,
+                      "normal"
+                    ],
+                    [
+                      70,
+                      71,
+                      "delimiter"
+                    ],
+                    [
+                      71,
+                      72,
+                      "delimiter"
+                    ],
+                    [
+                      72,
+                      73,
+                      "normal"
+                    ],
+                    [
+                      73,
+                      77,
+                      "normal"
+                    ],
+                    [
+                      77,
+                      78,
+                      "delimiter"
+                    ],
+                    [
+                      78,
+                      79,
+                      "delimiter"
+                    ],
+                    [
+                      79,
+                      80,
+                      "normal"
+                    ],
+                    [
+                      80,
+                      81,
+                      "delimiter"
+                    ],
+                    [
+                      82,
+                      83,
+                      "normal"
+                    ],
+                    [
+                      83,
+                      84,
+                      "delimiter"
+                    ],
+                    [
+                      84,
+                      90,
+                      "string"
+                    ],
+                    [
+                      90,
+                      91,
+                      "delimiter"
+                    ],
+                    [
+                      92,
+                      94,
+                      "normal"
+                    ],
+                    [
+                      95,
+                      99,
+                      "normal"
+                    ],
+                    [
+                      99,
+                      100,
+                      "normal"
+                    ],
+                    [
+                      100,
+                      101,
+                      "delimiter"
+                    ],
+                    [
+                      101,
+                      107,
+                      "string"
+                    ],
+                    [
+                      107,
+                      108,
+                      "delimiter"
+                    ],
+                    [
+                      108,
+                      109,
+                      "delimiter"
+                    ],
+                    [
+                      109,
+                      110,
+                      "normal"
+                    ],
+                    [
+                      110,
+                      116,
+                      "normal"
+                    ],
+                    [
+                      116,
+                      117,
+                      "delimiter"
+                    ],
+                    [
+                      117,
+                      118,
+                      "delimiter"
+                    ],
+                    [
+                      118,
+                      119,
+                      "normal"
+                    ],
+                    [
+                      119,
+                      125,
+                      "normal"
+                    ],
+                    [
+                      125,
+                      126,
+                      "delimiter"
+                    ],
+                    [
+                      126,
+                      127,
+                      "delimiter"
+                    ],
+                    [
+                      127,
+                      128,
+                      "normal"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 231,
+                  "lt": null,
+                  "rt": "    wait_for(\"the handler's status\", || more_of(&t.json(&[\"handler\", \"ls\", \"--json\"]))[\"last_outcome\"] == json!(\"ok\"));",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      12,
+                      "normal"
+                    ],
+                    [
+                      12,
+                      13,
+                      "delimiter"
+                    ],
+                    [
+                      13,
+                      35,
+                      "string"
+                    ],
+                    [
+                      35,
+                      36,
+                      "normal"
+                    ],
+                    [
+                      37,
+                      38,
+                      "delimiter"
+                    ],
+                    [
+                      38,
+                      39,
+                      "delimiter"
+                    ],
+                    [
+                      40,
+                      47,
+                      "normal"
+                    ],
+                    [
+                      47,
+                      48,
+                      "delimiter"
+                    ],
+                    [
+                      48,
+                      49,
+                      "keyword"
+                    ],
+                    [
+                      49,
+                      50,
+                      "normal"
+                    ],
+                    [
+                      50,
+                      51,
+                      "normal"
+                    ],
+                    [
+                      51,
+                      55,
+                      "normal"
+                    ],
+                    [
+                      55,
+                      56,
+                      "delimiter"
+                    ],
+                    [
+                      56,
+                      57,
+                      "keyword"
+                    ],
+                    [
+                      57,
+                      58,
+                      "delimiter"
+                    ],
+                    [
+                      58,
+                      67,
+                      "string"
+                    ],
+                    [
+                      67,
+                      68,
+                      "normal"
+                    ],
+                    [
+                      69,
+                      73,
+                      "string"
+                    ],
+                    [
+                      73,
+                      74,
+                      "normal"
+                    ],
+                    [
+                      75,
+                      83,
+                      "string"
+                    ],
+                    [
+                      83,
+                      84,
+                      "delimiter"
+                    ],
+                    [
+                      84,
+                      85,
+                      "delimiter"
+                    ],
+                    [
+                      85,
+                      86,
+                      "delimiter"
+                    ],
+                    [
+                      86,
+                      87,
+                      "delimiter"
+                    ],
+                    [
+                      87,
+                      101,
+                      "string"
+                    ],
+                    [
+                      101,
+                      102,
+                      "delimiter"
+                    ],
+                    [
+                      103,
+                      105,
+                      "normal"
+                    ],
+                    [
+                      106,
+                      110,
+                      "normal"
+                    ],
+                    [
+                      110,
+                      111,
+                      "normal"
+                    ],
+                    [
+                      111,
+                      112,
+                      "delimiter"
+                    ],
+                    [
+                      112,
+                      116,
+                      "string"
+                    ],
+                    [
+                      116,
+                      117,
+                      "delimiter"
+                    ],
+                    [
+                      117,
+                      118,
+                      "delimiter"
+                    ],
+                    [
+                      118,
+                      119,
+                      "normal"
+                    ]
+                  ]
+                },
+                {
+                  "l": 227,
+                  "r": 232,
+                  "lt": "    let ls = t.json(&[\"handler\", \"ls\", \"--json\"]);",
+                  "rt": "    let ls = t.json(&[\"handler\", \"ls\", \"--json\"]);",
+                  "lc": null,
+                  "rc": null
+                },
+                {
+                  "l": 228,
+                  "r": 233,
+                  "lt": "    has(&ls, &[(\"v\", \"number\"), (\"daemon\", \"object\"), (\"handlers\", \"list\")], \"handler ls\");",
+                  "rt": "    has(&ls, &[(\"v\", \"number\"), (\"daemon\", \"object\"), (\"handlers\", \"list\")], \"handler ls\");",
+                  "lc": null,
+                  "rc": null
+                },
+                {
+                  "l": 229,
+                  "r": 234,
+                  "lt": "    let more = ls[\"handlers\"].as_array().unwrap().iter().find(|h| h[\"name\"] == json!(\"more\")).unwrap();",
+                  "rt": "    let more = more_of(&ls);",
+                  "lc": [
+                    [
+                      17,
+                      18,
+                      "delimiter"
+                    ],
+                    [
+                      18,
+                      28,
+                      "string"
+                    ],
+                    [
+                      28,
+                      29,
+                      "delimiter"
+                    ],
+                    [
+                      29,
+                      30,
+                      "normal"
+                    ],
+                    [
+                      30,
+                      38,
+                      "normal"
+                    ],
+                    [
+                      38,
+                      39,
+                      "delimiter"
+                    ],
+                    [
+                      39,
+                      40,
+                      "delimiter"
+                    ],
+                    [
+                      40,
+                      41,
+                      "normal"
+                    ],
+                    [
+                      41,
+                      47,
+                      "normal"
+                    ],
+                    [
+                      47,
+                      48,
+                      "delimiter"
+                    ],
+                    [
+                      48,
+                      49,
+                      "delimiter"
+                    ],
+                    [
+                      49,
+                      50,
+                      "normal"
+                    ],
+                    [
+                      50,
+                      54,
+                      "normal"
+                    ],
+                    [
+                      54,
+                      55,
+                      "delimiter"
+                    ],
+                    [
+                      55,
+                      56,
+                      "delimiter"
+                    ],
+                    [
+                      56,
+                      57,
+                      "normal"
+                    ],
+                    [
+                      57,
+                      61,
+                      "normal"
+                    ],
+                    [
+                      61,
+                      62,
+                      "delimiter"
+                    ],
+                    [
+                      62,
+                      63,
+                      "delimiter"
+                    ],
+                    [
+                      63,
+                      64,
+                      "normal"
+                    ],
+                    [
+                      64,
+                      65,
+                      "delimiter"
+                    ],
+                    [
+                      66,
+                      67,
+                      "normal"
+                    ],
+                    [
+                      67,
+                      68,
+                      "delimiter"
+                    ],
+                    [
+                      68,
+                      74,
+                      "string"
+                    ],
+                    [
+                      74,
+                      75,
+                      "delimiter"
+                    ],
+                    [
+                      76,
+                      78,
+                      "normal"
+                    ],
+                    [
+                      79,
+                      83,
+                      "normal"
+                    ],
+                    [
+                      83,
+                      84,
+                      "normal"
+                    ],
+                    [
+                      84,
+                      85,
+                      "delimiter"
+                    ],
+                    [
+                      85,
+                      91,
+                      "string"
+                    ],
+                    [
+                      91,
+                      92,
+                      "delimiter"
+                    ],
+                    [
+                      92,
+                      93,
+                      "delimiter"
+                    ],
+                    [
+                      93,
+                      94,
+                      "normal"
+                    ],
+                    [
+                      94,
+                      100,
+                      "normal"
+                    ],
+                    [
+                      100,
+                      101,
+                      "delimiter"
+                    ],
+                    [
+                      101,
+                      102,
+                      "delimiter"
+                    ]
+                  ],
+                  "rc": [
+                    [
+                      15,
+                      22,
+                      "normal"
+                    ],
+                    [
+                      22,
+                      23,
+                      "delimiter"
+                    ],
+                    [
+                      23,
+                      24,
+                      "keyword"
+                    ],
+                    [
+                      26,
+                      27,
+                      "delimiter"
+                    ]
+                  ]
+                },
+                {
+                  "l": 230,
+                  "r": 235,
+                  "lt": "    has(more, &[(\"name\", \"string\"), (\"on\", \"list\"), (\"cmd\", \"list\"), (\"paused\", \"bool\"), (\"state\", \"string\"), (\"cursor\", \"number\"), (\"pending\", \"number\"), (\"attempts\", \"number\"), (\"last_run\", \"string\"), (\"last_outcome\", \"string\"), (\"last_error\", \"string\")], \"a handler\");",
+                  "rt": "    has(&more, &[(\"name\", \"string\"), (\"on\", \"list\"), (\"cmd\", \"list\"), (\"paused\", \"bool\"), (\"state\", \"string\"), (\"cursor\", \"number\"), (\"pending\", \"number\"), (\"attempts\", \"number\"), (\"last_run\", \"string\"), (\"last_outcome\", \"string\"), (\"last_error\", \"string\")], \"a handler\");",
+                  "lc": [],
+                  "rc": [
+                    [
+                      8,
+                      9,
+                      "keyword"
+                    ]
+                  ]
+                }
+              ],
+              "max_rows": 16,
+              "asks": false
+            }
+          ],
+          "title": "the second race, fixed in the test",
+          "tone": "fg",
+          "count": false,
+          "summary": "contract.rs",
+          "folded": true
+        }
+      ],
+      "title": "CODE",
+      "tone": "fg",
+      "count": false
+    },
+    {
+      "type": "rule",
+      "id": "end"
+    },
+    {
+      "type": "text",
+      "id": "sources",
+      "text": "No notes were kept while it was made: told from the message and the diff.",
+      "style": "dim"
+    }
+  ]
+}

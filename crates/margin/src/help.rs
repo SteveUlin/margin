@@ -23,6 +23,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("lifecycle", include_str!("../../../skill/topics/lifecycle.md")),
     ("toasts", include_str!("../../../skill/topics/toasts.md")),
     ("diffs", include_str!("../../../skill/topics/diffs.md")),
+    ("walks", include_str!("../../../skill/topics/walks.md")),
     ("graphs", include_str!("../../../skill/topics/graphs.md")),
     ("diagrams", include_str!("../../../skill/topics/diagrams.md")),
     ("kinds", include_str!("../../../skill/topics/kinds.md")),

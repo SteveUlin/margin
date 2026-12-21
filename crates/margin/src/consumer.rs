@@ -364,6 +364,8 @@ mod tests {
         "highlight",
         "pin",
         "watch",
+        "walk",
+        "trail",
         "kinds",
         "kinds/builtin",
     ];

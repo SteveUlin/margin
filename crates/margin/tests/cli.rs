@@ -127,6 +127,10 @@ fn every_command_honors_home_and_project_on_either_side() {
         ("ask", s(&["a", "q2", "Again?", "x", "y"]), "", true),
         ("claude propose", s(&["a", "t1", "tick", "done"]), "", true),
         ("diff", s(&["a", "d1", "--old", "/nonexistent-a", "--new", "/nonexistent-b"]), "", false),
+        ("trail", s(&["add", "tr", "open", "a doubt"]), "", true),
+        ("trail", s(&["show", "tr"]), "", true),
+        ("trail", s(&["ls"]), "", true),
+        ("walk", s(&["w"]), "{}", false),
         ("show", s(&["a"]), "", true),
         ("ls", s(&[]), "", true),
         ("gc", s(&[]), "", true),
@@ -2275,4 +2279,75 @@ fn a_line_the_session_wrote_says_which_step_it_was_for() {
     let said = run(&["why", "q.rs:1"], "");
     assert!(said.contains("written for  plan.t1 “Drop duplicates”") && said.contains("rests on     nothing recorded"), "{said}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A walk from notes to board, in a git repository: the draft holds the facts and the notes, the
+/// board tells the beats in order with the code cut to the lines named, and what a story claims
+/// without a source is refused or drawn as rebuilt. The code needs difft; without it (outside the
+/// dev shell) the walk is written without the hunk.
+#[test]
+fn a_walk_is_drafted_from_a_trail_and_written_from_a_story() {
+    let has = |bin: &str| Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has("git") {
+        eprintln!("skipped: no git");
+        return;
+    }
+    let (repo, home) = (temp("walk-repo"), temp("walk-home"));
+    let git = |args: &[&str]| {
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+        let o = Command::new("git").current_dir(&repo).env("HOME", &repo).args(id).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let run = |argv: &[&str], stdin: &str| plain(&repo, &home, argv, stdin);
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("a.py"), "import os\n\ndef up():\n    return 1\n").unwrap();
+    git(&["add", "a.py"]);
+    git(&["commit", "-qm", "start"]);
+    std::fs::write(repo.join("a.py"), "import os\n\ndef up():\n    wait()\n    return 2\n").unwrap();
+    git(&["commit", "-qam", "up() waits\n\nA fixed sleep was tried\nand still failed."]);
+
+    let (ok, out, err) = run(&["trail", "add", "fix", "rejected", "probe the lock", "--known", "argued"], "");
+    assert!(ok && out == "fix 1 rejected\n", "{out}{err}");
+    assert!(run(&["trail", "add", "fix", "proof", "0 of 200", "--known", "ran", "--cmd", "run-200"], "").0);
+
+    let (ok, out, err) = run(&["walk", "--draft", "HEAD", "--trail", "fix"], "");
+    assert!(ok, "{err}");
+    let mut story: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (&story["title"], &story["beats"][0]["from"], &story["beats"][0]["known"]),
+        (&"up() waits".into(), &serde_json::json!([1]), &"argued".into())
+    );
+    assert_eq!((&story["code"][0]["file"], &story["code"][0]["lines"]), (&"a.py".into(), &"4-5".into()));
+    let (ok, _, err) = run(&["walk", "w"], &out);
+    assert!(!ok && err.contains("still holds a TODO"), "{err}");
+
+    story["gist"] = "It returned early. It waits.".into();
+    story["code"][0]["say"] = "it waits first".into();
+    story["beats"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"beat": "tried", "title": "sleep", "text": "Still failed.", "quote": "A fixed sleep was tried and still failed"}));
+    story["beats"].as_array_mut().unwrap().push(serde_json::json!({"beat": "surprise", "text": "Nobody noted this."}));
+    if !has("difft") {
+        story["code"] = serde_json::json!([]);
+    }
+    let (ok, _, err) = run(&["walk", "w"], &story.to_string());
+    assert!(ok, "{err}");
+    let (ok, out, err) = run(&["render", "w", "--width", "46"], "");
+    assert!(ok, "{err}");
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("no {s:?} in\n{out}"));
+    assert!(
+        at("a.py +2 −1") < at("TRIED sleep") && at("TRIED sleep") < at("REJECTED") && at("REJECTED") < at("PROOF") && at("PROOF") < at("SURPRISE")
+    );
+    assert!(at("rebuilt") < at("Not told here: what is still uncertain."), "{out}");
+    assert!(!has("difft") || (at("CODE") < at("wait()") && !out.contains("import os")), "{out}");
+
+    let (ok, _, err) = run(&["walk", "w"], &story.to_string());
+    assert!(!ok && err.contains("--replace"), "{err}");
+    assert!(run(&["walk", "w", "--replace"], &story.to_string()).0);
+    story["beats"][0]["from"] = serde_json::json!([7]);
+    let (ok, _, err) = run(&["walk", "w", "--replace"], &story.to_string());
+    assert!(!ok && err.contains("the trail has 2 notes"), "{err}");
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&repo);
 }

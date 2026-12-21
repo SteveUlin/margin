@@ -8,7 +8,7 @@
 
 use crate::{
     app, builtins, checks, claude, components, config, consumer, daemon, data, demo, diffblock, doc, doctor, example, handler, help, host, mdoc,
-    owner, pin, scene, select, source, store, tabs, theme, toast, util, watch, watched, who, zj,
+    owner, pin, scene, select, source, store, tabs, theme, toast, trail, util, walk, watch, watched, who, zj,
 };
 // The adapter's modules this file dispatches to. No core file reaches them: the core asks
 // through `consumer` (its test `no_core_file_names_the_adapter` reads the sources).
@@ -41,6 +41,9 @@ boards: creating and changing are different commands, for a board and inside one
   margin ask <board> <id> <question> [--lines N] [--placeholder P] | --fields '[{…}]'   an answer typed in the pane; a form
   margin doc <board> <id> [--title T] < notes.md         long-form markdown as a section
   margin diff <board> <id> --old A --new B | --rev R [--to R2] <file>   one file's change as a structural diff to approve or reject
+  margin trail add <name> <beat> <text> [--known ran|read|argued] [--cmd C]   note a reason while you work (margin help walks)
+  margin trail show <name> [--json] | ls
+  margin walk <board> [--replace] < story.json   one change explained in reading order: --draft REV prints a story to fill in
   margin graph import <board> <id> --from cargo|dot [--external none|direct|all] [--dev] [--in P] < input   a graph block from real data
   margin toast <board> <text> [--at ID] [--level ok|info|warn|error]   a message that goes away
   margin show <board> [<id>] [--json|--md]    margin ls [--json]    margin gc    margin doctor [--fix]
@@ -165,6 +168,8 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "ask", help: "margin ask <board> <id> <question> <opt>... [--suggest S] [--parent P] [--why W] [--base-rev N]\n  create: a question card; sulin picks with a click, 1-9, or mg:pick/<id>=<opt>. There is no default:\n  --suggest marks your recommendation on the card and nothing is highlighted until they pick.\nmargin ask <board> <id> <question> [--lines N] [--placeholder P] [--parent P] [--why W]\n  no options: sulin types the answer into the card (enter or a click opens the field, enter sends,\n  esc leaves and keeps the draft). --lines N: a box of N rows that takes several lines: there enter starts\n  a line and alt-enter sends. Shift-enter sends too where the terminal is set to send alt-enter's bytes\n  for it (ESC CR; in Ghostty: keybind = shift+enter=text:\\x1b\\r); elsewhere it starts a line.\n  It arrives as the event `answer` with the text, and margin show prints it.\nmargin ask <board> <id> <title> --fields '[{\"key\":\"env\",\"kind\":\"choice\",\"options\":[\"staging\",\"prod\"]},{\"key\":\"note\"}]' [--submit Label]\n  a form, answered in one go: text, area, toggle, slider and choice fields (margin schema question);\n  its `answer` event carries an object of the values by key. Tab and shift-tab move between the\n  fields, enter moves to the next (in an area it starts a line and alt-enter moves on) and sends on\n  the button.\n  An id that exists is refused (change it with margin set); the board must exist (margin new)\n", flags: &["--default", "--suggest", "--parent", "--why", "--applies", "--base-rev", "--lines", "--placeholder", "--fields", "--submit"], max_pos: None },
     Cmd { name: "propose", help: "margin claude propose <board> <id> <verb> [value] [--why W] [--base-rev N]\n  offer a change to one of the person's decisions: tick done|todo|skipped|next, pick <opt>, strike,\n  approve, reject. It shows on the component; their accept applies it as their decision\n", flags: &["--why", "--base-rev"], max_pos: Some(4) },
     Cmd { name: "diff", help: "margin diff <board> <id> --old A --new B [--parent P] [--path LABEL]\nmargin diff <board> <id> --rev R [--to R2] <file> [--parent P]      jj revisions\n  one file's change as a structural diff block the user approves, rejects or asks about;\n  replaces <id> in place if it exists. --path is the label in the header (default: the new\n  file's path). Narrow panes show one column with - and +, panes of 100 cells or more the two\n  files side by side; the focused block wraps its long lines and shows every row.\n    margin diff plan d1 --old before/retry.cc --new src/retry.cc --path src/retry.cc\n    margin diff plan d1 --rev @- src/retry.cc\n  margin runs difftastic for it and does not include it: $MARGIN_DIFFT, else difft on PATH,\n  else the config key difft, else the path a nix build compiled in. margin help diffs\n", flags: &["--old", "--new", "--parent", "--path", "--rev", "--to", "--base-rev"], max_pos: Some(3) },
+    Cmd { name: "trail", help: TRAIL_HELP, flags: &["--known", "--cmd", "--json"], max_pos: Some(4) },
+    Cmd { name: "walk", help: WALK_HELP, flags: &["--draft", "--trail", "--replace", "--json"], max_pos: Some(1) },
     Cmd { name: "show", help: "margin show <board> [--json|--md]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\n  --md    the board as Markdown, for a pull request or a message: sections as headings, todos a\n          checklist, tables as tables, each question with its answer; expired blocks left out\nmargin show <board> <id> [--json|--md]\n  one block as JSON (--md: as Markdown, under the board's title): {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json", "--md"], max_pos: Some(2) },
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
@@ -205,6 +210,30 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "version", help: "margin --version\nmargin version\n  print the crate version and the change this build was made from: margin 0.1.0 (smssknpp 95164da2).\n  The ids are the jj change and commit of the tree it was built from; +changes after them means that\n  tree had edits on top; unknown: the build had no repository to ask\n", flags: &[], max_pos: Some(0) },
     Cmd { name: "skill", help: "margin claude skill\n  print the skill Claude loads, rendered with the configured user_name and this binary's path\n  (margin claude init installs it; margin help <topic> has the reference it points to)\n", flags: &[], max_pos: Some(0) },
 ];
+
+const TRAIL_HELP: &str = "margin trail add <name> <beat> <text> [--known ran|read|argued] [--cmd C] [--json]
+  note a reason while a change is being made: append-only, stamped with the time by margin. beats:
+    before after      what was true, what is true now
+    tried rejected    an attempt dropped; an alternative turned down without building it
+    proof surprise    what was run and what came out; what was not as expected
+    open landed       what is still uncertain; the change is made (later notes count as later)
+  --known ran needs --cmd: what was run. A walk cites the notes by number (margin help walks)
+margin trail show <name> [--json]      the notes, oldest first
+margin trail ls                        the project's trails
+";
+
+const WALK_HELP: &str = "margin walk <board> [--replace] [--json] < story.json
+  one change explained in the order a reader needs: the gist, before, after, what was tried and
+  rejected, the proof, the surprise, what is open, then the code. margin orders the beats, takes the
+  files and the code from jj or git, and checks what each beat cites: a note of the trail, or the
+  change's own message. A reason that cites nothing is drawn as rebuilt. A board that exists is
+  refused without --replace
+margin walk --draft REV [--trail NAME]
+  print a story to fill in: the change's facts, its hunks, and a beat for each note of the trail
+    margin walk --draft 40049 40049 --trail fix > story.json
+    margin walk fix-walk < story.json && margin open fix-walk
+  the story's fields and how to write a short one: margin help walks
+";
 
 const PIN_HELP: &str = "margin pin [--show]
   pin the build this is run from: copy this binary to <home>/bin/margin-<hash> and point the link
@@ -1344,6 +1373,56 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
             let pr = json!({"verb": verb, "value": value, "why": a.get("--why").unwrap_or(""), "at": crate::util::now_rfc3339()});
             patch(&st, art, vec![Op::Set { id: id.into(), field: "proposal".into(), value: pr }], a)?;
+        }
+        "trail" => {
+            let st = store(a);
+            match a.pos(0, "add|show|ls")? {
+                "add" => {
+                    let now = util::rfc3339(st.now.unwrap_or_else(util::epoch_now));
+                    let x = trail::add(&st, a.pos(1, "name")?, a.pos(2, "beat")?, a.pos(3, "text")?, a.get("--known"), a.get("--cmd"), &now)?;
+                    match a.has("--json") {
+                        true => println!("{}", serde_json::to_string(&x).unwrap()),
+                        false => println!("{} {} {}", a.pos(1, "name")?, x.n, x.beat),
+                    }
+                }
+                "show" => {
+                    let v = trail::load(&st, a.pos(1, "name")?)?;
+                    match a.has("--json") {
+                        true => println!("{}", json!({"v": 1, "notes": v})),
+                        false => print!("{}", trail::text(&v)),
+                    }
+                }
+                "ls" => trail::names(&st).iter().for_each(|n| println!("{n}")),
+                x => return Err(format!("trail {x:?}: add, show or ls")),
+            }
+        }
+        "walk" => {
+            let st = store(a);
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            if a.has("--draft") {
+                let rev = a.get("--draft").ok_or("--draft needs a revision")?;
+                let notes = a.get("--trail").map(|n| trail::load(&st, n).map(|v| (n, v))).transpose()?;
+                let v = walk::draft(rev, notes.as_ref().map(|(n, v)| (*n, v.as_slice())), &cwd)?;
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                return Ok(());
+            }
+            let art = a.pos(0, "board")?;
+            // before version control is asked: whether this board may be written is the first thing
+            match (st.exists(art), a.has("--replace")) {
+                (true, false) => return Err(format!("{art} already exists; margin walk {art} --replace writes the walk in its place")),
+                (false, true) => return Err(format!("no board {art:?} to replace: margin walk {art} without --replace makes it")),
+                _ => {}
+            }
+            let story = walk::parse(&stdin())?;
+            let notes = match a.get("--trail").or(story.trail.as_deref()) {
+                Some(n) => trail::load(&st, n)?,
+                None => vec![],
+            };
+            let w = walk::compile(&story, &notes, &cwd)?;
+            eprintln!("{} words", w.words);
+            w.warnings.iter().for_each(|l| eprintln!("{l}"));
+            let mode = if a.has("--replace") { Whole::Replace } else { Whole::Create };
+            apply_cmd(&st, art, &w.doc.to_string(), a, true, mode)?;
         }
         "diff" => {
             let st = store(a);
@@ -3632,11 +3711,13 @@ mod tests {
         "--by",
         "--cap",
         "--claude-dir",
+        "--cmd",
         "--commit",
         "--countdown",
         "--cursor",
         "--days",
         "--default",
+        "--draft",
         "--events",
         "--every",
         "--expect-every",
@@ -3652,6 +3733,7 @@ mod tests {
         "--in",
         "--keep",
         "--kind",
+        "--known",
         "--last",
         "--level",
         "--lines",
@@ -3684,6 +3766,7 @@ mod tests {
         "--timeout",
         "--title",
         "--to",
+        "--trail",
         "--ttl",
         "--unit-dir",
         "--until",
