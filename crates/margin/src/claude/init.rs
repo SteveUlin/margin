@@ -348,11 +348,11 @@ fn next_steps(o: &Opts) -> Vec<String> {
         ));
     }
     v.push("  - restart running Claude Code sessions: hooks and skills load at session start".into());
-    // `margin demo` draws a diff, so it needs difftastic; without it the first pane is a one-liner
+    // `margin demo` draws a diff, best with difftastic; without it the first pane is a one-liner
     let (make, art) = if crate::diffblock::difft_bin().is_ok() {
         (format!("{m} demo"), "plan")
     } else {
-        v.push(format!("  - difftastic (difft) isn't installed: `{m} demo` and `{m} diff` need it; the pane below doesn't"));
+        v.push(format!("  - difftastic (difft) isn't installed: `{m} diff` then compares line by line, not by structure"));
         (format!("{m} new hello && {m} add hello - todo t1 \"my first step\""), "hello")
     };
     let in_zellij = std::env::var("ZELLIJ_SESSION_NAME").map(|s| !s.is_empty()).unwrap_or(false);

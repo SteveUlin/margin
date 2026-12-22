@@ -1,11 +1,14 @@
 //! The diff block. difftastic computes a structural diff (`DFT_UNSTABLE=yes difft --display json`)
 //! and margin draws it: tinted lines, changed tokens in a stronger tint, the language's colors
-//! (highlight.rs), unified when narrow, side by side when wide. The JSON carries no line text, so
+//! (highlight.rs), a small edit written inside its line. The JSON carries no line text, so
 //! `margin diff` reads both files and stores aligned rows in the document: the renderer stays pure
 //! and re-flows the same rows to any pane width. difftastic is a program margin runs, never a
-//! library: `difft_bin` finds it.
+//! library: `difft_bin` finds it, and without it the change is a plain one (`plain`).
+//!
+//! One column at every width (until 2026-12-21 a pane of 100 cells drew the two files side by
+//! side, each cut at 46 cells: half a line twice says less than the line once).
 
-use crate::components::{code_rows, icon, in_full, Ctx, Drawn, TX};
+use crate::components::{code_rows, icon, in_full, rich, wrap_markup, Ctx, Drawn, TX};
 use crate::doc::Block;
 use crate::highlight::{self, Role};
 use serde_json::{json, Value};
@@ -17,7 +20,7 @@ use vellum::layout::Rect;
 use vellum::parts;
 use vellum::pen::Pen;
 use vellum::style::Style;
-use vellum::text::{truncate, width};
+use vellum::text::width;
 
 /// Where difftastic is, first hit wins: `$MARGIN_DIFFT`; `difft` on PATH; the config key `difft`;
 /// the path compiled in by the nix build (`MARGIN_DIFFT_BUILTIN`, set in flake.nix: it survives
@@ -64,9 +67,20 @@ pub fn compute(id: &str, old: &str, new: &str, path: Option<&str>, context: usiz
     Ok(build(id, &v, &lt, &rt, path.unwrap_or(new), context))
 }
 
+/// `compute`, or where difftastic is not installed the same change as `plain` makes it. Why not
+/// fail: a machine without it still has the change to show, and a small edit is found inside its
+/// line when the block is drawn, so what is lost is only the pairing of lines that moved.
+pub fn of_files(id: &str, old: &str, new: &str, path: &str, context: usize) -> Result<Block, String> {
+    if difft_bin().is_ok() {
+        return compute(id, old, new, Some(path), context);
+    }
+    let read = |f: &str| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"));
+    Ok(plain(id, &read(old)?, &read(new)?, path, context))
+}
+
 /// A `diff` block for two texts with no program run: a plain unified diff in the block's `text`
-/// form, `context` unchanged lines around each change. What the demo shows where difftastic is
-/// not installed; it has no structure and no changed-token tint, only the lines.
+/// form, `context` unchanged lines around each change. What `margin diff` and the demo show where
+/// difftastic is not installed.
 pub fn plain(id: &str, old: &str, new: &str, path: &str, context: usize) -> Block {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     // the longest common subsequence of lines, by the table of suffix lengths
@@ -236,21 +250,43 @@ fn rows(b: &Block) -> Vec<Row> {
         .unwrap_or_default()
 }
 
-/// A block with no rows but a `text`: a plain unified diff, read line by line.
+/// A block with no rows but a `text`: a plain unified diff, read line by line. A hunk's header
+/// gives the lines their numbers, and in a run that takes out as many lines as it puts in, each
+/// line is paired with the one in its place, so a small edit can be drawn inside its line.
 fn text_rows(text: &str) -> Vec<Row> {
     let line = |s: &str| Some(s.to_string());
-    text.lines()
-        .filter(|l| !l.starts_with("+++") && !l.starts_with("---") && !l.starts_with("diff ") && !l.starts_with("index "))
-        .map(|l| {
-            let blank = Row { gap: false, l: None, r: None, lt: None, rt: None, lc: None, rc: None };
-            match l.chars().next() {
-                Some('@') => Row { gap: true, ..blank },
-                Some('+') => Row { rt: line(&l[1..]), rc: Some(Vec::new()), ..blank },
-                Some('-') => Row { lt: line(&l[1..]), lc: Some(Vec::new()), ..blank },
-                _ => Row { lt: line(l.get(1..).unwrap_or("")), rt: line(l.get(1..).unwrap_or("")), ..blank },
+    let (mut out, mut gone, mut new): (Vec<Row>, Vec<Row>, Vec<Row>) = (Vec::new(), Vec::new(), Vec::new());
+    fn flush(out: &mut Vec<Row>, gone: &mut Vec<Row>, new: &mut Vec<Row>) {
+        if gone.len() == new.len() {
+            out.extend(gone.drain(..).zip(new.drain(..)).map(|(a, b)| Row { r: b.r, rt: b.rt, rc: b.rc, ..a }));
+        } else {
+            out.append(gone);
+            out.append(new);
+        }
+    }
+    // where the next line stands in the old file and in the new one, once a hunk has said
+    let (mut l, mut r): (Option<u64>, Option<u64>) = (None, None);
+    let step = |n: &mut Option<u64>| std::mem::replace(n, n.map(|n| n + 1));
+    for t in text.lines().filter(|l| !["+++", "---", "diff ", "index "].iter().any(|h| l.starts_with(h))) {
+        let blank = Row { gap: false, l: None, r: None, lt: None, rt: None, lc: None, rc: None };
+        match t.chars().next() {
+            Some('+') => new.push(Row { r: step(&mut r), rt: line(&t[1..]), rc: Some(Vec::new()), ..blank }),
+            Some('-') => gone.push(Row { l: step(&mut l), lt: line(&t[1..]), lc: Some(Vec::new()), ..blank }),
+            c => {
+                flush(&mut out, &mut gone, &mut new);
+                if c == Some('@') {
+                    let at = |sign: char| t.split(sign).nth(1).and_then(|s| s.split([',', ' ']).next()).and_then(|n| n.parse().ok());
+                    (l, r) = (at('-'), at('+'));
+                    out.push(Row { gap: true, ..blank });
+                } else {
+                    let same = t.get(1..).unwrap_or("");
+                    out.push(Row { l: step(&mut l), r: step(&mut r), lt: line(same), rt: line(same), ..blank });
+                }
             }
-        })
-        .collect()
+        }
+    }
+    flush(&mut out, &mut gone, &mut new);
+    out
 }
 
 /// A diff's lines as a plain unified diff, without line numbers: what its Markdown says.
@@ -347,23 +383,93 @@ fn cells(src: &str, roles: Option<&[Role]>, changed: &[Span], ground: Rgb, hl: R
     out
 }
 
-/// Cells in rows of `maxw`: wrapped between tokens when `full` (the block has the focus), else one
-/// row cut with `…`.
-fn fit(mut cells: Vec<Cell>, maxw: usize, full: bool, ground: Rgb, cx: &Ctx) -> Vec<Vec<Cell>> {
+/// The least room a continuation row keeps for code when it hangs under the line's indentation.
+const HANG_ROOM: usize = 12;
+
+/// Cells in rows of `maxw`, wrapped between tokens. A continuation row starts with blanks on the
+/// line's ground, two cells past the line's own indentation, so it reads as the rest of the line
+/// above and not as a new line; where that would leave it under `HANG_ROOM` cells of code it
+/// starts at the text column. No row starts with a closing mark, or ends in `(` or `.`, where a
+/// break one token earlier avoids it.
+fn fit(cells: Vec<Cell>, maxw: usize, ground: Rgb) -> Vec<Vec<Cell>> {
     let maxw = maxw.max(1);
     if cells.len() <= maxw {
         return vec![cells];
     }
-    if full {
-        // between tokens, as a code block wraps (`code_rows`): the rows partition the cells, so
-        // each keeps its tint and ink
-        let chars: Vec<char> = cells.iter().map(|c| c.0).collect();
-        let mut rest = cells.into_iter();
-        return code_rows(&chars, maxw).into_iter().map(|n| rest.by_ref().take(n).collect()).collect();
+    // between tokens, as a code block wraps (`code_rows`): the rows partition the cells, so
+    // each keeps its tint and ink
+    let chars: Vec<char> = cells.iter().map(|c| c.0).collect();
+    let indent = chars.iter().take_while(|c| c.is_whitespace()).count();
+    let hang = if maxw >= indent + 2 + HANG_ROOM { indent + 2 } else { 0 };
+    let (mut rows, mut at) = (Vec::new(), 0);
+    while at < chars.len() {
+        let lead = if at == 0 { 0 } else { hang };
+        let room = maxw - lead;
+        let take = |max: usize| code_rows(&chars[at..], max).first().copied().unwrap_or(0).max(1);
+        // a break that parts a mark from what it belongs to moves back a token, unless that
+        // costs more than half the row: the next row would start with a closing mark or a `(`
+        // that touches the text before it, this row would end in `(`, `.` or a quote that
+        // opens, or all that is left for the next row is a mark or two (a lone `{`)
+        let orphan = |n: usize| {
+            let (Some(&next), prev) = (chars.get(at + n), chars[at + n - 1]) else { return false };
+            let left = chars[at + n..].iter().filter(|c| !c.is_whitespace()).count();
+            let opens = "`\"'".contains(prev) && (n < 2 || chars[at + n - 2].is_whitespace() || "([{,=".contains(chars[at + n - 2]));
+            left <= 2 || "(.|".contains(prev) || opens || (!prev.is_whitespace() && ")]},;(!`\"'".contains(next))
+        };
+        let n = (room / 2 + 1..=room).rev().map(take).find(|&n| !orphan(n)).filter(|&n| n > room / 2).unwrap_or_else(|| take(room));
+        let mut row = vec![(' ', Style::fg(ground).on(ground)); lead];
+        row.extend_from_slice(&cells[at..at + n]);
+        rows.push(row);
+        at += n;
     }
-    cells.truncate(maxw - 1);
-    cells.push(('…', Style::fg(cx.p.grey1).on(ground)));
-    vec![cells]
+    rows
+}
+
+/// A path in `room` cells: cut from the left with a leading `…`, at a `/` where there is one, so
+/// the file's name stays (`…/src/daemon.rs`).
+fn tail(path: &str, room: usize) -> String {
+    if width(path) <= room {
+        return path.to_string();
+    }
+    if room == 0 {
+        return String::new();
+    }
+    // the longest end of the path that fits beside the `…`
+    let start = path.char_indices().map(|(i, _)| i).find(|&i| width(&path[i..]) < room).unwrap_or(path.len());
+    let end = &path[start..];
+    let end = end.find('/').filter(|&k| k + 1 < end.len()).map_or(end, |k| &end[k..]);
+    format!("…{end}")
+}
+
+/// The most characters an edit may take out and still be written inside its line (`one_edit`).
+const EDIT_OUT: usize = 24;
+
+/// A changed line whose old and new text differ in one place: the byte ranges that went (in
+/// `old`) and came (in `new`). None when the line was rewritten: more than half of it is new or
+/// gone, or what went is longer than `EDIT_OUT`. The place is widened to whole words, so `min`
+/// made `max` reads as one word for another and never as letters.
+fn one_edit(old: &str, new: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    // a cut at `i` in `s` stands between words
+    let clean = |s: &[char], i: usize| i == 0 || !(word(s.get(i - 1)) && word(s.get(i)));
+    let mut head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    while head > 0 && !(clean(&a, head) && clean(&b, head)) {
+        head -= 1;
+    }
+    let most = a.len().min(b.len()) - head;
+    let mut end = a.iter().rev().zip(b.iter().rev()).take(most).take_while(|(x, y)| x == y).count();
+    while end > 0 && !(clean(&a, a.len() - end) && clean(&b, b.len() - end)) {
+        end -= 1;
+    }
+    let ink = |s: &[char]| s.iter().filter(|c| !c.is_whitespace()).count();
+    let same = ink(&a[..head]) + ink(&a[a.len() - end..]);
+    let out = &a[head..a.len() - end];
+    if same * 2 < ink(&a).max(ink(&b)) || same == 0 || out.len() > EDIT_OUT {
+        return None;
+    }
+    let byte = |s: &[char], i: usize| s[..i].iter().map(|c| c.len_utf8()).sum::<usize>();
+    Some((byte(&a, head)..byte(&a, a.len() - end), byte(&b, head)..byte(&b, b.len() - end)))
 }
 
 /// Cells in a row from (x, y), each on its own ground (the line's tint, or a changed run's).
@@ -374,28 +480,29 @@ fn put_cells(pen: &mut Pen, x: u16, y: u16, cells: &[Cell]) {
     }
 }
 
-/// The most rows a focused diff shows (unfocused: `max_rows`, default 16).
+/// The rows a diff shows (`max_rows` changes it), and the most it shows with the focus. It was
+/// 16 while a long line was cut to one row; lines now wrap, and a change of one function (9
+/// changed lines, 8 around them) takes about 20 rows at 46 cells. 40 holds that whole and still
+/// ends a long one within a screen.
+const ROWS: usize = 40;
 const FULL_ROWS: usize = 400;
 
-pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
+/// One line of the change as it is read.
+struct Line {
+    /// `-` went, `+` came, `~` edited in place, a blank for a line nobody touched, `╌` left out.
+    sign: char,
+    no: Option<u64>,
+    ground: Rgb,
+    rows: Vec<Vec<Cell>>,
+}
+
+/// The change as lines of `maxw` cells, in the order they are read. A line changed in one place
+/// is drawn once, what went struck through beside what came (`one_edit`): the eye finds the edit
+/// without comparing two lines. Any other run of changed lines reads as it was, then as it is.
+/// Nothing is cut: a line longer than the pane wraps, and the indentation that every line has is
+/// left off.
+fn lines(cx: &Ctx, b: &Block, rs: &[Row], rest: Rgb, maxw: usize) -> Vec<Line> {
     let p = cx.p;
-    let g0 = p.bg0;
-    let mut rs = rows(b);
-    if rs.is_empty() && !b.s("text").is_empty() {
-        rs = text_rows(b.s("text"));
-    }
-    // bare: the change alone, inside a trail. One column of lines, whole, in the words' place
-    let bare = b.flag("bare");
-    let side = w >= 100 && !bare;
-    // focused, the block is read: long lines wrap and every row shows
-    let full = in_full(cx, b) || bare;
-    let max_rows = if full { FULL_ROWS } else { b.num("max_rows").unwrap_or(16.0).max(1.0) as usize };
-    let x0 = ind;
-    let cw = w.saturating_sub(x0 + 1);
-    let half = cw.saturating_sub(1) / 2;
-    // lines nobody changed, all of them: a piece of code, on the ground code has
-    let excerpt = bare && rs.iter().all(|r| r.lc.is_none() && r.rc.is_none());
-    let rest = if excerpt { p.bg1 } else { g0 };
     // each side's kept lines in the language's colors: the lines joined, parsed once (cached),
     // then read back by row. The label is difftastic's language name, else the path.
     let colors = |pick: fn(&Row) -> Option<&String>| -> Vec<Option<Vec<Role>>> {
@@ -413,153 +520,175 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             .collect()
     };
     let (lcol, rcol) = (colors(|r| r.lt.as_ref()), colors(|r| r.rt.as_ref()));
-    // one side of one row, as drawn rows of cells: (ground, number color, wrapped cells)
-    let one = |text: &Option<String>, roles: &Option<Vec<Role>>, ch: &Option<Vec<Span>>, minus: bool, maxw: usize| -> (Rgb, Rgb, Vec<Vec<Cell>>) {
-        let (ground, hl, nc) = match (ch.is_some(), minus) {
-            (false, _) => (rest, rest, p.grey0),
-            (true, true) => (p.bg_red, p.hl_red, p.red),
-            (true, false) => (p.bg_green, p.hl_green, p.green),
-        };
-        let c = cells(text.as_deref().unwrap_or(""), roles.as_deref(), ch.as_deref().unwrap_or(&[]), ground, hl, cx);
-        (ground, nc, fit(c, maxw, full, ground, cx))
+    // the indentation every line has, in cells (a tab is four, as `cells` draws it)
+    let lead = |s: &String| s.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+    let shared = rs.iter().flat_map(|r| [&r.lt, &r.rt]).flatten().filter(|s| !s.trim().is_empty()).map(lead).min().unwrap_or(0);
+    let line = |sign: char, no: Option<u64>, ground: Rgb, mut c: Vec<Cell>| {
+        c.drain(..shared.min(c.len()));
+        Line { sign, no, ground, rows: fit(c, maxw, ground) }
     };
-    // lay out the visual lines first
-    enum Line {
-        Gap,
-        /// sign, line number (the first row of a wrapped line only), ground, number color, cells
-        Uni(char, Option<u64>, Rgb, Rgb, Vec<Cell>),
-        /// per side: line number, ground, number color, cells
-        Side([(Option<u64>, Rgb, Rgb, Vec<Cell>); 2]),
-    }
-    let mut lines: Vec<Line> = Vec::new();
-    // stacked: one side of a row as its drawn lines, the sign and the number on the first only
-    let gutter = if bare { 2 } else { 6 };
-    let uni_w = cw.saturating_sub(gutter) as usize;
-    let uni = |lines: &mut Vec<Line>, sign: char, no: Option<u64>, (ground, nc, rows): (Rgb, Rgb, Vec<Vec<Cell>>)| {
-        for (k, c) in rows.into_iter().enumerate() {
-            lines.push(Line::Uni(if k == 0 { sign } else { ' ' }, no.filter(|_| k == 0), ground, nc, c));
-        }
+    let whole = |text: &Option<String>, roles: &Option<Vec<Role>>, spans: &[Span], ground: Rgb, hl: Rgb| {
+        cells(text.as_deref().unwrap_or(""), roles.as_deref(), spans, ground, hl, cx)
     };
-    // stacked, a run of changed rows reads removed then added, as a unified diff does. The rows
-    // are in difftastic's alignment, where an inserted line can stand above the changed line it
-    // belongs with (`5 +`, then `5 -` and `6 +`: seen in a shot, 2026-12-17), so a row that is
-    // only an addition waits here until the run's next removal is drawn, or the run ends.
-    let mut held: Vec<usize> = Vec::new();
-    let flush = |lines: &mut Vec<Line>, held: &mut Vec<usize>| {
-        for j in held.drain(..) {
-            uni(lines, '+', rs[j].r, one(&rs[j].rt, &rcol[j], &rs[j].rc, false, uni_w));
-        }
-    };
+    let mut out: Vec<Line> = Vec::new();
+    // the lines of the current run that went and that came, until something else ends the run
+    let (mut went, mut came): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
     for (i, r) in rs.iter().enumerate() {
+        let touched = r.lc.is_some() || r.rc.is_some();
+        let both = r.lt.as_ref().zip(r.rt.as_ref());
+        let edit = both.filter(|_| touched).and_then(|(l, t)| one_edit(l, t));
+        if r.gap || !touched || edit.is_some() {
+            out.append(&mut went);
+            out.append(&mut came);
+        }
         if r.gap {
-            flush(&mut lines, &mut held);
-            lines.push(Line::Gap);
-        } else if side {
-            let (lg, ln, lrows) = one(&r.lt, &lcol[i], &r.lc, true, half.saturating_sub(4) as usize);
-            let (rg, rn, rrows) = one(&r.rt, &rcol[i], &r.rc, false, half.saturating_sub(4) as usize);
-            for k in 0..lrows.len().max(rrows.len()) {
-                let no = |n: Option<u64>| n.filter(|_| k == 0);
-                lines.push(Line::Side([
-                    (no(r.l), lg, ln, lrows.get(k).cloned().unwrap_or_default()),
-                    (no(r.r), rg, rn, rrows.get(k).cloned().unwrap_or_default()),
-                ]));
+            out.push(Line { sign: '╌', no: None, ground: p.bg0, rows: vec![vec![]] });
+        } else if let Some((gone, new)) = edit {
+            let mut a = whole(&r.lt, &lcol[i], &[(gone.start, gone.end, None)], rest, p.hl_red);
+            let c = whole(&r.rt, &rcol[i], &[(new.start, new.end, None)], rest, p.hl_green);
+            // both texts are the same up to the edit, so its first cell is the same in both
+            let (l, t) = both.unwrap();
+            let cell = |s: &str, at: usize| s[..at].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+            let (from, to) = (cell(l, gone.start), cell(l, gone.end));
+            let mut merged: Vec<Cell> = c[..from].to_vec();
+            merged.extend(a.drain(from..to).map(|(ch, st)| (ch, st.strike())));
+            // a cell between what went and what came, where no blank stands there already
+            let split = |s: &str| !s.is_empty() && !s.starts_with(char::is_whitespace) && !s.ends_with(char::is_whitespace);
+            if split(&l[gone]) && split(&t[new]) {
+                merged.push((' ', Style::fg(rest).on(rest)));
             }
+            merged.extend_from_slice(&c[from..]);
+            out.push(line('~', r.r, rest, merged));
+        } else if !touched {
+            out.push(line(
+                ' ',
+                r.r.or(r.l),
+                rest,
+                whole(if r.rt.is_some() { &r.rt } else { &r.lt }, if r.rt.is_some() { &rcol[i] } else { &lcol[i] }, &[], rest, rest),
+            ));
         } else {
-            match (r.lc.is_some(), r.rc.is_some()) {
-                (false, true) => held.push(i),
-                (false, false) => {
-                    flush(&mut lines, &mut held);
-                    uni(&mut lines, ' ', r.r, one(&r.rt, &rcol[i], &None, false, uni_w));
-                }
-                (true, rch) => {
-                    uni(&mut lines, '-', r.l, one(&r.lt, &lcol[i], &r.lc, true, uni_w));
-                    flush(&mut lines, &mut held);
-                    if rch {
-                        uni(&mut lines, '+', r.r, one(&r.rt, &rcol[i], &r.rc, false, uni_w));
-                    }
-                }
+            // the strong tint marks the tokens that differ from the line's other side. A line
+            // with no other side is new or gone whole: its own tint says all of it
+            let against = |spans: &Option<Vec<Span>>| if both.is_some() { spans.clone().unwrap_or_default() } else { vec![] };
+            if r.lt.is_some() {
+                went.push(line('-', r.l, p.bg_red, whole(&r.lt, &lcol[i], &against(&r.lc), p.bg_red, p.hl_red)));
+            }
+            if r.rt.is_some() {
+                came.push(line('+', r.r, p.bg_green, whole(&r.rt, &rcol[i], &against(&r.rc), p.bg_green, p.hl_green)));
             }
         }
     }
-    flush(&mut lines, &mut held);
-    if bare {
-        // a mark for left-out lines stands between two pieces, not at an end
-        let gap = |l: &Line| !matches!(l, Line::Uni(..));
-        while lines.last().is_some_and(gap) {
-            lines.pop();
+    out.append(&mut went);
+    out.append(&mut came);
+    // a mark for left-out lines stands between two pieces, and a blank line nobody touched is
+    // there to part two pieces: neither says anything at an end
+    let idle = |l: &Line| l.sign == '╌' || l.sign == ' ' && l.rows.iter().flatten().all(|c| c.0 == ' ');
+    while out.last().is_some_and(idle) {
+        out.pop();
+    }
+    out.drain(..out.iter().take_while(|l| idle(l)).count());
+    out
+}
+
+/// Draw `ls` from row `y`, its text `gut` cells in: the number (`numw` cells, 0 for none), the
+/// sign, the line. Returns the row under it.
+fn put_lines(pen: &mut Pen, ls: &[Line], (x0, mut y, cw): (u16, u16, u16), numw: usize, p: &Palette) -> u16 {
+    let sign_x = x0 + if numw > 0 { numw as u16 + 1 } else { 0 };
+    for l in ls {
+        if l.sign == '╌' {
+            pen.put(x0, y, &"╌".repeat(cw as usize), Style::fg(p.bg3));
+            y += 1;
+            continue;
         }
-        lines.drain(..lines.iter().take_while(|l| gap(l)).count());
-        let mut g = Grid::new(w, (lines.len() as u16).max(1));
-        let a = g.area();
-        let mut pen = Pen::new(&mut g, a, g0, a);
-        for (y, ln) in lines.iter().enumerate() {
-            match ln {
-                Line::Uni(k, _, ground, nc, c) => {
-                    let mut row = pen.on(*ground);
-                    row.fill(Rect::new(x0, y as u16, cw, 1));
-                    row.put(x0, y as u16, &k.to_string(), Style::fg(*nc).bold());
-                    put_cells(&mut row, x0 + gutter, y as u16, c);
+        let ink = match l.sign {
+            '-' => p.red,
+            '+' => p.green,
+            '~' => p.yellow,
+            _ => p.grey0,
+        };
+        for (k, c) in l.rows.iter().enumerate() {
+            let mut row = pen.on(l.ground);
+            row.fill(Rect::new(x0, y, cw, 1));
+            if k == 0 {
+                if let Some(n) = l.no.filter(|_| numw > 0) {
+                    row.put(x0, y, &format!("{n:>numw$}"), Style::fg(p.grey1));
                 }
-                _ => _ = pen.put(x0, y as u16, &"╌".repeat(cw as usize), Style::fg(p.bg3)),
+                row.put(sign_x, y, &l.sign.to_string(), Style::fg(ink).bold());
             }
+            put_cells(&mut row, sign_x + 2, y, c);
+            y += 1;
         }
+    }
+    y
+}
+
+/// Under this the line numbers go: the pane gives its cells to the code.
+const NUMBERS_W: u16 = 40;
+
+pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
+    let p = cx.p;
+    let g0 = p.bg0;
+    let mut rs = rows(b);
+    if rs.is_empty() && !b.s("text").is_empty() {
+        rs = text_rows(b.s("text"));
+    }
+    // bare: the change alone, inside a trail. One column of lines in the words' place
+    let bare = b.flag("bare");
+    let x0 = ind;
+    let cw = w.saturating_sub(x0 + 1);
+    // lines nobody changed, all of them: a piece of code, on the ground code has
+    let excerpt = bare && rs.iter().all(|r| r.lc.is_none() && r.rc.is_none());
+    let rest = if excerpt { p.bg1 } else { g0 };
+    let numw = if bare || w < NUMBERS_W { 0 } else { rs.iter().flat_map(|r| [r.l, r.r]).flatten().max().map_or(0, |n| n.to_string().len()) };
+    let gut = if numw > 0 { numw as u16 + 3 } else { 2 };
+    let mut ls = lines(cx, b, &rs, rest, cw.saturating_sub(gut) as usize);
+    let tall = |ls: &[Line]| ls.iter().map(|l| l.rows.len()).sum::<usize>();
+    if bare {
+        let mut g = Grid::new(w, (tall(&ls) as u16).max(1));
+        let a = g.area();
+        put_lines(&mut Pen::new(&mut g, a, g0, a), &ls, (x0, 0, cw), numw, p);
         return Drawn { grid: Some(g), ..Default::default() };
     }
-    let empty = lines.is_empty();
-    let hidden = lines.len().saturating_sub(max_rows);
-    lines.truncate(max_rows);
+    let empty = ls.is_empty();
+    // the cap cuts between lines, never inside one, and counts the lines it left out
+    let max_rows = if in_full(cx, b) { FULL_ROWS } else { b.num("max_rows").unwrap_or(ROWS as f64).max(1.0) as usize };
+    let mut keep = ls.len();
+    while keep > 1 && tall(&ls[..keep]) > max_rows {
+        keep -= 1;
+    }
+    let hidden = ls[keep..].iter().filter(|l| l.sign != '╌').count();
+    ls.truncate(keep);
     let verdict = cx.state.decisions.get(&b.id).filter(|d| d.kind == "verdict").and_then(|d| d.value.as_str().map(String::from));
     // a verdict given on other content does not stand; one line under the buttons says there was one
     let earlier =
         cx.state.decisions.get(&crate::store::earlier_key(&b.id)).and_then(|d| d.value.as_str().map(String::from)).filter(|_| verdict.is_none());
     // shown to be read: no buttons, until a verdict is given anyway (the keys still give one)
     let read = !asks(b) && verdict.is_none();
-    let h = 1 + lines.len() as u16 + (hidden > 0 || empty) as u16 + !read as u16 + earlier.is_some() as u16;
+    // what the change is for, in the text's own ink between the file and the code: the lines say
+    // what changed, and this says why
+    let why = if b.s("why").trim().is_empty() { vec![] } else { wrap_markup(b.s("why"), w.saturating_sub(ind + TX + 1).max(1) as usize) };
+    let h = 1 + (why.len() + tall(&ls)) as u16 + (hidden > 0 || empty) as u16 + !read as u16 + earlier.is_some() as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
-    // header: icon, path, +a -d, language
+    // header: icon, path, +a -d
     pen.put(ind, 0, icon::DIFF, Style::fg(p.blue));
-    let lang = b.s("language");
-    let stat = format!("+{} -{}", b.num("adds").unwrap_or(0.0), b.num("dels").unwrap_or(0.0));
-    let room = w.saturating_sub(ind + TX + 2 + width(&stat) as u16 + width(lang) as u16 + 4) as usize;
-    let mut x = pen.put(ind + TX, 0, &truncate(b.s("path"), room), Style::fg(p.fg).bold());
-    let adds = format!("+{}", b.num("adds").unwrap_or(0.0));
-    x = pen.put(x + 2, 0, &adds, Style::fg(p.green));
-    x = pen.put(x + 1, 0, &format!("-{}", b.num("dels").unwrap_or(0.0)), Style::fg(p.red));
-    if !lang.is_empty() {
-        parts::tag(&mut pen, x + 2, 0, lang, p.grey2);
+    let (adds, dels) = (format!("+{}", b.num("adds").unwrap_or(0.0)), format!("-{}", b.num("dels").unwrap_or(0.0)));
+    let room = w.saturating_sub(ind + TX + 3 + (width(&adds) + width(&dels)) as u16 + 1) as usize;
+    let x = pen.put(ind + TX, 0, &tail(b.s("path"), room), Style::fg(p.fg).bold());
+    let x = pen.put(x + 2, 0, &adds, Style::fg(p.green));
+    pen.put(x + 1, 0, &dels, Style::fg(p.red));
+    let mut y = 1;
+    for l in &why {
+        rich(&mut pen, cx, ind + TX, y, l, p.fg, false, true);
+        y += 1;
     }
-    for (i, ln) in lines.iter().enumerate() {
-        let y = 1 + i as u16;
-        match ln {
-            Line::Gap => {
-                pen.put(x0, y, &"╌".repeat(cw as usize), Style::fg(p.bg3));
-            }
-            Line::Uni(k, no, ground, nc, c) => {
-                let mut row = pen.on(*ground);
-                row.fill(Rect::new(x0, y, cw, 1));
-                row.put(x0, y, &no.map(|n| format!("{n:>3}")).unwrap_or("   ".into()), Style::fg(*nc));
-                row.put(x0 + 4, y, &k.to_string(), Style::fg(*nc).bold());
-                put_cells(&mut row, x0 + 6, y, c);
-            }
-            Line::Side(sides) => {
-                for ((no, ground, nc, c), sx) in sides.iter().zip([x0, x0 + half + 1]) {
-                    let mut side = pen.on(*ground);
-                    side.fill(Rect::new(sx, y, half, 1));
-                    side.put(sx, y, &no.map(|n| format!("{n:>3} ")).unwrap_or("    ".into()), Style::fg(*nc));
-                    put_cells(&mut side, sx + 4, y, c);
-                }
-                pen.put(x0 + half, y, "│", Style::fg(p.bg3));
-            }
-        }
-    }
-    let mut y = 1 + lines.len() as u16;
+    y = put_lines(&mut pen, &ls, (x0, y, cw), numw, p);
     if hidden > 0 {
-        pen.put(x0 + 6, y, &format!("… {hidden} more lines (focus the diff to read them)"), Style::fg(p.grey1).italic());
+        pen.put(x0 + gut, y, &format!("… {hidden} more line{} (focus to read)", if hidden == 1 { "" } else { "s" }), Style::fg(p.grey1));
         y += 1;
     } else if empty {
-        pen.put(x0 + TX, y, "no changes", Style::fg(p.grey1).italic());
+        pen.put(x0 + TX, y, "no changes", Style::fg(p.grey1));
         y += 1;
     }
     let f = cx.flash.get(&b.id).copied().unwrap_or(0.0);
@@ -688,78 +817,145 @@ mod tests {
         assert_eq!(plain("d1", "same\n", "same\n", "x", 2).s("text"), "", "no change, no hunk");
     }
 
+    /// A line edited in one place is one line: what went struck through beside what came, each on
+    /// its strong tint, the rest of the line on the pane's ground in the language's colors. Until
+    /// 2026-12-21 it was two lines the reader had to compare.
     #[test]
-    fn a_canned_difft_result_becomes_rows_and_draws_unified_then_side_by_side() {
+    fn a_line_edited_in_one_place_is_drawn_once_with_the_edit_inside_it() {
         let b = sample();
         assert_eq!((b.num("adds"), b.num("dels"), b.s("language"), b.s("path")), (Some(2.0), Some(1.0), "C++", "src/cap.cc"));
         let (t, g) = text(&b, 50, None);
         let lines: Vec<&str> = t.lines().collect();
-        assert!(lines[0].contains("src/cap.cc") && lines[0].contains("+2 -1") && lines[0].contains("C++"), "{t}");
-        assert_eq!(&lines[1..5], ["   1   // the cap", "   2 - int cap = 1;", "   2 + int cap = 300;", "   3   int f() {"], "{t}");
-        // a line too long for the pane is cut with …, inside the pane
-        assert!(lines[5].starts_with("   4 + return cap; // a line") && lines[5].ends_with('…') && lines[5].chars().count() <= 49, "{t}");
+        assert_eq!(lines[0], " ±  src/cap.cc  +2 -1".replace('±', icon::DIFF), "{t}");
+        assert_eq!(&lines[1..4], [" 1   // the cap", " 2 ~ int cap = 1 300;", " 3   int f() {"], "{t}");
+        // a line too long for the pane wraps under itself, inside the pane, without the focus
+        assert!(lines[4].starts_with(" 4 + return cap; // a line") && lines[5].starts_with("       ") && lines[5].ends_with("somewhere"), "{t}");
+        assert!(lines.iter().all(|l| l.chars().count() <= 49) && !t.contains('…'), "{t}");
         assert!(lines[7].contains("mg:approve/d1") && lines[7].contains("mg:reject/d1") && lines[7].contains("mg:ask/d1"), "{t}");
         let p = &EVERFOREST;
         let at = |x: u16, y: u16| g.get(x, y).unwrap().style;
-        // context in the language's colors; a changed line tinted, its changed token stronger
-        assert_eq!((at(7, 1).fg, at(7, 1).bg), (Some(p.grey0), Some(p.bg0)), "the comment is dim");
-        assert_eq!(
-            (at(7, 3).fg, at(7, 3).bg, at(17, 3).bg),
-            (Some(p.orange), Some(p.bg_green), Some(p.hl_green)),
-            "int on the added line; 300 is the change"
-        );
-        assert_eq!((at(7, 5).fg, at(7, 5).bg), (Some(p.orange), Some(p.hl_green)), "difftastic's class colors a changed token");
-        // focused, the long line wraps and nothing is cut
-        let (full, _) = text(&b, 50, Some("d1"));
-        assert!(!full.contains('…') && full.contains("somewhere") && full.lines().count() > t.lines().count(), "{full}");
-        // wide: the two files side by side, the added line alone on the right
-        let (wide, _) = text(&b, 120, None);
-        let l: Vec<&str> = wide.lines().collect();
-        assert!(l[2].contains("2 int cap = 1;") && l[2].contains("│  2 int cap = 300;"), "{wide}");
-        assert!(l[4].trim_start().starts_with("│  4 return cap;"), "{wide}");
+        assert_eq!((at(5, 1).fg, at(5, 1).bg), (Some(p.grey0), Some(p.bg0)), "a comment nobody touched is dim");
+        assert_eq!((at(3, 2).fg, at(5, 2).fg, at(5, 2).bg), (Some(p.yellow), Some(p.orange), Some(p.bg0)), "the mark, and `int` as code is");
+        assert_eq!((at(15, 2).bg, at(15, 2).strike), (Some(p.hl_red), true), "1 went");
+        assert_eq!((at(16, 2).bg, at(17, 2).bg, at(17, 2).strike), (Some(p.bg0), Some(p.hl_green), false), "a cell between, then 300 came");
+        // a line with nothing on the other side is new whole: its own tint, no token louder
+        assert_eq!((at(5, 4).fg, at(5, 4).bg), (Some(p.orange), Some(p.bg_green)));
+        // the focus changes nothing about how a line is drawn, so no row moves under the reader
+        assert_eq!(text(&b, 50, Some("d1")).0, t);
+        // and the width changes only where it wraps: one column at 120 cells too
+        assert_eq!(text(&b, 120, None).0.lines().nth(2), Some(" 2 ~ int cap = 1 300;"));
+        // a narrow pane gives the numbers' cells to the code
+        assert_eq!(text(&b, 30, None).0.lines().nth(2), Some(" ~ int cap = 1 300;"));
     }
 
-    /// Stacked, a run of changed rows reads removed then added, as a unified diff does: a line
-    /// that is only added and stands before a removed one in the rows (difftastic aligns an
-    /// inserted line above the changed line it belongs with) is drawn after that removal. Seen
-    /// in the first board pictures (2026-12-17): `5 +`, `5 -`, `6 +`. Side by side keeps the
-    /// rows as they are aligned.
+    /// Where an edit is one place and where it is a rewrite, in the words of the two lines.
     #[test]
-    fn stacked_a_run_of_changes_reads_removed_then_added() {
+    fn one_edit_finds_the_place_and_leaves_a_rewrite_as_two_lines() {
+        let at = |a: &str, b: &str| one_edit(a, b).map(|(x, y)| (a[x].to_string(), b[y].to_string()));
+        let some = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(at("fn wait(n: u32) -> Duration {", "fn wait(n: u32, max: Duration) -> Duration {"), some("", ", max: Duration"));
+        assert_eq!(at("    attempt < 3 && err.transient()", "    attempt < MAX && err.transient()"), some("3", "MAX"));
+        assert_eq!(at("    Duration::from_secs(2u64.pow(n))", "    Duration::from_secs(secs).min(max)"), some("2u64.pow(n)", "secs).min(max"));
+        assert_eq!(at("let a = foo_min(x);", "let a = foo_max(x);"), some("foo_min", "foo_max"), "whole words, never letters");
+        assert_eq!(at("naïve café", "naïve thé café"), some("", "thé "), "byte ranges stand on characters");
+        assert_eq!(at("    x", "        x"), some("", "    "), "an indent");
+        assert_eq!(at("old(a)", "new(b)"), None, "more changed than stayed");
+        assert_eq!(
+            at("a = first_long_name(and_another_one) + b_that_stays_as_it_was_before_all_this", "a = c + b_that_stays_as_it_was_before_all_this"),
+            None,
+            "too much went"
+        );
+        assert_eq!((at("", "x"), at("x", "")), (None, None));
+    }
+
+    /// For any two lines: the ranges are inside them, what is left of both is the same text, and
+    /// no word is cut.
+    #[test]
+    fn fuzz_one_edit_leaves_the_same_text_on_both_sides() {
+        const BITS: [&str; 9] = ["fn ", "wait", "(", ")", " ", "max_", "é", "日本", "\t"];
+        let mut s = 0x5eed_u64;
+        let mut below = |n: usize| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) % n as u64) as usize
+        };
+        let mut found = 0;
+        for case in 0..20_000 {
+            let mut bits: Vec<&str> = (0..below(9)).map(|_| BITS[below(9)]).collect();
+            let old = bits.concat();
+            for _ in 0..below(3) {
+                let at = below(bits.len() + 1);
+                bits.insert(at, BITS[below(9)]);
+            }
+            if !bits.is_empty() && below(2) == 0 {
+                bits.remove(below(bits.len()));
+            }
+            let new = bits.concat();
+            let Some((x, y)) = one_edit(&old, &new) else { continue };
+            found += 1;
+            assert_eq!((&old[..x.start], &old[x.end..]), (&new[..y.start], &new[y.end..]), "case {case}: {old:?} {new:?}");
+        }
+        assert!(found > 5000, "{found}");
+    }
+
+    /// What the change is for stands between the file and the code, whole, in the text's ink.
+    #[test]
+    fn the_why_is_read_before_the_lines() {
+        let mut b = sample();
+        b.f.insert("why".into(), json!("A retry never waits longer than the client does, so none is **lost**."));
+        let (t, g) = text(&b, 46, None);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(&lines[1..3], ["    A retry never waits longer than the", "    client does, so none is lost."], "{t}");
+        assert_eq!(lines[3], " 1   // the cap");
+        assert_eq!(g.get(4, 1).unwrap().style.fg, Some(EVERFOREST.fg));
+    }
+
+    /// A run of changed rows that are not edits in one place reads as it was, then as it is, and
+    /// the indentation every line has is left off. difftastic aligns an inserted line above the
+    /// changed line it belongs with (seen 2026-12-17: `5 +`, `5 -`, `6 +`).
+    #[test]
+    fn a_run_of_changes_reads_as_it_was_then_as_it_is() {
         let row = |l: Option<u64>, r: Option<u64>, lt: Option<&str>, rt: Option<&str>| json!({"l": l, "r": r, "lt": lt, "rt": rt, "lc": lt.filter(|_| lt != rt).map(|_| json!([])), "rc": rt.filter(|_| lt != rt).map(|_| json!([]))});
         let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "adds": 4, "dels": 2, "rows": [
-            row(Some(4), Some(4), Some("fn f() {"), Some("fn f() {")),
-            row(None, Some(5), None, Some("let a = 1;")),
-            row(Some(5), Some(6), Some("old(a)"), Some("new(a)")),
-            row(Some(6), Some(7), Some("}"), Some("}")),
-            row(None, Some(8), None, Some("// added alone")),
-            row(Some(7), Some(9), Some("end"), Some("end")),
-            row(None, Some(10), None, Some("x")),
-            row(None, Some(11), None, Some("y")),
-            row(Some(8), None, Some("gone"), None),
+            row(Some(3), Some(3), Some(""), Some("")),
+            row(Some(4), Some(4), Some("  fn f() {"), Some("  fn f() {")),
+            row(None, Some(5), None, Some("  let a = 1;")),
+            row(Some(5), Some(6), Some("    old(a)"), Some("  new(b)")),
+            row(Some(6), Some(7), Some("  }"), Some("  }")),
+            row(None, Some(8), None, Some("  // added alone")),
+            row(Some(7), Some(9), Some("  end"), Some("  end")),
+            row(None, Some(10), None, Some("  x")),
+            row(Some(8), None, Some("  gone"), None),
+            row(Some(9), Some(11), Some(""), Some("")),
         ]}))
         .unwrap();
         let (t, _) = text(&b, 50, None);
-        let lines: Vec<&str> = t.lines().skip(1).take(10).collect();
+        let lines: Vec<&str> = t.lines().skip(1).take(9).collect();
         assert_eq!(
             lines,
             [
-                "   4   fn f() {",
-                "   5 - old(a)",
-                "   5 + let a = 1;",
-                "   6 + new(a)",
-                "   7   }",
-                "   8 + // added alone",
-                "   9   end",
-                "   8 - gone",
-                "  10 + x",
-                "  11 + y"
+                "  4   fn f() {",
+                "  5 -   old(a)",
+                "  5 + let a = 1;",
+                "  6 + new(b)",
+                "  7   }",
+                "  8 + // added alone",
+                "  9   end",
+                "  8 - gone",
+                " 10 + x"
             ],
-            "{t}"
+            "no blank line at an end\n{t}"
         );
-        let (wide, _) = text(&b, 120, None);
-        let l: Vec<&str> = wide.lines().collect();
-        assert!(l[2].trim_start().starts_with("│  5 let a = 1;") && l[3].contains("5 old(a)") && l[3].contains("│  6 new(a)"), "{wide}");
+        assert_eq!(t.lines().count(), 11, "{t}");
+    }
+
+    /// The cap cuts between lines, never inside a wrapped one, and counts lines of the file.
+    #[test]
+    fn a_long_diff_ends_between_lines_and_says_how_many_it_left() {
+        let new: Vec<String> = (0..60).map(|i| format!("let name_{i} = compute(first_argument, second_argument, {i});")).collect();
+        let b = build("d1", &json!({"language": "Rust", "status": "created"}), &[], &new, "x.rs", 2);
+        let (t, _) = text(&b, 46, None);
+        assert!(t.contains(" 20 + let name_19") && !t.contains("name_20") && t.contains("… 40 more lines (focus to read)"), "{t}");
+        assert!(!text(&b, 46, Some("d1")).0.contains("more line"));
     }
 
     /// WCAG 2 contrast ratio of two colours: (L1 + 0.05) / (L2 + 0.05) on relative luminance.
@@ -781,19 +977,19 @@ mod tests {
 
     /// difftastic reports a changed run as one span per token and leaves the blanks between them
     /// out, so the strong tint showed a notch of the line's tint at every blank (seen in the
-    /// first diff board pictures, 2026-12-17). A blank between two changed spans joins them; the
+    /// first diff board pictures, 2026-12-17; the lines here are a rewrite, so both are drawn). A blank between two changed spans joins them; the
     /// line's leading indent, its trailing blanks and a blank that has unchanged text on one
     /// side stay on the line's tint.
     #[test]
     fn changed_tokens_read_as_one_run_and_the_indent_and_unchanged_text_keep_the_line_tint() {
         let p = &EVERFOREST;
-        let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "adds": 1, "dels": 0, "rows": [
-            {"l": null, "r": 1, "lt": null, "rt": "    let secs = 1 ", "lc": null, "rc": [[4, 7, "keyword"], [8, 12, "normal"], [15, 16, "normal"]]},
+        let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "adds": 1, "dels": 1, "rows": [
+            {"l": 1, "r": 1, "lt": "old", "rt": "    let secs = 1 ", "lc": [], "rc": [[4, 7, "keyword"], [8, 12, "normal"], [15, 16, "normal"]]},
         ]}))
         .unwrap();
         let (t, g) = text(&b, 50, None);
-        // stacked at 50 cells: the line's text starts at x 7 on row 1
-        let bg: Vec<Option<Rgb>> = (0..17).map(|i| g.get(7 + i, 1).unwrap().style.bg).collect();
+        // the added line's text starts at x 5 on row 2
+        let bg: Vec<Option<Rgb>> = (0..17).map(|i| g.get(5 + i, 2).unwrap().style.bg).collect();
         let (lo, hi) = (Some(p.bg_green), Some(p.hl_green));
         assert_eq!(&bg[0..4], [lo; 4], "the indent stays on the line's tint\n{t}");
         assert_eq!(&bg[4..12], [hi; 8], "`let secs` is one strong run, the blank between them included\n{t}");
@@ -809,14 +1005,14 @@ mod tests {
         let p = &EVERFOREST;
         let b: Block = serde_json::from_value(json!({"type": "diff", "id": "d1", "path": "x.rs", "language": "Rust", "adds": 1, "dels": 1, "rows": [
             {"l": 1, "r": 1, "lt": "// keep note", "rt": "// keep note", "lc": null, "rc": null},
-            {"l": 2, "r": 2, "lt": "// old note", "rt": "// new note", "lc": [[3, 6, "comment"]], "rc": [[3, 6, "comment"]]},
+            {"l": 2, "r": 2, "lt": "// old note", "rt": "// new text on it", "lc": [[3, 6, "comment"]], "rc": [[3, 6, "comment"]]},
         ]}))
         .unwrap();
         let (t, g) = text(&b, 50, None);
         let at = |x: u16, y: u16| g.get(x, y).unwrap().style;
-        // stacked at 50 cells: text from x 7; row 1 unchanged, row 2 removed, row 3 added
-        assert_eq!((at(7, 1).fg, at(7, 1).bg), (Some(p.grey0), Some(p.bg0)), "an unchanged comment is dim\n{t}");
-        for (x, y, tint) in [(7, 2, p.bg_red), (10, 2, p.hl_red), (7, 3, p.bg_green), (10, 3, p.hl_green)] {
+        // text from x 5; row 1 unchanged, row 2 removed, row 3 added
+        assert_eq!((at(5, 1).fg, at(5, 1).bg), (Some(p.grey0), Some(p.bg0)), "an unchanged comment is dim\n{t}");
+        for (x, y, tint) in [(5, 2, p.bg_red), (8, 2, p.hl_red), (5, 3, p.bg_green), (8, 3, p.hl_green)] {
             let st = at(x, y);
             assert_eq!(st.bg, Some(tint), "cell {x},{y}\n{t}");
             let ink = st.fg.unwrap();
@@ -824,11 +1020,13 @@ mod tests {
         }
     }
 
-    /// A focused diff wraps a line longer than its half. It cut every `maxw` cells, inside
+    /// A line longer than its room wraps. It cut every `maxw` cells, inside
     /// identifiers and `::` (2026-12-17, the diff board pictures); it breaks between tokens,
-    /// as a code block does, and the rows are the line's cells exactly, each with its style.
+    /// as a code block does, and the rows are the line's cells exactly, each with its style, after
+    /// the blanks a continuation row hangs under (the indentation of 4 plus 2, where 12 cells of
+    /// code still fit beside them).
     #[test]
-    fn a_focused_line_wraps_between_tokens_and_keeps_every_cell_and_style() {
+    fn a_long_line_wraps_between_tokens_and_keeps_every_cell_and_style() {
         let p = &EVERFOREST;
         let (state, doc) = (State::default(), serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": []})).unwrap());
         let (flash, progress, images, pulse) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
@@ -863,11 +1061,16 @@ mod tests {
         // `compute(minutes)` changed, so a break inside it would show in the tint too
         let line = cells(src, Some(&roles), &[(35, 51, None)], p.bg_green, p.hl_green, &cx);
         for maxw in [14, 17, 20, 23, 30] {
-            let rows = fit(line.clone(), maxw, true, p.bg_green, &cx);
+            let hang = if maxw >= 18 { 6 } else { 0 };
+            let mut rows = fit(line.clone(), maxw, p.bg_green);
+            for row in rows.iter_mut().skip(1) {
+                assert!(row.len() > hang && row[..hang].iter().all(|c| c.0 == ' ' && c.1.bg == Some(p.bg_green)), "maxw {maxw}: {row:?}");
+                row.drain(..hang);
+            }
             assert_eq!(rows.concat(), line, "maxw {maxw}: the rows are the line's cells, every style kept");
             let s: Vec<String> = rows.iter().map(|r| r.iter().map(|c| c.0).collect()).collect();
             for (r, row) in rows.iter().enumerate() {
-                assert!(row.len() <= maxw, "maxw {maxw}: row {r} is {} cells: {s:?}", row.len());
+                assert!(row.len() + if r == 0 { 0 } else { hang } <= maxw, "maxw {maxw}: row {r} is {} cells: {s:?}", row.len());
             }
             for w in s.windows(2) {
                 let (a, b) = (w[0].chars().last().unwrap(), w[1].chars().next().unwrap());
@@ -877,9 +1080,9 @@ mod tests {
             }
         }
         // the comment split across rows keeps its ink on the next row
-        let rows = fit(line.clone(), 20, true, p.bg_green, &cx);
+        let rows = fit(line.clone(), 20, p.bg_green);
         let last = rows.last().unwrap();
-        assert!(last.iter().all(|c| c.1.fg == Some(comment_ink(p, p.bg_green))), "{rows:?}");
+        assert!(last.iter().skip(6).all(|c| c.1.fg == Some(comment_ink(p, p.bg_green))), "{rows:?}");
     }
 
     #[test]
@@ -887,7 +1090,7 @@ mod tests {
         let new: Vec<String> = vec!["a = 1".into(), "b = 2".into()];
         let created = build("d1", &json!({"language": "Python", "status": "created"}), &[], &new, "x.py", 2);
         let (t, _) = text(&created, 40, None);
-        assert!(t.contains("+2 -0") && t.contains("  1 + a = 1") && t.contains("  2 + b = 2"), "{t}");
+        assert!(t.contains("+2 -0") && t.contains(" 1 + a = 1") && t.contains(" 2 + b = 2"), "{t}");
         let same = build("d1", &json!({"language": "Python", "status": "unchanged"}), &new, &new, "x.py", 2);
         assert!(text(&same, 40, None).0.contains("no changes"));
         let plain: Block = serde_json::from_value(
@@ -895,6 +1098,6 @@ mod tests {
         )
         .unwrap();
         let (t, _) = text(&plain, 40, None);
-        assert!(t.contains("      a = 1") && t.contains("    - b = 2") && t.contains("    + b = 3"), "{t}");
+        assert!(t.contains(" 1   a = 1\n 2 ~ b = 2 3"), "a hunk's header numbers its lines, and a pair in place is one edit: {t}");
     }
 }

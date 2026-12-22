@@ -430,7 +430,7 @@ impl Repo {
             std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, bytes)).map_err(|e| format!("{}: {e}", p.display()))?;
             Ok(p.to_string_lossy().into_owned())
         };
-        let b = put("a", &old).and_then(|a| diffblock::compute(id, &a, &put("b", &new)?, Some(file), 2));
+        let b = put("a", &old).and_then(|a| diffblock::of_files(id, &a, &put("b", &new)?, file, 2));
         let _ = std::fs::remove_dir_all(&tmp);
         let mut b = b?;
         if let Some(r) = lines {

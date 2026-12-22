@@ -259,6 +259,13 @@ impl Writer<'_> {
             "diff" => {
                 let verdict = dec.and_then(|d| d.value.as_str()).map(|v| format!(" _({v})_")).unwrap_or_default();
                 self.item(depth, &format!("diff `{}`{verdict}", one_line(b.s("path"))));
+                if !b.s("why").is_empty() {
+                    self.para(b.s("why"));
+                }
+                let t = crate::diffblock::as_text(b);
+                if !t.is_empty() {
+                    self.para(&format!("```diff\n{}\n```", t.trim_end_matches('\n')));
+                }
             }
             other => {
                 // a kind registered in this binary: what the pane draws, as text
