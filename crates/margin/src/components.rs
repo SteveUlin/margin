@@ -2769,7 +2769,9 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     }
     // the trails it is on, each a button to its stop there
     let trails: Vec<(String, String)> = b.f.get("_trails").filter(|_| full).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-    let list_rows: usize = lists.iter().map(|l| l.3.len()).sum::<usize>() + trails.len();
+    let trails: Vec<(String, Vec<String>)> =
+        trails.into_iter().map(|(id, t)| (id, wrap(&t, w.saturating_sub(nx.saturating_add(4)).max(1) as usize))).collect();
+    let list_rows: usize = lists.iter().map(|l| l.3.len()).sum::<usize>() + trails.iter().map(|t| t.1.len()).sum::<usize>();
     let more = m.last && c.more > 0;
     let h = (head + list_rows + more as usize) as u16;
     let mut g = new(h);
@@ -2845,11 +2847,13 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             y += 1;
         }
     }
-    for (stop, label) in &trails {
-        let end = pen.put(nx, y, "●", Style::fg(p.aqua));
-        let end = pen.put(end + 1, y, &truncate(label, w.saturating_sub(end + 2) as usize), Style::fg(p.aqua));
-        buttons.push((nx, y, end.saturating_sub(nx), format!("mg:head/{stop}")));
-        y += 1;
+    for (stop, lines) in &trails {
+        pen.put(nx, y, "●", Style::fg(p.aqua));
+        for l in lines {
+            let end = pen.put(nx + 2, y, l, Style::fg(p.aqua));
+            buttons.push((nx, y, end.saturating_sub(nx), format!("mg:head/{stop}")));
+            y += 1;
+        }
     }
     if more {
         let s = format!("… {} more nodes not drawn (fold or split the graph)", c.more);

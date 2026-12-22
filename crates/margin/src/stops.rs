@@ -265,8 +265,7 @@ pub fn beside(g: &mut Grid, p: &Palette, x: u16, rail: &vellum::trail::Rail) {
     }
 }
 
-/// The trails a map's part is on: each stop about it, with its trail's title and its place on the
-/// line (`2 of 5`; none for a branch).
+/// The trails a map's part is on: the first stop about it on each, with the trail's title.
 pub fn through<'a>(d: &'a Doc, node: &Block) -> Vec<(&'a Block, String)> {
     let same = |s: &str| !s.is_empty() && (s == node.id || s == node.s("text"));
     let mut out = Vec::new();
@@ -274,20 +273,14 @@ pub fn through<'a>(d: &'a Doc, node: &Block) -> Vec<(&'a Block, String)> {
         if b.kind != "stops" {
             return;
         }
-        let of = b.children.len();
         let title = d.parent_of(&b.id).map(|p| p.s("title")).filter(|t| !t.is_empty()).unwrap_or("a trail");
-        for (i, s) in b.children.iter().enumerate() {
-            let mut hit: Option<&Block> = None;
-            walk(std::slice::from_ref(s), &mut |x, _, _| {
-                if hit.is_none() && x.kind == "stop" && same(x.opt("part").unwrap_or(x.s("name"))) {
-                    hit = Some(x);
-                }
-            });
-            if let Some(x) = hit {
-                out.push((x, format!("{title} · {} of {of}", i + 1)));
-                return;
+        let mut hit: Option<&Block> = None;
+        walk(&b.children, &mut |x, _, _| {
+            if hit.is_none() && x.kind == "stop" && same(x.opt("part").unwrap_or(x.s("name"))) {
+                hit = Some(x);
             }
-        }
+        });
+        out.extend(hit.map(|x| (x, title.to_string())));
     });
     out
 }
@@ -461,12 +454,12 @@ mod tests {
                 {"type": "stop", "id": "a", "name": "cli"}, {"type": "stop", "id": "b", "text": "it waits", "part": "n1"}]}]}]}))
         .unwrap();
         let on = |id: &str| through(&d, d.find(id).unwrap()).into_iter().map(|(s, l)| (s.id.clone(), l)).collect::<Vec<_>>();
-        assert_eq!(on("n1"), [("b".to_string(), "How does it start? · 2 of 2".to_string())]);
+        assert_eq!(on("n1"), [("b".to_string(), "How does it start?".to_string())]);
         assert!(on("n2").is_empty());
         let mut sc = Scene::new(&Config::default());
         sc.focus = Some("n1".into());
         let t = frame(&mut sc, &d, 60);
-        assert!(t.contains("● How does it start? · 2 of 2") && t.contains("its trail"), "{t}");
+        assert!(t.contains("● How does it start?") && t.contains("its trail"), "{t}");
         assert!(sc.hits.iter().any(|h| h.3 == "mg:head/b"));
     }
 }
