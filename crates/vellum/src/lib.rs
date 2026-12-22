@@ -10,7 +10,8 @@
 //! draws the toolkit's pieces; `widgets` draws dashboard pieces (rule, name badges, run strips,
 //! table) from one `Theme`; `plot` draws charts, in cells or with their marks as a picture
 //! that `raster` paints (anti-aliased lines, discs and areas into RGBA); `timeline` draws lanes
-//! of spans on a time axis and `meter` budgets against their limits; `image` places kitty
+//! of spans on a time axis, `trail` the line that joins stops and their branches, and `meter`
+//! budgets against their limits; `image` places kitty
 //! graphics, keeps a frame's pictures on the terminal, or falls back to halfblocks; `select` is the
 //! selection an app with the mouse on must give back (a range of cells, its text, its highlight;
 //! `term::clipboard` copies it); `keymap`
@@ -66,6 +67,7 @@ pub mod style;
 pub mod term;
 pub mod text;
 pub mod timeline;
+pub mod trail;
 pub mod widgets;
 
 pub use color::Rgb;
