@@ -18,6 +18,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("dashboards", include_str!("../../../skill/topics/dashboards.md")),
     ("handlers", include_str!("../../../skill/topics/handlers.md")),
     ("watches", include_str!("../../../skill/topics/watches.md")),
+    ("build", include_str!("../../../skill/topics/build.md")),
     ("integrate", include_str!("../../../skill/topics/integrate.md")),
     ("contract", include_str!("../../../skill/topics/contract.md")),
     ("lifecycle", include_str!("../../../skill/topics/lifecycle.md")),
@@ -192,10 +193,11 @@ mod tests {
         }
     }
 
-    /// The skill stays short, teaches today's question model, and names every topic.
+    /// The skill stays short (175 lines since 2026-12-21: which block for what, and what each
+    /// decision line asks of a session, are tables it needs before it knows a topic to open), teaches today's question model, and names every topic.
     #[test]
     fn skill_is_short_current_and_points_at_every_topic() {
-        assert!(SKILL.lines().count() <= 150, "the always-loaded skill grew to {} lines", SKILL.lines().count());
+        assert!(SKILL.lines().count() <= 175, "the always-loaded skill grew to {} lines", SKILL.lines().count());
         assert!(SKILL.contains("--suggest") && SKILL.contains("no default"));
         for gone in ["--default", "takes_at", "wait for me", "on timeout"] {
             assert!(!SKILL.contains(gone), "{gone:?} is the old question model");
@@ -341,7 +343,7 @@ mod tests {
         for gone in ["section done", "section decided", "\"Decided\"", "move that row to Decided", "one row in Done", "decided D"] {
             assert!(!SKILL.contains(gone), "the skill still teaches {gone:?}");
         }
-        let example = SKILL.split("```fish\n").nth(1).unwrap().split("```").next().unwrap();
+        let example = SKILL.split("```sh\n").nth(1).unwrap().split("```").next().unwrap();
         for must in
             ["margin rm plan ask", "section rules title=\"Rules in force\"", "bullet r1 \"1. ", "margin set plan r1 text=\"1. ", "margin rm plan t1"]
         {

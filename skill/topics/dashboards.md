@@ -91,7 +91,8 @@ margin show reviews                               # the tree: type, id, text
 - The containers are the layout's and start empty: the `table` above has no rows, and its
   source fills it. A source that writes into sections names each row's section as its `parent`
   (`margin example tracker`), so the sections keep the places `new` gave them.
-- The pane's bottom line reads `MARGIN <board> <project>`: the second field is the project
+- The pane's bottom line reads `<board> <project>` (the step that is `doing`, on a board that has
+  one): the second field is the project
   the board belongs to (`--project`), not a directory.
 
 **(c) Write the source**: a program that answers one question, what is the state now, prints
@@ -232,7 +233,7 @@ you grey dim fg`.
 pane and `margin render` draw neither the block nor its children, and a section that lost
 children says so after its note, `+2 expired` in grey (a section whose rows all expired still
 draws its header with the count, so the reader sees something was there; a block with no
-section around it is counted in the status bar, `+1 expired`). The block stays in
+section around it is counted on the bottom line, `+1 expired`). The block stays in
 the board: `margin set` it again or `margin rm` it. The pane redraws at the next expiry with no
 key pressed. Use it on a status page whose rows are only true for a while (a deploy in
 progress, an incident, a host's last check), so stale ones clear themselves:
@@ -248,7 +249,7 @@ length (`90s`, `10m`, `2h`, `1d`): once the clock passes `as_of` plus it, the bl
 still drawn but grey (a red cross and a green tick alike), still and on one line, with its age
 at the right end (`◷ 47m`; a table row's two cells after the table); its section's header
 counts it (`◷ 2 stale`, before `+N expired`), a section whose blocks are all stale folds
-itself to one grey row (`◷ stale · 3h`), and the status bar says `◷ N stale`.
+itself to one grey row (`◷ stale · 3h`), and the bottom line says `◷ N stale`.
 `expires_after` is a length after `as_of` past which the block expires exactly as at
 `expires` (with both, the earlier wins). Each of the three is taken from the nearest block
 around it that sets it, so one pair on a section covers its rows. A length with no `as_of` on
@@ -564,17 +565,18 @@ no fields of its own. Put counts in the titles.
 ```
 
 **section**: a titled group that folds: `title`, `note` (right of the title), `summary` (shown
-while folded), `folded: true` (starts folded), `tone`. Children are any blocks. `count: false`
-drops the count of its children after the title.
+while folded), `folded: true` (starts folded), `tone`. Children are any blocks. An open section shows no count
+of its children: they are right under it. Folded, the header says what is hidden: `summary`,
+else the count after the title (`count: false` drops it). So write a `summary` that says more
+than a number does ("all passing", "2 blocking").
 
 `border: true` draws the section as a box: the fold mark, the title and the note sit in the top
-border, the children between its sides. Folded, the box is two rows, the top border and the
-bottom border under it, a closed loop with the title kept; its right end then shows `summary`,
-else `note`, else "3 items". Use it where each section is one thing to deal with and put away
+border, the children between its sides. Folded, the box is one row: a rule with the title kept
+and nothing under it; its right end then shows `summary`, else `note`, else "3 items". Use it where each section is one thing to deal with and put away
 (a finding of a review, a host of a status page): folded boxes stack with nothing between them,
 an open one stands a row apart from what is drawn above it (except right under its parent's
-title, or under a folded box). A click anywhere on the top border folds and unfolds (so does one
-on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` / `zR` for all.
+title, or under a folded box). A click anywhere on the top border folds and unfolds;
+`za` `zc` `zo` on the focused section, `zM` / `zR` for all.
 
 ```json
 {"type": "section", "id": "f1", "border": true, "title": "Backoff overflows after 32 attempts",
@@ -584,10 +586,10 @@ on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` 
 `variant` picks a section's look in one field; it wins over `border` when both are set.
 
 - `card`: the box above, the same as `border: true`.
-- `quiet`: the plain header lowered: grey, not bold, no count, no blank row above it, `tone`
+- `quiet`: the plain header lowered: grey, not bold, no count even folded, no blank row above it, `tone`
   ignored. For what a reader may skip: a log, references, finished work.
 - `emphasis`: a box whose border and title take the section's `tone` (yellow without one), at
-  rest and folded, so it is what the eye lands on first, even folded in a stack; purple with the
+  rest and folded (then a rule in that tone), so it is what the eye lands on first, even folded in a stack; purple with the
   focus, as every box. Keep it to the one or two groups that must be read first: a board of
   emphasis boxes has no emphasis.
 
@@ -599,8 +601,11 @@ on the bottom border while folded); `za` `zc` `zo` on the focused section, `zM` 
 {"type": "section", "id": "log", "variant": "quiet", "title": "Run log", "children": []}
 ```
 
-**text**, **bullet**: prose that wraps. `text` takes `style`: `note` `dim` `warn`. A `bullet`
-holds sub-bullets as children. Both take `tone`.
+**text**, **bullet**: prose that wraps. `text` takes `style`: `note` `dim` `warn` (`note` draws
+as `dim`: grey and upright). A `bullet` holds sub-bullets as children. Both take `tone`.
+No sentence on the pane is italic: only a word or two is (a `*marked*` span, the refs after a
+step), because {{user}}'s terminal font draws italic as a script. Set a sentence apart with
+`style` or `tone`, not with `*…*`.
 
 **code**: monospace lines kept as written: `text`, and `language` to color it (`cpp` `python`
 `json` `jsonnet` `starlark` `rust` `sh` `toml` `yaml` `diff`, an extension, or a file name such
@@ -609,7 +614,10 @@ as `BUILD`; anything else draws plain). A line too long is cut and wraps while f
 **todo**: a step: `text`, `note`, `status` (`todo` `doing` `done` `blocked` `skipped` `next`),
 `owner` (`you`: a step that is {{user}}'s). Its id shows beside it when it is 8 characters or
 fewer with no dash. **decided**: a settled decision: `text`, `by` (`claude` or `you`), `at`.
-**question** (`margin ask … --suggest`) and **claim** work on a dashboard as in a plan.
+**question** (`margin ask … --suggest`) and **claim** work on a dashboard as in a plan. An open
+question draws as one tinted block behind a bar: the question, its `why` in the text's own ink,
+the answers (one row, or one a row when they do not fit), and a status line only when there is a
+default, a pick, a hold or a talk to report.
 
 **Inline markup** in `text`, `bullet`, `todo`, `claim`, a `row`'s `text` and text cells: `**bold**`, `` `code` ``,
 and `@[name]`, which draws the name's badge (`"review from @[ada] is pending"`). A name gets the

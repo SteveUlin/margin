@@ -66,7 +66,7 @@ MARGIN_NOW=2026-12-01T10:02:05Z margin render clock     # "2m ago" in the title,
 | `fps` | number | `30` | Frame-rate ceiling while something animates. | |
 | `ring` | string | `static` | The focused panel's border: `static` (a still gradient), `flow` (the gradient travels; about 40 KB/s of redraw), `plain`. | |
 | `ring_period` | number | `6` | Seconds per lap of the flowing ring. | |
-| `pulse_breaths` | number | `3` | How many times a card that needs an answer pulses when it appears (`0`: no pulse). | |
+| `pulse_breaths` | number | `3` | How many times the bar at the left of a card that needs an answer breathes when it appears (`0`: no pulse). | |
 | `pulse_period` | number | `2.4` | Seconds per pulse. | |
 
 ## Links, the clipboard and selected text

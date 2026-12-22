@@ -3,6 +3,7 @@
 A Rust workspace: `crates/vellum` is the terminal UI toolkit, `crates/margin` the pane and CLI
 built on it. `README.md` says what it does; the reference ships in the binary (`margin help`);
 `crates/vellum/README.md` maps vellum's modules.
+`skill/topics/build.md` is the short way in for code that builds on either: read it first.
 
 - **Use `jj`, never `git`.** Why: the repo is a Jujutsu repo; git commands fight its working-copy
   commit.
@@ -43,7 +44,7 @@ this list together. Each rule, and why it exists:
 - **It stays inside its clip.** It takes a `clip: Rect`, or a `Pen` that holds one (`pen.rs`:
   the grid, the clip and the ground as one argument), and changes no cell outside it. Why:
   components draw into scrolled and clipped regions of one shared grid, so a cell written
-  outside the clip lands on a neighbour (the status bar, the row above).
+  outside the clip lands on a neighbour (the foot, the row above).
 - **It owns its ground.** Every cell of its rectangle is on the ground it was given, blanks
   included: fill first, then draw. Why: rows differ in ground (a zebra stripe, a focus tint)
   and `grid::diff` emits only changed cells, so an unpainted blank shows whatever was there
@@ -133,7 +134,10 @@ Work a session can pick up without asking; each starts with step 1 above.
 - `parts::status_bar`'s order of giving way (`status_layout`: the dim text, the text to eight
   cells, the nuggets from the first, the rest of the text, the key) is specified and fuzzed
   since 2026-12-16; sulin answered Q3 in `tools/gallery_questions.toml` on 2026-12-18: the
-  title survives and the nuggets give way first.
+  title survives and the nuggets give way first. margin's own bottom line left it on 2026-12-21
+  (`scene.rs`, `draw_foot`): it says the step under way and how many blocks wait, and names
+  neither the program nor the mouse, because the brightest cells of the pane said nothing about
+  the work. Its order of giving way is Q3's.
 - Done: the pen migration (2026-12-17). `Pen::on(ground)` lends the same grid on another
   ground; every vellum drawer (the widgets, the plots, the timeline, the meters) takes a pen in
   place of `(grid, ground, clip)`; margin's `components.rs`, `detail.rs` (since 2026-12-18), `diffblock.rs`, `tabs.rs` and

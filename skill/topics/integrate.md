@@ -10,8 +10,8 @@ is below.
 
 Every command below takes `--project NAME` (and `--home DIR`). A board belongs to a project,
 which margin derives from the working directory (the repository root's path as a slug), so a
-command run from cron or another directory must name it: the pane's bottom line reads `MARGIN
-<board> <project>`, and `echo $MARGIN_PROJECT` or `margin ls` run beside the board agree.
+command run from cron or another directory must name it: the pane's bottom line reads
+`<board> <project>` while no step is `doing`, and `echo $MARGIN_PROJECT` or `margin ls` run beside the board agree.
 
 ## Queries (read-only, JSON)
 

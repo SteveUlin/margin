@@ -42,7 +42,7 @@ handler, a script following the log, or a session's hooks can act on.
   append`): a plot or a table bound to it by name reads it when the pane draws, so a live plot
   needs no write to the board.
   A block with `expires` (an RFC 3339 time) stops being drawn once it passes, and its section
-  counts it (`+1 expired`; the status bar does for a block with no section around it), so a
+  counts it (`+1 expired`; the pane's bottom line does for a block with no section around it), so a
   status page clears what is no longer true by itself. A block
   with `as_of` (when it was last known true, or `now`) and `stale_after` (a length) turns grey,
   one line and aged (`◷ 47m`) once that length has passed, and a section of nothing but stale
@@ -169,8 +169,8 @@ margin for this" in a session.
   They also tell the pane what the session is doing, and refuse its tool calls while you have
   pressed stop.
 - **The pane** names Claude only on a board a session keeps (`margin claude link`): a live strip
-  of what it is doing, its subagents, "Claude is current". A board no session keeps shows none
-  of it.
+  of what it is doing, its subagents, how many of your decisions it has not read yet. A board no
+  session keeps shows none of it.
 
 `margin claude --help` lists the group.
 
@@ -193,6 +193,10 @@ The reference ships in the binary, so it matches the build you run: `margin help
 commands and topics, `margin help <topic>` prints one, and `margin <command> --help` gives a
 command's flags.
 
+Two texts are written for an AI, for two jobs. A session that keeps a pane reads the skill
+(`margin claude skill`; `skill/SKILL.md`). One that writes a program for margin, a block kind of
+its own or an app on vellum starts at `margin help build` (`skill/topics/build.md`).
+
 ## Status
 
 A personal project, early (0.1), built for one person's daily use. Commands, the document schema
@@ -206,6 +210,15 @@ uses none of them, newest first.
 
 **2026-12-21**
 
+- A diff draws a small edit inside its line (what went struck through, what came beside it) and
+  wraps every long line, focused or not. No side-by-side form. New field `why`, and `margin diff
+  --why`: what the change is for, over the lines.
+- A question is one tinted card: the why upright, one answer a row, `talk about it first` last. A
+  click on the row picks it, a second click takes it back.
+- The bottom line says the step under way and how many blocks wait on you; a click on that walks
+  them. The `MARGIN` block, the mouse mark, "motion off" and "is current" are gone, and so is the
+  step's copy in the top line. A section shows its count only while it is folded.
+- The whole pane is drawn down to 28 columns (it was 40).
 - The event log remembers. A decision is stored with the words it was about, a finished or removed
   step and an answered card stay in `margin events`, and neither is dropped when the log rotates.
   What was removed before this version is not brought back.

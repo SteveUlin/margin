@@ -544,7 +544,7 @@ fn the_skills_worked_example_runs_end_to_end() {
     let _daemons = Daemons(home.clone());
     let (ok, skill) = at(&decoy, &home, &["claude", "skill"], "");
     assert!(ok);
-    let block = skill.split("```fish\n").nth(1).expect("the turn loop's block").split("```").next().unwrap().to_string();
+    let block = skill.split("```sh\n").nth(1).expect("the turn loop's block").split("```").next().unwrap().to_string();
     assert!(block.contains("margin new plan <<'EOF'") && !block.contains("margin apply plan"), "the example creates with new: {block}");
     // `margin` and `cargo` as the block calls them: this build, and a test run that passes
     let bin = decoy.join("bin");

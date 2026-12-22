@@ -8,6 +8,9 @@ and the loop writes what `grid::diff` says changed since the frame on screen, as
 synchronized update, then sleeps until a key, a resize, a watched file or the time the app
 named.
 
+The smallest app and its test, and the traps, are in `margin help build`
+(`skill/topics/build.md`, "Draw with vellum").
+
 ## Module map
 
 Bottom up; each file's `//!` header says more.

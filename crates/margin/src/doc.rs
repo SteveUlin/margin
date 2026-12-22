@@ -1633,7 +1633,7 @@ impl Doc {
                     }
                 }
                 if !valid_id(&b.id) {
-                    return Err(format!("bad id {:?}: use letters, digits, - and _", b.id));
+                    return Err(format!("bad id {:?}: use letters, digits, - and _, 64 characters at most", b.id));
                 }
                 if !seen.insert(b.id.clone()) {
                     return Err(format!("duplicate id {:?}", b.id));
