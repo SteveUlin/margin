@@ -153,6 +153,31 @@ def board_env(home: str, now: str) -> dict:
     return env
 
 
+def write_session(home: str, board: str, s: dict) -> None:
+    """The Claude Code session a fixture's NAME.session describes, as margin's hooks leave one:
+    what it is doing (`state`), that it keeps the board, how far it was handed the log
+    (`handed`), and, with `waits`, the mark of a hook waiting for an answer. The mark names this
+    process: it is alive while the pictures are taken, which is what the pane asks of it."""
+    store = os.path.join(home, "store", "demo")
+    since = s.get("since", BOARD_T1)
+    files = {
+        os.path.join(store, "activity", "s1.json"): {"session": "s1", "state": s["state"], "since": since},
+        os.path.join(store, "links", "s1.json"): {"session": "s1", "art": board, "how": "explicit", "since": since},
+        os.path.join(store, "delivered", "s1"): s.get("handed", 0),
+    }
+    if s.get("waits"):
+        files[os.path.join(home, "run", "margin", "s1.rewake")] = {"pid": os.getpid(), "until": 4e9}
+    # the decisions of NAME.state, as the log has them: a session is handed the log, not the state
+    said = json.load(open(os.path.join(store, board, "state.json"), encoding="utf-8"))["decisions"]
+    log = [{"v": 1, "seq": d["seq"], "at": d["at"], "artifact": board, "id": i, "kind": d["kind"], "value": d["value"], "by": d["by"], "via": d["via"], "rev": 1} for i, d in said.items()]
+    with open(os.path.join(store, "events.jsonl"), "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(e) + "\n" for e in sorted(log, key=lambda e: e["seq"]))
+    for path, v in files.items():
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(v, f)
+
+
 def board_extent(screen: list[str]) -> tuple[int, int]:
     """The rows a board needs of a pane, from a frame of it: the board from the top down to its
     last row plus one blank row (so a picture shows where the board ends), and the hint rows
@@ -192,10 +217,16 @@ def board_entries() -> list[dict]:
             found = os.path.join(REPO, rel[: -len(".json")] + ".state")
             if os.path.exists(found):
                 shutil.copy(found, os.path.join(home, "store", "demo", name, "state.json"))
-            render = lambda rows: run([view, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"{viewer} render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
+            runtime = []
+            session = os.path.join(REPO, rel[: -len(".json")] + ".session")
+            if os.path.exists(session):
+                write_session(home, name, json.load(open(session, encoding="utf-8")))
+                # the shot's own programs need the real one, so only the pane is given this
+                runtime = ["env", "XDG_RUNTIME_DIR=" + os.path.join(home, "run")]
+            render = lambda rows: run([*runtime, view, "render", name, "--width", str(cols), "--height", str(rows), "--focused", "--mouse"], f"{viewer} render {name}", env=board_env(home, BOARD_T1)).stdout.splitlines()
             extent = board_extent(render(200))
             rows = min(max(sum(extent), BOARD_ROWS[0]), BOARD_ROWS[1])
-            at = {"page": None, "board": name, "home": home, "extent": list(extent)}
+            at = {"page": None, "board": name, "home": home, "extent": list(extent), "env": runtime}
             if comp != BOARD:
                 at["bin"] = view  # the stock boards keep the `margin` on PATH they were always shot with
             pics.append({"width": word, "file": key, "clip": [cols, rows], "cells": [cols, rows], "at": at, "zellij_at": None,
@@ -210,7 +241,7 @@ def shoot_board(p: dict, scale: int) -> float:
     at, (cols, rows) = p["at"], p["cells"]
     text = os.path.join(at["home"], "screen.txt")
     argv = [os.path.join(REPO, "tools", "shot"), "-o", os.path.join(OUT, "shots", p["key"] + ".png"), "--text", text, "--size", f"{cols}x{rows}", "--scale", str(scale), "--timeout", "90",
-        "--cwd", os.path.join(at["home"], "cwd"), "--", at.get("bin", "margin"), "view", at["board"]]
+        "--cwd", os.path.join(at["home"], "cwd"), "--", *at.get("env", []), at.get("bin", "margin"), "view", at["board"]]
     t0 = time.monotonic()
     run(argv, f"the shot of {p['key']}", env=board_env(at["home"], BOARD_T1))
     # the picture is only the board's when the pane came up on it at the pinned time

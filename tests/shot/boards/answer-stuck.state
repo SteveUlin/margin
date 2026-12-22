@@ -1,0 +1,20 @@
+{
+ "decisions": {
+  "Q1": {
+   "kind": "pick",
+   "value": "~/.cache",
+   "by": "sulin",
+   "at": "2026-12-01T10:06:40Z",
+   "via": "click",
+   "seq": 1
+  },
+  "Q2": {
+   "kind": "answer",
+   "value": "cache.old",
+   "by": "sulin",
+   "at": "2026-12-01T10:06:40Z",
+   "via": "click",
+   "seq": 2
+  }
+ }
+}

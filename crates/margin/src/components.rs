@@ -251,6 +251,10 @@ pub struct Ctx<'a> {
     /// A consumer's session keeps this board (`consumer::Presence`). Without one nothing on it
     /// names a consumer: a decision is "sent", with no promise about who reads it.
     pub linked: bool,
+    /// What becomes of an answer nobody has been handed yet, in the consumer's words, and whether it
+    /// is stuck (`consumer::Presence::route`, `stuck`). Empty: `sent()` has its own.
+    pub route: &'a str,
+    pub stuck: bool,
     /// The consumer's display name; empty when nobody keeps the board.
     pub consumer: &'a str,
     /// Flash intensity per id (selection acknowledgement).
@@ -475,6 +479,8 @@ pub(crate) fn fate(cx: &Ctx, d: Option<&Decision>) -> (String, bool) {
     let who = if cx.consumer.is_empty() { "the session" } else { cx.consumer };
     match d {
         Some(d) if d.seq > 0 && d.seq <= cx.delivered => (format!("{} {who} has it", icon::CHECK), false),
+        // what its consumer knows of the way there, `route`
+        _ if !cx.route.is_empty() => (format!("{} {}", if cx.stuck { icon::WARN } else { icon::HOURGLASS }, cx.route), cx.stuck),
         _ if cx.linked => (format!("{} {who} gets it at its next step", icon::HOURGLASS), false),
         _ => (format!("{} kept here: no session is linked to this pane", icon::WARN), true),
     }
@@ -1676,6 +1682,8 @@ pub(crate) fn with_still_ctx<R>(doc: &Doc, wall: f64, cut: bool, f: impl FnOnce(
         m: Motion { on: false, slow: 1.0 },
         delivered: 0,
         linked: false,
+        route: "",
+        stuck: false,
         consumer: "",
         flash: &flash,
         progress: &progress,
@@ -2624,7 +2632,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         } else {
             p.grey1
         };
-        card.put(tx, ty, &truncate(t, lim.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot));
+        card.put(tx, ty, &truncate(t, lim.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot && picked.is_none() && !talking));
     }
     Drawn { grid: Some(g), ring: Some(ring), buttons, tick, ..Default::default() }
 }
@@ -4682,6 +4690,8 @@ mod dash_tests {
             cut: false,
             entry: None,
             linked: true,
+            route: "",
+            stuck: false,
             consumer: "Otto",
             sorts: &NO_SORTS,
         };
@@ -5850,6 +5860,8 @@ mod note_tests {
             cut: false,
             entry: None,
             linked: true,
+            route: "",
+            stuck: false,
             consumer: "Otto",
             sorts: &crate::components::NO_SORTS,
         };
@@ -6624,6 +6636,8 @@ mod variant_tests {
             cut: false,
             entry: None,
             linked: true,
+            route: "",
+            stuck: false,
             consumer: "Otto",
             sorts: &NO_SORTS,
         };
@@ -6793,6 +6807,8 @@ mod graph_tests {
             cut: false,
             entry: None,
             linked: true,
+            route: "",
+            stuck: false,
             consumer: "Otto",
             sorts: &NO_SORTS,
         };

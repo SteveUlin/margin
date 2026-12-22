@@ -19,9 +19,15 @@ use std::io::Write;
 use std::path::PathBuf;
 
 /// Quiet this long after sulin's last action before margin calls him done (his undo window).
-pub const QUIET: f64 = 5.0;
-/// Quiet this long and margin wakes Claude even with a question set half answered, or review
-/// mode still on: he has stepped away, and what he did is worth acting on.
+/// Short, because an answer is sent by answering: nothing else he does sends it, and a pane that
+/// sits on it looks broken (2026-12-21).
+pub const QUIET: f64 = 3.0;
+/// Quiet this long and an answer goes out although other questions beside it are still open:
+/// long enough to pick the next one, short enough that one answer alone is an answer. (It was a
+/// minute until 2026-12-21, and one answer of two looked lost.)
+pub const SET: f64 = 12.0;
+/// Quiet this long and margin wakes Claude even with review mode still on: he has stepped away,
+/// and what he did is worth acting on.
 pub const GIVE_UP: f64 = 60.0;
 
 #[cfg(test)]
@@ -69,6 +75,11 @@ pub fn save_inbox(session: &str) {
             let _ = std::fs::rename(&tmp, &p);
         }
     }
+}
+
+/// Is there an inbox address on record for `session`?
+pub fn has_inbox(session: &str) -> bool {
+    dir().join(format!("{}.json", key(session))).exists()
 }
 
 /// Write one message into a session's inbox. The text should start with `margin:` so it explains
@@ -130,7 +141,10 @@ pub fn pid_alive(pid: u32) -> bool {
 /// watcher's mark (the watcher sees its mark gone at its next look and exits) and the record of
 /// what a wake-up covered. Returns how many files went. The store is not touched.
 pub fn end_session(session: &str) -> usize {
-    [dir().join(format!("{}.json", key(session))), watch_path(session), woke_path(session)].iter().filter(|p| std::fs::remove_file(p).is_ok()).count()
+    [dir().join(format!("{}.json", key(session))), watch_path(session), woke_path(session), owner_path(session)]
+        .iter()
+        .filter(|p| std::fs::remove_file(p).is_ok())
+        .count()
 }
 
 /// The runtime files of sessions that are gone without saying so (a crash runs no hook): rewake
@@ -164,6 +178,69 @@ pub fn dead_review_marks(st: &crate::store::Store) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+// --- the process a session runs in: `<session>.pid`, {pid, start} ---
+
+/// A process and when it started (clock ticks since boot): a pid alone can be another's by now.
+pub type Proc = (u32, u64);
+
+/// (parent pid, start time) of a process, from /proc/<pid>/stat. The fields are counted after the
+/// last `)`: the name before it may hold spaces.
+fn stat(pid: u32) -> Option<(u32, u64)> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let f: Vec<&str> = s[s.rfind(')')? + 1..].split_whitespace().collect();
+    Some((f.get(1)?.parse().ok()?, f.get(19)?.parse().ok()?))
+}
+
+/// The Claude Code process this hook runs under: the first ancestor that is not a shell (Claude
+/// Code runs a hook through `sh -c`, which may or may not still be there).
+pub fn claude_proc() -> Option<Proc> {
+    let mut pid = stat(std::process::id())?.0;
+    for _ in 0..4 {
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        if !matches!(comm.trim(), "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh") {
+            break;
+        }
+        pid = stat(pid)?.0;
+    }
+    (pid > 1).then_some(())?;
+    Some((pid, stat(pid)?.1))
+}
+
+/// Process `pid` as it is now.
+pub fn proc_at(pid: u32) -> Option<Proc> {
+    Some((pid, stat(pid)?.1))
+}
+
+pub fn parent(pid: u32) -> Option<u32> {
+    Some(stat(pid)?.0)
+}
+
+pub fn proc_alive(p: Proc) -> bool {
+    stat(p.0).is_some_and(|(_, start)| start == p.1)
+}
+
+fn owner_path(session: &str) -> PathBuf {
+    dir().join(format!("{}.pid", key(session)))
+}
+
+/// Keep which process the session runs in. Writes only on a change.
+pub fn save_proc(session: &str) {
+    let Some(p) = claude_proc() else { return };
+    if owner(session) == Some(p) {
+        return;
+    }
+    private_dir();
+    if let Ok(mut f) = open_private(&owner_path(session), true) {
+        let _ = f.write_all(json!({"pid": p.0, "start": p.1}).to_string().as_bytes());
+    }
+}
+
+/// The process `session` was last seen running in.
+pub fn owner(session: &str) -> Option<Proc> {
+    let v: Value = serde_json::from_slice(&std::fs::read(owner_path(session)).ok()?).ok()?;
+    Some((v["pid"].as_u64()? as u32, v["start"].as_u64()?))
 }
 
 // --- the rewake watcher's mark (rewake.rs): `<session>.rewake`, {pid, start, until} ---
@@ -349,10 +426,12 @@ pub fn done(pending: &[Event], now: f64, reviewing: bool, open_sets: bool) -> bo
     if quiet < QUIET {
         return false;
     }
-    quiet >= GIVE_UP || (!reviewing && !open_sets)
+    quiet >= GIVE_UP || (!reviewing && (!open_sets || quiet >= SET))
 }
 
-/// The wake-up line: what's waiting, in a few words, and where the detail comes from.
+/// The wake-up line: what's waiting, in a few words, and where the detail comes from. It ends with
+/// the event it covers, so no two are the same text: Claude Code drops a message identical to the
+/// last one from the same sender, and a second "1 pick" went missing (ran on 2.1.353, 2026-12-21).
 pub fn message(pending: &[Event]) -> String {
     let count = |k: &str| pending.iter().filter(|e| e.kind == k).count();
     let mut parts = Vec::new();
@@ -375,8 +454,9 @@ pub fn message(pending: &[Event]) -> String {
         parts.push(format!("{other} other"));
     }
     crate::who::say(&format!(
-        "margin: sulin finished in the pane ({}). Their actions reach you as `margin:` lines through the hooks (run `margin claude unread` if none has arrived); act on those, not on this message.",
-        parts.join(", ")
+        "margin: sulin finished in the pane ({}). Their actions reach you as `margin:` lines through the hooks (run `margin claude unread` if none has arrived); act on those, not on this message. (event {})",
+        parts.join(", "),
+        top(pending)
     ))
 }
 
@@ -404,9 +484,11 @@ pub mod tests {
     fn done_waits_for_quiet_sets_and_review() {
         let p = [ev(100.0, "pick")];
         assert!(!done(&[], 200.0, false, false), "nothing to say");
-        assert!(!done(&p, 103.0, false, false), "still inside the undo window");
+        assert!(!done(&p, 102.0, false, false), "still inside the undo window");
         assert!(done(&p, 106.0, false, false));
-        assert!(!done(&p, 106.0, false, true), "a question set half answered");
+        assert!(!done(&p, 106.0, false, true), "a question set half answered: time for the next one");
+        assert!(done(&p, 100.0 + SET, false, true), "one answer is an answer: it does not wait for the others");
+        assert!(!done(&p, 100.0 + SET, true, true), "still marking in review mode");
         assert!(!done(&p, 106.0, true, false), "still marking in review mode");
         assert!(done(&p, 100.0 + GIVE_UP, true, true), "stepped away: wake anyway");
     }

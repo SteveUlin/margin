@@ -672,12 +672,14 @@ impl Live {
         // who is working on this board, through the seam (consumer.rs): nobody, unless a
         // consumer's session keeps it
         // (the pane's own project only: a consumer's sessions are not followed into another)
-        self.activity =
-            self.scene.present(if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art, self.cfg.wall()) });
+        let who = if self.foreign { Default::default() } else { crate::consumer::on_board(&self.st, &self.art, self.cfg.wall()) };
+        // handed to the session this board's answers go to: another session of the project having
+        // read the log says nothing of that one
+        self.delivered = who.handed.unwrap_or_else(|| self.st.delivered_max());
+        self.activity = self.scene.present(who);
         self.scene.stopped = self.st.stopped();
         self.scene.stale = crate::owner::stale_on(&self.st, &self.art, self.cfg.wall());
         self.toasts = crate::toast::load(&self.st, &self.art);
-        self.delivered = self.st.delivered_max();
         // only what is new to Claude or to this pane: never the whole log on every reload
         let evs = self.st.events_since(self.delivered.min(self.last_seq));
         self.unread = evs.iter().filter(|e| e.artifact == self.art && crate::store::is_decision(e) && e.seq > self.delivered).count();
@@ -1953,7 +1955,8 @@ impl Pane {
     /// here: these are created when absent.
     fn watch(&self) -> Vec<std::path::PathBuf> {
         let st = &self.tabs[0].st;
-        let mut w = vec![st.dir(), st.dir().join("delivered"), st.dir().join("cursors"), st.activity_dir(), st.dir().join("toasts")];
+        let mut w =
+            vec![st.dir(), st.dir().join("delivered"), st.dir().join("cursors"), st.dir().join("links"), st.activity_dir(), st.dir().join("toasts")];
         for l in self.tabs.iter().filter(|l| l.gone.is_none()) {
             if l.foreign {
                 w.extend([l.st.dir(), l.st.dir().join("cursors"), l.st.dir().join("toasts")]);
@@ -4047,7 +4050,8 @@ mod typing_tests {
         assert!(s.send("\r"));
         assert_eq!(s.decided(), vec![("name".into(), "answer".into(), json!("q jG x1 ? 日本語 👍"))]);
         assert_eq!(s.typing(), None);
-        assert!(s.screen().contains("kept here: no session is linked"), "{}", s.screen());
+        // (what is said of it is the consumer's, when a test beside this one installed it)
+        assert!(["kept here:", "gets it"].iter().any(|w| s.screen().contains(w)), "{}", s.screen());
         // the pane's keys are its own again: j moves on
         assert!(s.send("j"));
         assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("notes"));

@@ -1,0 +1,46 @@
+{
+ "title": "Move the cache",
+ "blocks": [
+  {
+   "type": "section",
+   "id": "now",
+   "title": "Now",
+   "children": [
+    {
+     "type": "todo",
+     "id": "t1",
+     "text": "Read the old layout",
+     "status": "done"
+    },
+    {
+     "type": "todo",
+     "id": "t2",
+     "text": "Write the migration",
+     "status": "todo"
+    }
+   ]
+  },
+  {
+   "type": "section",
+   "id": "ask",
+   "title": "For you",
+   "children": [
+    {
+     "type": "question",
+     "id": "Q1",
+     "text": "Where does the cache live?",
+     "why": "The home directory is backed up, the runtime directory is not.",
+     "options": [
+      "~/.cache",
+      "$XDG_RUNTIME_DIR"
+     ]
+    },
+    {
+     "type": "question",
+     "id": "Q2",
+     "text": "What should the old files be called?"
+    }
+   ]
+  }
+ ]
+}

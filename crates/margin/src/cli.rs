@@ -116,7 +116,7 @@ const CLAUDE_HELP: &str = "margin claude: the Claude Code adapter
   margin claude stop [<board>]   refuse the linked session's tool calls until sulin's next message
   margin claude propose <board> <id> <verb> [value] [--why W]   offer a change to one of sulin's decisions
   margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end   a Claude Code hook (stdin JSON)
-  margin claude hook rewake [--timeout 58m]     the Stop hook that waits: exit 2 wakes an idle session
+  margin claude hook rewake [--timeout 7d]      the hook that waits: exit 2 wakes an idle session
   margin claude <subcommand> --help for each. A write made from inside Claude Code ($CLAUDECODE or
   $CLAUDE_CODE_ENTRYPOINT set) is logged as by claude unless --by says otherwise.
 ";
@@ -178,7 +178,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "wait", help: WAIT_HELP, flags: &["--board", "--id", "--since", "--timeout"], max_pos: None },
     Cmd { name: "emit", help: "margin emit <name> [JSON | -] [--board B] [--id ID] [--create]\n  append a named event to the project's log and print its seq. Anything can call it: cron, CI,\n  a script, a job. <name> is letters, digits and . _ - : (deploy.finished, ci.red); the value is one\n  JSON value (- reads it from stdin; text that is not JSON is an error; none: null)\n  --board B   the board it is about (must exist); --id ID a block in it\n  The event is logged as by you (or --by NAME), via emit. margin events --name 'deploy.*' reads\n  them, and a handler registered with --on 'deploy.*' is run for them (margin help handlers)\n  The project comes from the working directory: from cron or another directory pass --project NAME\n  The project must exist (a board, a handler or an owner was made in it): a name the store does\n  not have is refused with exit 3 and the list of projects it has, so a typo in --project or\n  $MARGIN_PROJECT loses no event. --create starts the project instead\n    margin emit deploy.finished '{\"sha\":\"abc123\",\"ok\":true}' --project boards\n    jq -c .summary report.json | margin emit ci.report - --board ci\n", flags: &["--board", "--id", "--create"], max_pos: Some(2) },
     Cmd { name: "act", help: "margin act <board> <id> <action> [VALUE]\n  what an action's key does in the pane, from the command line: append the event\n  <board>.<action> with id <id> and a snapshot of that block (a table row's cells, target and\n  detail; any other block's fields), and print its seq. <id> - is the board itself. VALUE (JSON,\n  or text) rides along as value.arg. A handler registered with --on '<board>.<action>' handles it\n  (margin help handlers). Works on rows someone else owns: it changes no content\n  refused, with exit 1 and the reason: a missing board or id, an action the block does not offer\n    margin act reviews pr-4812 open\n", flags: &["--json"], max_pos: Some(4) },
-    Cmd { name: "hook", help: "margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end\n  Claude Code hook: reads the hook JSON on stdin; prints sulin's new decisions, the linked pane's\n  one-line state (start, prompt) and a nudge when the pane has gone stale (post-tool)\nmargin claude hook rewake [--timeout 58m]\n  the Stop hook that waits (\"asyncRewake\": true): blocks until sulin is done in the pane, then\n  prints his decisions on stderr and exits 2, which wakes an idle Claude; exits 0 when a newer turn\n  starts, the session has no pane, or the timeout passes\n", flags: &["--timeout"], max_pos: Some(1) },
+    Cmd { name: "hook", help: "margin claude hook start|prompt|pre-tool|post-tool|stop|permission|notify|end\n  Claude Code hook: reads the hook JSON on stdin; prints sulin's new decisions, the linked pane's\n  one-line state (start, prompt) and a nudge when the pane has gone stale (post-tool)\nmargin claude hook rewake [--timeout 7d]\n  the SessionStart and Stop hook that waits (\"asyncRewake\": true): blocks until sulin has answered\n  something in the pane that no hook handed over, then prints his decisions on stderr and exits 2,\n  which wakes an idle Claude; exits 0 when a later one takes over, the session is gone, or the\n  timeout passes\n", flags: &["--timeout"], max_pos: Some(1) },
     Cmd { name: "doc", help: "margin doc <board> <id> [--title T] [--parent P] < notes.md\n  long-form beside the chat: markdown becomes one section <id>, replaced in place on every\n  write. Ids follow the content, so a revision marks only what changed. What it reads:\n    # heading        the first names the section (unless --title); deeper ones nest as sections,\n                     and one more than four levels in is a bold line\n    paragraph        text; two trailing spaces or a backslash break the line\n    - item, 1. item  bullets, nested by indent; a number is kept; - [ ] and - [x] draw a box\n    > quote          dim text behind a bar, one bar a level\n    ``` or ~~~       a code block, the first word after the fence its language: colored when\n                     it names one (cpp python json jsonnet starlark rust sh toml yaml\n                     markdown diff and more; an extension or a file name works too: cc,\n                     libsonnet, BUILD, defs.bzl), plain otherwise; a line too long is cut\n                     and wraps while the block has the focus\n    | a | b |        a table with rows (alignment from |:--|--:|, numbers to the right); rows\n                     of unequal length stay a code block\n    ---              a rule\n    inline           **bold** *italic* _italic_ ~~struck~~ `code` [label](url) <url> and a bare\n                     https:// URL; [label][ref] with its [ref]: url line; ![alt](path) shows\n                     alt (path); HTML and footnotes stay as written\n  links: a paragraph or bullet with one link opens it (enter or a click: an open event, like\n  any target); with several, each is a link row under it; a table row opens its one link.\n  The focused block shows the URL.\n", flags: &["--title", "--parent", "--base-rev", "--json"], max_pos: Some(2) },
     Cmd { name: "toast", help: "margin toast <board> <text> [--at ID] [--level ok|info|warn|error] [--ttl SECS]\n  a short message that goes away by itself: on the row --at names (drawn on its right, nothing\n  moves), else floating over the pane's bottom. Its time starts once the pane is seen; an error\n  stays until clicked. Stored beside the doc: no revision.\n", flags: &["--at", "--level", "--ttl", "--countdown", "--border"], max_pos: None },
     Cmd { name: "stop", help: "margin claude stop [<board>]\n  the stop signal: Claude's tool calls in this project are refused until sulin next sends a\n  message (the pane's S key does the same)\n", flags: &[], max_pos: Some(1) },
@@ -196,7 +196,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "tab-name", help: "margin tab-name <text>\n  name the Zellij tab this is run in (the tab of $ZELLIJ_PANE_ID), for a script or a hook that\n  says what the session is doing. No focus moves. The text becomes one line: control characters\n  are dropped, runs of blanks become one space, and past 40 cells it is cut with an ellipsis\n  a tab carrying the waiting mark (\"● \", put up by a margin pane while its session waits on sulin\n  out of view) keeps the mark over the new name, and the mark later comes down to that name; a\n  name typed by hand in Zellij is replaced, because the caller asked\nmargin tab-name --clear\n  give the tab back the name it had before any rename (Zellij's Tab #N, or its layout's\n  name); a waiting mark stays\n  outside Zellij both do nothing and exit 0 without a word, so a hook can call them anywhere;\n  inside Zellij a failure is an error\n", flags: &["--clear"], max_pos: None },
     Cmd { name: "session", help: "margin session [NAME]\n  start (or attach) a Zellij session wired for margin (copy_command); default name margin\n", flags: &[], max_pos: Some(1) },
     Cmd { name: "daemon", help: DAEMON_HELP, flags: &["--stay", "--unit-dir", "--json"], max_pos: Some(1) },
-    Cmd { name: "doctor", help: "margin doctor [--fix] [--days N]\n  what was left behind by a session, a pane or a daemon that went without saying so, and what on\n  a board cannot work yet. Lists, and removes nothing without --fix:\n    stale  rewake and review marks whose process is gone; the cursor, activity entry and pane view\n           of a session or pane untouched for N days (default: config archive_days, else 30); the\n           pid file of a daemon that is not running; a handler recorded as running when none is\n    note   a board whose rows have targets or actions that no handler takes (with the line that\n           registers one); a who.json that does not parse (every name then draws a hashed badge);\n           history.jsonl files, which margin no longer writes (delete them by hand)\n           each feed a store still lists in feeds.json (margin no longer runs commands on a timer, a\n           file watch or as a stream): the handler and schedule line, or the owner line, that\n           replaces it, and who owns its rows now\n    stale  the removed feed runner's files (feeds.json, feeds/*.log, feeds/*.status.json): --fix\n           moves them into the project's .archive/ directory instead of deleting them\n  --fix removes the stale items. It never touches a board, an event, a named cursor (a tool's or a\n  handler's) or a registration, and it is safe to run at any time. margin help lifecycle\n", flags: &["--fix", "--days"], max_pos: Some(0) },
+    Cmd { name: "doctor", help: "margin doctor [--fix] [--days N]\n  first, where an AI session is set up: does an answer given in a pane reach a session? It checks\n  the hooks and what can switch them off, sends a test answer through them (a throwaway store),\n  lists this project's sessions and the answers nobody has been handed, and names the broken\n  link with its fix. Then\n  what was left behind by a session, a pane or a daemon that went without saying so, and what on\n  a board cannot work yet. Lists, and removes nothing without --fix:\n    stale  rewake and review marks whose process is gone; the cursor, activity entry and pane view\n           of a session or pane untouched for N days (default: config archive_days, else 30); the\n           pid file of a daemon that is not running; a handler recorded as running when none is\n    note   a board whose rows have targets or actions that no handler takes (with the line that\n           registers one); a who.json that does not parse (every name then draws a hashed badge);\n           history.jsonl files, which margin no longer writes (delete them by hand)\n           each feed a store still lists in feeds.json (margin no longer runs commands on a timer, a\n           file watch or as a stream): the handler and schedule line, or the owner line, that\n           replaces it, and who owns its rows now\n    stale  the removed feed runner's files (feeds.json, feeds/*.log, feeds/*.status.json): --fix\n           moves them into the project's .archive/ directory instead of deleting them\n  --fix removes the stale items. It never touches a board, an event, a named cursor (a tool's or a\n  handler's) or a registration, and it is safe to run at any time. margin help lifecycle\n", flags: &["--fix", "--days"], max_pos: Some(0) },
     Cmd { name: "handler", help: HANDLER_HELP, flags: &[], max_pos: None },
     Cmd { name: "source", help: SOURCE_HELP, flags: &[], max_pos: None },
     Cmd { name: "watch", help: WATCH_HELP, flags: &[], max_pos: None },
@@ -205,7 +205,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "graph", help: GRAPH_HELP, flags: &["--from", "--external", "--dev", "--in", "--json"], max_pos: Some(3) },
     Cmd { name: "owner", help: OWNER_HELP, flags: &["--board", "--owns", "--expect-every", "--json"], max_pos: Some(2) },
     Cmd { name: "demo", help: "margin demo\n  create the demo board `plan` (run again, it resets it; a `plan` that is not the demo's is\n  refused)\n", flags: &[], max_pos: Some(0) },
-    Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\nmargin claude init --undo [--claude-dir DIR] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n  --undo        remove what init wrote, and nothing else: margin's hook entries leave\n                <claude-dir>/settings.json (every other hook and key stays; the file as it was\n                is kept as settings.json.undo.bak) and <claude-dir>/skills/margin/SKILL.md goes,\n                with its directory when that is then empty. margin's own config stays\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run", "--undo"], max_pos: Some(0) },
+    Cmd { name: "init", help: "margin claude init [--user-name NAME] [--claude-dir DIR] [--bin PATH] [--dry-run]\nmargin claude init --undo [--claude-dir DIR] [--dry-run]\n  make this machine ready: write user_name to margin's config (when given), install the skill\n  to <claude-dir>/skills/margin/SKILL.md, and merge the margin hooks into <claude-dir>/settings.json\n  with the binary's absolute path. Safe to re-run: it updates its own entries in place (an entry\n  written as `margin hook …` by an earlier version becomes `margin claude hook …`), leaves\n  every other hook and key alone, and keeps settings.json.bak from before its first change.\n  --claude-dir  Claude Code's directory (default $CLAUDE_CONFIG_DIR, else ~/.claude)\n  --bin         the binary the hooks and the skill name (default: the pinned link <home>/bin/margin\n                when a build is pinned, else this binary)\n  --dry-run     print the changes, write nothing\n  --undo        remove what init wrote, and nothing else: margin's hook entries leave\n                <claude-dir>/settings.json (every other hook and key stays; the file as it was\n                is kept as settings.json.undo.bak) and <claude-dir>/skills/margin/SKILL.md goes,\n                with its directory when that is then empty. margin's own config stays\n", flags: &["--user-name", "--claude-dir", "--bin", "--dry-run", "--undo"], max_pos: Some(0) },
     Cmd { name: "example", help: "margin example\n  list the bundled example dashboards\nmargin example <name> [--script | --data | --tool]\n  print one: the board (a whole document: margin example reviews | margin new reviews), with\n  the steps to make it live on stderr; --script: the source that keeps it current (margin source add\n  registers it, its watches run it); --data: a sample of the data that source reads. margin help dashboards explains the parts\n", flags: &["--script", "--data", "--tool"], max_pos: Some(1) },
     Cmd { name: "version", help: "margin --version\nmargin version\n  print the crate version and the change this build was made from: margin 0.1.0 (smssknpp 95164da2).\n  The ids are the jj change and commit of the tree it was built from; +changes after them means that\n  tree had edits on top; unknown: the build had no repository to ask\n", flags: &[], max_pos: Some(0) },
     Cmd { name: "skill", help: "margin claude skill\n  print the skill Claude loads, rendered with the configured user_name and this binary's path\n  (margin claude init installs it; margin help <topic> has the reference it points to)\n", flags: &[], max_pos: Some(0) },
@@ -767,6 +767,11 @@ fn store(a: &Args) -> Store {
     }
     if let Some(p) = a.get("--project") {
         st.project = p.into();
+    } else if std::env::var_os("MARGIN_PROJECT").is_none() {
+        // a session that has changed directory goes on writing to the board it keeps
+        if let Some(p) = a.pos.first().and_then(|b| claude::moved_from(&st, b)) {
+            st.project = p;
+        }
     }
     // (run() refused a clock that does not parse before any command got here)
     st.now = handed_now(a).ok().flatten().or(st.now);
@@ -1184,6 +1189,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let board = a.pos(0, "board")?;
             let (input, silent) = stdin_document(NEW_STDIN_GRACE_MS);
             new_cmd(&st, board, &input, a)?;
+            claude::asked(&st, board);
             if silent {
                 eprintln!("margin new: nothing arrived on stdin within {NEW_STDIN_GRACE_MS} ms, so {board} starts empty; a document that comes later goes in with `margin apply {board} < doc.json`");
             }
@@ -1358,6 +1364,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 return Err(format!("{id} already exists in {art}: change it with `margin set {art} {id} <field>=<value>`, or ask under a new id"));
             }
             patch(&st, art, vec![Op::Add { parent: a.get("--parent").map(String::from), block, before: None, after: None }], a)?;
+            claude::asked(&st, art);
         }
         "propose" => {
             // a change to one of the person's decisions, offered on the component; his accept applies it
@@ -1587,6 +1594,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 None if cfg.archive_days > 0 => cfg.archive_days,
                 None => 30,
             };
+            // first what he runs it for: does an answer in a pane reach Claude
+            let dir = claude::init::config_dir().or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".claude")));
+            if let Some(dir) = dir {
+                print!("{}", claude::check::report(&st, &dir, &cfg.wake));
+            }
             print!("{}", doctor::run(&st, a.has("--fix"), days));
             // the pinned build, and which panes and daemons of this store run it (pin.rs);
             // nothing when nothing is pinned
@@ -1905,7 +1917,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let mut sc = scene::Scene::new(&cfg);
             sc.restore(&v);
             // who is working on the board, through the seam; nobody unless a session keeps it
-            let acts = sc.present(consumer::on_board(&st, art, wall));
+            let who = consumer::on_board(&st, art, wall);
+            // as the pane has it (app.rs)
+            let delivered = who.handed.unwrap_or_else(|| st.delivered_max());
+            let acts = sc.present(who);
             sc.stale = owner::stale_on(&st, art, wall);
             sc.data_gen = snap.gen;
             sc.outdated = crate::stops::Cited::default().outdated(&d);
@@ -1931,7 +1946,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 doc: &d,
                 state: &s,
                 view: &v,
-                delivered: st.delivered_max(),
+                delivered,
                 unread: 0,
                 now: at,
                 wall,
@@ -2047,9 +2062,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 }
             }
             let o = claude::init::Opts {
-                claude_dir: match a.get("--claude-dir") {
-                    Some(d) => abs(d)?,
-                    None => home()?.join(".claude"),
+                claude_dir: match (a.get("--claude-dir"), claude::init::config_dir()) {
+                    (Some(d), _) => abs(d)?,
+                    (None, Some(d)) => d,
+                    (None, None) => home()?.join(".claude"),
                 },
                 config: config::config_path(),
                 bin: match a.get("--bin") {

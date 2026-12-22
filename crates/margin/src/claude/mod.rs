@@ -12,6 +12,8 @@
 //! - `link`: which board a session keeps
 //! - `agents`, `recap`: a session's subagents and its recap, read from its transcript
 //! - `attention`: the mark on the terminal tab while a session waits on the person
+//! - `route`: which session an answer goes to, and what the pane says of it on the way
+//! - `check`: `margin doctor`'s test of that way, end to end
 //! - `init`: `margin claude init`, which installs the skill and the hooks
 //!
 //! The manners of this adapter are its own, not rules of the core: it marks the tab instead of
@@ -20,11 +22,13 @@
 
 pub mod agents;
 pub mod attention;
+pub mod check;
 pub mod hook;
 pub mod init;
 pub mod link;
 pub mod recap;
 pub mod rewake;
+pub mod route;
 pub mod wake;
 
 use crate::consumer::{Consumer, PaneWatch, Presence, Tick};
@@ -58,10 +62,31 @@ pub fn session_here() -> Option<String> {
 /// (a pane stacked on later does not take the link over). Outside a session: nothing.
 pub fn opened(st: &Store, board: &str, stacked: bool) {
     if let Some(sess) = session_here() {
-        if !stacked && link::get(st, &sess).is_none() {
+        // (a link made by asking gives way: the board he is shown is the one that counts)
+        if !stacked && link::get(st, &sess).is_none_or(|l| l.how == "ask") {
             link::set(st, &sess, board, "open");
         }
     }
+}
+
+/// `margin new` or `margin ask` from inside a session that keeps no board yet: it made this one, or
+/// waits on an answer here, so the answer is its to hear. Without this a board nobody `open`ed (the
+/// pane was started by hand from the line `margin open` or `margin view` prints) had no session,
+/// and nothing woke for its answers (ran, 2026-12-21).
+pub fn asked(st: &Store, board: &str) {
+    if let Some(sess) = session_here() {
+        if link::get(st, &sess).is_none() {
+            link::set(st, &sess, board, "ask");
+        }
+    }
+}
+
+/// The project of the board this session keeps, when that is another than `st`'s and has the board
+/// `board` while `st` does not: Claude has moved to another directory and goes on writing to its
+/// pane.
+pub fn moved_from(st: &Store, board: &str) -> Option<String> {
+    let p = link::project_of(&st.home, &session_here()?)?;
+    (p != st.project && !st.exists(board) && Store::new(st.home.clone(), p.clone()).exists(board)).then_some(p)
 }
 
 struct Adapter;
@@ -76,9 +101,11 @@ impl Consumer for Adapter {
     fn on_board(&self, st: &Store, board: &str, wall: f64) -> Option<Presence> {
         let sessions: Vec<String> = link::all_at(st, wall).into_iter().filter(|l| l.art == board).map(|l| l.session).collect();
         // no session keeps this board: the pane draws nothing of Claude, whatever other sessions
-        // in the project are doing
+        // in the project are doing. One thing it does say: what becomes of an answer he gives there
+        let route = undelivered_on(st, board, wall).then(|| route::route(st, board, &crate::config::Config::load().wake, wall)).flatten();
+        let handed = route::handed(st, board, wall);
         if sessions.is_empty() {
-            return None;
+            return route.map(|route| Presence { route: route.words, stuck: route.stuck, handed, ..Default::default() });
         }
         let (linked, ended) = link::liveness(st, board, wall);
         Some(Presence {
@@ -92,6 +119,9 @@ impl Consumer for Adapter {
             workers_title: "Agents".into(),
             workers: agents::workers(&agents::for_pane(st, board, wall)),
             undelivered: if linked { undelivered(st, board, &sessions) } else { None },
+            stuck: route.as_ref().is_some_and(|r| r.stuck),
+            route: route.map(|r| r.words).unwrap_or_default(),
+            handed,
         })
     }
 
@@ -120,6 +150,12 @@ impl Consumer for Adapter {
     }
 }
 
+/// Is there a decision on `board` that some session it could go to has not been handed?
+fn undelivered_on(st: &Store, board: &str, wall: f64) -> bool {
+    let from = route::handed(st, board, wall).unwrap_or_else(|| st.delivered_max());
+    st.events_since(from).iter().any(|e| e.artifact == board && crate::store::is_decision(e))
+}
+
 /// The person's decisions on `board` that a live session keeping it has not been handed (the
 /// session's cursor under `delivered/` is behind them; the hooks move it), and whether that
 /// session has worked on since. The session furthest behind answers for the board.
@@ -131,7 +167,12 @@ fn undelivered(st: &Store, board: &str, sessions: &[String]) -> Option<crate::co
         .filter_map(|s| {
             let evs: Vec<_> = hook::unread(st, s).into_iter().filter(|e| e.artifact == board).collect();
             let oldest = crate::util::parse_rfc3339(&evs.first()?.at)?;
-            Some(crate::consumer::Undelivered { count: evs.len(), oldest, active_since: active_since(st.activity(s).as_ref(), doc.as_ref(), oldest) })
+            Some(crate::consumer::Undelivered {
+                count: evs.len(),
+                oldest,
+                active_since: active_since(st.activity(s).as_ref(), doc.as_ref(), oldest),
+                busy: st.activity(s).is_some_and(|a| a.state != "idle"),
+            })
         })
         .max_by_key(|u| u.count)
 }

@@ -158,7 +158,8 @@ target/release/margin claude init --user-name "<you>"  # your name, the skill, t
 `init` writes your name to margin's config, installs the skill to `~/.claude/skills/margin/`
 and merges the hooks into `~/.claude/settings.json` (it keeps a `.bak` and leaves other hooks
 alone; `--dry-run` prints the changes first). Restart Claude Code afterwards, then say "start a
-margin for this" in a session.
+margin for this" in a session. `margin doctor`, run in the project, sends a test answer the whole
+way from a pane to a session and names the link that is broken, with its fix.
 
 - **The skill** teaches a session to keep a board: its plan as steps it ticks, questions with its
   suggestion marked and nothing chosen until you choose, assumptions you strike with a click.

@@ -288,7 +288,7 @@ margin owner add fetcher --board reviews --owns ci                      # once; 
 | 0 | done. Also: a read that found nothing new, `margin events --follow` ended by ctrl-c or a closed stdout |
 | 1 | everything else that failed: a usage error (unknown command or flag, a missing argument), a refusal (the name exists, a stale `--base-rev`, an id outside `--owns`, an action the block does not offer), invalid input (bad JSON, a schema error) |
 | 3 | not found: the message starts `no board`, `no component`, `no handler`, `no owner`, `no dataset` or `no project` (`margin emit` into a project the store does not have, without `--create`) |
-| 2 | only `margin hook rewake`: the Claude Code hook convention for "wake the session" |
+| 2 | only `margin claude hook rewake`: the Claude Code hook convention for "wake the session" |
 | 124 | only `margin wait`: the timeout passed with no matching event (stdout empty, the reason on stderr) |
 | 130 | only `margin wait`: stopped by a signal, or its stdout closed |
 

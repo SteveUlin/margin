@@ -41,6 +41,10 @@ pub struct Link {
     pub chat_pane: String,
     #[serde(default)]
     pub zellij: String,
+    /// The Claude Code process the session runs in, (pid, start): `/clear` gives the same process
+    /// a new session id, in any terminal.
+    #[serde(default)]
+    pub proc: Option<super::wake::Proc>,
     /// Last touched (RFC 3339).
     pub since: String,
     /// Tool calls since this session last wrote to margin.
@@ -149,6 +153,7 @@ pub fn set(st: &Store, session: &str, art: &str, how: &str) -> Option<Link> {
         how: how.into(),
         chat_pane,
         zellij,
+        proc: super::wake::owner(session).or_else(super::wake::claude_proc),
         since: crate::util::now_rfc3339(),
         stale: 0,
         transcript: String::new(),
@@ -157,17 +162,35 @@ pub fn set(st: &Store, session: &str, art: &str, how: &str) -> Option<Link> {
     Some(l)
 }
 
-/// A new session id in a chat pane that already had a link (a resume that changed the id, or
-/// `/clear`) inherits the most recent one.
+/// A new session id in the same Claude Code process (`/clear`), or in a chat pane that already had
+/// a link (a resume that changed the id), inherits the most recent one, and the place in the log
+/// the session before it had reached: what that one was not handed is this one's to hear.
 pub fn inherit(st: &Store, session: &str) -> Option<Link> {
     let (pane, zs) = chat_here();
-    if pane.is_empty() {
-        return None;
-    }
-    let prev = all(st).into_iter().find(|l| l.session != session && l.chat_pane == pane && l.zellij == zs && st.exists(&l.art))?;
-    let l = Link { session: session.into(), since: crate::util::now_rfc3339(), stale: 0, ..prev };
+    let proc = super::wake::claude_proc();
+    let same = |l: &Link| (proc.is_some() && l.proc == proc) || (!pane.is_empty() && l.chat_pane == pane && l.zellij == zs);
+    let prev = all(st).into_iter().find(|l| l.session != session && same(l) && st.exists(&l.art))?;
+    st.first_seen_at(session, st.delivered(&prev.session));
+    let l = Link { session: session.into(), since: crate::util::now_rfc3339(), stale: 0, proc, ..prev };
     save(st, &l);
     Some(l)
+}
+
+/// The project in `home` where `session` keeps a board, if any: the newest of its links. A
+/// session's hooks and commands go there wherever its working directory has moved to.
+pub fn project_of(home: &std::path::Path, session: &str) -> Option<String> {
+    let name = format!("{}.json", key(session));
+    let mut found: Vec<(String, String)> = fs::read_dir(home)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let l: Link = serde_json::from_slice(&fs::read(e.path().join("links").join(&name)).ok()?).ok()?;
+            let project = e.file_name().to_string_lossy().into_owned();
+            (fresh(&l) && e.path().join(&l.art).join("doc.json").exists()).then_some((l.since, project))
+        })
+        .collect();
+    found.sort();
+    found.pop().map(|(_, p)| p)
 }
 
 /// Does this tool call write to margin? Chained writes count (`cargo build && margin set …`).

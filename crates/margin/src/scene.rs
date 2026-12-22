@@ -662,6 +662,10 @@ pub struct Scene {
     /// A consumer's live session keeps this board (`present` sets it, from `consumer::on_board`).
     /// Without one the pane names no consumer: no "<name> is current", no stop control.
     pub linked: bool,
+    /// What becomes of an answer nobody has been handed (`consumer::Presence::route`), and whether
+    /// it is stuck there.
+    pub route: String,
+    pub held_up: bool,
     /// The consumer's display name, as the pane writes it; empty when nobody keeps the board.
     pub consumer: String,
     /// The person's decisions the consumer has not been handed (`present` sets it); the head
@@ -836,6 +840,8 @@ impl Scene {
             review: false,
             show_ids: false,
             linked: false,
+            route: String::new(),
+            held_up: false,
             consumer: String::new(),
             undelivered: None,
             ended: None,
@@ -990,6 +996,8 @@ impl Scene {
     /// consumer's name, no live strip and no stop control.
     pub fn present(&mut self, who: crate::consumer::Presence) -> Vec<crate::store::Activity> {
         self.linked = who.linked;
+        self.route = who.route;
+        self.held_up = who.stuck;
         self.consumer = who.name;
         self.undelivered = who.undelivered;
         self.ended = who.ended;
@@ -2561,7 +2569,7 @@ impl Scene {
                         ids: Vec::new(),
                     },
                 ),
-                None if u.count > 0 && u.active_since != Some(false) && inp.wall <= u.due() => wake.at(now + (u.due() - inp.wall).max(0.0) + 0.1),
+                None if u.count > 0 && inp.wall <= u.due() => wake.at(now + (u.due() - inp.wall).max(0.0) + 0.1),
                 None => {}
             }
         }
@@ -3400,6 +3408,8 @@ impl Scene {
     fn ctx<'a>(&'a self, inp: &'a Input, p: &'a vellum::color::Palette, flash: &'a HashMap<String, f32>, prog: &'a HashMap<String, f32>) -> Ctx<'a> {
         Ctx {
             linked: self.linked,
+            route: &self.route,
+            stuck: self.held_up,
             consumer: &self.consumer,
             doc: inp.doc,
             state: inp.state,
@@ -3829,6 +3839,8 @@ fn components_resolved(inp: &Input, b: &Block) -> bool {
     let pulse = HashMap::new();
     let cx = Ctx {
         linked: true,
+        route: "",
+        stuck: false,
         consumer: "",
         sorts: &inp.view.sorts,
         doc: inp.doc,
@@ -5544,13 +5556,13 @@ mod tests {
         // the live strip sits on the keys' row; with the session quiet the keys name whom S stops
         let t = text(&mut sc, &[], true);
         assert!(t.contains("stop Otto") && !t.contains("Build the pane"), "{t}");
-        // decisions it has not been handed: nothing while it is idle, a warning in the head once
+        // decisions it has not been handed: nothing while it is busy with one thing, a warning in the head once
         // it has worked on without them, a plain count when nothing says why; gone once handed
         let at = parse_rfc3339("2026-11-08T09:58:00Z").unwrap();
         let waits = |active_since| crate::consumer::Presence {
             name: "Otto".into(),
             linked: true,
-            undelivered: Some(crate::consumer::Undelivered { count: 2, oldest: at, active_since }),
+            undelivered: Some(crate::consumer::Undelivered { count: 2, oldest: at, active_since, busy: true }),
             ..Default::default()
         };
         let acts = sc.present(waits(Some(false)));
@@ -5558,9 +5570,7 @@ mod tests {
         let acts = sc.present(waits(Some(true)));
         let t = text(&mut sc, &acts, false);
         assert!(
-            t.lines()
-                .nth(2)
-                .is_some_and(|l| l.contains("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)")),
+            t.lines().nth(2).is_some_and(|l| l.contains("2 decisions not delivered to Otto: its hooks are not running (margin doctor says why)")),
             "{t}"
         );
         let acts = sc.present(waits(None));

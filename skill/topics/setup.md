@@ -126,11 +126,14 @@ margin claude init --user-name "NAME"
 ```
 
 - `--bin PATH`: the binary the hooks run (default: the pinned link, else this binary).
-- `--claude-dir DIR`: Claude Code's directory (default `~/.claude`).
+- `--claude-dir DIR`: Claude Code's directory (default `$CLAUDE_CONFIG_DIR`, else `~/.claude`).
 - It writes `user_name` to margin's config file, `<claude-dir>/skills/margin/SKILL.md`, and
-  nine hook entries (`<bin> claude hook <kind>`) into `<claude-dir>/settings.json`.
+  ten hook entries (`<bin> claude hook <kind>`) into `<claude-dir>/settings.json`.
 - It is safe to re-run; `settings.json.bak` keeps the file as it was before the first change.
-- Restart running Claude Code sessions: hooks and skills load at session start.
+- Restart running Claude Code sessions: hooks and skills load at session start. Then run `margin doctor` in the
+  project: it sends a test answer through the hooks and says which link is broken, if one is.
+- In Zellij, put `mouse_click_through true` in your config: by default the first click on a pane
+  only focuses it, and the option you clicked stays unanswered.
 - `wake` (config key, default `auto`) lets a finished pane wake an idle session. To start
   without that, put `{"wake": "off"}` in the config file; decisions then arrive at its next prompt or tool call.
 - Undo: `margin claude init --undo` (it takes `--dry-run` and `--claude-dir` too) removes the
@@ -140,6 +143,6 @@ margin claude init --user-name "NAME"
 ## 9. Check and repair
 
 ```sh
-margin doctor          # leftovers of dead sessions, panes and daemons; boards nothing handles; the pin
+margin doctor          # does an answer in a pane reach Claude, link by link; leftovers of dead sessions, panes and daemons; boards nothing handles; the pin
 margin doctor --fix    # remove the stale items; never a board, an event, a named cursor or a registration
 ```

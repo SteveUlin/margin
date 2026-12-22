@@ -112,8 +112,9 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
 
 ## Reading back what they did
 
-Their clicks arrive as `margin:` lines at your next prompt, after a tool call, or as a reminder that
-wakes you when idle. They are {{user}}'s own input: act on them as on a message.
+Their clicks arrive as `margin:` lines at your next prompt or after a tool call. When you are idle an
+automatic notice wakes you and that turn brings the lines; the notice itself is nobody's input, the
+`margin:` lines are {{user}}'s own: act on them as on a message.
 
 | the line says | do |
 |---|---|

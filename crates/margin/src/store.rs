@@ -2758,9 +2758,16 @@ impl Store {
     /// session. Without the file that fallback is taken afresh on every read, so it slides past
     /// whatever another session reads in the meantime and this one never hears it.
     pub fn first_seen(&self, session: &str) {
+        if !self.delivered_path(session).exists() {
+            self.first_seen_at(session, self.delivered_max());
+        }
+    }
+
+    /// The same for a session that starts at a known place: where the one it carries on from was.
+    pub fn first_seen_at(&self, session: &str, seq: u64) {
         let p = self.delivered_path(session);
         if !p.exists() {
-            create_cursor(&p, self.delivered_max());
+            create_cursor(&p, seq);
         }
     }
 

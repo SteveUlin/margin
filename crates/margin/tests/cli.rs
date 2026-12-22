@@ -1565,8 +1565,14 @@ fn a_session_end_cleans_up_and_the_next_session_finds_the_board() {
     assert_eq!(hook("stop", "S3", "").0, 0);
     assert_eq!(hook("end", "S3", r#","agent_id":"a1""#).0, 0);
     assert!(std::fs::read_to_string(home.join("p/activity/S3.json")).unwrap().contains("\"idle\""));
-    // a reboot: the runtime directory is gone, only the store remains; a new session starts
+    // a reboot: the runtime directory is gone, only the store remains; a new session starts, in a
+    // process of its own (here every hook runs under this test, which would read as a `/clear`)
     std::fs::remove_dir_all(&rt).unwrap();
+    for f in std::fs::read_dir(home.join("p/links")).unwrap().flatten().map(|e| e.path()) {
+        let mut l: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        l["proc"] = serde_json::Value::Null;
+        std::fs::write(&f, l.to_string()).unwrap();
+    }
     let (code, out, _) = hook("start", "S2", r#","source":"startup""#);
     assert!(code == 0 && out.contains("this project already has 1 board: plan") && out.contains("margin claude link <art>"), "{out}");
     assert_eq!(run(&["claude", "link", "plan", "--session", "S2"], "").0, 0);
@@ -2079,7 +2085,7 @@ fn the_claude_group_and_the_spellings_from_before_it_run_the_same_code() {
     assert_eq!(ok(&["skill"], ""), ok(&["claude", "skill"], ""));
     let dir = decoy.join("claude-dir").display().to_string();
     let (dry_old, dry_new) = (ok(&["init", "--dry-run", "--claude-dir", &dir], ""), ok(&["claude", "init", "--dry-run", "--claude-dir", &dir], ""));
-    assert!(dry_old == dry_new && dry_new.starts_with("margin claude init (dry run") && dry_new.contains("added 9"), "{dry_new}");
+    assert!(dry_old == dry_new && dry_new.starts_with("margin claude init (dry run") && dry_new.contains("added 10"), "{dry_new}");
     assert_eq!(ok(&["stop", "plan"], ""), ok(&["claude", "stop", "plan"], ""));
     ok(&["propose", "plan", "t1", "tick", "done", "--why", "old"], "");
     ok(&["claude", "propose", "plan", "t3", "tick", "done", "--why", "new"], "");

@@ -165,7 +165,7 @@ pub fn actions_for_session(st: &Store, art: &str, from: u64) -> Vec<Event> {
 /// Mid-turn, an action younger than this waits: sulin often clicks and takes it back a moment
 /// later, and Claude shouldn't act on the first click. A prompt delivers everything (sending a
 /// message is his "go").
-pub const SETTLE_SECS: f64 = 5.0;
+pub const SETTLE_SECS: f64 = super::wake::QUIET;
 
 /// A decision and the one that takes it back share a family, so they coalesce.
 fn family(kind: &str) -> &str {
@@ -279,7 +279,7 @@ pub fn brief(st: &Store, evs: &[Event]) -> String {
     let evs = &rest[..];
     let n = evs.len() + notes.len();
     let mut lines = vec![format!(
-        "margin: sulin acted in the margin pane since your last look ({} event{}). Their decisions are binding; `margin show <board>` for context.",
+        "margin: sulin acted in the margin pane since your last look ({} event{}). They made these themselves, with a key or a click in the pane; margin logged each (`margin events`). Their decisions are binding; `margin show <board>` for context.",
         n,
         if n == 1 { "" } else { "s" }
     )];
@@ -330,6 +330,10 @@ pub fn record(st: &Store, kind: &str, session: &str, v: &Value) {
         "post-tool" => ("thinking", String::new(), String::new()),
         "prompt" => ("thinking", String::new(), "reading your message".to_string()),
         "stop" => ("idle", String::new(), String::new()),
+        // a session that has just started, resumed or been cleared waits for him: without this one
+        // that is resumed stayed "ended" until his first message, and no answer could wake it. A
+        // compaction starts a session too, in the middle of a turn: it says nothing
+        "start" if v["source"] != "compact" => ("idle", String::new(), String::new()),
         // the session is over (SessionEnd): the pane drops its live strip and says when
         "end" => ("ended", String::new(), v["reason"].as_str().unwrap_or("").to_string()),
         // Claude is blocked on sulin: a permission prompt, or Claude Code's own "needs you"
@@ -349,6 +353,30 @@ pub fn record(st: &Store, kind: &str, session: &str, v: &Value) {
     st.set_activity(&Activity { session: session.into(), agent, state: state.into(), tool, text, since: crate::util::now_rfc3339() });
 }
 
+/// The store a hook works on. The board the session keeps says it, wherever that is: Claude Code's
+/// `cwd` follows Claude's `cd`, and in another repository (or any other folder, outside one) it
+/// named another project, where every hook found nothing and said nothing: his answers never
+/// arrived (ran, 2026-12-21). With no link, the directory the session was started in
+/// (`$CLAUDE_PROJECT_DIR`) before the one it is in now.
+pub fn store_for(v: &Value, session: &str) -> Store {
+    let cwd = v["cwd"].as_str().map(std::path::PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let here = project_store_for(&cwd);
+    if std::env::var_os("MARGIN_PROJECT").is_some() {
+        return here;
+    }
+    if let Some(p) = link::project_of(&here.home, session) {
+        return Store::new(here.home, p);
+    }
+    let started = std::env::var_os("CLAUDE_PROJECT_DIR").map(|d| project_store_for(std::path::Path::new(&d)));
+    started.filter(|s| s.dir().exists()).unwrap_or(here)
+}
+
+/// Is this prompt Claude Code's own (a waiting hook that woke the session, a background task that
+/// ended) and not something he typed?
+fn is_automatic(v: &Value) -> bool {
+    v["prompt"].as_str().unwrap_or("").trim_start().starts_with("<task-notification>")
+}
+
 /// `margin claude hook start|prompt|pre-tool|post-tool|stop`: record what Claude is doing for the pane,
 /// keep the session's link to its pane (link.rs), and hand Claude what it needs: sulin's unread
 /// events (prompt, post-tool), the one-line pane status (start, prompt), and a nudge when the
@@ -360,8 +388,7 @@ pub fn run(kind: &str) -> Result<(), String> {
     let v: Value = serde_json::from_str(&input).unwrap_or(json!({}));
     let session =
         v["session_id"].as_str().map(String::from).or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok()).unwrap_or_else(|| "default".into());
-    let cwd = v["cwd"].as_str().map(std::path::PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let st = project_store_for(&cwd);
+    let st = store_for(&v, &session);
     if !st.dir().exists() {
         return Ok(());
     }
@@ -376,11 +403,16 @@ pub fn run(kind: &str) -> Result<(), String> {
         super::wake::end_session(&session);
         return Ok(());
     }
+    // the session's pane: its own link, else one inherited from the session before it in this
+    // process or chat pane (`/clear`, a resume that changed the id), which hands on its place in
+    // the log too
+    let mut link = link::get(&st, &session).or_else(|| link::inherit(&st, &session));
     // from its first hook on, a session's unread is measured from its own cursor
     st.first_seen(&session);
     // the session's inbox, so the pane can wake it when sulin finishes (wake.rs); not a subagent's
     if v["agent_id"].as_str().unwrap_or("").is_empty() {
         super::wake::save_inbox(&session);
+        super::wake::save_proc(&session);
         // Claude Code's recap, kept for the pane (recap.rs); it's written as he comes back, so the
         // prompt that follows finds it
         if matches!(kind, "prompt" | "start") {
@@ -409,16 +441,14 @@ pub fn run(kind: &str) -> Result<(), String> {
         return Ok(());
     }
     // his message ends a stop: from here he's talking
-    if kind == "prompt" && agent.is_empty() && (st.stopped_for(&session) || st.dir().join("stop-agents").exists()) {
+    if kind == "prompt" && agent.is_empty() && !is_automatic(&v) && (st.stopped_for(&session) || st.dir().join("stop-agents").exists()) {
         st.clear_stop();
     }
     if matches!(kind, "pre-tool" | "stop" | "permission" | "notify") {
         return Ok(());
     }
     let mut lines: Vec<String> = Vec::new();
-    // the session's pane: its own link, else one inherited from this chat pane (a resume that
-    // changed the id), else, at session start, the margin pane in this chat's tab
-    let mut link = link::get(&st, &session).or_else(|| link::inherit(&st, &session));
+    // with neither, at session start: the margin pane in this chat's tab
     if link.is_none() && kind == "start" {
         link = link::auto(&st, &session);
     }

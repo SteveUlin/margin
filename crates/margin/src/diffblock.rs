@@ -892,6 +892,8 @@ mod tests {
             cut: false,
             entry: None,
             linked: true,
+            route: "",
+            stuck: false,
             consumer: "Otto",
             sorts: &crate::components::NO_SORTS,
         };

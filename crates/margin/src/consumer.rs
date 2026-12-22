@@ -168,6 +168,15 @@ pub struct Presence {
     pub workers: Vec<Group>,
     /// The person's decisions on this board that a live session has not been handed, if any.
     pub undelivered: Option<Undelivered>,
+    /// What becomes of an answer given on this board that nobody has been handed yet, in the words
+    /// the card shows. Empty: the consumer has nothing to say of it, and the card says whether a
+    /// session is linked. Set on a board nobody keeps too, when the consumer takes its answers.
+    pub route: String,
+    /// The answer does not get there without the person doing something, which `route` names.
+    pub stuck: bool,
+    /// The event seq up to which the sessions this board's answers go to have been handed the log.
+    /// None: no such session, and the furthest any session got stands in.
+    pub handed: Option<u64>,
 }
 
 /// The person's decisions on a board that its consumer has not been handed. The core asks only
@@ -183,6 +192,8 @@ pub struct Undelivered {
     /// handed them? `Some(true)`: yes, so its delivery is broken. `Some(false)`: no, it has
     /// been idle or busy with one thing since, which is normal. `None`: nothing recorded says.
     pub active_since: Option<bool>,
+    /// It is at work right now, or waits for the person: it will be handed them in its own time.
+    pub busy: bool,
 }
 
 /// How long decisions may wait before the pane says anything (seconds).
@@ -190,7 +201,8 @@ pub const UNDELIVERED_SECS: f64 = 60.0;
 
 impl Undelivered {
     /// The line for the pane's head, and whether it is a warning: nothing while the decisions
-    /// are young or the consumer is merely idle; a warning once it has worked on without them;
+    /// are young or the consumer is busy with one thing; a warning once it has worked on without
+    /// them, or sat idle past the moment that should have woken it;
     /// a plain count when nothing recorded says either way (no claim about the cause).
     pub fn line(&self, name: &str, wall: f64) -> Option<(String, bool)> {
         if self.count == 0 || name.is_empty() || wall - self.oldest <= UNDELIVERED_SECS {
@@ -198,8 +210,16 @@ impl Undelivered {
         }
         let n = format!("{} decision{}", self.count, if self.count == 1 { "" } else { "s" });
         match self.active_since {
-            Some(true) => Some((format!("{n} not delivered to {name}: its hooks are not running (restart the session, or /hooks)"), true)),
-            Some(false) => None,
+            Some(true) => Some((format!("{n} not delivered to {name}: its hooks are not running (margin doctor says why)"), true)),
+            Some(false) if self.busy => None,
+            Some(false) => Some((
+                format!(
+                    "{n} {} not reached {name}: type anything in the chat to hand {} over (margin doctor says why)",
+                    if self.count == 1 { "has" } else { "have" },
+                    if self.count == 1 { "it" } else { "them" }
+                ),
+                true,
+            )),
             None => Some((format!("{n} waiting for {name}"), false)),
         }
     }
@@ -319,13 +339,19 @@ mod tests {
     /// while the consumer worked on (the warning), and unknown (a plain count, no cause named).
     #[test]
     fn undelivered_decisions_warn_only_when_the_consumer_worked_on_without_them() {
-        let u = |count, active_since| Undelivered { count, oldest: 1000.0, active_since };
+        let u = |count, active_since| Undelivered { count, oldest: 1000.0, active_since, busy: true };
         assert_eq!(u(0, Some(true)).line("Otto", 2000.0), None, "delivered");
-        assert_eq!(u(2, Some(false)).line("Otto", 2000.0), None, "waiting, and the consumer is idle");
+        assert_eq!(u(2, Some(false)).line("Otto", 2000.0), None, "waiting, and the consumer is busy with one thing");
+        let idle = Undelivered { busy: false, ..u(1, Some(false)) };
+        assert_eq!(
+            idle.line("Otto", 1061.0),
+            Some(("1 decision has not reached Otto: type anything in the chat to hand it over (margin doctor says why)".into(), true))
+        );
+        assert_eq!(idle.line("Otto", 1050.0), None, "young: it is being woken");
         assert_eq!(u(2, Some(true)).line("Otto", 1000.0 + UNDELIVERED_SECS), None, "young: it may yet be handed them");
         assert_eq!(
             u(2, Some(true)).line("Otto", 1061.0),
-            Some(("2 decisions not delivered to Otto: its hooks are not running (restart the session, or /hooks)".to_string(), true))
+            Some(("2 decisions not delivered to Otto: its hooks are not running (margin doctor says why)".to_string(), true))
         );
         assert_eq!(u(1, None).line("Otto", 1061.0), Some(("1 decision waiting for Otto".to_string(), false)), "no signal: no claim about hooks");
         assert_eq!(u(2, Some(true)).line("", 2000.0), None, "nobody keeps the board");

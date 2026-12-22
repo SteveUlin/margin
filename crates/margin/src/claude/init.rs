@@ -30,15 +30,22 @@ const fn hook(event: &'static str, kind: &'static str, matcher: bool) -> Hook {
     Hook { event, kind, matcher, timeout: 5, rewake: false }
 }
 
+/// How long the waiting hooks may wait (seconds): a week.
+pub const WAIT: u64 = 7 * 86400;
+
 pub const HOOKS: &[Hook] = &[
     hook("UserPromptSubmit", "prompt", false),
     hook("PostToolUse", "post-tool", true),
     hook("PreToolUse", "pre-tool", true),
     hook("Stop", "stop", false),
-    // beside `stop`: waits for sulin to finish in the pane, then wakes an idle Claude (rewake.rs).
-    // The timeout is the wait's ceiling; rewake::DEADLINE ends it a little sooner
-    Hook { event: "Stop", kind: "rewake", matcher: false, timeout: 3600, rewake: true },
+    // beside `stop`: waits for sulin to answer in the pane, then wakes an idle Claude (rewake.rs).
+    // The timeout is the wait's ceiling; rewake::DEADLINE ends it a little sooner. A week, because
+    // an answer may come the next morning and nothing else wakes a session for certain
+    Hook { event: "Stop", kind: "rewake", matcher: false, timeout: WAIT, rewake: true },
     hook("SessionStart", "start", false),
+    // and beside `start`: a session that is new, resumed or cleared has ended no turn yet, so no
+    // Stop has started a wait for it
+    Hook { event: "SessionStart", kind: "rewake", matcher: false, timeout: WAIT, rewake: true },
     hook("PermissionRequest", "permission", true),
     hook("Notification", "notify", false),
     // the session is over: its runtime files go and the pane stops showing it as live (a crash
@@ -66,6 +73,11 @@ impl Hook {
             self.event.to_string()
         }
     }
+}
+
+/// Claude Code's directory when the environment moves it.
+pub fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).and_then(|d| std::path::absolute(d).ok())
 }
 
 pub struct Opts {
@@ -138,6 +150,25 @@ fn old_spellings(settings: &Value) -> usize {
             hooks.filter(|h| h["command"].as_str().and_then(|c| margin_hook(c, kind)).map(|(_, old)| old).unwrap_or(false)).count()
         })
         .sum()
+}
+
+/// The program a margin hook command runs.
+pub fn program(command: &str, kind: &str) -> Option<String> {
+    margin_hook(command, kind).map(|(p, _)| p.to_string())
+}
+
+/// The command `settings` has for `spec`, when the entry is one that works: a waiting hook
+/// without its background flag or its week is as good as missing.
+pub fn installed(settings: &Value, spec: &Hook) -> Option<String> {
+    let groups = settings["hooks"][spec.event].as_array()?;
+    let h = groups
+        .iter()
+        .flat_map(|g| g["hooks"].as_array().into_iter().flatten())
+        .find(|h| h["command"].as_str().is_some_and(|c| is_margin_hook(c, spec.kind)))?;
+    if spec.rewake && (h["asyncRewake"] != json!(true) || h["timeout"] != json!(spec.timeout)) {
+        return None;
+    }
+    h["command"].as_str().map(String::from)
 }
 
 /// Merge margin's hooks into a settings document. Touches only entries that run a margin hook
@@ -348,6 +379,7 @@ fn next_steps(o: &Opts) -> Vec<String> {
         ));
     }
     v.push("  - restart running Claude Code sessions: hooks and skills load at session start".into());
+    v.push("  - then run `margin doctor` in a project: it tests that an answer in a pane reaches Claude".into());
     // `margin demo` draws a diff, best with difftastic; without it the first pane is a one-liner
     let (make, art) = if crate::diffblock::difft_bin().is_ok() {
         (format!("{m} demo"), "plan")
@@ -548,34 +580,36 @@ mod tests {
         let mut o = opts("fresh");
         o.user_name = Some("robin".into());
         let out = run(&o).unwrap();
-        assert!(out.contains("installed (") && out.contains("added 9") && out.contains("SessionEnd") && out.contains("wrote 3 files"), "{out}");
+        assert!(out.contains("installed (") && out.contains("added 10") && out.contains("SessionEnd") && out.contains("wrote 3 files"), "{out}");
         assert_eq!(crate::config::read_key(&o.config, "user_name").as_deref(), Some("robin"));
         let s = skill(&o);
         assert!(s.contains("robin owns decisions") && !s.contains("{{") && s.contains("/opt/margin/bin/margin"));
         // the shape Claude Code reads, the same as the hand-written one it replaces
         let v = settings(&o);
-        assert_eq!(v["hooks"].as_object().unwrap().len(), 8, "eight events; Stop has two hooks");
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 8, "eight events; Stop and SessionStart have two hooks");
         assert_eq!(
             v["hooks"]["PostToolUse"],
             json!([{"matcher": "*", "hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook post-tool", "timeout": 5}]}])
         );
         assert_eq!(
             v["hooks"]["SessionStart"],
-            json!([{"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 5}]}])
+            json!([
+            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook start", "timeout": 5}]},
+            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": WAIT}]}])
         );
         for h in HOOKS {
             let g = group(&v, h);
             assert_eq!(g["hooks"][0]["command"], json!(format!("/opt/margin/bin/margin claude hook {}", h.kind)));
             assert_eq!(g.get("matcher").is_some(), h.matcher, "{}", h.event);
         }
-        // the hook that waits sits beside `stop`, in the background, with an hour to wait
+        // the hook that waits sits beside `stop`, in the background, with a week to wait
         assert_eq!(
             v["hooks"]["Stop"],
             json!([
             {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook stop", "timeout": 5}]},
-            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": 3600}]}])
+            {"hooks": [{"type": "command", "command": "/opt/margin/bin/margin claude hook rewake", "asyncRewake": true, "timeout": WAIT}]}])
         );
-        const { assert!(rewake::DEADLINE < 3600.0, "the watcher leaves before Claude Code would kill it") };
+        const { assert!(rewake::DEADLINE < WAIT as f64, "the watcher leaves before Claude Code would kill it") };
         assert!(!o.claude_dir.join("settings.json.bak").exists(), "nothing to back up on a fresh machine");
         done(&o);
     }
@@ -602,7 +636,7 @@ mod tests {
         // a new build somewhere else: same entries, new path, the skill's path follows
         o.bin = PathBuf::from("/home/someone/margin/target/release/margin");
         let out = run(&o).unwrap();
-        assert!(out.contains("updated 9 to this binary"), "{out}");
+        assert!(out.contains("updated 10 to this binary"), "{out}");
         let v = settings(&o);
         for h in HOOKS {
             let n = HOOKS.iter().filter(|x| x.event == h.event).count();
@@ -621,12 +655,12 @@ mod tests {
             {"type": "command", "command": "/x/margin claude hook stop", "timeout": 7},
             {"type": "command", "command": "/x/margin claude hook rewake", "timeout": 5}]}]}});
         let (added, updated) = merge_hooks(&mut v, "/x/margin").unwrap();
-        assert_eq!((added.len(), updated), (7, vec!["Stop rewake".to_string()]));
+        assert_eq!((added.len(), updated), (8, vec!["Stop rewake".to_string()]));
         assert_eq!(
             v["hooks"]["Stop"],
             json!([{"hooks": [
             {"type": "command", "command": "/x/margin claude hook stop", "timeout": 7},
-            {"type": "command", "command": "/x/margin claude hook rewake", "timeout": 3600, "asyncRewake": true}]}])
+            {"type": "command", "command": "/x/margin claude hook rewake", "timeout": WAIT, "asyncRewake": true}]}])
         );
         assert_eq!(merge_hooks(&mut v, "/x/margin").unwrap(), (vec![], vec![]), "a second run changes nothing");
         assert!(
@@ -658,7 +692,7 @@ mod tests {
         let text = serde_json::to_string_pretty(&before).unwrap();
         std::fs::write(o.claude_dir.join("settings.json"), &text).unwrap();
         let out = run(&o).unwrap();
-        assert!(out.contains("added 7") && out.contains("Stop rewake") && out.contains("updated 2 to this binary (Stop, SessionStart)"), "{out}");
+        assert!(out.contains("added 8") && out.contains("Stop rewake") && out.contains("updated 2 to this binary (Stop, SessionStart)"), "{out}");
         assert!(out.contains("3 entries were written as `margin hook …`: now `margin claude hook …`"), "{out}");
         let v = settings(&o);
         for k in ["model", "permissions", "statusLine"] {
@@ -741,13 +775,13 @@ mod tests {
         // a dry run says what would go and changes nothing
         o.dry_run = true;
         let out = undo(&o).unwrap();
-        assert!(out.contains("dry run") && out.contains("removed 9 (") && out.contains("would remove"), "{out}");
+        assert!(out.contains("dry run") && out.contains("removed 10 (") && out.contains("would remove"), "{out}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
         assert!(o.claude_dir.join("skills/margin/SKILL.md").is_file() && !o.claude_dir.join("settings.json.undo.bak").exists());
 
         o.dry_run = false;
         let out = undo(&o).unwrap();
-        assert!(out.contains("removed 9 (") && out.contains("removed, with its directory") && out.contains("left as it is"), "{out}");
+        assert!(out.contains("removed 10 (") && out.contains("removed, with its directory") && out.contains("left as it is"), "{out}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the file is what it was before init");
         assert_eq!(settings(&o)["hooks"]["UserPromptSubmit"], before["hooks"]["UserPromptSubmit"], "the foreign hook survives");
         assert_eq!(std::fs::read_to_string(o.claude_dir.join("settings.json.undo.bak")).unwrap(), installed, "the backup is the file undo found");
@@ -783,7 +817,7 @@ mod tests {
         o.dry_run = true;
         o.user_name = Some("robin".into());
         let out = run(&o).unwrap();
-        assert!(out.contains("dry run") && out.contains("would write 3 files") && out.contains("added 9"), "{out}");
+        assert!(out.contains("dry run") && out.contains("would write 3 files") && out.contains("added 10"), "{out}");
         assert!(!o.claude_dir.exists() && !o.config.exists());
         // over an existing install too: the file is byte-for-byte what it was
         std::fs::create_dir_all(&o.claude_dir).unwrap();
@@ -827,7 +861,7 @@ mod tests {
     }
 
     /// The settings an earlier version's `init` wrote hold `margin hook <kind>`. A run of today's
-    /// init turns each into `margin claude hook <kind>` in place: the same nine entries, none
+    /// init turns each into `margin claude hook <kind>` in place: the same ten entries, none
     /// added beside them, the person's timeout kept; and a second run changes nothing.
     #[test]
     fn hooks_in_the_old_spelling_are_rewritten_in_place_once() {
@@ -851,13 +885,13 @@ mod tests {
                 .unwrap_or_else(|| before["hooks"][h.event] = json!([g]));
         }
         before["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] = json!(11);
-        assert_eq!(old_spellings(&before), 9);
+        assert_eq!(old_spellings(&before), 10);
         std::fs::write(o.claude_dir.join("settings.json"), serde_json::to_string_pretty(&before).unwrap()).unwrap();
         let out = run(&o).unwrap();
         assert!(
-            out.contains("updated 9 to this binary")
+            out.contains("updated 10 to this binary")
                 && !out.contains("added")
-                && out.contains("9 entries were written as `margin hook …`: now `margin claude hook …`"),
+                && out.contains("10 entries were written as `margin hook …`: now `margin claude hook …`"),
             "{out}"
         );
         let v = settings(&o);
@@ -873,7 +907,7 @@ mod tests {
         // idempotent from here
         let text = std::fs::read_to_string(o.claude_dir.join("settings.json")).unwrap();
         let out = run(&o).unwrap();
-        assert!(out.contains("hooks    ") && out.contains("up to date (9 hooks run") && !out.contains("written as"), "{out}");
+        assert!(out.contains("hooks    ") && out.contains("up to date (10 hooks run") && !out.contains("written as"), "{out}");
         assert_eq!(std::fs::read_to_string(o.claude_dir.join("settings.json")).unwrap(), text);
         done(&o);
     }
