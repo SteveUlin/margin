@@ -169,7 +169,7 @@ const CMDS: &[Cmd] = &[
     Cmd { name: "propose", help: "margin claude propose <board> <id> <verb> [value] [--why W] [--base-rev N]\n  offer a change to one of the person's decisions: tick done|todo|skipped|next, pick <opt>, strike,\n  approve, reject. It shows on the component; their accept applies it as their decision\n", flags: &["--why", "--base-rev"], max_pos: Some(4) },
     Cmd { name: "diff", help: "margin diff <board> <id> --old A --new B [--parent P] [--path LABEL]\nmargin diff <board> <id> --rev R [--to R2] <file> [--parent P]      jj revisions\n  one file's change as a structural diff block the user approves, rejects or asks about;\n  replaces <id> in place if it exists. --path is the label in the header (default: the new\n  file's path). Narrow panes show one column with - and +, panes of 100 cells or more the two\n  files side by side; the focused block wraps its long lines and shows every row.\n    margin diff plan d1 --old before/retry.cc --new src/retry.cc --path src/retry.cc\n    margin diff plan d1 --rev @- src/retry.cc\n  margin runs difftastic for it and does not include it: $MARGIN_DIFFT, else difft on PATH,\n  else the config key difft, else the path a nix build compiled in. margin help diffs\n", flags: &["--old", "--new", "--parent", "--path", "--rev", "--to", "--base-rev"], max_pos: Some(3) },
     Cmd { name: "trail", help: TRAIL_HELP, flags: &["--known", "--cmd", "--json"], max_pos: Some(4) },
-    Cmd { name: "walk", help: WALK_HELP, flags: &["--draft", "--trail", "--replace", "--json"], max_pos: Some(1) },
+    Cmd { name: "walk", help: WALK_HELP, flags: &["--draft", "--trail", "--in", "--map", "--replace", "--json"], max_pos: Some(1) },
     Cmd { name: "show", help: "margin show <board> [--json|--md]\n  what the person sees: content merged with their decisions\n  --json  {\"v\":1, \"doc\": the whole document, \"state\": {\"decisions\": {id: {kind, value, by, at}}}}\n  --md    the board as Markdown, for a pull request or a message: sections as headings, todos a\n          checklist, tables as tables, each question with its answer; expired blocks left out\nmargin show <board> <id> [--json|--md]\n  one block as JSON (--md: as Markdown, under the board's title): {\"v\":1, \"artifact\", \"rev\", \"block\": {type, id, fields, children}, \"decision\": the\n  person's decision on it, or null}\n  exit codes, here and everywhere: 0 done, 1 refused or failed, 3 not found (no such board,\n  component, handler or owner)\n", flags: &["--json", "--md"], max_pos: Some(2) },
     Cmd { name: "ls", help: "margin ls [--json]\n  this project's boards (archives ones untouched for archive_days)\n", flags: &["--json"], max_pos: Some(0) },
     Cmd { name: "gc", help: "margin gc [--days N]\n  archive boards untouched for N days (default: config archive_days), and remove the cursors of\n  sessions not seen for that long (never a named cursor: a tool's or a handler's)\n", flags: &["--days"], max_pos: Some(0) },
@@ -223,15 +223,21 @@ margin trail ls                        the project's trails
 ";
 
 const WALK_HELP: &str = "margin walk <board> [--replace] [--json] < story.json
-  one change explained in the order a reader needs: the gist, before, after, what was tried and
-  rejected, the proof, the surprise, what is open, then the code. margin orders the beats, takes the
-  files and the code from jj or git, and checks what each beat cites: a note of the trail, a pick of
-  sulin's (decision plan.Q1), or the change's own message. A reason that cites nothing is drawn as
-  rebuilt. A board that exists is refused without --replace
+  something explained as a trail of stops: why a change is so (what was wrong, the idea, what was
+  turned down, the surprise), how its parts connect, or how something works (a story with no
+  change). margin takes the deltas from jj or git, says which parts the change edits and which it
+  passes through, and checks what each stop cites; what was cited is kept on the stop, not drawn.
+  A link with no code behind it is drawn as a guess, a reason nobody recorded as rebuilt. A board
+  that exists is refused without --replace
+margin walk <id> --in BOARD [--replace] < story.json
+  add it to a standing board, as a folded section: a map (margin graph import) keeps one trail for
+  each question, and a part with the focus names the trails it is on
 margin walk --draft REV [--trail NAME]
-  print a story to fill in: the change's facts, its hunks, a beat for each note of the trail and for
-  each pick behind the steps worked on in it
-    margin walk --draft 40049 40049 --trail fix > story.json
+  print a story to fill in: a stop for each note of the trail, for each pick behind the steps worked
+  on in it, and for each file, with its hunks and the files that say a name it defines
+margin walk <part> --map BOARD
+  the same from a map: the part, what it uses, what leans on it
+    margin walk --draft 40049 --trail fix > story.json
     margin walk fix-walk < story.json && margin open fix-walk
   the story's fields and how to write a short one: margin help walks
 ";
@@ -1407,9 +1413,18 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 println!("{}", serde_json::to_string_pretty(&v).unwrap());
                 return Ok(());
             }
+            if a.has("--map") {
+                let map = st.load(a.get("--map").ok_or("--map needs a board with a map")?)?;
+                println!("{}", serde_json::to_string_pretty(&walk::draft_from_map(&map, a.pos(0, "part")?)?).unwrap());
+                return Ok(());
+            }
             let art = a.pos(0, "board")?;
             // before version control is asked: whether this board may be written is the first thing
-            match (st.exists(art), a.has("--replace")) {
+            let on = a.get("--in").map(|b| st.load(b)).transpose()?;
+            let there = on.as_ref().map_or_else(|| st.exists(art), |d| d.find(art).is_some());
+            match (there, a.has("--replace")) {
+                (true, false) if on.is_some() => return Err(format!("{} has a {art} already; --replace writes the walk in its place", on.unwrap().id)),
+                (false, true) if on.is_some() => return Err(format!("{} has no {art} to replace: without --replace it is added", on.unwrap().id)),
                 (true, false) => return Err(format!("{art} already exists; margin walk {art} --replace writes the walk in its place")),
                 (false, true) => return Err(format!("no board {art:?} to replace: margin walk {art} without --replace makes it")),
                 _ => {}
@@ -1422,6 +1437,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let w = walk::compile(&st, &story, &notes, &cwd)?;
             eprintln!("{} words", w.words);
             w.warnings.iter().for_each(|l| eprintln!("{l}"));
+            if let Some(b) = on {
+                return apply_cmd(&st, &b.id, &walk::as_section(&w, art).to_string(), a, false, Whole::Replace);
+            }
             let mode = if a.has("--replace") { Whole::Replace } else { Whole::Create };
             apply_cmd(&st, art, &w.doc.to_string(), a, true, mode)?;
         }
@@ -1876,6 +1894,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let acts = sc.present(consumer::on_board(&st, art, wall));
             sc.stale = owner::stale_on(&st, art, wall);
             sc.data_gen = snap.gen;
+            sc.outdated = crate::stops::Cited::default().outdated(&d);
             let overdue = snap.stale(wall);
             sc.stale_data = data::bound_ids(&d).into_iter().filter_map(|(id, set)| overdue.get(&set).map(|why| (id, (set.clone(), why.clone())))).collect();
             sc.toasts = toast::load(&st, art).into_iter().map(|t| (t, 1.0)).collect();
@@ -3735,6 +3754,7 @@ mod tests {
         "--keep",
         "--kind",
         "--known",
+        "--map",
         "--last",
         "--level",
         "--lines",

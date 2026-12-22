@@ -1,0 +1,1 @@
+{"v":1,"seq":1,"at":"2026-12-22T00:22:29Z","artifact":"map","id":"A1","kind":"assumed","value":null,"by":"claude","via":"cli","rev":1,"about":{"type":"claim","text":"the file is there","check":"has /etc/hostname a","repo":{"vcs":"git","root":"/work/repo","commit":"75ed50c88c9bbe4d4920030886da96d8aa8eca9e"}}}

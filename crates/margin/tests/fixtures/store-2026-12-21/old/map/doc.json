@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "id": "map",
+  "title": "Parts",
+  "kind": "",
+  "rev": 1,
+  "blocks": [
+    {
+      "type": "graph",
+      "id": "g",
+      "children": [
+        {
+          "type": "node",
+          "id": "daemon",
+          "uses": [
+            "store"
+          ]
+        },
+        {
+          "type": "node",
+          "id": "store"
+        }
+      ]
+    },
+    {
+      "type": "claim",
+      "id": "A1",
+      "text": "the file is there",
+      "check": "has /etc/hostname a"
+    },
+    {
+      "type": "todo",
+      "id": "t1",
+      "text": "go on",
+      "rests_on": [
+        "A1"
+      ]
+    }
+  ],
+  "updated": "2026-12-22T00:22:29Z",
+  "by": "claude"
+}

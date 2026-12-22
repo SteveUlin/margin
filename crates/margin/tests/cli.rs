@@ -2314,38 +2314,46 @@ fn a_walk_is_drafted_from_a_trail_and_written_from_a_story() {
     assert!(ok, "{err}");
     let mut story: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
-        (&story["title"], &story["beats"][0]["from"], &story["beats"][0]["known"]),
+        (&story["title"], &story["stops"][0]["from"], &story["stops"][0]["known"]),
         (&"up() waits".into(), &serde_json::json!([1]), &"argued".into())
     );
-    assert_eq!((&story["code"][0]["file"], &story["code"][0]["lines"]), (&"a.py".into(), &"4-5".into()));
+    assert_eq!((&story["stops"][2]["name"], &story["stops"][2]["code"][0]), (&"a".into(), &"a.py:4-5".into()));
     let (ok, _, err) = run(&["walk", "w"], &out);
     assert!(!ok && err.contains("still holds a TODO"), "{err}");
 
     story["gist"] = "It returned early. It waits.".into();
-    story["code"][0]["say"] = "it waits first".into();
-    story["beats"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({"beat": "tried", "title": "sleep", "text": "Still failed.", "quote": "A fixed sleep was tried and still failed"}));
-    story["beats"].as_array_mut().unwrap().push(serde_json::json!({"beat": "surprise", "text": "Nobody noted this."}));
-    if !has("difft") {
-        story["code"] = serde_json::json!([]);
+    let stops = story["stops"].as_array_mut().unwrap();
+    let mut idea = stops.pop().unwrap();
+    for (k, v) in [("title", "waits first"), ("why", "Nobody meets it half started.")] {
+        idea[k] = v.into();
     }
+    idea.as_object_mut().unwrap().remove("takes");
+    if !has("difft") {
+        idea.as_object_mut().unwrap().remove("code");
+        idea["at"] = "a.py: wait()".into();
+    }
+    idea["stops"] =
+        serde_json::json!([{"role": "dead-end", "title": "sleep", "why": "Still failed.", "quote": "A fixed sleep was tried and still failed"}]);
+    stops.insert(0, idea);
+    stops.push(serde_json::json!({"role": "surprise", "title": "odd", "why": "Nobody noted this."}));
     let (ok, _, err) = run(&["walk", "w"], &story.to_string());
     assert!(ok, "{err}");
     let (ok, out, err) = run(&["render", "w", "--width", "46"], "");
     assert!(ok, "{err}");
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("no {s:?} in\n{out}"));
-    assert!(
-        at("a.py +2 −1") < at("TRIED sleep") && at("TRIED sleep") < at("REJECTED") && at("REJECTED") < at("PROOF") && at("PROOF") < at("SURPRISE")
-    );
-    assert!(at("rebuilt") < at("Not told here: what is still uncertain."), "{out}");
-    assert!(!has("difft") || (at("CODE") < at("wait()") && !out.contains("import os")), "{out}");
+    assert!(at("waits first") < at("✕ sleep") && at("✕ sleep") < at("probe the lock") && at("probe the lock") < at("0 of 200"), "{out}");
+    assert!(at("CHANGED") < at("rebuilt") && at("rebuilt") < at("change "), "{out}");
+    assert!(!out.contains("also touched"), "{out}");
+    assert!(!has("difft") || (at("wait()") < at("✕ sleep") && !out.contains("import os")), "{out}");
+    // the file moves on: the stop says so, and only that one
+    std::fs::write(repo.join("a.py"), "import os\n\ndef up():\n    return 3\n").unwrap();
+    let (_, out, _) = run(&["render", "w", "--width", "46"], "");
+    assert_eq!(out.matches("↻ outdated").count(), 1, "{out}");
 
     let (ok, _, err) = run(&["walk", "w"], &story.to_string());
     assert!(!ok && err.contains("--replace"), "{err}");
     assert!(run(&["walk", "w", "--replace"], &story.to_string()).0);
-    story["beats"][0]["from"] = serde_json::json!([7]);
+    story["stops"][1]["from"] = serde_json::json!([7]);
     let (ok, _, err) = run(&["walk", "w", "--replace"], &story.to_string());
     assert!(!ok && err.contains("the trail has 2 notes"), "{err}");
     let _ = std::fs::remove_dir_all(&home);

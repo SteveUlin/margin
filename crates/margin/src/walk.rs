@@ -1,11 +1,14 @@
-//! A walk: one change explained in the order a reader needs, as an ordinary board.
+//! A walk: something explained as a trail, on an ordinary board. A change (what was wrong, the
+//! idea, what was turned down, the surprise) or how the parts of a program connect (one concrete
+//! thing followed from part to part); both are one story of `stops`.
 //!
-//! The writer sends a short story (`Story`: a gist, beats, the code worth reading); margin puts the
-//! beats in reading order, takes the facts (files, counts, code) from version control, and decides
-//! each beat's provenance itself. A beat that cites a note of the trail, a pick in the
-//! event log or a sentence of the change's own message was recorded; a reason that cites neither is drawn as `rebuilt`; a citation
-//! that is not there is refused. What the walk does not tell is named
-//! at the end. So a walk cannot pass a reason made up afterwards for one that was held at the time.
+//! The writer sends a short story (`Story`); margin takes the code from version control, says which
+//! parts the change edits and which it only passes, and checks what each stop cites: a note of the
+//! trail, a pick in the event log, a sentence of the change's message, lines of a file. A citation
+//! that is not there is refused. What was cited stays in the stop's `source` and is not drawn: a
+//! walk is for understanding, and only what lowers trust in a stop gets a mark on it (a link
+//! nobody checked: `guess`; a reason nobody recorded: `rebuilt`). What a walk leaves out is told to
+//! its writer, who can still add it.
 
 use crate::diffblock;
 use crate::doc::Block;
@@ -14,53 +17,94 @@ use crate::trail::{self, Note};
 use crate::why::Pick;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The beats in the order a walk tells them, whatever order they came in. `later` is what was
-/// learned after the change was made.
-const ORDER: &[&str] = &["before", "after", "tried", "rejected", "proof", "surprise", "open", "later"];
-/// Beats that say what someone thought. A diff cannot show these, so without a source they are
+/// The beats a trail's notes and an older story use, in the order a walk tells them, with the
+/// role each has as a stop. `later` is what was learned after the change was made.
+const BEATS: &[(&str, &str)] = &[
+    ("before", "wrong"),
+    ("after", "idea"),
+    ("tried", "dead-end"),
+    ("rejected", "dead-end"),
+    ("proof", "proof"),
+    ("surprise", "surprise"),
+    ("open", "open"),
+    ("later", "later"),
+];
+/// Roles that say what someone thought. A diff cannot show these, so without a source they are
 /// drawn as rebuilt.
-const THOUGHT: &[&str] = &["tried", "rejected", "surprise"];
+const THOUGHT: &[&str] = &["dead-end", "surprise"];
 /// Words of prose past which a walk is warned about, and past which it is refused.
-const WORDS_WARN: usize = 220;
-const WORDS_MAX: usize = 320;
-/// Characters a beat's header has for its title and the word at its right in a pane of 46, the
-/// narrowest a walk is written for (a word takes at least 5: a section draws no shorter room),
-/// and the ones a code section's `say` has, two cells further in.
-const HEAD_CELLS: usize = 38;
-const SAY_CELLS: usize = 37;
-/// Words in one beat past which it is warned about.
-const BEAT_WARN: usize = 45;
+const WORDS_WARN: usize = 240;
+const WORDS_MAX: usize = 360;
+/// Words in one stop's `why`, stops on the main line and lines of one delta past which each is
+/// warned about.
+const WHY_WARN: usize = 45;
+const STOPS_WARN: usize = 7;
+const DELTA_WARN: usize = 14;
+/// The most lines an excerpt takes when only its first line was named.
+const EXCERPT: usize = 14;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Story {
-    /// a jj revset or a git revision naming one change
-    pub change: String,
+    /// a jj revset or a git revision naming one change; none: how something works as it is now
+    #[serde(default)]
+    pub change: Option<String>,
     pub title: String,
     pub gist: String,
     #[serde(default)]
     pub trail: Option<String>,
     #[serde(default)]
-    pub beats: Vec<Beat>,
+    pub stops: Vec<Stop>,
+    /// an older story's: beats in any order, and the code after them
+    #[serde(default)]
+    pub beats: Vec<Stop>,
     #[serde(default)]
     pub code: Vec<Code>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Beat {
-    pub beat: String,
+pub struct Stop {
+    #[serde(default, alias = "beat")]
+    pub role: String,
+    /// the part it is about
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub title: String,
+    #[serde(default, alias = "text")]
+    pub why: String,
     #[serde(default)]
-    pub text: String,
+    pub risk: Option<String>,
+    /// what the stop before hands it
+    #[serde(default)]
+    pub takes: Option<String>,
+    #[serde(default)]
+    pub guess: bool,
+    #[serde(default)]
+    pub joins: bool,
+    #[serde(default)]
+    pub part: Option<String>,
+    /// code drawn at the stop, `src/x.rs:12-20`: the change's delta there, or the lines as they
+    /// are where the change does not touch them
+    #[serde(default)]
+    pub code: OneOrMore,
+    /// code that shows what the stop says, checked and kept, not drawn
+    #[serde(default)]
+    pub at: OneOrMore,
+    /// components drawn under the words: a strip, a table, a graph
+    #[serde(default)]
+    pub show: Vec<Value>,
+    /// branches off this stop
+    #[serde(default)]
+    pub stops: Vec<Stop>,
     #[serde(default)]
     pub known: Option<String>,
-    /// numbers of the trail's notes this beat rests on
+    /// numbers of the trail's notes this stop rests on
     #[serde(default)]
     pub from: Vec<usize>,
     /// words of the change's message or of a line it adds or removes, exactly
@@ -69,7 +113,7 @@ pub struct Beat {
     /// the change `quote` is in, when it is another one
     #[serde(default, rename = "in")]
     pub within: Option<String>,
-    /// a pick margin recorded, `plan.Q1`: what it turned down is a `rejected` beat with a source
+    /// a pick margin recorded, `plan.Q1`: what it turned down is a dead end with a source
     #[serde(default)]
     pub decision: Option<String>,
     /// the words of that question: its id may have been another question's before or since
@@ -78,16 +122,33 @@ pub struct Beat {
     /// what was run just now, for `known: ran` with no note
     #[serde(default)]
     pub cmd: Option<String>,
-    /// components drawn above the text: a strip, a table, a graph
-    #[serde(default)]
-    pub show: Vec<Value>,
 }
 
+/// One string or a list of them.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum OneOrMore {
+    #[default]
+    None,
+    One(String),
+    More(Vec<String>),
+}
+
+impl OneOrMore {
+    fn all(&self) -> &[String] {
+        match self {
+            OneOrMore::None => &[],
+            OneOrMore::One(s) => std::slice::from_ref(s),
+            OneOrMore::More(v) => v,
+        }
+    }
+}
+
+/// An older story's hunk.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Code {
     pub file: String,
-    /// new-file lines, `128-135`; the whole file's change without it
     #[serde(default)]
     pub lines: Option<String>,
     pub say: String,
@@ -109,6 +170,84 @@ pub fn parse(s: &str) -> Result<Story, String> {
     let mut v: Value = serde_json::from_str(s).map_err(|e| format!("the story is not JSON: {e}"))?;
     strip(&mut v);
     serde_json::from_value(v).map_err(|e| format!("the story: {e} (margin help walks)"))
+}
+
+impl Story {
+    /// The story as stops. An older one's beats come in reading order, what was tried or rejected
+    /// as branches off the stop before them, and its code as stops after them.
+    fn line(&self) -> Result<Vec<Stop>, String> {
+        let mut out = self.stops.clone();
+        let mut beats: Vec<(usize, &Stop)> = Vec::new();
+        for b in &self.beats {
+            let n = BEATS.iter().position(|x| x.0 == b.role).ok_or_else(|| format!("beat {:?} is none of {}", b.role, names(BEATS)))?;
+            beats.push((n, b));
+        }
+        beats.sort_by_key(|x| x.0);
+        for (_, b) in beats {
+            match (BEATS.iter().any(|x| x.0 == b.role && x.1 == "dead-end"), out.last_mut()) {
+                (true, Some(on)) => on.stops.push(b.clone()),
+                _ => out.push(b.clone()),
+            }
+        }
+        out.extend(self.code.iter().map(|c| Stop {
+            title: c.say.clone(),
+            code: OneOrMore::One(c.lines.as_ref().map_or(c.file.clone(), |l| format!("{}:{l}", c.file))),
+            ..Default::default()
+        }));
+        Ok(out)
+    }
+}
+
+fn names(v: &[(&str, &str)]) -> String {
+    v.iter().map(|x| x.0).collect::<Vec<_>>().join(" ")
+}
+
+/// A stop's role by either of its names.
+fn role(s: &str) -> Result<&str, String> {
+    if s.is_empty() || crate::stops::ROLES.contains(&s) {
+        return Ok(s);
+    }
+    BEATS.iter().find(|b| b.0 == s).map(|b| b.1).ok_or_else(|| format!("role {s:?} is none of {}", crate::stops::ROLES.join(" ")))
+}
+
+/// What a stop with no title of its own is called.
+fn untitled(role: &str) -> &'static str {
+    match role {
+        "wrong" => "What was wrong",
+        "idea" => "What is true now",
+        "dead-end" => "Turned down",
+        "proof" => "How it was checked",
+        "surprise" => "What was not expected",
+        "open" => "Still open",
+        "later" => "Learned later",
+        _ => "",
+    }
+}
+
+/// Where a piece of code is: `src/x.rs`, `src/x.rs:12-20`, or `src/x.rs: words of its first line`.
+#[derive(Debug, Clone, PartialEq)]
+struct Spot {
+    file: String,
+    at: At,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum At {
+    All,
+    Lines(u64, u64),
+    Words(String),
+}
+
+fn spot(s: &str) -> Result<Spot, String> {
+    let s = s.trim();
+    let of = |file: &str, at| Ok(Spot { file: file.trim_start_matches("./").into(), at });
+    if let Some((f, w)) = s.split_once(": ").filter(|(_, w)| !w.trim().is_empty()) {
+        return of(f, At::Words(squeeze(w)));
+    }
+    match s.rsplit_once(':') {
+        Some((f, l)) => range(l).and_then(|(a, b)| of(f, At::Lines(a, b))),
+        None => of(s, At::All),
+    }
 }
 
 /// One changed file: its path, its added and removed lines, and where its changes are in the new
@@ -286,6 +425,185 @@ impl Repo {
         }
         Ok(b)
     }
+
+    /// The code a spot names, as the change left it (as it is now, with no change): the block that
+    /// draws it, and the texts it holds, each a run of neighbouring lines.
+    fn show(&self, id: &str, rev: Option<&str>, files: &[Changed], s: &Spot) -> Result<Shown, String> {
+        let new = self.now(rev, &s.file)?;
+        let text = String::from_utf8_lossy(&new).into_owned();
+        let all: Vec<&str> = text.lines().collect();
+        let within = lines_of(&all, s)?;
+        let changed = files.iter().any(|f| f.path == s.file);
+        let mut b = match (rev.filter(|_| changed), within) {
+            (Some(rev), r) => match self.code(id, rev, &s.file, r) {
+                Ok(b) => b,
+                // lines the change left alone, in a file it edits
+                Err(e) if e.contains(NO_CHANGE) => excerpt(id, &s.file, &all, r.unwrap()),
+                Err(e) => return Err(e),
+            },
+            (None, Some(r)) => excerpt(id, &s.file, &all, r),
+            (None, None) => return Err(format!("{}: name the lines to show, {}:12-20", s.file, s.file)),
+        };
+        // before the indent goes: these are looked up in the file later
+        let texts = runs(&b);
+        dedent(&mut b);
+        b.f.insert("asks".into(), json!(false));
+        b.f.insert("bare".into(), json!(true));
+        Ok(Shown { texts, block: Some(b), changed })
+    }
+
+    /// A file as a change left it, or as it is on disk.
+    fn now(&self, rev: Option<&str>, file: &str) -> Result<Vec<u8>, String> {
+        match rev {
+            Some(r) => self.sides(r, file).map(|x| x.1),
+            None => std::fs::read(self.root.join(file)).map_err(|e| format!("{file}: {e}")),
+        }
+    }
+
+    /// The lines a stop rests on without drawing them.
+    fn cite(&self, rev: Option<&str>, files: &[Changed], s: &Spot) -> Result<Shown, String> {
+        let new = self.now(rev, &s.file)?;
+        let text = String::from_utf8_lossy(&new).into_owned();
+        let all: Vec<&str> = text.lines().collect();
+        let of = |a: u64, z: u64| all.iter().take(z as usize).skip(a as usize - 1).copied().collect::<Vec<_>>().join("\n");
+        let texts = match (&s.at, lines_of(&all, s)?) {
+            // words name one line; the code around it may change without the claim changing
+            (At::Words(_), Some((a, _))) => vec![of(a, a)],
+            (_, Some((a, z))) => vec![of(a, z)],
+            _ => vec![],
+        };
+        Ok(Shown { block: None, texts, changed: files.iter().any(|f| f.path == s.file) })
+    }
+
+    /// The files that say one of `words`, those in `not` left out: what may lean on a changed
+    /// name. A search, not an analysis; the bool is false when it ran out of its time (`SEARCH`).
+    fn mentions(&self, words: &[String], not: &[&str]) -> (Vec<String>, bool) {
+        let t0 = std::time::Instant::now();
+        let mut out = Vec::new();
+        if words.is_empty() {
+            return (out, true);
+        }
+        let list = match self.jj {
+            true => self.text(&["file", "list", "--color", "never"]),
+            false => self.text(&["ls-files"]),
+        };
+        for f in list.unwrap_or_default().lines().filter(|f| !not.contains(f)) {
+            if t0.elapsed() > SEARCH {
+                return (out, false);
+            }
+            let p = self.root.join(f);
+            if std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
+                let s = std::fs::read(&p).unwrap_or_default();
+                let s = String::from_utf8_lossy(&s);
+                if words.iter().any(|w| says(&s, w)) {
+                    out.push(f.to_string());
+                }
+            }
+        }
+        (out, true)
+    }
+}
+
+const SEARCH: std::time::Duration = std::time::Duration::from_secs(2);
+/// How `cut` says that a range holds no change.
+const NO_CHANGE: &str = "no change in lines";
+
+/// Code found for a stop.
+pub struct Shown {
+    /// what draws it; none for code that is only cited
+    pub block: Option<Block>,
+    pub texts: Vec<String>,
+    /// the change edits its file
+    pub changed: bool,
+}
+
+/// Whether `s` holds `w` as a word of its own.
+fn says(s: &str, w: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    s.match_indices(w).any(|(i, _)| !part(s[..i].chars().next_back()) && !part(s[i + w.len()..].chars().next()))
+}
+
+/// The names that changed lines define: the word after a defining keyword of the common
+/// languages. Short ones are left out, they are found everywhere.
+fn defined(lines: &str) -> Vec<String> {
+    const DEFINES: &[&str] = &["fn", "struct", "enum", "trait", "const", "static", "type", "def", "class", "func", "function", "interface", "module"];
+    let mut out: Vec<String> = Vec::new();
+    let w: Vec<&str> = lines.split_whitespace().collect();
+    for p in w.windows(2).filter(|p| DEFINES.contains(&p[0])) {
+        let n: String = p[1].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if n.len() > 3 && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The lines a spot names. Words name the first line that says them and what is indented under it.
+fn lines_of(all: &[&str], s: &Spot) -> Result<Option<(u64, u64)>, String> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    match &s.at {
+        At::All => Ok(None),
+        At::Lines(a, z) if *a >= 1 && *z <= all.len() as u64 => Ok(Some((*a, *z))),
+        At::Lines(a, z) => Err(format!("{} has {} lines, not {a}-{z}", s.file, all.len())),
+        At::Words(w) => {
+            let a = all.iter().position(|l| squeeze(l).contains(w)).ok_or_else(|| format!("no line of {} says {w:?}", s.file))?;
+            let mut z = a;
+            for (i, l) in all.iter().enumerate().skip(a + 1).take(EXCERPT - 1) {
+                if !l.trim().is_empty() && indent(l) <= indent(all[a]) {
+                    // the line that closes the block belongs to it (one further out closes another)
+                    if indent(l) == indent(all[a]) && l.trim_start().starts_with(['}', ')', ']']) {
+                        z = i;
+                    }
+                    break;
+                }
+                if !l.trim().is_empty() {
+                    z = i;
+                }
+            }
+            Ok(Some((a as u64 + 1, z as u64 + 1)))
+        }
+    }
+}
+
+/// Lines of a file as a diff block that changes nothing.
+fn excerpt(id: &str, file: &str, all: &[&str], (a, z): (u64, u64)) -> Block {
+    let rows: Vec<Value> =
+        (a..=z).filter_map(|n| all.get(n as usize - 1).map(|t| json!({"l": n, "r": n, "lt": t, "rt": t, "lc": null, "rc": null}))).collect();
+    serde_json::from_value(json!({"type": "diff", "id": id, "path": file, "adds": 0, "dels": 0, "rows": rows})).expect("a diff block")
+}
+
+/// A diff's rows without the indent all of them share: in a narrow pane it is room the code needs.
+fn dedent(b: &mut Block) {
+    let Some(rows) = b.f.get_mut("rows").and_then(|v| v.as_array_mut()) else { return };
+    let texts: Vec<&str> = rows.iter().flat_map(|r| [r["lt"].as_str(), r["rt"].as_str()]).flatten().filter(|t| !t.trim().is_empty()).collect();
+    let Some(first) = texts.first() else { return };
+    let lead = &first.as_bytes()[..first.len() - first.trim_start_matches([' ', '\t']).len()];
+    let n = texts.iter().fold(lead.len(), |n, t| lead.iter().zip(t.bytes()).take(n).take_while(|(a, b)| **a == *b).count());
+    for r in rows.iter_mut() {
+        for (t, c) in [("lt", "lc"), ("rt", "rc")] {
+            if let Some(s) = r[t].as_str().map(|s| s.get(n..).unwrap_or("").to_string()) {
+                r[t] = json!(s);
+            }
+            for s in r[c].as_array_mut().into_iter().flatten() {
+                for k in 0..2 {
+                    s[k] = json!(s[k].as_u64().unwrap_or(0).saturating_sub(n as u64));
+                }
+            }
+        }
+    }
+}
+
+/// The new side of a diff block as the runs of neighbouring lines it shows.
+fn runs(b: &Block) -> Vec<String> {
+    let mut out = vec![Vec::new()];
+    for r in b.f.get("rows").and_then(|v| v.as_array()).into_iter().flatten() {
+        match r["rt"].as_str() {
+            Some(t) => out.last_mut().unwrap().push(t.to_string()),
+            None if r["gap"] == json!(true) => out.push(Vec::new()),
+            None => {}
+        }
+    }
+    out.into_iter().map(|v| v.join("\n")).filter(|s| !s.trim().is_empty()).collect()
 }
 
 /// Keep a diff block's rows from the first one in the new file's lines `a..=b` to the last, with
@@ -293,7 +611,7 @@ impl Repo {
 fn cut(b: &mut Block, (a, z): (u64, u64)) -> Result<(), String> {
     let rows = b.f.get("rows").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let within = |r: &Value| r["r"].as_u64().is_some_and(|n| n >= a && n <= z);
-    let mut from = rows.iter().position(within).ok_or_else(|| format!("no change in lines {a}-{z}"))?;
+    let mut from = rows.iter().position(within).ok_or_else(|| format!("{NO_CHANGE} {a}-{z}"))?;
     let mut to = rows.iter().rposition(within).unwrap_or(from);
     // removed lines have no new number: those touching the range belong to it
     let gone = |r: &Value| r["l"].is_u64() && r["r"].is_null();
@@ -307,7 +625,7 @@ fn cut(b: &mut Block, (a, z): (u64, u64)) -> Result<(), String> {
     let count = |k: &str| kept.iter().filter(|r| r[k].is_array()).count();
     let (adds, dels) = (count("rc"), count("lc"));
     if adds + dels == 0 {
-        return Err(format!("no change in lines {a}-{z}"));
+        return Err(format!("{NO_CHANGE} {a}-{z}"));
     }
     b.f.insert("adds".into(), json!(adds));
     b.f.insert("dels".into(), json!(dels));
@@ -328,97 +646,61 @@ fn squeeze(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn chars(s: &str) -> usize {
-    s.trim().chars().count()
-}
-
 fn words(s: &str) -> usize {
     s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
-/// Where a beat comes from, decided from what it cites.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Source {
-    /// a note taken while the change was made
-    Noted,
-    /// an answer the person gave, in the event log
-    Picked,
-    /// a sentence of a change's message
-    Message,
-    /// a line the change adds or removes: a comment, a test's name
-    Diff,
-    /// nothing written down
-    None,
-}
-
-/// A beat's word at the right of its header and that word's tone.
-fn warrant(b: &Beat, source: Source, known: Option<&str>) -> (&'static str, &'static str) {
-    if source == Source::None && THOUGHT.contains(&b.beat.as_str()) {
-        return ("rebuilt", "grey");
-    }
-    match known {
-        Some("ran") => ("ran", "green"),
-        Some("read") => ("read", "blue"),
-        Some("argued") => ("argued, not run", "yellow"),
-        _ => match source {
-            Source::Picked => ("your pick", "purple"),
-            Source::Message => ("message", "grey"),
-            Source::Diff => ("diff", "grey"),
-            _ => ("", "grey"),
-        },
-    }
-}
-
-/// Check what a beat cites, and find its source and how it is known.
-fn source(b: &Beat, notes: &[Note], pick: Option<&Pick>, f: &Facts) -> Result<(Source, Option<String>), String> {
-    let at = format!("beat {} {:?}", b.beat, b.title);
+/// Check what a stop cites. Whether anything recorded backs it, and how it is known.
+fn source(b: &Stop, role: &str, notes: &[Note], pick: Option<&Pick>, f: Option<&Facts>) -> Result<(bool, Option<String>), String> {
+    let at = called(b);
     if let Some(k) = &b.known {
         if !trail::KNOWN.contains(&k.as_str()) {
             return Err(format!("{at}: known {k:?} is none of {}", trail::KNOWN.join(" ")));
         }
     }
+    let thought = THOUGHT.contains(&role);
     let mut cited = Vec::new();
     for n in &b.from {
         cited.push(notes.iter().find(|x| x.n == *n).ok_or_else(|| format!("{at}: from {n}, and the trail has {} notes", notes.len()))?);
     }
     // a reason must rest on a note of a reason: a `before` note is no record of an alternative
-    let turned = |s: &str| matches!(s, "tried" | "rejected");
-    let same = |x: &&&Note| x.beat == b.beat || (turned(&x.beat) && turned(&b.beat));
-    if THOUGHT.contains(&b.beat.as_str()) && !cited.is_empty() && !cited.iter().any(|x| same(&x)) {
-        return Err(format!("{at}: from {:?}, and none of those notes is a {} note", b.from, b.beat));
+    if thought && !cited.is_empty() && !cited.iter().any(|x| self::role(&x.beat) == Ok(role)) {
+        return Err(format!("{at}: from {:?}, and none of those notes is a {} note", b.from, b.role));
     }
-    let quote = b.quote.as_ref().filter(|q| !q.trim().is_empty());
-    let mut quoted = Source::None;
-    if let Some(q) = quote {
-        quoted = match squeeze(q) {
-            q if squeeze(&f.message).contains(&q) => Source::Message,
-            q if squeeze(&f.lines).contains(&q) => Source::Diff,
-            _ => return Err(format!("{at}: neither the message of {} nor a line it adds or removes says {q:?}", f.id)),
-        };
+    let mut quoted = false;
+    if let Some(q) = b.quote.as_ref().filter(|q| !q.trim().is_empty()) {
+        let f = f.ok_or_else(|| format!("{at}: a quote is of a change: name it, \"in\": \"REV\""))?;
+        let has = |s: &str| squeeze(s).contains(&squeeze(q));
+        if !has(&f.message) && !has(&f.lines) {
+            return Err(format!("{at}: neither the message of {} nor a line it adds or removes says {q:?}", f.id));
+        }
+        quoted = true;
     }
     // a reason noted once the change had landed is a reconstruction like any other
-    let late = THOUGHT.contains(&b.beat.as_str()) && cited.iter().all(|x| trail::after_landing(notes, x.n));
+    let late = thought && cited.iter().all(|x| trail::after_landing(notes, x.n));
     // a pick says which options were turned down and nothing else a reason could rest on
-    if pick.is_some() && THOUGHT.contains(&b.beat.as_str()) && b.beat != "rejected" {
-        return Err(format!("{at}: a decision records what was turned down; it is a source for a rejected beat"));
+    if pick.is_some() && thought && role != "dead-end" {
+        return Err(format!("{at}: a decision records what was turned down; it is a source for a dead-end"));
     }
     let landed = notes.iter().find(|x| x.beat == "landed").map(|x| x.t.as_str());
     // picked once the change was made, it did not shape it (a second for clocks cut to one)
-    let made = |p: &Pick| crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0);
+    let made = |p: &Pick| f.is_none_or(|f| crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0));
     let picked = pick.is_some_and(|p| made(p) && landed.is_none_or(|t| p.at.as_str() <= t));
-    let src = match (cited.is_empty() || late, picked) {
-        (false, _) => Source::Noted,
-        (_, true) => Source::Picked,
-        _ => quoted,
-    };
+    let recorded = (!cited.is_empty() && !late) || picked || quoted;
     let known = b.known.clone().or_else(|| cited.iter().find_map(|x| x.known.clone()));
-    if b.beat == "proof" && known.is_none() {
+    if role == "proof" && known.is_none() {
         return Err(format!("{at}: say how it is known: known ran (what a note or a quote says was run), read or argued"));
     }
-    if known.as_deref() == Some("ran") && src == Source::None && b.cmd.is_none() && cited.iter().all(|x| x.cmd.is_none()) {
+    if known.as_deref() == Some("ran") && !recorded && b.cmd.is_none() && cited.iter().all(|x| x.cmd.is_none()) {
         return Err(format!("{at}: known ran needs a source: from (a note), quote (the message) or cmd (what you ran now)"));
     }
-    Ok((src, known))
+    Ok((recorded, known))
+}
+
+/// A stop as an error or a hint names it.
+fn called(b: &Stop) -> String {
+    let what = [&b.name, &b.title, &b.role].into_iter().find(|s| !s.trim().is_empty()).map_or("", |s| s.trim());
+    format!("stop {what:?}")
 }
 
 /// A walk ready to write: the board as an envelope, and what its writer should hear.
@@ -426,26 +708,6 @@ pub struct Walk {
     pub doc: Value,
     pub warnings: Vec<String>,
     pub words: usize,
-}
-
-fn section(id: &str, title: String, note: (&str, &str), children: Vec<Value>) -> Value {
-    let mut v = json!({"type": "section", "id": id, "title": title, "tone": "fg", "count": false, "children": children});
-    if !note.0.is_empty() {
-        v["note"] = json!(note.0);
-        v["note_tone"] = json!(note.1);
-    }
-    v
-}
-
-/// The line under the title: the change's id and its files with their counts.
-fn meta(f: &Facts) -> String {
-    let short = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
-    let (a, d) = f.files.iter().fold((0, 0), |(a, d), x| (a + x.adds, d + x.dels));
-    match f.files.len() {
-        0 => format!("{} · no files", f.id),
-        1..=3 => f.files.iter().fold(f.id.clone(), |s, x| format!("{s} · {} +{} −{}", short(&x.path), x.adds, x.dels)),
-        n => format!("{} · {n} files +{a} −{d}", f.id),
-    }
 }
 
 /// The text a component draws, near enough to count its words.
@@ -458,146 +720,271 @@ fn drawn_words(v: &Value) -> usize {
     }
 }
 
-/// Build the board of `story` from its facts and notes. `other` finds another change's facts,
-/// `pick` a recorded decision, `code` a file's change as a block.
-pub fn build(
-    story: &Story,
-    f: &Facts,
-    notes: &[Note],
-    other: &dyn Fn(&str) -> Result<Facts, String>,
-    pick: &dyn Fn(&str, Option<&str>) -> Result<Pick, String>,
-    code: &dyn Fn(&str, &str, Option<(u64, u64)>) -> Result<Block, String>,
-) -> Result<Walk, String> {
-    let mut warnings = Vec::new();
-    let mut count = words(&story.gist);
+/// What a walk is checked against.
+pub struct World<'a> {
+    pub facts: Option<&'a Facts>,
+    pub notes: &'a [Note],
+    /// another change's facts
+    pub other: &'a dyn Fn(&str) -> Result<Facts, String>,
+    /// a recorded decision, by its name and its question's words
+    pub pick: &'a dyn Fn(&str, Option<&str>) -> Result<Pick, String>,
+    /// the code at a spot; drawn with the id given, only cited without one
+    code: &'a dyn Fn(Option<&str>, &Spot) -> Result<Shown, String>,
+    /// where the repository is, when this file there still holds these lines: a stop is told
+    /// outdated only by code that was once there to compare with
+    pub here: &'a dyn Fn(&str, &str) -> Option<String>,
+}
+
+/// Turns stops into blocks.
+struct Maker<'a> {
+    w: &'a World<'a>,
+    ids: HashSet<String>,
+    /// files some stop shows or cites
+    told: HashSet<String>,
+    /// some stop is a part the change edits
+    changed: bool,
+    warnings: Vec<String>,
+    words: usize,
+}
+
+impl Maker<'_> {
+    fn id(&mut self, want: &str) -> String {
+        let slug: String = want.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(24).collect();
+        let slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+        let base = if slug.is_empty() { "stop".to_string() } else { slug };
+        let id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|x| !self.ids.contains(x)).unwrap();
+        self.ids.insert(id.clone());
+        id
+    }
+
+    fn stop(&mut self, b: &Stop, on: Option<&Stop>) -> Result<Value, String> {
+        let w = self.w;
+        let at = called(b);
+        let mut role = role(&b.role).map_err(|e| format!("{at}: {e}"))?.to_string();
+        let leans = on.map(|s| format!("leans on {}", if s.name.trim().is_empty() { "this" } else { s.name.trim() }));
+        let title = match (b.title.trim(), &leans) {
+            ("", Some(l)) if role == "leans" => l,
+            ("", _) if b.name.trim().is_empty() => untitled(&role),
+            (t, _) => t,
+        };
+        if title.is_empty() && b.name.trim().is_empty() {
+            return Err("a stop needs a title, or the name of the part it is about".into());
+        }
+        let (code, cited) = (b.code.all(), b.at.all());
+        let told = !b.name.trim().is_empty() && (b.takes.is_some() || !title.is_empty());
+        if b.why.trim().is_empty() && b.show.is_empty() && code.is_empty() && b.risk.is_none() && !told {
+            return Err(format!("{at} says nothing: give it a why, a show or code"));
+        }
+        let id = self.id(if b.name.trim().is_empty() {
+            if b.role.is_empty() {
+                title
+            } else {
+                &b.role
+            }
+        } else {
+            &b.name
+        });
+
+        // what it rests on
+        let within = b.within.as_deref().map(w.other).transpose()?;
+        let pick = b.decision.as_deref().map(|n| (w.pick)(n, b.asked.as_deref())).transpose().map_err(|e| format!("{at}: {e}"))?;
+        let (recorded, known) = source(b, &role, w.notes, pick.as_ref(), within.as_ref().or(w.facts))?;
+        let mut src: Vec<Value> = Vec::new();
+        for n in w.notes.iter().filter(|x| b.from.contains(&x.n)) {
+            src.push(json!({"note": n.text, "at": n.t, "known": n.known, "cmd": n.cmd}));
+        }
+        if let Some(q) = &b.quote {
+            src.push(json!({"quote": q, "in": within.as_ref().or(w.facts).map(|f| f.id.clone())}));
+        }
+        if let Some(p) = &pick {
+            src.push(json!({"question": p.question, "answer": p.answer, "decision": p.name}));
+        }
+        if let Some(c) = &b.cmd {
+            src.push(json!({"cmd": c, "known": known}));
+        }
+
+        // the words count before the pictures, as they are read
+        let why = words(&b.why);
+        self.words += words(title) + why + words(b.risk.as_deref().unwrap_or("")) + words(b.takes.as_deref().unwrap_or(""));
+        if why > WHY_WARN {
+            self.warnings.push(format!("{at}: its why is {why} words; {WHY_WARN} is long for one stop"));
+        }
+        let mut kids = Vec::new();
+        for v in &b.show {
+            let mut v = v.clone();
+            let m = v.as_object_mut().ok_or_else(|| format!("{at}: show is a list of components, {{\"type\": …}}"))?;
+            if let Some(own) = m.get("id").and_then(|x| x.as_str()) {
+                self.ids.insert(own.to_string());
+            } else {
+                let own = self.id(&format!("{id}-show"));
+                m.insert("id".into(), json!(own));
+            }
+            self.words += drawn_words(&v);
+            kids.push(v);
+        }
+        let mut changed: Option<bool> = None;
+        for (s, draw) in code.iter().map(|s| (s, true)).chain(cited.iter().map(|s| (s, false))) {
+            let sp = spot(s).map_err(|e| format!("{at}: {e}"))?;
+            let kid = if draw { Some(self.id(&format!("{id}-code"))) } else { None };
+            let c = (w.code)(kid.as_deref(), &sp).map_err(|e| format!("{at}: {e}"))?;
+            changed = Some(changed.unwrap_or(false) | c.changed);
+            self.told.insert(sp.file.clone());
+            for t in &c.texts {
+                src.push(json!({"file": sp.file, "code": t, "root": (w.here)(&sp.file, t)}));
+            }
+            if c.texts.is_empty() {
+                src.push(json!({"file": sp.file}));
+            }
+            if let Some(d) = c.block {
+                let n = d.f.get("rows").and_then(|r| r.as_array()).map_or(0, |r| r.len());
+                if n > DELTA_WARN {
+                    self.warnings.push(format!("{at}: {n} lines of {}; name the few that carry the idea, {}:12-20", sp.file, sp.file));
+                }
+                kids.push(serde_json::to_value(&d).unwrap());
+            }
+        }
+
+        // a part is changed or passed through by where its code is, not by what the story says
+        if let Some(f) = w.facts.filter(|_| !b.name.trim().is_empty()) {
+            match (role.as_str(), changed) {
+                ("", Some(c)) => role = if c { "changed" } else { "through" }.into(),
+                ("changed", Some(false)) => {
+                    return Err(format!("{at}: said to be changed, and {} does not change its code", f.id));
+                }
+                _ => {}
+            }
+        }
+        // what hangs on the stop before is a claim about the code: unchecked, it says so
+        let linked = b.takes.is_some() || role == "leans";
+        let checked = changed.is_some() || recorded || b.cmd.is_some();
+        let guess = b.guess || (linked && !checked) || (role == "proof" && known.as_deref() == Some("argued"));
+        if linked && !checked && !b.guess {
+            self.warnings.push(format!("{at}: drawn as a guess; name the code that shows the link, \"at\": \"src/x.rs: words of the line\""));
+        }
+        let rebuilt = THOUGHT.contains(&role.as_str()) && !recorded && w.facts.is_some();
+        if rebuilt {
+            self.warnings.push(format!(
+                "{at}: cites no note, pick or quote from the time, so it is drawn as rebuilt; what you ran or read now does not say what was thought then"
+            ));
+        }
+        self.changed |= role == "changed";
+        let mut v = json!({"type": "stop", "id": id});
+        let m = v.as_object_mut().unwrap();
+        let mut put = |k: &str, s: &str| {
+            if !s.trim().is_empty() {
+                m.insert(k.into(), json!(s.trim()));
+            }
+        };
+        put("name", &b.name);
+        put("text", title);
+        put("why", &b.why);
+        put("role", &role);
+        put("risk", b.risk.as_deref().unwrap_or(""));
+        put("takes", b.takes.as_deref().unwrap_or(""));
+        put("part", b.part.as_deref().unwrap_or(""));
+        for (k, on) in [("guess", guess), ("rebuilt", rebuilt), ("joins", b.joins)] {
+            if on {
+                m.insert(k.into(), json!(true));
+            }
+        }
+        if !src.is_empty() {
+            src.iter_mut().for_each(|s| s.as_object_mut().unwrap().retain(|_, v| !v.is_null()));
+            m.insert("source".into(), json!(src));
+        }
+        if b.joins && on.is_none() {
+            return Err(format!("{at}: only a branch comes back to the line"));
+        }
+        for s in &b.stops {
+            kids.push(self.stop(s, Some(b))?);
+        }
+        if !kids.is_empty() {
+            v["children"] = json!(kids);
+        }
+        Ok(v)
+    }
+}
+
+/// Every stop of a story and their branches.
+fn each<'a>(v: &'a [Stop], f: &mut dyn FnMut(&'a Stop)) {
+    for s in v {
+        f(s);
+        each(&s.stops, f);
+    }
+}
+
+/// Build the board of `story`.
+pub fn build(story: &Story, w: &World) -> Result<Walk, String> {
     if story.title.trim().is_empty() || story.gist.trim().is_empty() {
-        return Err("a walk starts with its title and its gist: what was wrong or missing, and what is true now".into());
+        return Err(
+            "a walk starts with its title and its gist: what was wrong or missing and what is true now, or the question and its answer".into()
+        );
     }
+    let line = story.line()?;
+    let mut todo = false;
     let unfinished = |s: &str| s.trim_start().starts_with("TODO");
-    if unfinished(&story.title)
-        || unfinished(&story.gist)
-        || story.beats.iter().any(|b| unfinished(&b.text))
-        || story.code.iter().any(|c| unfinished(&c.say))
-    {
-        return Err("the story still holds a TODO of the draft: write it, or delete its beat".into());
+    each(&line, &mut |s| {
+        let more = [&s.risk, &s.takes].into_iter().flatten().chain(s.code.all()).chain(s.at.all());
+        todo |= [&s.name, &s.title, &s.why].into_iter().chain(more).any(|x| unfinished(x));
+    });
+    if todo || unfinished(&story.title) || unfinished(&story.gist) {
+        return Err("the story still holds a TODO of the draft: write it, or delete its stop".into());
     }
+    if line.is_empty() {
+        return Err("a walk without a stop is a paragraph: say it in the chat".into());
+    }
+    let mut m = Maker {
+        w,
+        ids: ["title", "gist", "trail", "end"].iter().map(|s| s.to_string()).collect(),
+        told: HashSet::new(),
+        changed: false,
+        warnings: Vec::new(),
+        words: words(&story.gist),
+    };
+    let stops = line.iter().map(|s| m.stop(s, None)).collect::<Result<Vec<_>, _>>()?;
     let mut blocks = vec![
         // the pane's title line cuts a long title, so the walk opens with the whole of it
         json!({"type": "text", "id": "title", "text": format!("**{}**", story.title.trim())}),
         json!({"type": "text", "id": "gist", "text": story.gist}),
-        json!({"type": "text", "id": "meta", "text": meta(f), "style": "dim"}),
+        json!({"type": "stops", "id": "trail", "children": stops}),
     ];
-
-    let mut beats: Vec<(usize, &Beat)> = Vec::new();
-    for b in &story.beats {
-        let o = ORDER.iter().position(|x| *x == b.beat).ok_or_else(|| format!("beat {:?} is none of {}", b.beat, ORDER.join(" ")))?;
-        beats.push((o, b));
+    let Maker { mut warnings, words: count, told, changed, .. } = m;
+    let mut risk = false;
+    each(&line, &mut |s| risk |= s.risk.is_some());
+    if changed && !risk {
+        warnings.push(
+            "no stop says what leans on a changed part: which nearby change would be a mistake, and what would break? (risk, one sentence)".into(),
+        );
     }
-    beats.sort_by_key(|x| x.0);
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    let (mut noted, mut picked) = (false, false);
-    for (_, b) in &beats {
-        if b.text.trim().is_empty() && b.show.is_empty() {
-            return Err(format!("beat {} {:?} says nothing: give it text or show", b.beat, b.title));
+    if line.len() > STOPS_WARN {
+        warnings.push(format!("{} stops on the line; {STOPS_WARN} is many. Keep the ones each worth reading, branch or drop the rest", line.len()));
+    }
+    if let Some(f) = w.facts {
+        // one quiet line for the reader, the names for the writer: which of them matter is the
+        // writer's to say
+        let left: Vec<&str> = f.files.iter().map(|x| x.path.as_str()).filter(|p| !told.contains(*p)).collect();
+        let mut end = format!("change {}", f.id);
+        if !left.is_empty() {
+            end += &format!(" · also touched: {} file{} the trail leaves out", left.len(), if left.len() == 1 { "" } else { "s" });
+            warnings.push(format!("not on the trail: {}. Does one of them change how the rest is understood?", list(&left, 8)));
         }
-        let within = b.within.as_deref().map(other).transpose()?;
-        let p = b.decision.as_deref().map(|n| pick(n, b.asked.as_deref())).transpose().map_err(|e| format!("beat {} {:?}: {e}", b.beat, b.title))?;
-        let (src, known) = source(b, notes, p.as_ref(), within.as_ref().unwrap_or(f))?;
-        noted |= src == Source::Noted;
-        picked |= src == Source::Picked;
-        let n = seen.entry(&b.beat).or_default();
-        *n += 1;
-        let id = if *n == 1 { b.beat.clone() } else { format!("{}-{n}", b.beat) };
-        let mut kids = Vec::new();
-        for (i, v) in b.show.iter().enumerate() {
-            let mut v = v.clone();
-            let m = v.as_object_mut().ok_or_else(|| format!("beat {id}: show is a list of components, {{\"type\": …}}"))?;
-            m.entry("id").or_insert_with(|| json!(format!("{id}-s{}", i + 1)));
-            count += drawn_words(&v);
-            kids.push(v);
-        }
-        if !b.text.trim().is_empty() {
-            kids.push(json!({"type": "text", "id": format!("{id}-t"), "text": b.text}));
-            let w = words(&b.text);
-            count += w;
-            if w > BEAT_WARN {
-                warnings.push(format!("beat {id} is {w} words; {BEAT_WARN} is long for one beat"));
-            }
-        }
-        // what was run, where the claim rests on it
-        let cmd = b.cmd.clone().or_else(|| notes.iter().filter(|x| b.from.contains(&x.n)).find_map(|x| x.cmd.clone()));
-        if let Some(c) = cmd.filter(|_| b.beat == "proof") {
-            kids.push(json!({"type": "text", "id": format!("{id}-cmd"), "text": format!("$ {c}"), "style": "dim"}));
-        }
-        // the decision in its own words: an id is used again, and the reader sees which one this is
-        if let Some(p) = &p {
-            kids.push(json!({"type": "text", "id": format!("{id}-pick"), "text": format!("{} → {}", p.question, p.answer), "style": "dim"}));
-        }
-        let title = format!("{} {}", b.beat.to_uppercase(), b.title.trim());
-        let word = warrant(b, src, known.as_deref());
-        if word.0 == "rebuilt" {
+        blocks.push(json!({"type": "text", "id": "end", "text": end, "style": "dim"}));
+        // an argument with a gap: which, only its writer can tell
+        let mut has: HashSet<&str> = HashSet::new();
+        each(&line, &mut |s| {
+            has.extend(role(&s.role));
+        });
+        let missing: Vec<&str> = [("dead-end", "an alternative"), ("surprise", "a surprise"), ("open", "what is still uncertain")]
+            .iter()
+            .filter(|x| !has.contains(x.0))
+            .map(|x| x.1)
+            .collect();
+        if has.contains("wrong") && !missing.is_empty() {
             warnings.push(format!(
-                "beat {id} cites no note, pick or quote from the time, so it is drawn as rebuilt; what you ran or read now does not say what was thought then"
+                "not told: {}. Worth a look in the message, the comments the diff removes and the earlier changes to these files; leave out what nobody recorded",
+                missing.join(", ")
             ));
         }
-        let over = (chars(&title) + if word.0.is_empty() { 0 } else { chars(word.0).max(5) }).saturating_sub(HEAD_CELLS);
-        if over > 0 {
-            warnings.push(format!("beat {id}: its header is {over} characters too long for a pane of 46; shorten the title"));
-        }
-        blocks.push(section(&id, title.trim().into(), word, kids));
     }
-
-    let mut kids = Vec::new();
-    for (i, c) in story.code.iter().enumerate() {
-        let id = format!("c{}", i + 1);
-        let r = c.lines.as_deref().map(range).transpose()?;
-        let mut b = code(&id, &c.file, r)?;
-        b.f.insert("max_rows".into(), json!(16));
-        b.f.insert("asks".into(), json!(false));
-        let name = c.file.rsplit('/').next().unwrap_or(&c.file);
-        let mut s = section(&format!("{id}-s"), c.say.clone(), ("", ""), vec![serde_json::to_value(&b).unwrap()]);
-        s["summary"] = json!(name);
-        s["folded"] = json!(i > 0);
-        count += words(&c.say);
-        if chars(&c.say) > SAY_CELLS {
-            warnings.push(format!("code {}: say is cut in a pane of 46; at most {SAY_CELLS} characters", i + 1));
-        }
-        kids.push(s);
-    }
-    match kids.is_empty() {
-        true => warnings.push("no code: name the hunks to read first, in the order to read them".into()),
-        false => blocks.push(section("code", "CODE".into(), ("", ""), kids)),
-    }
-
-    // what the walk does not tell is said once, at the end: as not told, since only its writer
-    // knows whether the record holds one
-    let has = |names: &[&str]| beats.iter().any(|(_, b)| names.contains(&b.beat.as_str()));
-    let missing: Vec<&str> = [
-        (&["tried", "rejected"][..], "an alternative"),
-        (&["proof"], "a check"),
-        (&["surprise"], "a surprise"),
-        (&["open"], "what is still uncertain"),
-    ]
-    .iter()
-    .filter(|(names, _)| !has(names))
-    .map(|x| x.1)
-    .collect();
-    let mut tail = Vec::new();
-    if !missing.is_empty() {
-        tail.push(format!("Not told here: {}.", missing.join(", ")));
-        warnings.push(format!(
-            "not told: {}. Look in the message, the comments the diff removes and the earlier changes to these files before you leave it so",
-            missing.join(", ")
-        ));
-    }
-    tail.push(match (noted, notes.first(), notes.last()) {
-        (true, Some(a), Some(z)) => format!("Notes taken while working, {} to {}.", stamp(&a.t), stamp(&z.t)),
-        _ if picked => "No notes were kept while it was made: told from your picks, the message and the diff.".into(),
-        _ => "No notes were kept while it was made: told from the message and the diff.".into(),
-    });
-    blocks.push(json!({"type": "rule", "id": "end"}));
-    blocks.push(json!({"type": "text", "id": "sources", "text": tail.join(" "), "style": "dim"}));
-
     if count > WORDS_MAX {
         return Err(format!("the walk is {count} words; {WORDS_MAX} is the most one takes. Cut what the picture or the code already says"));
     }
@@ -607,40 +994,72 @@ pub fn build(
     Ok(Walk { doc: json!({"title": story.title, "kind": "walk", "blocks": blocks}), warnings, words: count })
 }
 
-/// A note's time as a reader needs it: `2026-01-01 10:00`.
-fn stamp(t: &str) -> String {
-    t.get(..16).unwrap_or(t).replace('T', " ")
+/// The first `n` of a list, and how many more there are.
+fn list(v: &[&str], n: usize) -> String {
+    let more = v.len().saturating_sub(n);
+    let s = v.iter().take(n).copied().collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        format!("{s} and {more} more")
+    } else {
+        s
+    }
+}
+
+/// A walk as one folded section of a standing board, its ids led by the section's: what a map's
+/// trails are.
+pub fn as_section(w: &Walk, id: &str) -> Value {
+    fn lead(v: &mut Value, by: &str) {
+        match v {
+            Value::Object(m) => {
+                if m.contains_key("type") {
+                    if let Some(Value::String(s)) = m.get_mut("id") {
+                        *s = format!("{by}-{s}");
+                    }
+                }
+                m.values_mut().for_each(|v| lead(v, by));
+            }
+            Value::Array(a) => a.iter_mut().for_each(|v| lead(v, by)),
+            _ => {}
+        }
+    }
+    let mut kids = w.doc["blocks"].clone();
+    lead(&mut kids, id);
+    // the section's title is the walk's
+    kids.as_array_mut().unwrap().remove(0);
+    json!({"type": "section", "id": id, "title": w.doc["title"], "count": false, "folded": true, "children": kids})
 }
 
 /// Compile a story against the repository around `cwd`.
 pub fn compile(st: &Store, story: &Story, notes: &[Note], cwd: &Path) -> Result<Walk, String> {
     let repo = Repo::find(cwd)?;
-    let f = repo.facts(&story.change)?;
-    let code = |id: &str, file: &str, lines| {
-        if !f.files.iter().any(|x| x.path == file) {
-            return Err(format!(
-                "{} does not change {file}; it changes {}",
-                f.id,
-                f.files.iter().map(|x| x.path.as_str()).collect::<Vec<_>>().join(", ")
-            ));
-        }
-        repo.code(id, &story.change, file, lines)
+    let rev = story.change.as_deref().filter(|r| !r.trim().is_empty());
+    let f = rev.map(|r| repo.facts(r)).transpose()?;
+    let files = f.as_ref().map_or(&[][..], |f| &f.files);
+    let code = |id: Option<&str>, s: &Spot| match id {
+        Some(id) => repo.show(id, rev, files, s),
+        None => repo.cite(rev, files, s),
     };
-    build(story, &f, notes, &|r| repo.facts(r), &|n, asked| crate::why::pick(st, n, asked), &code)
+    let here = |file: &str, text: &str| {
+        let now = crate::stops::squash(&String::from_utf8_lossy(&std::fs::read(repo.root.join(file)).unwrap_or_default()));
+        crate::stops::holds(&now, &crate::stops::squash(text)).then(|| repo.root.to_string_lossy().into_owned())
+    };
+    let w = World { facts: f.as_ref(), notes, other: &|r| repo.facts(r), pick: &|n, asked| crate::why::pick(st, n, asked), code: &code, here: &here };
+    build(story, &w)
 }
 
-/// A story to fill in: the change's facts, its hunks, a beat for each note of the trail and for each
-/// pick behind the steps worked on in it. With no trail, the beats a message can usually answer for.
+/// A story to fill in for a change: a stop for each note of the trail and for each pick behind the
+/// steps worked on in it (with no trail, the stops a message can usually answer for), and one for
+/// each file it edits, with its hunks and the files that say a name it defines.
 pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) -> Result<Value, String> {
     let repo = Repo::find(cwd)?;
     let f = repo.facts(rev)?;
-    let mut beats: Vec<Value> = match trail {
+    let mut stops: Vec<Value> = match trail {
         Some((_, notes)) => {
             let mut v: Vec<&Note> = notes.iter().filter(|x| x.beat != "landed").collect();
-            v.sort_by_key(|x| ORDER.iter().position(|o| *o == x.beat));
+            v.sort_by_key(|x| BEATS.iter().position(|o| o.0 == x.beat));
             v.iter()
                 .map(|x| {
-                    let mut b = json!({"beat": x.beat, "title": "", "text": x.text, "from": [x.n]});
+                    let mut b = json!({"role": role(&x.beat).unwrap_or(""), "title": "", "why": x.text, "from": [x.n]});
                     if let Some(k) = &x.known {
                         b["known"] = json!(k);
                     }
@@ -648,9 +1067,9 @@ pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) 
                 })
                 .collect()
         }
-        None => ["before", "after", "rejected", "proof", "surprise", "open"]
+        None => ["before", "after", "rejected", "surprise", "open"]
             .iter()
-            .map(|n| json!({"beat": n, "title": "", "text": "TODO", "quote": "", "_note": trail::BEATS.iter().find(|b| b.0 == *n).map(|b| b.1)}))
+            .map(|n| json!({"role": role(n).unwrap(), "title": "", "why": "TODO", "quote": "", "_note": trail::BEATS.iter().find(|b| b.0 == *n).map(|b| b.1)}))
             .collect(),
     };
     let picks = match repo.jj {
@@ -658,25 +1077,82 @@ pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) 
         false => crate::why::picks_in(st, "", repo.text(&["rev-parse", "--verify", "--quiet", &format!("{rev}^")]).unwrap_or_default().trim()),
     };
     // which, and no word on why: the pick does not hold a reason, so the draft asks for none
-    beats.extend(picks.iter().filter(|p| !p.others.is_empty() && crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0)).map(|p| {
+    stops.extend(picks.iter().filter(|p| !p.others.is_empty() && crate::util::parse_rfc3339(&p.at).is_none_or(|t| t <= f.at + 1.0)).map(|p| {
         let text = format!("{}, not {}.", p.answer, p.others.join(", "));
-        json!({"beat": "rejected", "title": "", "text": text, "decision": p.name, "asked": p.question})
+        json!({"role": "dead-end", "title": "", "why": text, "decision": p.name, "asked": p.question})
     }));
-    let code: Vec<Value> =
-        f.files.iter().flat_map(|x| x.hunks.iter().map(move |(a, b)| json!({"file": x.path, "lines": format!("{a}-{b}"), "say": "TODO"}))).collect();
+    let mut whole = true;
+    for x in &f.files {
+        let name = Path::new(&x.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let hunks: Vec<String> = x.hunks.iter().map(|(a, b)| format!("{}:{a}-{b}", x.path)).collect();
+        let (old, new) = repo.sides(rev, &x.path).unwrap_or_default();
+        let new = String::from_utf8_lossy(&new).into_owned();
+        let old = String::from_utf8_lossy(&old).into_owned();
+        // the names this file's changed lines define: a line that is not on the other side
+        let olds: HashSet<&str> = old.lines().collect();
+        let news: HashSet<&str> = new.lines().collect();
+        let edited = new.lines().filter(|l| !olds.contains(l)).chain(old.lines().filter(|l| !news.contains(l))).collect::<Vec<_>>().join("\n");
+        let names = defined(&edited);
+        let (used, all) = if whole { repo.mentions(&names, &[&x.path]) } else { (vec![], false) };
+        whole &= all;
+        let mut s = json!({"name": name, "title": "TODO", "why": "TODO", "takes": "TODO", "code": hunks});
+        if !used.is_empty() {
+            s["_names"] = json!(names);
+            s["_mentioned_in"] = json!(used);
+        }
+        stops.push(s);
+    }
     let mut v = json!({
         "change": rev,
         "title": f.message.lines().next().unwrap_or(""),
         "gist": "TODO: what was wrong or missing, and what is true now, in two or three short sentences",
-        "beats": beats,
-        "code": code,
+        "stops": stops,
         "_message": f.message,
-        "_next": "keep the beats that have an answer in the notes or the message, delete the rest; keep the few hunks that matter, in reading order (margin help walks)",
+        "_next": "choose what this explains. Why the change is so: keep the stops with a role, and put the delta that carries the idea on the idea. How its parts connect: keep the named stops, in the order one concrete thing passes them, with what each hands on. Delete the rest (margin help walks)",
     });
+    if !whole {
+        v["_search"] = json!("ran out of time: _mentioned_in is not complete");
+    }
     if let Some((name, _)) = trail {
         v["trail"] = json!(name);
     }
     Ok(v)
+}
+
+/// A story to fill in for how something works, from a map: the part, what it uses as the stops
+/// that may follow, and what uses it as what leans on it. An edge of a map says that a part names
+/// another, never what passes between them, so every link is the writer's to find.
+pub fn draft_from_map(d: &crate::doc::Doc, part: &str) -> Result<Value, String> {
+    let mut nodes: Vec<&Block> = Vec::new();
+    crate::doc::walk(&d.blocks, &mut |b, _, _| {
+        if b.kind == "node" {
+            nodes.push(b);
+        }
+    });
+    let name = |b: &Block| b.opt("text").unwrap_or(&b.id).to_string();
+    let n = nodes.iter().find(|b| b.id == part || b.s("text") == part).ok_or_else(|| match nodes.is_empty() {
+        true => format!("{} holds no map: margin graph import makes one", d.id),
+        false => format!("no part {part:?} on the map in {}", d.id),
+    })?;
+    let stop = |b: &Block| json!({"name": name(b), "part": b.id, "title": "TODO", "why": "TODO", "takes": "TODO", "at": "TODO: src/x.rs: words of the line that shows it"});
+    let mut first = stop(n);
+    first.as_object_mut().unwrap().remove("takes");
+    let by: Vec<Value> = nodes
+        .iter()
+        .filter(|b| b.strs("uses").contains(&n.id))
+        .map(|b| json!({"role": "leans", "name": name(b), "part": b.id, "risk": "TODO"}))
+        .collect();
+    if !by.is_empty() {
+        first["stops"] = json!(by);
+    }
+    let mut stops = vec![first];
+    stops.extend(nodes.iter().filter(|b| b.id != n.id && n.strs("uses").contains(&b.id)).map(|b| stop(b)));
+    Ok(json!({
+        "title": "TODO: the question, as the reader would ask it",
+        "gist": "TODO: its answer in two or three short sentences",
+        "stops": stops,
+        "_next": format!("one question a trail: follow one concrete thing through these parts, reorder and delete; then margin walk <name> --in {} < story.json", d.id),
+    }))
 }
 
 #[cfg(test)]
@@ -697,11 +1173,12 @@ mod tests {
     }
 
     fn facts() -> Facts {
+        let f = |p: &str| Changed { path: p.into(), adds: 69, dels: 2, hunks: vec![(3, 9)] };
         Facts {
             id: "pxqtspzl".into(),
             message: MESSAGE.into(),
             at: crate::util::parse_rfc3339("2026-01-01T12:00:00Z").unwrap(),
-            files: vec![Changed { path: "src/daemon.rs".into(), adds: 69, dels: 2, hunks: vec![(3, 9)] }],
+            files: vec![f("src/daemon.rs"), f("README.md")],
             lines: said("+    // the pipe was\n+    // too slow\n-/// ran in both"),
         }
     }
@@ -709,7 +1186,15 @@ mod tests {
     fn walk(story: Value, notes: &[Note]) -> Result<Walk, String> {
         let mut s = json!({"change": "@", "title": "T", "gist": "It was wrong. It is right."});
         s.as_object_mut().unwrap().extend(story.as_object().unwrap().clone());
-        let code = |id: &str, file: &str, _| Ok(diffblock::plain(id, "a\nb\n", "a\nc\n", file, 1));
+        let f = facts();
+        let code = |id: Option<&str>, s: &Spot| match s.file.as_str() {
+            "gone.rs" => Err("gone.rs: no such file".into()),
+            file => Ok(Shown {
+                block: id.map(|id| diffblock::plain(id, "a\nb\n", "a\nc\n", file, 1)),
+                texts: vec!["a\nc".into()],
+                changed: file == "src/daemon.rs",
+            }),
+        };
         let other = |r: &str| Ok(Facts { id: r.into(), message: "fixes the two answers".into(), at: 0.0, files: vec![], lines: String::new() });
         let pick = |n: &str, _: Option<&str>| match n {
             "plan.Q1" | "plan.Q2" => Ok(Pick {
@@ -721,58 +1206,108 @@ mod tests {
             }),
             _ => Err(format!("no answer to {n} is recorded")),
         };
-        build(&parse(&s.to_string())?, &facts(), notes, &other, &pick, &code)
+        let story = parse(&s.to_string())?;
+        let facts = story.change.is_some().then_some(&f);
+        build(&story, &World { facts, notes, other: &other, pick: &pick, code: &code, here: &|_, _| Some("/repo".into()) })
     }
 
-    fn at<'a>(w: &'a Walk, id: &str) -> &'a Value {
-        w.doc["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap_or_else(|| panic!("no {id}: {}", w.doc))
+    fn board(w: &Walk) -> crate::doc::Doc {
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "w", "blocks": w.doc["blocks"]})).unwrap();
+        d.blocks.iter().for_each(|b| crate::doc::check_block(b).unwrap());
+        d
     }
 
+    fn end(w: &Walk) -> String {
+        board(w).find("end").map(|b| b.s("text").to_string()).unwrap_or_default()
+    }
+
+    /// Every story written before stops: its beats become the line in reading order, what was
+    /// turned down branches off it, and its hunks are the last stops.
     #[test]
-    fn beats_are_told_in_reading_order_and_the_board_is_a_valid_one() {
+    fn a_story_of_beats_is_a_trail() {
         let w = walk(
-            json!({"beats": [
-                {"beat": "open", "text": "None means two things.", "known": "read"},
-                {"beat": "rejected", "title": "probe the lock", "text": "The probe takes it.", "quote": "the probe could take\nit first", "known": "argued"},
-                {"beat": "before", "show": [{"type": "strip", "lanes": [{"name": "cli", "steps": [{"at": 0, "text": "add"}]}]}]}],
-                "code": [{"file": "src/daemon.rs", "lines": "3-9", "say": "ensure() waits"}, {"file": "src/daemon.rs", "say": "the test"}]}),
+            json!({"beats": [{"beat": "open", "text": "None means two things."},
+                             {"beat": "rejected", "title": "probe the lock", "text": "The probe could take it.", "quote": "Probing the lock was rejected"},
+                             {"beat": "before", "show": [{"type": "strip", "lanes": [{"name": "cli", "steps": [{"at": 0, "text": "add"}]}]}]}],
+                   "code": [{"file": "src/daemon.rs", "lines": "3-9", "say": "ensure() waits"}]}),
             &[],
         )
         .unwrap();
-        let ids: Vec<&str> = w.doc["blocks"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["title", "gist", "meta", "before", "rejected", "open", "code", "end", "sources"]);
-        assert_eq!(at(&w, "meta")["text"], "pxqtspzl · daemon.rs +69 −2");
-        assert_eq!((&at(&w, "rejected")["title"], &at(&w, "rejected")["note"]), (&json!("REJECTED probe the lock"), &json!("argued, not run")));
-        assert_eq!(at(&w, "code")["children"][1]["folded"], true);
-        assert_eq!(
-            at(&w, "sources")["text"],
-            "Not told here: a check, a surprise. No notes were kept while it was made: told from the message and the diff."
-        );
-        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "w", "blocks": w.doc["blocks"]})).unwrap();
+        let d = board(&w);
+        let line: Vec<(&str, &str)> = d.find("trail").unwrap().children.iter().map(|b| (b.s("role"), b.s("text"))).collect();
+        assert_eq!(line, [("wrong", "What was wrong"), ("open", "Still open"), ("", "ensure() waits")]);
+        assert_eq!(d.parent_of("rejected").unwrap().id, "before", "a dead end hangs on the stop before it");
+        assert_eq!(d.find("before").unwrap().children[0].kind, "strip");
+        assert!(d.find("ensure-waits-code").unwrap().kind == "diff");
+        assert_eq!(end(&w), "change pxqtspzl · also touched: 1 file the trail leaves out");
+        assert!(w.warnings.iter().any(|l| l.contains("not on the trail: README.md")), "{:?}", w.warnings);
+        assert!(w.warnings.iter().any(|l| l.contains("not told: a surprise")), "{:?}", w.warnings);
+    }
+
+    /// Changed or passed through is read off the change; a link with no code behind it is a guess,
+    /// and what a stop cites is kept and not drawn.
+    #[test]
+    fn a_part_is_changed_by_its_code_and_a_link_without_code_is_a_guess() {
+        let w = walk(
+            json!({"stops": [
+                {"name": "daemon", "why": "it waits", "code": "src/daemon.rs:3-9", "stops": [
+                    {"role": "leans", "name": "pane", "risk": "It would wait too.", "at": "src/pane.rs: ensure(st)"},
+                    {"role": "leans", "name": "hook", "risk": "Nobody looked."}]},
+                {"name": "store", "takes": "a rev", "at": "src/store.rs:4"},
+                {"name": "chat", "takes": "a line", "why": "it hears"}]}),
+            &[],
+        )
+        .unwrap();
+        let d = board(&w);
+        let of = |id: &str| (d.find(id).unwrap().s("role").to_string(), d.find(id).unwrap().flag("guess"));
+        assert_eq!(of("daemon"), ("changed".into(), false));
+        assert_eq!(of("store"), ("through".into(), false));
+        assert_eq!(of("chat"), ("".into(), true));
+        assert_eq!((of("pane").1, of("hook").1), (false, true));
+        assert_eq!(d.find("pane").unwrap().f["source"], json!([{"file": "src/pane.rs", "code": "a\nc", "root": "/repo"}]));
+        assert!(d.find("pane").unwrap().children.is_empty(), "cited, not drawn");
+        let err = |s: Value| walk(json!({"stops": [s]}), &[]).err().expect("refused");
+        assert!(err(json!({"name": "x", "role": "changed", "why": "t", "at": "src/pane.rs:4"})).contains("does not change its code"));
+        assert!(err(json!({"name": "x", "why": "t", "at": "gone.rs:4"})).contains("no such file"));
+        assert!(err(json!({"why": "t"})).contains("needs a title"));
+        assert!(err(json!({"title": "x"})).contains("says nothing"));
+        assert!(err(json!({"title": "x", "why": "t", "joins": true})).contains("only a branch"));
+    }
+
+    /// With no change there is nothing to have edited: no part is marked, and no line at the end.
+    #[test]
+    fn a_question_about_the_code_needs_no_change() {
+        let w = walk(json!({"change": null, "stops": [{"name": "pane", "why": "t", "code": "src/daemon.rs:3-9"}]}), &[]).unwrap();
+        let d = board(&w);
+        assert_eq!((d.find("pane").unwrap().s("role"), end(&w).as_str()), ("", ""));
+        assert!(w.warnings.is_empty(), "{:?}", w.warnings);
+        assert!(walk(json!({"change": null, "stops": [{"title": "x", "why": "t", "quote": "q"}]}), &[])
+            .err()
+            .unwrap()
+            .contains("a quote is of a change"));
+        // on a map: one section whose ids are its own
+        let s: Block = serde_json::from_value(as_section(&w, "howto")).unwrap();
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "m", "blocks": [s]})).unwrap();
+        assert!(d.find("howto-pane").is_some() && d.find("howto-pane-code").is_some() && d.find("howto-title").is_none());
         d.blocks.iter().for_each(|b| crate::doc::check_block(b).unwrap());
     }
 
-    /// The point of the form: a reason nobody wrote down is drawn as rebuilt whatever the writer
-    /// calls it, and a citation that is not there is refused.
+    /// A reason nobody wrote down is drawn as rebuilt whatever the writer calls it, and a citation
+    /// that is not there is refused.
     #[test]
     fn a_reason_without_a_source_is_drawn_as_rebuilt_and_a_false_one_is_refused() {
         let notes = [note(1, "before", None), note(2, "tried", Some("ran")), note(3, "landed", None), note(4, "rejected", Some("argued"))];
         let one = |b: Value| walk(json!({"beats": [b]}), &notes);
-        let word = |b: Value| {
+        let rebuilt = |b: Value| {
             let id = b["beat"].as_str().unwrap().to_string();
-            let w = one(b).unwrap();
-            at(&w, &id)["note"].as_str().unwrap_or("").to_string()
+            board(&one(b).unwrap()).find(&id).unwrap().flag("rebuilt")
         };
-        assert_eq!(word(json!({"beat": "rejected", "text": "t", "known": "argued"})), "rebuilt");
-        assert_eq!(word(json!({"beat": "rejected", "text": "t", "from": [2]})), "ran");
-        assert_eq!(word(json!({"beat": "rejected", "text": "t", "from": [4]})), "rebuilt", "noted after the change landed");
-        assert_eq!(word(json!({"beat": "rejected", "text": "t", "quote": "Probing the lock was rejected"})), "message");
-        assert_eq!(
-            word(json!({"beat": "surprise", "text": "t", "quote": "the pipe was too slow"})),
-            "diff",
-            "a comment the change adds or removes is a record too"
-        );
-        assert_eq!(word(json!({"beat": "before", "text": "t"})), "", "the diff shows it");
+        assert!(rebuilt(json!({"beat": "rejected", "text": "t", "known": "argued"})));
+        assert!(!rebuilt(json!({"beat": "rejected", "text": "t", "from": [2]})));
+        assert!(rebuilt(json!({"beat": "rejected", "text": "t", "from": [4]})), "noted after the change landed");
+        assert!(!rebuilt(json!({"beat": "rejected", "text": "t", "quote": "Probing the lock was rejected"})));
+        assert!(!rebuilt(json!({"beat": "surprise", "text": "t", "quote": "the pipe was too slow"})), "a comment is a record too");
+        assert!(!rebuilt(json!({"beat": "before", "text": "t"})), "the diff shows it");
         let err = |b: Value| one(b).err().expect("refused");
         assert!(err(json!({"beat": "rejected", "text": "t", "quote": "a pipe was rejected"}))
             .contains("neither the message of pxqtspzl nor a line it adds or removes says \"a pipe was rejected\""));
@@ -784,36 +1319,79 @@ mod tests {
         assert!(err(json!({"beat": "open"})).contains("says nothing"));
         let later = |q: &str| one(json!({"beat": "later", "text": "t", "in": "utwr", "quote": q}));
         assert!(later("fixes the two answers").is_ok() && later("Probing the lock").is_err(), "the quote is looked up in that change");
+        // a proof that was argued is not drawn as a check that was made
+        let w = one(json!({"beat": "proof", "text": "t", "known": "argued"})).unwrap();
+        assert!(board(&w).find("proof").unwrap().flag("guess"));
     }
 
-    /// A pick margin recorded is a source for what it turned down, and for nothing else; the board
-    /// says which question it was.
+    /// A pick margin recorded is a source for what it turned down, and for nothing else.
     #[test]
     fn a_recorded_pick_is_a_source_for_what_it_turned_down() {
-        let beat = |b: &str, d: &str| json!({"beats": [{"beat": b, "text": "t", "decision": d}]});
-        let w = walk(beat("rejected", "plan.Q1"), &[]).unwrap();
-        assert_eq!(at(&w, "rejected")["note"], "your pick");
-        assert_eq!(at(&w, "rejected")["children"][1]["text"], "Key by what? → hash");
-        assert!(at(&w, "sources")["text"].as_str().unwrap().contains("told from your picks"));
-        assert!(walk(beat("rejected", "plan.Q9"), &[]).err().unwrap().contains("no answer to plan.Q9 is recorded"));
+        let beat = |b: &str, d: &str| json!({"stops": [{"role": b, "title": "x", "why": "t", "decision": d}]});
+        let rebuilt = |w: &Walk| board(w).find("dead-end").unwrap().flag("rebuilt");
+        let w = walk(beat("dead-end", "plan.Q1"), &[]).unwrap();
+        assert!(!rebuilt(&w));
+        assert_eq!(board(&w).find("dead-end").unwrap().f["source"][0]["answer"], "hash");
+        assert!(walk(beat("dead-end", "plan.Q9"), &[]).err().unwrap().contains("no answer to plan.Q9 is recorded"));
         assert!(walk(beat("surprise", "plan.Q1"), &[]).err().unwrap().contains("what was turned down"));
-        let after = walk(beat("rejected", "plan.Q2"), &[]).unwrap();
-        assert_eq!(at(&after, "rejected")["note"], "rebuilt", "picked an hour after the commit");
+        assert!(rebuilt(&walk(beat("dead-end", "plan.Q2"), &[]).unwrap()), "picked an hour after the commit");
         // picked once the change had landed, it is no record of the time
-        let late = walk(beat("rejected", "plan.Q1"), &[note(1, "landed", None)]).unwrap();
-        assert_eq!(at(&late, "rejected")["note"], "rebuilt");
+        assert!(rebuilt(&walk(beat("dead-end", "plan.Q1"), &[note(1, "landed", None)]).unwrap()));
     }
 
     #[test]
     fn a_long_walk_is_warned_about_then_refused_and_a_draft_is_not_a_walk() {
         let text = |n: usize| vec!["word"; n].join(" ");
-        let beats = |n: usize| json!({"beats": [{"beat": "open", "text": text(n)}]});
-        assert!(walk(beats(40), &[]).unwrap().warnings.iter().all(|w| !w.contains("words")));
-        let w = walk(beats(230), &[]).unwrap().warnings;
-        assert!(w[0].contains("beat open is 230 words") && w.last().unwrap().contains("aim under 220"), "{w:?}");
-        assert!(walk(beats(400), &[]).err().unwrap().contains("320 is the most"));
-        assert!(walk(json!({"beats": [{"beat": "open", "text": "TODO"}]}), &[]).err().unwrap().contains("still holds a TODO"));
-        assert!(walk(json!({"_note": "for the writer", "beatz": []}), &[]).err().unwrap().contains("beatz"));
+        let one = |n: usize| json!({"stops": [{"role": "open", "title": "x", "why": text(n)}]});
+        assert!(walk(one(40), &[]).unwrap().warnings.iter().all(|w| !w.contains("words")));
+        let w = walk(one(250), &[]).unwrap().warnings;
+        assert!(w[0].contains("its why is 250 words") && w.last().unwrap().contains("aim under 240"), "{w:?}");
+        assert!(walk(one(400), &[]).err().unwrap().contains("360 is the most"));
+        let many = json!({"stops": vec![json!({"title": "x", "why": "t"}); 8]});
+        assert!(walk(many, &[]).unwrap().warnings.iter().any(|w| w.contains("8 stops on the line")));
+        for s in [
+            json!({"title": "x", "why": "TODO"}),
+            json!({"title": "x", "why": "t", "stops": [{"name": "y", "risk": "TODO"}]}),
+            json!({"title": "x", "at": "TODO: a"}),
+        ] {
+            assert!(walk(json!({"stops": [s]}), &[]).err().unwrap().contains("still holds a TODO"));
+        }
+        assert!(walk(json!({"_note": "for the writer", "stopz": []}), &[]).err().unwrap().contains("stopz"));
+        assert!(walk(json!({}), &[]).err().unwrap().contains("without a stop"));
+    }
+
+    #[test]
+    fn a_map_drafts_the_part_what_it_uses_and_what_leans_on_it() {
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "map", "blocks": [{"type": "graph", "id": "g", "children": [
+            {"type": "node", "id": "n1", "text": "daemon", "uses": ["n2"]}, {"type": "node", "id": "n2", "text": "store"},
+            {"type": "node", "id": "n3", "text": "pane", "uses": ["n1"]}]}]}))
+        .unwrap();
+        let v = draft_from_map(&d, "daemon").unwrap();
+        assert_eq!(
+            (&v["stops"][0]["name"], &v["stops"][0]["stops"][0]["name"], &v["stops"][1]["name"]),
+            (&json!("daemon"), &json!("pane"), &json!("store"))
+        );
+        assert!(draft_from_map(&d, "nope").unwrap_err().contains("no part \"nope\""));
+        parse(&v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_spot_names_lines_by_number_or_by_their_words() {
+        assert_eq!(spot("a/b.rs:12-20").unwrap(), Spot { file: "a/b.rs".into(), at: At::Lines(12, 20) });
+        assert_eq!(spot("./b.rs").unwrap(), Spot { file: "b.rs".into(), at: At::All });
+        assert_eq!(spot("b.rs: fn  up() {").unwrap(), Spot { file: "b.rs".into(), at: At::Words("fn up() {".into()) });
+        assert!(spot("b.rs:x").is_err());
+        let all: Vec<&str> = "one\n  fn up() {\n    a\n\n    b\n  }\n  fn down()\nend".lines().collect();
+        let of = |s: &str| lines_of(&all, &spot(s).unwrap());
+        assert_eq!(of("b.rs: fn up"), Ok(Some((2, 6))), "to the line that closes its block");
+        assert_eq!(of("b.rs: fn down"), Ok(Some((7, 7))));
+        assert!(of("b.rs:7-9").is_err() && of("b.rs: fn gone").is_err());
+    }
+
+    #[test]
+    fn the_names_a_change_defines_are_found_as_whole_words() {
+        assert_eq!(defined("pub fn ensure(st: &Store) {\n  let fn_x = 1;\nclass Pane:\nconst AT: u8"), ["ensure", "Pane"]);
+        assert!(says("x.ensure(y)", "ensure") && !says("ensured", "ensure") && !says("re_ensure", "ensure"));
     }
 
     #[test]
@@ -836,5 +1414,17 @@ mod tests {
         assert!(cut(&mut far, (20, 30)).unwrap_err().contains("no change in lines 20-30"));
         assert_eq!((range("7"), range("7-9")), (Ok((7, 7)), Ok((7, 9))));
         assert!(range("9-7").is_err());
+    }
+
+    /// The indent all lines share goes, and the changed spans move with their text.
+    #[test]
+    fn a_delta_loses_the_indent_its_lines_share() {
+        let rows = json!([{"l": 1, "r": 1, "lt": "    a", "rt": "    a", "lc": null, "rc": null}, {"l": null, "r": 2, "lt": null, "rt": "      b", "lc": null, "rc": [[6, 7, "normal"]]},
+            {"l": 2, "r": 3, "lt": "", "rt": "", "lc": null, "rc": null}]);
+        let mut b: Block = serde_json::from_value(json!({"type": "diff", "id": "d", "rows": rows})).unwrap();
+        dedent(&mut b);
+        let r = &b.f["rows"];
+        assert_eq!((&r[0]["rt"], &r[1]["rt"], &r[1]["rc"], &r[2]["rt"]), (&json!("a"), &json!("  b"), &json!([[2, 3, "normal"]]), &json!("")));
+        assert_eq!(diffblock::as_text(&b), " a\n+  b\n \n");
     }
 }

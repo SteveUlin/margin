@@ -1,0 +1,196 @@
+{
+  "v": 1,
+  "id": "fix-walk",
+  "title": "up() returns once it is up",
+  "kind": "walk",
+  "rev": 1,
+  "blocks": [
+    {
+      "type": "text",
+      "id": "title",
+      "text": "**up() returns once it is up**"
+    },
+    {
+      "type": "text",
+      "id": "gist",
+      "text": "It returned early. Now it waits."
+    },
+    {
+      "type": "text",
+      "id": "meta",
+      "text": "75ed50c · a.py +2 −1",
+      "style": "dim"
+    },
+    {
+      "type": "section",
+      "id": "before",
+      "children": [
+        {
+          "type": "strip",
+          "id": "before-s1",
+          "lanes": [
+            {
+              "name": "cli",
+              "steps": [
+                {
+                  "at": 0,
+                  "text": "start"
+                },
+                {
+                  "at": 1,
+                  "text": "stop",
+                  "tone": "red"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "title": "BEFORE",
+      "tone": "fg",
+      "count": false
+    },
+    {
+      "type": "section",
+      "id": "rejected",
+      "children": [
+        {
+          "type": "text",
+          "id": "rejected-t",
+          "text": "The probe can take it first."
+        }
+      ],
+      "title": "REJECTED probe the lock",
+      "tone": "fg",
+      "count": false,
+      "note": "argued, not run",
+      "note_tone": "yellow"
+    },
+    {
+      "type": "section",
+      "id": "proof",
+      "children": [
+        {
+          "type": "text",
+          "id": "proof-t",
+          "text": "42 of 200 runs failed, now 0."
+        },
+        {
+          "type": "text",
+          "id": "proof-cmd",
+          "text": "$ run-200",
+          "style": "dim"
+        }
+      ],
+      "title": "PROOF",
+      "tone": "fg",
+      "count": false,
+      "note": "ran",
+      "note_tone": "green"
+    },
+    {
+      "type": "section",
+      "id": "surprise",
+      "children": [
+        {
+          "type": "text",
+          "id": "surprise-t",
+          "text": "A second, rarer race."
+        }
+      ],
+      "title": "SURPRISE",
+      "tone": "fg",
+      "count": false,
+      "note": "rebuilt",
+      "note_tone": "grey"
+    },
+    {
+      "type": "section",
+      "id": "code",
+      "children": [
+        {
+          "type": "section",
+          "id": "c1-s",
+          "children": [
+            {
+              "type": "diff",
+              "id": "c1",
+              "path": "a.py",
+              "language": "Python",
+              "adds": 2,
+              "dels": 1,
+              "rows": [
+                {
+                  "l": null,
+                  "r": 2,
+                  "lt": null,
+                  "rt": "    wait()",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      8,
+                      "normal"
+                    ],
+                    [
+                      8,
+                      9,
+                      "delimiter"
+                    ],
+                    [
+                      9,
+                      10,
+                      "delimiter"
+                    ]
+                  ]
+                },
+                {
+                  "l": 2,
+                  "r": 3,
+                  "lt": "    return 1",
+                  "rt": "    return 2",
+                  "lc": [
+                    [
+                      11,
+                      12,
+                      "normal"
+                    ]
+                  ],
+                  "rc": [
+                    [
+                      11,
+                      12,
+                      "normal"
+                    ]
+                  ]
+                }
+              ],
+              "max_rows": 16,
+              "asks": false
+            }
+          ],
+          "title": "up() waits",
+          "tone": "fg",
+          "count": false,
+          "summary": "a.py",
+          "folded": false
+        }
+      ],
+      "title": "CODE",
+      "tone": "fg",
+      "count": false
+    },
+    {
+      "type": "rule",
+      "id": "end"
+    },
+    {
+      "type": "text",
+      "id": "sources",
+      "text": "Not told here: what is still uncertain. Notes taken while working, 2026-12-22 00:22 to 2026-12-22 00:22.",
+      "style": "dim"
+    }
+  ],
+  "updated": "2026-12-22T00:22:29Z",
+  "by": "claude"
+}

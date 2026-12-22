@@ -1,0 +1,14 @@
+{
+  "checks": [
+    {
+      "board": "map",
+      "id": "A1",
+      "check": "has /etc/hostname a",
+      "source": "has",
+      "args": [
+        "/etc/hostname",
+        "a"
+      ]
+    }
+  ]
+}
