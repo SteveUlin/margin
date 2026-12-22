@@ -579,6 +579,8 @@ pub struct Scene {
     cells: HashMap<String, CellOf>,
     /// Finished subagents sulin opened again (a finished tracker collapses to its result).
     pub agents_open: HashSet<String>,
+    /// Stops of a trail whose cited code has changed since (`stops::Cited`, asked by the caller).
+    pub outdated: HashSet<String>,
     /// Toasts to draw, each with how much of its time is left (toast.rs; the app runs the clock).
     pub toasts: Vec<(crate::toast::Toast, f32)>,
     /// What plots draw their series with: the config's `plots` as it came to on this terminal
@@ -708,6 +710,7 @@ impl Scene {
             cell_rows: Vec::new(),
             cells: HashMap::new(),
             agents_open: HashSet::new(),
+            outdated: HashSet::new(),
             toasts: Vec::new(),
             item_pos: HashMap::new(),
             view_top: 0,
@@ -1009,7 +1012,7 @@ impl Scene {
                     }
                     continue;
                 }
-                if b.kind == "columns" {
+                if matches!(b.kind.as_str(), "columns" | "stops") {
                     // adds no depth: its cells sit where it does
                     boxed_in(&b.children, depth, view, chain, out);
                     continue;
@@ -1041,7 +1044,7 @@ impl Scene {
                     continue;
                 }
                 if b.kind != "columns" {
-                    cells_in(&b.children, depth + 1, view, out);
+                    cells_in(&b.children, depth + (b.kind != "stops") as usize, view, out);
                     continue;
                 }
                 // a board edited by hand may hold what rule 3 refuses: that block stacks
@@ -1085,9 +1088,9 @@ impl Scene {
                 if !shown {
                     continue;
                 }
-                if b.kind == "columns" {
+                if matches!(b.kind.as_str(), "columns" | "stops") {
                     // no row of its own: its cells are listed in its place, at its depth (rule 2:
-                    // stacked, it is exactly its children written there)
+                    // stacked, it is exactly its children written there). A trail's stops likewise
                     go(&b.children, depth, level, view, state, stale, logical, vis, now, m, out);
                     continue;
                 }
@@ -1109,7 +1112,8 @@ impl Scene {
                     // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
                     // (a kind behind the trait answers for itself: kinds.rs `Kind::focusable`)
                     focusable: crate::kinds::focusable(b).unwrap_or_else(|| {
-                        !matches!(b.kind.as_str(), "text" | "bullet" | "table" | "runs" | "timeline" | "meter" | "graph")
+                        !(matches!(b.kind.as_str(), "text" | "bullet" | "table" | "runs" | "timeline" | "meter" | "graph")
+                            || b.kind == "diff" && b.flag("bare"))
                             || (matches!(b.kind.as_str(), "text" | "bullet") && b.opt("target").is_some())
                     }),
                 });
@@ -1452,6 +1456,31 @@ impl Scene {
                 maps.extend(crate::depmap::layout(b, &fold, in_full.as_deref()).maps(&b.id));
             }
         });
+        // the trails: every stop's place on its line, and for what a stop holds (its rows, a box's
+        // bottom, a table's totals) the stop it is in, with that stop's depth
+        let places = crate::stops::places(inp.doc);
+        let mut railed: HashMap<String, (&crate::stops::Place, usize)> = HashMap::new();
+        fn rail_of<'a>(
+            bs: &[Block],
+            depth: usize,
+            on: Option<(&'a crate::stops::Place, usize)>,
+            places: &'a HashMap<String, crate::stops::Place>,
+            out: &mut HashMap<String, (&'a crate::stops::Place, usize)>,
+        ) {
+            for b in bs {
+                let flat = matches!(b.kind.as_str(), "columns" | "stops");
+                let mine = places.get(&b.id).map(|p| (p, depth));
+                if let (Some(r), None) = (on, mine) {
+                    for id in [b.id.clone(), format!("~end-{}", b.id), format!("~foot-{}", b.id)] {
+                        out.insert(id, r);
+                    }
+                }
+                rail_of(&b.children, depth + !flat as usize, mine.or(on), places, out);
+            }
+        }
+        if !places.is_empty() {
+            rail_of(&inp.doc.blocks, 0, None, &places, &mut railed);
+        }
         // where each item inside a bordered section sits in the item grid: its first column and
         // its width (the box's inside less a blank cell each side)
         let mut insets: HashMap<String, (u16, u16)> = HashMap::new();
@@ -1693,9 +1722,19 @@ impl Scene {
                         // a graph's node: its row from the graph's layout
                         bb = b.clone();
                         bb.f.insert("_map".into(), m.clone());
+                        // the focused part names the trails it is on
+                        if self.focus.as_deref() == Some(b.id.as_str()) && !places.is_empty() {
+                            let on: Vec<(&str, String)> = crate::stops::through(inp.doc, b).into_iter().map(|(s, l)| (s.id.as_str(), l)).collect();
+                            bb.f.insert("_trails".into(), serde_json::json!(on));
+                        }
                         if let Some(age) = self.stale_age(b, inp.wall).filter(|_| b.kind == "node") {
                             bb.f.insert("_age".into(), age.into());
                         }
+                        &bb
+                    } else if let Some(place) = places.get(&b.id) {
+                        bb = b.clone();
+                        bb.f.insert("_place".into(), place.json());
+                        bb.f.insert("_outdated".into(), self.outdated.contains(&b.id).into());
                         &bb
                     } else if let Some(r) = graphs.get(&b.id) {
                         // a todo in a section with `after` edges: its lane cells and node links
@@ -2134,6 +2173,13 @@ impl Scene {
                         d.buttons.iter_mut().for_each(|bt| bt.0 += ox);
                     }
                 }
+            }
+            // inside a stop of a trail: the trail's line runs on beside it
+            if let (Some((place, sdepth)), Some(g)) = (railed.get(&it.id), d.grid.as_mut()) {
+                let chain = self.boxes.get(&place.stop).map(|c| c.as_slice()).unwrap_or(&[]);
+                let (ox, _, base, _) = box_place(chain, iw);
+                let x = ox + components::indent(sdepth.saturating_sub(base)).saturating_sub(2 * place.level as u16);
+                crate::stops::beside(g, p, x, &place.rail);
             }
             let nat = d.grid.as_ref().map(|g| g.h).unwrap_or(0);
             // animated height: a spring toward the natural height (a resolving card shrinks on it)
@@ -2937,9 +2983,16 @@ impl Scene {
             "question" if focused.and_then(crate::entry::shape).is_some() => push("⏎", "type"),
             "question" => push("1-9", "pick"),
             "claim" => push("x", "strike"),
+            "diff" if focused.is_some_and(|b| b.f.get("asks") == Some(&serde_json::Value::Bool(false))) => {}
             "diff" => {
                 push("a", "approve");
                 push("r", "reject");
+            }
+            // a map's part that a trail passes: enter goes to its stop there
+            "node"
+                if focused.is_some_and(|b| b.opt("target").is_none() && b.children.is_empty() && !crate::stops::through(inp.doc, b).is_empty()) =>
+            {
+                push("⏎", "its trail")
             }
             "link" => push("⏎", "open"),
             // a status, a row, a table's row: whatever has a target opens it
@@ -3004,6 +3057,10 @@ impl Scene {
         keys.retain(|(k, _)| !shadowed(k, &taken) && !described.contains(&key_name(k)));
         let mut out: Vec<HelpPair> =
             acts.into_iter().map(|a| HelpPair { key: a.key.to_string(), text: a.label, act: Some(format!("mg:act/{fid}/{}", a.name)) }).collect();
+        // a trail's stop: more about it, from whoever wrote it (not where `a` is an action's)
+        if focused.is_some_and(|b| b.kind == "stop") && !taken.contains(&'a') {
+            out.push(HelpPair { key: "a".into(), text: "tell me more".into(), act: Some(format!("mg:talk/{fid}")) });
+        }
         out.extend(keys.into_iter().map(|(k, d)| HelpPair { key: k.to_string(), text: d, act: None }));
         out
     }
@@ -4386,9 +4443,19 @@ mod tests {
                 {"type": "node", "id": "n2", "text": "名前 node", "uses": ["n1", "n2"]}]}, {"type": "node", "id": "n3", "folded": true, "children": [{"type": "node", "id": "n4"}]}]},
             {"type": "graph", "id": "gr2", "empty": "nothing mapped"}]}]}))
         .unwrap();
+        let trail: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "All", "children": [
+            {"type": "stops", "id": "tr", "children": [
+                {"type": "stop", "id": "s1", "name": "daemon", "text": "does it 名前", "why": "one\ntwo **b**", "risk": "it breaks", "role": "changed", "children": [
+                    {"type": "diff", "id": "s1d", "bare": true, "asks": false, "path": "a.rs", "text": "@@ -1 +1 @@\n-let a = 1;\n+let a = 2;"},
+                    {"type": "table", "id": "s1t", "columns": [{"key": "c", "title": "c"}], "children": [{"type": "tr", "id": "s1r", "cells": {"c": "v"}}]},
+                    {"type": "stop", "id": "s2", "role": "leans", "name": "pane", "guess": true, "takes": "a rev"},
+                    {"type": "stop", "id": "s3", "role": "dead-end", "text": "tried", "rebuilt": true, "joins": true}]},
+                {"type": "stop", "id": "s4", "takes": "a line of text", "name": "chat", "guess": true}]}]}]}))
+        .unwrap();
         for w in 1..48 {
             let mut sc = Scene::new(&Config::default());
             frame_text_w(&mut sc, &doc, 0.0, w);
+            frame_text_w(&mut Scene::new(&Config::default()), &trail, 0.0, w);
         }
     }
 

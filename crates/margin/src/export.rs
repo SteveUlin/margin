@@ -113,7 +113,7 @@ impl Writer<'_> {
                 // what follows the section is not one of its items
                 self.end_list();
             }
-            "tabs" | "columns" | "graph" => self.children(b, level, depth),
+            "tabs" | "columns" | "graph" | "stops" => self.children(b, level, depth),
             "text" => {
                 let t = b.s("text");
                 let q = b.f.get("quote").and_then(Value::as_u64).unwrap_or(0).min(4) as usize;
@@ -208,6 +208,23 @@ impl Writer<'_> {
                 self.item(depth, &format!("{mark}{text}{aside}"));
                 self.children(b, level, depth + 1);
             }
+            // a stop: its words, then what it holds, its branches one level in
+            "stop" => {
+                let (name, text) = (one_line(b.s("name")), one_line(b.s("text")));
+                let head = match (name.as_str(), text.as_str()) {
+                    ("", t) => format!("**{t}**"),
+                    (n, "") => format!("**{n}**"),
+                    (n, t) => format!("**{n}** {t}"),
+                };
+                let word = if b.flag("guess") { "guess" } else { b.s("role") };
+                let word = if word.is_empty() || word == "through" { String::new() } else { format!(" _({word})_") };
+                let takes = b.opt("takes").map(|t| format!("↓ {} — ", one_line(t))).unwrap_or_default();
+                self.item(depth, &format!("{takes}{head}{word}"));
+                for l in b.s("why").lines().chain(b.opt("risk")).filter(|l| !l.trim().is_empty()) {
+                    self.item(depth + 1, &one_line(l));
+                }
+                self.children(b, level, depth + 1);
+            }
             "timeline" => self.children(b, level, depth),
             // in order, as the narrow pane lists it: one step an item, its lane first
             "strip" => {
@@ -229,6 +246,11 @@ impl Writer<'_> {
                 let limit = num("limit").map(|l| format!(" of {}", fmt_num(l))).unwrap_or_default();
                 let label = if b.s("label").is_empty() { b.id.as_str() } else { b.s("label") };
                 self.item(depth, &format!("{}: {used}{limit}{unit}", one_line(label)));
+            }
+            // a delta inside a trail is its text
+            "diff" if b.flag("bare") => {
+                let t = crate::diffblock::as_text(b);
+                self.para(&format!("```diff\n{}\n```", t.trim_end_matches('\n')));
             }
             "diff" => {
                 let verdict = dec.and_then(|d| d.value.as_str()).map(|v| format!(" _({v})_")).unwrap_or_default();

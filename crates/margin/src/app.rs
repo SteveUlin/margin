@@ -107,6 +107,8 @@ struct Live {
     row_click: Option<(String, f64)>,
     /// More was asked for and a handler is registered to answer: what the panel says meanwhile.
     asked: Option<Asked>,
+    /// the code its trails' stops cite, and when it was last compared with its files
+    cited: (crate::stops::Cited, f64),
     /// The text selected in the pane and copied: it stays lit until Esc, the next press, or a
     /// frame that no longer shows that text there.
     picked: Option<Picked>,
@@ -173,6 +175,9 @@ pub const REFOCUS_SECS: f64 = 60.0;
 pub const DETAIL_SETTLE: f64 = 0.3;
 /// How long the detail panel says "asked for more" before it says "no answer yet" (seconds).
 pub const ASKED_SECS: f64 = 10.0;
+/// How often a pane compares the code its trails cite with the files (seconds): their times are
+/// read then, their text only when a time moved.
+const CITED_EVERY: f64 = 3.0;
 
 /// An action fired on a row, until its note on the row goes: the event it appended (or why it
 /// was refused), when, the row's content then (a row that changes has been dealt with), and
@@ -510,6 +515,7 @@ impl Live {
             clicks: Default::default(),
             fold_click: None,
             asked: None,
+            cited: Default::default(),
         }
     }
 
@@ -1093,6 +1099,13 @@ impl Live {
                         None => {}
                     }
                 }
+                // a map's part with nothing of its own to open: the trail that passes it
+                "node" if fb.as_ref().is_some_and(|b| b.opt("target").is_none()) => {
+                    let to = crate::stops::through(&self.doc, fb.as_ref().unwrap()).first().map(|t| t.0.id.clone());
+                    if let Some(to) = to {
+                        self.go_to(&to, now);
+                    }
+                }
                 // any other block with a target opens it (a row, a table's row): what the
                 // detail panel's hint promises
                 _ if fb.as_ref().map(|b| b.opt("target").is_some()).unwrap_or(false) => self.fire(&focus.clone().unwrap(), "open", "key", now),
@@ -1102,6 +1115,14 @@ impl Live {
                 let id = focus.unwrap();
                 let struck = self.state.decisions.get(&id).map(|d| d.kind == "strike").unwrap_or(false);
                 self.decide(&id, if struck { "unstrike" } else { "strike" }, json!(!struck), now);
+            }
+            // a trail's stop: ask whoever wrote it for more
+            Act::Approve if kind == "stop" => {
+                let tok = select::Token { verb: "talk".into(), artifact: None, id: focus.unwrap(), value: None };
+                if select::apply_in(&self.st, &self.art, &tok, "key", &self.cfg).is_ok() {
+                    self.scene.flash(&tok.id, now);
+                    self.reload(now);
+                }
             }
             Act::Approve | Act::Reject if kind == "diff" => {
                 self.decide(&focus.unwrap(), "verdict", json!(if act == Act::Approve { "approved" } else { "rejected" }), now);
@@ -1384,6 +1405,29 @@ impl Live {
             .is_some_and(|b| (b.kind == "tr" || b.kind == "span") && b.opt("target").is_some())
     }
 
+    /// Go to a block wherever it is: the folds and tabs it sits in open first.
+    fn go_to(&mut self, id: &str, now: f64) {
+        let mut up = Vec::new();
+        let mut at = id.to_string();
+        let mut shows = Vec::new();
+        while let Some(p) = self.doc.parent_of(&at) {
+            // inside a tabs component: the section that holds it comes on show
+            if p.kind == "tabs" {
+                shows.push((p.id.clone(), at.clone()));
+            }
+            at = p.id.clone();
+            up.push(at.clone());
+        }
+        for (tabs, sec) in shows {
+            self.subtab_show(&tabs, &sec);
+        }
+        for sec in up {
+            self.toggle_fold(&sec, Some(false), true);
+        }
+        self.scene.goto(id);
+        self.scene.flash(id, now);
+    }
+
     /// A click (mouse mode on): a token under the pointer acts as if selected; anywhere else on a
     /// section header folds that section, so a group closes with one click.
     fn click(&mut self, grid: &Grid, x: u16, y: u16, now: f64) {
@@ -1412,26 +1456,7 @@ impl Live {
             return;
         }
         if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:head/")).map(String::from) {
-            // a line of the pinned head: open the folds its block sits in, then go to it
-            let mut up = Vec::new();
-            let mut at = id.clone();
-            let mut shows = Vec::new();
-            while let Some(p) = self.doc.parent_of(&at) {
-                // inside a tabs component: the section that holds it comes on show
-                if p.kind == "tabs" {
-                    shows.push((p.id.clone(), at.clone()));
-                }
-                at = p.id.clone();
-                up.push(at.clone());
-            }
-            for (tabs, sec) in shows {
-                self.subtab_show(&tabs, &sec);
-            }
-            for sec in up {
-                self.toggle_fold(&sec, Some(false), true);
-            }
-            self.scene.goto(&id);
-            self.scene.flash(&id, now);
+            self.go_to(&id, now);
             return;
         }
         // a graph node's fold mark: it folds or opens, and the node takes the focus
@@ -2171,6 +2196,14 @@ impl PaneApp {
         // an owner goes stale by the clock alone: looked at on every frame, with a wake-up for
         // the moment the next one would
         lv.scene.stale = crate::owner::stale_on(&lv.st, &lv.art, wall);
+        // a trail's stops say when the code they cite has changed: files' times, now and then
+        let cited_due = crate::stops::cites(&lv.doc).then(|| {
+            if t >= lv.cited.1 {
+                lv.scene.outdated = lv.cited.0.outdated(&lv.doc);
+                lv.cited.1 = t + CITED_EVERY;
+            }
+            lv.cited.1
+        });
         let sent_wait = lv.sent_notes(wall).then(|| lv.sent_pace(wall));
         let next_stale =
             [crate::owner::next_stale(&lv.st, &lv.art, wall), lv.data.next_stale(wall)].into_iter().flatten().min_by(|a, b| a.total_cmp(b));
@@ -2179,7 +2212,7 @@ impl PaneApp {
         if let Some(at) = next_stale {
             wake.at(t + (at - wall).max(0.0) + 0.5);
         }
-        if let Some(at) = data_due.into_iter().chain(detail_due).reduce(f64::min) {
+        if let Some(at) = data_due.into_iter().chain(detail_due).chain(cited_due).reduce(f64::min) {
             wake.at(at);
         }
         // "asked for more" becomes "no answer yet"

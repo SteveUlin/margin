@@ -1,0 +1,22 @@
+  The gist.
+
+ ▌○ pane  draws the board
+  │
+  ↓ a click
+  ● daemon  starts and waits until  CHANGED
+  │ it is up
+  │ Nobody meets it half started.
+  │   def up():
+  │ +     wait()
+  │       return 1
+  ├─╮
+  │ ✕ probe the lock                dead end
+  │   It could take it.
+  │   ≈ rebuilt afterwards
+  ├─╮
+  │ ⇣ the pid                          guess
+  │ ◆ hook  leans on this
+  │ │ ! It would wait too.
+  ├─╯
+  ◎ None means two things               open
+

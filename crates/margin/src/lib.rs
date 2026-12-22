@@ -63,6 +63,7 @@ mod record;
 mod scene;
 mod select;
 mod source;
+mod stops;
 mod store;
 mod tabs;
 mod theme;

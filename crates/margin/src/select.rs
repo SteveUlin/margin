@@ -144,6 +144,7 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
     // replaced that todo's status with a verdict
     let want = match tok.verb.as_str() {
         "todo" | "tick" => Some("todo"),
+        "talk" if block.is_some_and(|b| b.kind == "stop") => None,
         "pick" | "answer" | "hold" | "talk" => Some("question"),
         "strike" => Some("claim"),
         "approve" | "reject" | "ask" => Some("diff"),
@@ -214,8 +215,12 @@ pub fn apply_in(st: &Store, art: &str, tok: &Token, via: &str, cfg: &Config) -> 
         }
         // "talk about this": Claude raises the question in chat; again to take it back. A pick
         // replaces it
+        // on a trail's stop it asks for more about it, and may be asked again: only a press soon
+        // after the last one takes it back
         "talk" => {
-            if cur.map(|d| d.kind == "talk").unwrap_or(false) {
+            let stop = block.is_some_and(|b| b.kind == "stop");
+            let fresh = |d: &crate::store::Decision| crate::util::parse_rfc3339(&d.at).is_none_or(|t| crate::util::epoch_now() - t < 30.0);
+            if cur.is_some_and(|d| d.kind == "talk" && (!stop || fresh(d))) {
                 st.decide(&art, &tok.id, "untalk", Value::Null, via, None)?
             } else {
                 st.decide(&art, &tok.id, "talk", json!(true), via, None)?

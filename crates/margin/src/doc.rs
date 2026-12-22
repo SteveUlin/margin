@@ -149,7 +149,7 @@ pub const SCHEMA: &[Kind] = &[
     Kind { name: "image", about: "a PNG; not part of the documented set; may be removed", children: false, action: "",
         fields: &[("path", Ty::Text, "PNG"), ("alt", Ty::Text, "shown where images can't draw (default: the path)"), ("rows", Ty::Num, "most rows it takes (default 18)"), ("cols", Ty::Num, "most cells wide (default: the pane)")] },
     Kind { name: "diff", about: "one file's change as a structural diff (made by margin diff, which runs difftastic): changed lines tinted, the language's colors, side by side in a wide pane", children: false, action: "approve / reject / ask",
-        fields: &[("path", Ty::Text, "the file's label in the header"), ("language", Ty::Any, "what difftastic detected"), ("adds", Ty::Num, "added lines"), ("dels", Ty::Num, "removed lines"), ("rows", Ty::Any, "the diff's lines, written by margin diff"), ("max_rows", Ty::Num, "rows shown until the block has the focus (default 16)"), ("text", Ty::Text, "a plain unified diff, drawn when there are no rows"), ("asks", Ty::Bool, "false: shown to be read; it asks for no verdict and never counts as needing you (margin walk sets it)"), PROPOSAL] },
+        fields: &[("path", Ty::Text, "the file's label in the header"), ("language", Ty::Any, "what difftastic detected"), ("adds", Ty::Num, "added lines"), ("dels", Ty::Num, "removed lines"), ("rows", Ty::Any, "the diff's lines, written by margin diff"), ("bare", Ty::Bool, "a delta to read inside a trail: the lines alone, whole and wrapped, no header, numbers or buttons, no focus"), ("max_rows", Ty::Num, "rows shown until the block has the focus (default 16)"), ("text", Ty::Text, "a plain unified diff, drawn when there are no rows"), ("asks", Ty::Bool, "false: shown to be read; it asks for no verdict and never counts as needing you (margin walk sets it)"), PROPOSAL] },
     Kind { name: "row", about: "one line of a ledger or monitor", children: true, action: "open (click or enter, when it has a target)",
         fields: &[("text", Ty::Text, "the line; cut at the edge, in full when focused; **bold** `code` @[name]"), ("glyph", Ty::Text, "spin done (ok) fail you (bell) perm (lock) idle ended commit wc file term, or any character; fail marks the tab"), ("tone", Ty::Enum(TONES), "the glyph's color"), ("tag", Ty::Text, "a short pill before the text: a ticket, a kind"), ("tag_tone", Ty::Enum(TONES), "the pill's color"), ("aside", Ty::Text, "dim text right of the text: exit 1, 3 files"), ("aside_tone", Ty::Enum(TONES), "the aside's color"), ("since", Ty::Any, "RFC 3339 or unix seconds"), ("meta", Ty::Text, "dim text at the far right, when there is no since"), ("detail", Ty::Text, "longer text under the row: wraps, three rows at most until the row has the focus"), ("text_tone", Ty::Enum(TONES), "the text's color"), ("bold", Ty::Bool, "the whole text bold"), ("who", Ty::Text, "a name, drawn as its badge (glyph + name in the name's color) before the text"), ("target", Ty::Text, "URL or mg: token, opened on click or enter"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "rule", about: "a horizontal line: a break between parts of a dashboard", children: false, action: "",
@@ -170,6 +170,10 @@ pub const SCHEMA: &[Kind] = &[
         fields: &[("text", Ty::Text, "the span's label: inside its bar when it fits, beside it when not, in full while the span has the focus"), ("lane", Ty::Text, "the lane it is drawn in: an agent, a job, a machine (spans without one share an unnamed lane)"), ("start", Ty::Any, "when it began: RFC 3339 or unix seconds"), ("end", Ty::Any, "when it ended; without one it is still going and its bar grows to now"), ("status", Ty::Enum(crate::timeline::SPAN_STATUSES), "running: a bar up to now with its elapsed time; ok: a bar; failed: a bar that ends in a cross; waiting: a hatched bar, in the color of what needs you; cancelled: a thin line (default: running without an end, ok with one)"), ("detail", Ty::Text, "longer text about the span: under the chart while the span has the focus, and in the detail panel (d)"), ("target", Ty::Text, "URL or mg: token, opened on enter or a double click"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "meter", about: "a budget: what is used of a limit as a bar with its soft thresholds marked, and when it runs out; meters that follow one another line up", children: false, action: "",
         fields: &[("label", Ty::Text, "text at the left: what is metered"), ("used", Ty::Num, "the amount used (default: the sum of segments, or the dataset's newest record)"), ("limit", Ty::Num, "the budget; without one the meter shows the amount alone"), ("unit", Ty::Text, "after the amounts (tok, GB, h); a currency sign goes before each ($)"), ("thresholds", Ty::Nums, "soft limits, in the unit of used: the unfilled bar is tinted from each one on, and the fill takes the next color (yellow, then orange) at each one reached, red at the limit"), ("rate", Ty::Num, "units used a minute, lately: with a limit the meter says when it is full (full in 40m)"), ("history", Ty::Any, "instead of rate: a list of [time, amount] pairs (time: RFC 3339 or unix seconds); the rate is the rise over their newest quarter hour"), ("reset", Ty::Any, "RFC 3339 or unix seconds: when the budget resets (resets in 1h20); a limit that will not be reached before then is not projected"), ("segments", Ty::Any, "list of {label, value, color?}: the bar split by contributor, in this order, with a legend under it; color is a palette name or #rrggbb"), ("data", Ty::Text, "a dataset's name (margin data add): the amount is its newest record and the rate comes from its records' times, read when the pane draws, so a new number needs no write to the board"), ("y", Ty::Text, "with data: the record field holding the amount (default used; a bare-number record is the amount)"), ("x", Ty::Text, "with data: the record field holding its time, RFC 3339 or unix seconds (default t)"), ("now", Ty::Any, "RFC 3339 or unix seconds: count the time to the reset from this moment and not the clock (a record of a finished run)")] },
+    Kind { name: "stops", about: "a trail: stops on one line, in the order a reader should meet them; its children are stop blocks (margin walk writes one)", children: true, action: "",
+        fields: &[("source", Ty::Any, "what the trail was made from, kept and not drawn")] },
+    Kind { name: "stop", about: "one stop of a trail, only inside stops or another stop (there it is a branch off it); its other children are drawn under its words: a strip, a delta, a table", children: true, action: "ask about it (a, mg:talk/<id>)",
+        fields: &[("name", Ty::Text, "the part it is about: pane, daemon"), ("text", Ty::Text, "what it is, in a few words: its title, or after a name what the part does"), ("why", Ty::Text, "what it is for, why it has this shape; a new line starts a paragraph; markup as in text"), ("risk", Ty::Text, "what breaks, and for whom, when it changes: one sentence, drawn after a red !"), ("takes", Ty::Text, "what the stop before hands it: drawn on the line that leads here"), ("role", Ty::Enum(crate::stops::ROLES), "wrong, idea, surprise, proof, open, later, dead-end: its place in an argument; changed, through, leans: a part the change edits, one it only passes through, one that leans on the stop it branches off"), ("part", Ty::Text, "the graph node it is about, by id or name (default: name): the map's node then lists this trail"), ("guess", Ty::Bool, "that it hangs on the stop before was not checked: the line is dotted and says so"), ("rebuilt", Ty::Bool, "the reason was made up afterwards, nobody noted it at the time: says so"), ("joins", Ty::Bool, "a branch that comes back to the line"), ("source", Ty::Any, "where it comes from (files, quotes, commands): kept for whoever is asked about it, not drawn; when code it cites has changed since, the stop says outdated"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "graph", about: "a map of parts: a tree of node blocks (what holds what), each row with how many parts it uses and is used by; the focused node names them and marks their rows. No edges are drawn", children: true, action: "",
         fields: &[("empty", Ty::Text, "shown while it has no nodes"), ("actions", Ty::Any, ACTIONS_NOTE)] },
     Kind { name: "node", about: "one part of a graph, only inside a graph or another node; its children are the parts it contains (a crate's modules, a module's files)", children: true, action: "fold (a node with children: click its mark, or the keys a section folds with); open (enter, when it has a target)",
@@ -898,6 +902,15 @@ fn check_in(b: &Block, parent: Option<&Block>, stored: &[&Doc]) -> Result<(), St
         (other, true) => return Err(format!("{}: a graph holds only node blocks, not a {other}", b.id)),
         _ => {}
     }
+    // a stop lives in a trail or on the stop it branches off, and a trail holds only stops. What
+    // draws side by side or behind a tab has no one rail to stand beside
+    match (b.kind.as_str(), parent.map(|p| p.kind.as_str())) {
+        ("stop", Some("stops" | "stop")) => {}
+        ("stop", _) => return Err(format!("{}: a stop belongs inside a stops block or another stop", b.id)),
+        (other, Some("stops")) => return Err(format!("{}: a stops block holds only stop blocks, not a {other}", b.id)),
+        (other @ ("stops" | "tabs" | "columns" | "question"), Some("stop")) => return Err(format!("{}: a stop cannot hold a {other}", b.id)),
+        _ => {}
+    }
     if b.kind == "table" {
         // the columns are parsed once here; each row is checked against them below
         let cols = check_columns(b)?;
@@ -925,7 +938,7 @@ fn check_in(b: &Block, parent: Option<&Block>, stored: &[&Doc]) -> Result<(), St
 
 /// The kinds a `columns` block refuses anywhere inside it: each keeps a held header, a typed
 /// entry sized to the pane, or a side-by-side form of its own, none of which fits a column.
-pub const NOT_IN_COLUMNS: &[&str] = &["table", "tabs", "timeline", "diff", "question", "graph", "columns"];
+pub const NOT_IN_COLUMNS: &[&str] = &["table", "tabs", "timeline", "diff", "question", "graph", "columns", "stops"];
 
 /// The smallest and largest `min` a `columns` block takes, and the one it has unwritten.
 pub const COLUMNS_MIN: (f64, f64, u16) = (8.0, 200.0, 36);
@@ -979,13 +992,13 @@ fn check_columns_block(b: &Block) -> Result<(), String> {
     err.map_or(Ok(()), Err)
 }
 
-/// A list of blocks as a reader sees it: each `columns` block replaced by its cells, in their
-/// place (rule 2: the block has no row of its own). What a section counts and what follows its
+/// A list of blocks as a reader sees it: each `columns` block replaced by its cells and each
+/// `stops` block by its stops, in their place (rule 2: the block has no row of its own). What a section counts and what follows its
 /// header read through this.
 pub fn cells_of(bs: &[Block]) -> Vec<&Block> {
     let mut out = Vec::new();
     for b in bs {
-        if b.kind == "columns" {
+        if matches!(b.kind.as_str(), "columns" | "stops") {
             out.extend(cells_of(&b.children));
         } else {
             out.push(b);

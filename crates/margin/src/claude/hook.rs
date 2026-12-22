@@ -76,6 +76,11 @@ pub fn describe(st: &Store, e: &Event) -> String {
             let when = b.map(|b| b.s("applies").to_string()).filter(|a| !a.is_empty()).map(|a| format!(" (it applies at {a})")).unwrap_or_default();
             format!("sulin wants to decide {at} {text} themselves{when}: don't take the default; when you reach that point, stop and wait for their pick")
         }
+        "talk" if e.about["type"] == "stop" || b.is_some_and(|b| b.kind == "stop") => {
+            let name = b.and_then(|b| b.opt("name")).map(|n| format!(" ({n})")).unwrap_or_default();
+            format!("sulin asks you for more about {at}{name} {text}: tell them in chat, in a few sentences, what it is for and why it is so, with an example or a picture where one helps. `margin show {} {}` has what it says and the sources it was made from", e.artifact, e.id)
+        }
+        "untalk" if e.about["type"] == "stop" => format!("sulin took back their question about {at} {text}"),
         "talk" => format!("sulin wants to talk about {at} {text} before picking: raise it in chat now (the tradeoff as you see it, and what would change your suggestion), and treat it as still open"),
         "untalk" => format!("sulin took back \"talk about this\" on {at} {text}: it waits for their pick"),
         "unhold" => format!("sulin released their hold on {at} {text}: take the default as planned unless they pick"),

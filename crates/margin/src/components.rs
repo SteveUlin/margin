@@ -1150,7 +1150,7 @@ pub fn unmarked(s: &str) -> String {
 // eight arguments: the line's place and its three looks (base color, italic, emphasis) vary
 // independently across its callers, and a struct for them would be built once per call
 #[allow(clippy::too_many_arguments)]
-fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
+pub(crate) fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
     rich_linked(pen, cx, x, y, line, base, italic, emph, 0)
 }
 
@@ -1174,7 +1174,7 @@ fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)],
 
 /// A span's style, without a ground. Bold is `emph` when given, else the base color. A link is
 /// underlined as a `link` row's label is.
-fn span_style(p: &Palette, sp: Span, base: Rgb, italic: bool, emph: Option<Rgb>) -> Style {
+pub(crate) fn span_style(p: &Palette, sp: Span, base: Rgb, italic: bool, emph: Option<Rgb>) -> Style {
     match sp {
         Span::Plain => Style::fg(base).italic_if(italic),
         Span::Bold => Style::fg(emph.unwrap_or(base)).bold(),
@@ -1185,6 +1185,11 @@ fn span_style(p: &Palette, sp: Span, base: Rgb, italic: bool, emph: Option<Rgb>)
         Span::Strike => Style::fg(base).italic_if(italic).strike(),
         Span::Link => Style::fg(base).italic_if(italic).underline(vellum::style::Underline::Single, Some(p.bg4)),
     }
+}
+
+/// A text's markup wrapped to `room` cells.
+pub(crate) fn wrap_markup(s: &str, room: usize) -> Vec<Vec<(String, Span)>> {
+    wrap_runs(&markup(s), room.max(1))
 }
 
 /// Cut styled runs to `max` cells, ending in `…` when anything was dropped.
@@ -1744,7 +1749,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // a quote: one bar a level at the left, the text past them
             let q = quote_depth(b);
             let (par, prev) = family(cx, b);
-            let gap = prose_gap(par, prev, b).unwrap_or(0);
+            // what follows a trail stands clear of its line
+            let gap = prose_gap(par, prev, b).unwrap_or(prev.is_some_and(|c| c.kind == "stops") as u16);
             let x = ind + 2 * q;
             let lines = text_lines(cx, &markup(b.s("text")), w.saturating_sub(x + 1) as usize);
             let url = target_rows(cx, b, x, w);
@@ -2312,7 +2318,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         "diff" => crate::diffblock::draw(cx, b, w, ind),
         // no row of its own: the scene lays out its cells (scene.rs, `Scene::flatten`); a caller
         // that asks anyway gets nothing to draw
-        "columns" => Drawn::default(),
+        "columns" | "stops" => Drawn::default(),
+        "stop" => crate::stops::draw(cx, b, w, depth),
         // a kind this binary does not know (another margin binary registered it, doc.rs
         // `check_kept` carries it): one row in the warning ink, as a `warn` text is, since the
         // board is fine and only this binary cannot draw it. Its fields are in the detail panel
@@ -2760,7 +2767,9 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             lists.push(("↻", p.yellow, label, name_rows(&format!("↻ {label}"), &f.cycle, lw)));
         }
     }
-    let list_rows: usize = lists.iter().map(|l| l.3.len()).sum();
+    // the trails it is on, each a button to its stop there
+    let trails: Vec<(String, String)> = b.f.get("_trails").filter(|_| full).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let list_rows: usize = lists.iter().map(|l| l.3.len()).sum::<usize>() + trails.len();
     let more = m.last && c.more > 0;
     let h = (head + list_rows + more as usize) as u16;
     let mut g = new(h);
@@ -2835,6 +2844,12 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             }
             y += 1;
         }
+    }
+    for (stop, label) in &trails {
+        let end = pen.put(nx, y, "●", Style::fg(p.aqua));
+        let end = pen.put(end + 1, y, &truncate(label, w.saturating_sub(end + 2) as usize), Style::fg(p.aqua));
+        buttons.push((nx, y, end.saturating_sub(nx), format!("mg:head/{stop}")));
+        y += 1;
     }
     if more {
         let s = format!("… {} more nodes not drawn (fold or split the graph)", c.more);

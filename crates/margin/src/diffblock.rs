@@ -253,6 +253,35 @@ fn text_rows(text: &str) -> Vec<Row> {
         .collect()
 }
 
+/// A diff's lines as a plain unified diff, without line numbers: what its Markdown says.
+pub fn as_text(b: &Block) -> String {
+    let rs = rows(b);
+    if rs.is_empty() {
+        return b.s("text").to_string();
+    }
+    let (mut out, mut plus) = (String::new(), String::new());
+    for r in &rs {
+        let same = !r.gap && r.lc.is_none() && r.rc.is_none();
+        if same || r.gap {
+            out.push_str(&std::mem::take(&mut plus));
+        }
+        if r.gap {
+            out.push_str("@@\n");
+        } else if same {
+            out.push_str(&format!(" {}\n", r.lt.as_ref().or(r.rt.as_ref()).map_or("", |s| s)));
+        } else {
+            // a run of changed lines: what went, then what came
+            if let Some(l) = r.lt.as_ref() {
+                out.push_str(&format!("{}{l}\n", if r.lc.is_some() { '-' } else { ' ' }));
+            }
+            if let Some(t) = r.rt.as_ref().filter(|_| r.rc.is_some()) {
+                plus.push_str(&format!("+{t}\n"));
+            }
+        }
+    }
+    out + &plus
+}
+
 /// One cell of a drawn line.
 type Cell = (char, Style);
 
@@ -355,13 +384,18 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     if rs.is_empty() && !b.s("text").is_empty() {
         rs = text_rows(b.s("text"));
     }
-    let side = w >= 100;
+    // bare: the change alone, inside a trail. One column of lines, whole, in the words' place
+    let bare = b.flag("bare");
+    let side = w >= 100 && !bare;
     // focused, the block is read: long lines wrap and every row shows
-    let full = in_full(cx, b);
+    let full = in_full(cx, b) || bare;
     let max_rows = if full { FULL_ROWS } else { b.num("max_rows").unwrap_or(16.0).max(1.0) as usize };
     let x0 = ind;
     let cw = w.saturating_sub(x0 + 1);
     let half = cw.saturating_sub(1) / 2;
+    // lines nobody changed, all of them: a piece of code, on the ground code has
+    let excerpt = bare && rs.iter().all(|r| r.lc.is_none() && r.rc.is_none());
+    let rest = if excerpt { p.bg1 } else { g0 };
     // each side's kept lines in the language's colors: the lines joined, parsed once (cached),
     // then read back by row. The label is difftastic's language name, else the path.
     let colors = |pick: fn(&Row) -> Option<&String>| -> Vec<Option<Vec<Role>>> {
@@ -382,7 +416,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     // one side of one row, as drawn rows of cells: (ground, number color, wrapped cells)
     let one = |text: &Option<String>, roles: &Option<Vec<Role>>, ch: &Option<Vec<Span>>, minus: bool, maxw: usize| -> (Rgb, Rgb, Vec<Vec<Cell>>) {
         let (ground, hl, nc) = match (ch.is_some(), minus) {
-            (false, _) => (g0, g0, p.grey0),
+            (false, _) => (rest, rest, p.grey0),
             (true, true) => (p.bg_red, p.hl_red, p.red),
             (true, false) => (p.bg_green, p.hl_green, p.green),
         };
@@ -399,7 +433,8 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     }
     let mut lines: Vec<Line> = Vec::new();
     // stacked: one side of a row as its drawn lines, the sign and the number on the first only
-    let uni_w = cw.saturating_sub(6) as usize;
+    let gutter = if bare { 2 } else { 6 };
+    let uni_w = cw.saturating_sub(gutter) as usize;
     let uni = |lines: &mut Vec<Line>, sign: char, no: Option<u64>, (ground, nc, rows): (Rgb, Rgb, Vec<Vec<Cell>>)| {
         for (k, c) in rows.into_iter().enumerate() {
             lines.push(Line::Uni(if k == 0 { sign } else { ' ' }, no.filter(|_| k == 0), ground, nc, c));
@@ -447,6 +482,29 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
     }
     flush(&mut lines, &mut held);
+    if bare {
+        // a mark for left-out lines stands between two pieces, not at an end
+        let gap = |l: &Line| !matches!(l, Line::Uni(..));
+        while lines.last().is_some_and(gap) {
+            lines.pop();
+        }
+        lines.drain(..lines.iter().take_while(|l| gap(l)).count());
+        let mut g = Grid::new(w, (lines.len() as u16).max(1));
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, g0, a);
+        for (y, ln) in lines.iter().enumerate() {
+            match ln {
+                Line::Uni(k, _, ground, nc, c) => {
+                    let mut row = pen.on(*ground);
+                    row.fill(Rect::new(x0, y as u16, cw, 1));
+                    row.put(x0, y as u16, &k.to_string(), Style::fg(*nc).bold());
+                    put_cells(&mut row, x0 + gutter, y as u16, c);
+                }
+                _ => _ = pen.put(x0, y as u16, &"╌".repeat(cw as usize), Style::fg(p.bg3)),
+            }
+        }
+        return Drawn { grid: Some(g), ..Default::default() };
+    }
     let empty = lines.is_empty();
     let hidden = lines.len().saturating_sub(max_rows);
     lines.truncate(max_rows);
