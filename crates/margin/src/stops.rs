@@ -223,7 +223,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         }
         let mut at = x;
         for (s, sp) in l {
-            let st = crate::components::span_style(p, *sp, look.title, false, None);
+            let st = crate::components::span_style(p, *sp, look.title, None);
             // the name leads the title, so that both wrap as one; its characters have its ink
             let (of_name, rest) = s.split_at(s.char_indices().nth(naming).map_or(s.len(), |c| c.0));
             naming -= of_name.chars().count();
@@ -248,7 +248,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
             if i == 0 {
                 pen.put(x, y, q.lead.0, q.lead.1);
             }
-            crate::components::rich(&mut pen, cx, x + width(q.lead.0) as u16, y, l, q.ink, false, false);
+            crate::components::rich(&mut pen, cx, x + width(q.lead.0) as u16, y, l, q.ink, false);
             y += 1;
         }
     }

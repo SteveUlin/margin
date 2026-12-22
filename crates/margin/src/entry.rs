@@ -18,7 +18,6 @@ use vellum::controls::{self as vc, Choice, Control, ControlTheme, Field, Focus, 
 use vellum::grid::Grid;
 use vellum::input::{Event, Key};
 use vellum::layout::Rect;
-use vellum::parts::{self, Ring};
 use vellum::style::Style;
 use vellum::text::{truncate, width, wrap};
 
@@ -257,10 +256,10 @@ impl Draft {
     }
 }
 
-/// The cells a card's controls get in an item `w` cells wide: inside the ring, a pad column and
-/// the text indent on the left, a pad column on the right.
+/// The cells a card's controls get in an item `w` cells wide: the bar, a blank, the mark and its
+/// blank on the left, a blank on the right.
 pub fn field_width(w: u16) -> u16 {
-    w.saturating_sub(8)
+    w.saturating_sub(components::CARD_X + 3)
 }
 
 /// The pane's typing state: a draft per card that has one, and the card being typed into.
@@ -517,12 +516,10 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         return resolved(cx, b, dec, w);
     }
     let p = cx.p;
-    let (g0, ground) = (p.bg0, p.bg1);
-    let (x0, lim) = (3u16, w.saturating_sub(3));
-    let (bx, bw) = (x0 + 2, field_width(w));
-    let inner = w.saturating_sub(6) as usize;
-    let qlines = wrap(b.s("text"), inner.saturating_sub(width(&b.id) + 3));
-    let why = if b.s("why").is_empty() { vec![] } else { wrap(b.s("why"), inner.saturating_sub(2)) };
+    let ground = p.bg1;
+    let lim = w.saturating_sub(1);
+    let (bx, bw) = (components::CARD_X + 2, field_width(w));
+    let head = components::card_head(b, w);
     let typing = cx.entry.map(|e| e.typing() == Some(b.id.as_str())).unwrap_or(false);
     // the body: his draft while the card keeps one, else the answer he sent, else empty controls
     let kept = cx.entry.and_then(|e| e.draft(&b.id));
@@ -543,56 +540,30 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     // the status line: what the card waits for, and the keys while he types
     let refused = cx.entry.filter(|_| typing).and_then(|e| e.refused.clone());
     let sent = if cx.linked { format!("{} sent · {} reads it next turn", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) };
-    let (pill, line, hot) = match (&answer, typing, kept.is_some()) {
-        (Some(_), _, _) => (Some(format!(" {} you answered ", icon::USER)), sent, false),
+    let (line, hot) = match (&answer, typing, kept.is_some()) {
+        (Some(_), _, _) => (sent, false),
         (None, true, _) => match (refused, shape) {
-            (Some(r), _) => (None, r, true),
-            (None, Shape::Line) => (None, "enter sends · esc leaves".into(), false),
-            (None, Shape::Lines(_)) => (None, "alt-enter sends · esc leaves".into(), false),
-            (None, Shape::Form) => (None, "tab next · shift-tab back · esc leaves".into(), false),
+            (Some(r), _) => (r, true),
+            (None, Shape::Line) => ("enter sends · esc leaves".into(), false),
+            (None, Shape::Lines(_)) => ("alt-enter sends · esc leaves".into(), false),
+            (None, Shape::Form) => ("tab next · shift-tab back · esc leaves".into(), false),
         },
-        (None, false, true) => (None, format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
-        (None, false, false) if cx.focused == Some(b.id.as_str()) => {
-            (None, format!("{} waiting on your answer · enter to type", icon::HOURGLASS), false)
-        }
-        (None, false, false) => (None, format!("{} waiting on your answer", icon::HOURGLASS), false),
+        (None, false, true) => (format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
+        // how to start, in the words of where he is: the row is always there, so the card keeps
+        // its height when the focus reaches it
+        (None, false, false) if cx.focused == Some(b.id.as_str()) => ("enter to type".into(), false),
+        (None, false, false) => (if cx.mouse { "click to type".into() } else { String::new() }, false),
     };
-    let pill_w = pill.as_ref().map(|t| width(t) + 3).unwrap_or(0);
-    let split = pill.is_some() && pill_w + width(&line) > bw as usize;
-    let h = (qlines.len() + why.len()) as u16 + gap + body + 1 + split as u16 + 2;
+    let h = (head.0.len() + head.1.len()) as u16 + gap + body + 1;
     let mut g = Grid::new(w, h);
     let a = g.area();
-    g.fill(a, Style::default().on(g0));
-    g.fill(Rect::new(1, 0, w.saturating_sub(2), h), Style::default().on(ground));
     // the card has the keys: the pane says it has the focus, or a key just reached the field
     let focused = cx.focused == Some(b.id.as_str()) || (typing && cx.entry.map(|e| e.keyed).unwrap_or(false));
-    let ring = if focused {
-        Ring::Plain(p.purple)
-    } else if let Some(&since) = cx.pulse.get(&b.id) {
-        Ring::Pulse { base: p.bg3, peak: p.purple, period: cx.pulse_period, since, breaths: cx.pulse_breaths }
-    } else {
-        Ring::Plain(p.bg3)
-    };
-    parts::frame(&mut g.pen(g0, a), Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, cx.now, cx.m);
+    let (ring, mut y) = components::draw_card(&mut g.pen(ground, a), cx, b, &head, focused);
     let bg = Style::default().on(ground);
-    let mut y = 1;
-    for (i, l) in qlines.iter().enumerate() {
-        if i == 0 {
-            g.put(x0, y, icon::QUESTION, bg.with_fg(p.yellow).bold());
-            let x = g.put(x0 + 2, y, &b.id, bg.with_fg(p.yellow).bold());
-            g.put(x + 1, y, l, bg.with_fg(p.fg).bold());
-        } else {
-            g.put(x0 + 3 + width(&b.id) as u16, y, l, bg.with_fg(p.fg).bold());
-        }
-        y += 1;
-    }
-    for l in &why {
-        g.put(x0 + 2, y, l, bg.with_fg(p.grey1).italic());
-        y += 1;
-    }
     y += gap;
     let mut buttons = Vec::new();
-    // the body's clip ends at the card's pad column: a control never draws onto the ring
+    // the body's clip ends at the card's last cell, which stays blank
     let clip = Rect::new(bx, y, bw, body).intersect(a);
     if let Some(d) = draft {
         let th = ControlTheme::new(p);
@@ -623,17 +594,10 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         // a click anywhere on the controls starts typing
         buttons.extend((0..body).map(|r| (bx, y + r, bw, format!("mg:type/{}", b.id))));
     } else if let Some(rows) = &answer {
-        put_rows(&mut g, rows, bx, y, bw, bg.with_fg(p.grey1), bg.with_fg(p.fg));
+        put_rows(&mut g, rows, bx, y, bw, bg.with_fg(p.grey1), bg.with_fg(p.purple).bold());
     }
     y += body;
-    let x = match &pill {
-        Some(t) => {
-            parts::pill(&mut g.pen(ground, a), bx, y, &truncate(t, bw.saturating_sub(2) as usize), parts::Pill { fill: p.purple, ink: p.bg0 }) + 1
-        }
-        None => bx,
-    };
-    let (lx, ly) = if split { (bx, y + 1) } else { (x, y) };
-    g.put(lx, ly, &truncate(&line, lim.saturating_sub(lx) as usize), bg.with_fg(if hot { p.red } else { p.grey1 }));
+    g.put(bx, y, &truncate(&line, lim.saturating_sub(bx) as usize), bg.with_fg(if hot { p.red } else { p.grey1 }));
     Drawn { grid: Some(g), ring: Some(ring), buttons, ..Default::default() }
 }
 
@@ -890,7 +854,7 @@ mod tests {
         e.fit_in(&doc, Some("q1"), true, |id| if id == "q1" { 40 } else { 80 });
         let t = text(&card(&b, &State::default(), Some(&e), true, 0, 40));
         for l in t.lines().filter(|l| !l.trim().is_empty()) {
-            assert!(l.trim_end().ends_with(['╮', '│', '╯']) && width(l.trim_end()) == 39, "the card's right edge is whole: {l:?}\n{t}");
+            assert!(l.starts_with('▌') && width(l.trim_end()) < 40, "inside the card, its last cell clear: {l:?}\n{t}");
         }
     }
 
@@ -953,14 +917,7 @@ mod tests {
         let (b, st) = (line(), State::default());
         vellum::grid::assert_lines(
             &text(&card(&b, &st, None, false, 0, 56)),
-            &[
-                " ╭────────────────────────────────────────────────────╮",
-                " │ ? q1 What should the release be called?            │",
-                " │   It goes on the tag                               │",
-                " │   a short name                                     │",
-                " │   ⧗ waiting on your answer                         │",
-                " ╰────────────────────────────────────────────────────╯",
-            ],
+            &["▌ ? q1 What should the release be called?", "▌   It goes on the tag", "▌   a short name", "▌   click to type"],
         );
         let mut e = Entry::default();
         e.start(&b, None);
@@ -969,33 +926,17 @@ mod tests {
         e.fit(&doc, Some("q1"), true, 30);
         vellum::grid::assert_lines(
             &text(&card(&b, &st, Some(&e), true, 0, 30)),
-            &[
-                " ╭──────────────────────────╮",
-                " │ ? q1 What should the     │",
-                " │      release be called?  │",
-                " │   It goes on the tag     │",
-                " │   v2 日本語 👍           │",
-                " │   enter sends · esc lea… │",
-                " ╰──────────────────────────╯",
-            ],
+            &["▌ ? q1 What should the", "▌      release be called?", "▌   It goes on the tag", "▌   v2 日本語 👍", "▌   enter sends · esc leaves"],
         );
         // the cursor is the cell after the emoji: a block in the text colour
         let g = card(&b, &st, Some(&e), true, 0, 30);
-        let cur = g.get(5 + 12, 4).unwrap();
+        let cur = g.get(4 + 12, 3).unwrap();
         assert_eq!((cur.style.bg, cur.style.fg), (Some(EVERFOREST.fg), Some(ControlTheme::new(&EVERFOREST).well)), "cursor after 12 cells of text");
         // sent and not yet read: the card shows the answer
         let st = answered("q1", json!("v2 日本語 👍"), 7);
         vellum::grid::assert_lines(
             &text(&card(&b, &st, None, false, 0, 56)),
-            &[
-                " ╭────────────────────────────────────────────────────╮",
-                " │ ? q1 What should the release be called?            │",
-                " │   It goes on the tag                               │",
-                " │   v2 日本語 👍                                     │",
-                " │   [ ☺ you answered ]                               │",
-                " │   ➤ sent · Otto reads it next turn                 │",
-                " ╰────────────────────────────────────────────────────╯",
-            ],
+            &["▌ ? q1 What should the release be called?", "▌   It goes on the tag", "▌   v2 日本語 👍", "▌   ➤ sent · Otto reads it next turn"],
         );
         // read: a decided row with the answer on it
         let t = text(&card(&b, &st, None, false, 7, 56));

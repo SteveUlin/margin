@@ -5,7 +5,7 @@
 //! into its own grid at natural height, animate that height (inserts ease open, removals and folds
 //! collapse, a card that resolves shrinks on a spring), stack the items, offset any that moved by
 //! their FLIP spring, scroll by the anchor id, and composite into the pane with the frame, gutter
-//! change bars, help line and status bar. Then ask the clock for the next frame only if something
+//! change bars, help line and foot. Then ask the clock for the next frame only if something
 //! still moves.
 
 use crate::components::{self, icon, Ctx, ItalicIf};
@@ -15,11 +15,11 @@ use crate::store::{State, View};
 use crate::util::{ago, parse_rfc3339};
 use std::collections::{HashMap, HashSet};
 use vellum::anim::{Easing, Motion, Spring, SpringCfg, Tween, Wake};
-use vellum::color::{Rgb, EVERFOREST, LIPGLOSS_STATUS};
+use vellum::color::{Rgb, EVERFOREST};
 use vellum::grid::Grid;
 use vellum::image::{Image, Shown};
 use vellum::layout::Rect;
-use vellum::parts::{self, Ring, StatusBar};
+use vellum::parts::{self, Ring};
 use vellum::pen::Pen;
 use vellum::retained::{Retained, Timings};
 use vellum::style::Style;
@@ -190,7 +190,7 @@ pub fn show_in_tabs(doc: &Doc, view: &mut View, id: &str) -> bool {
     changed
 }
 
-/// The status bar's second field: the project the artifact belongs to, as `--project` takes it.
+/// The foot's second field: the project the artifact belongs to, as `--project` takes it.
 /// A long one (a directory's slug) keeps its end. It used to be drawn as a path, `~/<last
 /// word>`, which for `--project jobs` named a directory `~/jobs` that doesn't exist.
 fn project_label(project: &str) -> String {
@@ -207,15 +207,27 @@ fn subtab_label(c: &Block) -> &str {
     [c.s("title"), c.s("text")].into_iter().find(|s| !s.trim().is_empty()).unwrap_or(&c.id)
 }
 
-/// The status bar's word on a copy and its ground: green when it reached a clipboard or a
-/// command, red when it went nowhere (`none`) or was too long for the terminal to take.
-fn copied_nugget(how: &str, p: &vellum::color::Palette) -> (String, Rgb) {
+/// The foot's word on a copy: green when it reached a clipboard or a command, red when it went
+/// nowhere (`none`) or was too long for the terminal to take.
+fn copied_note(how: &str, p: &vellum::color::Palette) -> (String, Rgb) {
     let (label, ink) = match how {
         "none" => ("not copied", p.red),
         "too long" => ("too long to copy", p.red),
         _ => ("copied", p.green),
     };
-    (label.into(), ink.mix(LIPGLOSS_STATUS.bar_bg, 0.45))
+    (label.into(), ink)
+}
+
+/// Cells the foot keeps for its words before a note at its right end gives way.
+const FOOT_TEXT_MIN: usize = 7;
+
+/// The notes at the right end of the foot, in order, the last of them the last to give way:
+/// whole or absent, two cells apart. Returns the first one kept and the cells they take.
+fn foot_notes(widths: &[usize], text: usize, w: usize) -> (usize, usize) {
+    let floor = text.min(FOOT_TEXT_MIN);
+    let taken = |from: usize| widths[from..].iter().map(|n| n + 2).sum::<usize>();
+    let first = (0..widths.len()).find(|&i| taken(i) + floor <= w).unwrap_or(widths.len());
+    (first, taken(first))
 }
 
 /// Rows the artifact's reminders (`Doc::hints`) may take above the key hints.
@@ -345,7 +357,9 @@ impl HelpPair {
 const HEAD_WRAP: usize = 3;
 
 /// Below this width the pane is a strip: the title bar and the head only, wrapped (glance mode).
-const GLANCE_W: u16 = 40;
+/// 28: the narrowest at which a step, a question and a diff still read as themselves (looked at
+/// on six boards, 2026-12-21). It was 40, and a pane of 30 was two lines over an empty screen.
+const GLANCE_W: u16 = 28;
 
 #[derive(Clone, Copy, PartialEq)]
 enum HeadKind {
@@ -356,7 +370,7 @@ enum HeadKind {
     /// nothing says why) a plain count.
     Undelivered,
     Waiting,
-    /// Glance mode only, which has no status bar: how many blocks are stale (`◷ N stale`).
+    /// Glance mode only, which has no foot: how many blocks are stale (`◷ N stale`).
     Stale,
 }
 
@@ -373,7 +387,7 @@ struct HeadLine {
 }
 
 /// The stale blocks that are not containers (a section, a table with rows), on the tab on show:
-/// the status bar's `◷ N stale`, and glance mode's head line of the same words.
+/// the foot's `◷ N stale`, and glance mode's head line of the same words.
 fn stale_count(bs: &[Block], view: &View, at: &HashMap<String, Option<f64>>) -> usize {
     bs.iter()
         .map(|b| match b.kind.as_str() {
@@ -541,7 +555,7 @@ pub struct Scene {
     expired_seen: u64,
     expired: HashMap<String, usize>,
     /// The board's stale blocks this frame (doc.rs `staleness`, on the board as drawn): their grey
-    /// look and age, the counts in their sections' headers and the status bar, and the default
+    /// look and age, the counts in their sections' headers and the foot, and the default
     /// fold of a stale section (`folded`).
     staleness: crate::doc::Staleness,
     /// The blocks drawn muted this frame (doc.rs `muted`: `muted: true` and everything inside).
@@ -587,7 +601,7 @@ pub struct Scene {
     /// (the app sets it once it has heard the terminal). Cells until then, and in tests.
     pub plots: vellum::plot::Marks,
     /// What became of a selection just copied (`select::plain`'s answer, or `too long`), while
-    /// the status bar says so; the app sets and clears it.
+    /// the foot says so; the app sets and clears it.
     pub copied: Option<&'static str>,
     /// The last frame asked for another because its help rows were not the ones it had room
     /// for (the focus moved while it was drawn): it asks once, not every frame.
@@ -617,6 +631,10 @@ pub struct Scene {
     /// A block to bring to the top of the view on the next frame (a click on a head line): by
     /// then a fold the click opened has put it in the list.
     goto: Option<String>,
+    /// What waits on him, in the board's order (this frame's), and the one the foot's count last
+    /// went to.
+    needs: Vec<String>,
+    needs_at: Option<String>,
     /// The blocks changed since sulin last looked, kept after their bars fade so the changes
     /// tour (`]c`) still has them; the next batch of changes replaces them.
     changed: Vec<String>,
@@ -727,6 +745,8 @@ impl Scene {
             head_h: 0,
             framed: false,
             goto: None,
+            needs: Vec::new(),
+            needs_at: None,
             changed: Vec::new(),
             tour_at: None,
             tabs: Vec::new(),
@@ -1278,7 +1298,16 @@ impl Scene {
         // glance mode: a pane too narrow to read rows in is a strip of title bar and head
         let glance = inp.w < GLANCE_W;
         let mut head = head_lines(inp, &self.staleness);
-        // glance mode has no status bar: what is stale on the board closes the head, grey
+        // the step in hand and what waits on him are the foot's to say, always and in one place;
+        // the strip has no foot, so there they are the head's
+        let (mut running, mut needs) = (None, None);
+        if !glance {
+            let mut take = |kind| head.iter().position(|l| l.kind == kind).map(|i| head.remove(i));
+            running = take(HeadKind::Running);
+            needs = take(HeadKind::Needs);
+        }
+        self.needs = needs.as_ref().map(|l| l.ids.clone()).unwrap_or_default();
+        // glance mode has no foot: what is stale on the board closes the head, grey
         if glance {
             let n = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
             if n > 0 {
@@ -1326,7 +1355,7 @@ impl Scene {
         // title line itself, so a pane with tabs gives up no rows for them
         let top: u16 = 2;
         // the detail panel takes its place from the list: columns on the right of a wide pane,
-        // rows at the bottom of a narrow one. The title bar, hints, keys and status bar stay whole
+        // rows at the bottom of a narrow one. The title bar, hints, keys and foot stay whole
         let panel = if inp.view.detail && !glance { crate::detail::place(w, h, top, vbot_full) } else { None };
         let panel_side = panel.map(|r| r.x > 0).unwrap_or(false);
         let lw = match panel {
@@ -1842,27 +1871,26 @@ impl Scene {
                     }
                     d
                 }
+                // a folded box has no bottom border: its top border is one rule with straight
+                // ends (components.rs `section_head`), and a second row under it drew an empty
+                // box (until 2026-12-21). The item stays in the list with no rows, so what
+                // follows a box still knows it came after one
+                Kind::BoxEnd(sid) if is_folded(sid) => components::Drawn::default(),
                 Kind::BoxEnd(sid) => {
-                    // the bottom border; while the section is folded the loop's second row,
-                    // and a click on it opens the section as one on the top border does
+                    // the bottom border of an open box
                     let mut gg = Grid::new(iw, 1);
                     let a = gg.area();
                     let mut pen = Pen::new(&mut gg, a, p.bg0, a);
-                    let mut buttons = Vec::new();
                     if let (Some((_, left, right)), Some(b)) = (own_end, inp.doc.find(sid)) {
-                        let folded = is_folded(sid);
                         let ring = side_ring(sid);
                         let bw = (right + 1).saturating_sub(left);
-                        parts::section_row(&mut pen, left, 0, bw, &components::section_look(p, b, 0, !folded, "", &ring), 1, 2, now, m);
-                        if folded {
-                            buttons.push((left, 0, bw, format!("mg:boxend/{sid}")));
-                        }
+                        parts::section_row(&mut pen, left, 0, bw, &components::section_look(p, b, 0, true, "", &ring), 1, 2, now, m);
                     }
                     // a stale card's bottom border is as grey as its top
                     if self.staleness.sections.contains(sid) {
                         components::dim(&mut gg, p);
                     }
-                    components::Drawn { grid: Some(gg), buttons, ..Default::default() }
+                    components::Drawn { grid: Some(gg), ..Default::default() }
                 }
                 Kind::TableFoot(tid, depth) => match inp.doc.find(tid) {
                     Some(t) => components::draw_table_foot(&cx, t, cw, depth.saturating_sub(base)),
@@ -2252,10 +2280,9 @@ impl Scene {
         self.item_pos = new_pos;
         self.total_h = y;
 
-        // the pinned head: its running and needs lines only when the content overflows the view
-        // (when everything is on screen they would repeat it); the purpose line whenever the
-        // document has one, since nothing in the list says it; and all of it in glance mode,
-        // where the head is the content
+        // the pinned head: what the pane is for. The document's own purpose always shows, since
+        // nothing in the list says it; one taken from the goal section only once that section can
+        // scroll away. In glance mode the head is the content
         self.hits.clear();
         self.overlays.clear();
         let full_h = vbot_full.saturating_sub(top);
@@ -2264,14 +2291,6 @@ impl Scene {
         let own_purpose = head.first().map(|l| l.kind == HeadKind::Purpose && l.target.is_empty()).unwrap_or(false);
         if !glance && self.total_h <= full_h as i32 - if own_purpose { 2 } else { 0 } {
             head.retain(|l| l.kind == HeadKind::Purpose && l.target.is_empty());
-        }
-        // folded (`zh`): the head is its first line, cut to one row, over the rule. What the
-        // hidden lines held stays out of sight except that something waits on him: the rule
-        // says how many
-        let mut folded_needs = 0usize;
-        if inp.view.head_folded && !glance && head.len() > 1 {
-            folded_needs = head.iter().skip(1).filter(|l| l.kind == HeadKind::Needs).map(|l| l.ids.len()).sum();
-            head.truncate(1);
         }
         // decisions that have not reached the consumer lead the head, folded or not; until
         // they have waited long enough to say so, the pane comes back when they will have
@@ -2315,18 +2334,9 @@ impl Scene {
             for x in 1..lw.saturating_sub(1) {
                 pen.put(x, top + rows, "─", Style::fg(p.bg2));
             }
-            // the rule folds the head (`zh`): a chevron at its left, down while open and up
-            // while folded, and the whole rule answers a click
-            pen.put(2, top + rows, if inp.view.head_folded { icon::CHEVRON_UP } else { icon::DOWN }, Style::fg(p.grey0));
-            pen.put(3, top + rows, " ", Style::default());
-            if folded_needs > 0 {
-                // purple is his color: the one thing a folded head must not hide
-                let t = format!(" {folded_needs} need{} you ", if folded_needs == 1 { "s" } else { "" });
-                let x = lw.saturating_sub(width(&t) as u16 + 2);
-                if x > 6 {
-                    pen.put(x, top + rows, &t, Style::fg(p.purple));
-                }
-            }
+            // the rule folds the head (`zh`), and the purpose's own rows do: folded, the line's
+            // `…` says there is more. A chevron on the rule read as a section with no name
+            // (2026-12-21)
             self.hits.push((1, top + rows, lw.saturating_sub(2), "mg:headfold".into()));
             rows + 1
         } else {
@@ -2431,7 +2441,7 @@ impl Scene {
                 .unwrap_or(false);
             if is_focus && !is_card {
                 let kind = inp.doc.find(&it.id).map(|b| b.kind.as_str());
-                let fr = if matches!(kind, Some("diff")) { 1 } else { *rows };
+                let fr = if matches!(kind, Some("diff")) { d.lead + 1 } else { *rows };
                 // a table's rows are striped with the ground every other focus takes, so a
                 // focused row takes the theme's selection ground: it reads on either stripe
                 let fg0 = if matches!(kind, Some("tr")) { crate::theme::current().select_ground } else { p.bg1 };
@@ -2892,65 +2902,87 @@ impl Scene {
             pen.put(w.saturating_sub(pw + 2), help_y, &self.pending_keys, Style::fg(p.yellow).bold());
         }
 
-        // the Lip Gloss status bar
-        let open_q = {
-            let mut n = 0;
-            let empty = HashMap::new();
-            let cx = self.ctx(inp, p, &empty, &empty);
-            walk(&inp.doc.blocks, &mut |b, _, _| {
-                if b.kind == "question" && !components::question_resolved(&cx, b) && !inp.state.decisions.contains_key(&b.id) {
-                    n += 1;
-                }
-            });
-            n
-        };
-        let mut nuggets: Vec<(String, Rgb)> = Vec::new();
-        if !m.on {
-            nuggets.push(("motion off".into(), LIPGLOSS_STATUS.nugget_quiet));
-        }
-        if inp.mouse {
-            nuggets.push(("mouse".into(), LIPGLOSS_STATUS.nugget_quiet));
-        }
-        if open_q > 0 {
-            nuggets.push((format!("{} {open_q} open", icon::QUESTION), LIPGLOSS_STATUS.nugget_a));
-        }
-        // the stale blocks that are not containers (a section, a table with rows), on the tab
-        // on show: what is old on the board, grey like the rows it counts, absent at 0
-        let stale_n = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
-        if stale_n > 0 {
-            nuggets.push((format!("◷ {stale_n} stale"), LIPGLOSS_STATUS.nugget_quiet));
-        }
-        // the blocks that expired with no section around them to say so (doc.rs `unexpired`
-        // counts them under the empty id): gone, but not silently
-        if let Some(n) = self.expired.get("") {
-            nuggets.push((format!("+{n} expired"), LIPGLOSS_STATUS.nugget_quiet));
-        }
-        // only on a board a consumer's session keeps: a dashboard nobody is linked to has no
-        // one to be current
-        if self.linked {
-            nuggets.push((
-                if inp.unread > 0 {
-                    format!("{} {} for {}", icon::SEND, inp.unread, self.consumer)
-                } else {
-                    format!("{} {} is current", icon::CHECK, self.consumer)
-                },
-                LIPGLOSS_STATUS.nugget_b,
-            ));
-        }
-        // what became of a copy: the last nugget, so it sits at the bar's edge whatever was
-        // selected and is the last to give way. Never beside the selection: there it covered
-        // the cell after it (a reviewer, 2026-12-16: it hid a row's author and its open mark)
-        if let Some(how) = self.copied {
-            nuggets.push(copied_nugget(how, p));
-        }
-        let sb =
-            StatusBar { key: &format!("{} MARGIN", icon::LEAF), key_bg: None, text: &inp.doc.id, dim_text: &project_label(inp.project), nuggets };
-        // glance mode: no status bar, the strip is the title and the head
         if !glance {
-            parts::status_bar(pen.g, Rect::new(0, status_y, w, 1), &sb, &LIPGLOSS_STATUS, a);
+            self.draw_foot(&mut pen, inp, status_y, running.as_ref(), needs.as_ref());
         }
         let _ = self.loaded_at;
         Frame { grid: g, pictures, wake }
+    }
+
+    /// The pane's last row: the step in hand, and at its right end what waits on him. What is
+    /// read from across the desk, so it says the work, not the tool: until 2026-12-21 it led
+    /// with a filled MARGIN, the board's id, "mouse" and "is current", and the two lines
+    /// that matter stood in the head only while the board scrolled. With no step in hand it
+    /// names the board and its project.
+    fn draw_foot(&mut self, pen: &mut Pen, inp: &Input, y: u16, running: Option<&HeadLine>, needs: Option<&HeadLine>) {
+        let p = &EVERFOREST;
+        let w = pen.g.w;
+        let mut pen = pen.on(p.bg1);
+        pen.fill(Rect::new(0, y, w, 1));
+        // the last to give way is last: a copy just made, then what waits on him
+        let mut notes: Vec<(String, Style, &str)> = Vec::new();
+        // the blocks that expired with no section around them to say so (doc.rs `unexpired`
+        // counts them under the empty id): gone, but not silently
+        if let Some(n) = self.expired.get("") {
+            notes.push((format!("+{n} expired"), Style::fg(p.grey1), ""));
+        }
+        let stale = stale_count(&inp.doc.blocks, inp.view, &self.staleness.at);
+        if stale > 0 {
+            notes.push((format!("◷ {stale} stale"), Style::fg(p.grey1), ""));
+        }
+        // said only while there is something its reader has not read; that it is up to date is
+        // what he takes for granted
+        if self.linked && inp.unread > 0 {
+            notes.push((format!("{} {} for {}", icon::SEND, inp.unread, self.consumer), Style::fg(p.grey1), ""));
+        }
+        if let Some(n) = needs.map(|l| l.ids.len()) {
+            notes.push((format!("{} {n} need{} you", icon::BELL, if n == 1 { "s" } else { "" }), Style::fg(p.purple).bold(), "mg:needs"));
+        }
+        // what became of a copy, at the row's edge whatever was selected. Never beside the
+        // selection: there it covered the cell after it (a reviewer, 2026-12-16)
+        if let Some(how) = self.copied {
+            let (t, ink) = copied_note(how, p);
+            notes.push((t, Style::fg(ink), ""));
+        }
+        let text = running.map_or(inp.doc.id.as_str(), |l| l.text.as_str());
+        let x0 = 2 + if running.is_some() { components::TX } else { 0 };
+        let room = w.saturating_sub(x0 + 2) as usize;
+        let widths: Vec<usize> = notes.iter().map(|n| width(&n.0)).collect();
+        let (first, taken) = foot_notes(&widths, width(text), room);
+        let mut x = w.saturating_sub(taken as u16);
+        for (t, st, tok) in &notes[first..] {
+            let e = pen.put(x, y, t, *st);
+            if !tok.is_empty() {
+                self.hits.push((x.saturating_sub(1), y, e + 2 - x, tok.to_string()));
+            }
+            x = e + 2;
+        }
+        let room = room - taken;
+        let Some(l) = running else {
+            let e = pen.put(x0, y, &truncate(text, room), Style::fg(p.grey2));
+            let left = room.saturating_sub(width(text) + 1);
+            if left > 3 {
+                pen.put(e + 1, y, &truncate(&project_label(inp.project), left), Style::fg(p.grey0));
+            }
+            return;
+        };
+        // a still mark: the step's own row has the spinner, and one thing moves at a time
+        pen.put(2, y, parts::SPIN_STILL, Style::fg(p.yellow));
+        // how long it has run, and how many others do, where the words leave room
+        let more = l.right.replace("  ", " · ");
+        let more = if !more.is_empty() && width(text) + 2 + width(&more) <= room { more } else { String::new() };
+        let e = pen.put(x0, y, &truncate(text, room), Style::fg(p.fg));
+        pen.put(e + 2, y, &more, Style::fg(p.grey1));
+        self.hits.push((1, y, e, format!("mg:head/{}", l.target)));
+    }
+
+    /// The next block that waits on him, after the one the foot last went to: its count is a
+    /// button, and pressing it again walks them.
+    pub fn next_need(&mut self) -> Option<String> {
+        let at = self.needs_at.as_ref().and_then(|a| self.needs.iter().position(|n| n == a));
+        let next = self.needs.get(at.map_or(0, |i| (i + 1) % self.needs.len()))?.clone();
+        self.needs_at = Some(next.clone());
+        Some(next)
     }
 
     /// Will the help rows show the pane's keys (and not a field's keys, the review's, a prompt,
@@ -2974,7 +3006,8 @@ impl Scene {
     /// board's reminders describe, as `key_name` has them) is said there: the pane's hint goes.
     fn help_pairs(&self, inp: &Input, described: &[String]) -> Vec<HelpPair> {
         let focused = self.focus.as_ref().and_then(|f| inp.doc.find(f));
-        let mut keys: Vec<(&str, String)> = vec![("j/k", "move".into())];
+        // what moves the focus is learned once: it is in the full list, not on every board forever
+        let mut keys: Vec<(&str, String)> = if self.help_open { vec![("j/k", "move".into())] } else { vec![] };
         let mut push = |k: &'static str, d: &str| keys.push((k, d.to_string()));
         match focused.map(|b| b.kind.as_str()).unwrap_or("") {
             "section" => push("za", "fold"),
@@ -3203,11 +3236,11 @@ impl Scene {
             if y >= end {
                 break;
             }
-            // the purpose is a quiet subtitle flush with the title: a pin cost three cells a row
-            // and said nothing
+            // the purpose starts flush with the title, in the text's ink: it is what the rest is
+            // read against, and in grey it was the faintest text on the board (2026-12-21)
             let tx = if l.kind == HeadKind::Purpose { gx } else { tx };
             let (glyph, gc, tc) = match l.kind {
-                HeadKind::Purpose => (String::new(), p.green, p.grey1),
+                HeadKind::Purpose => (String::new(), p.green, p.fg),
                 HeadKind::Running => (parts::spinner(inp.now, m).to_string(), p.yellow, p.fg),
                 HeadKind::Needs => (icon::BELL.to_string(), p.purple, p.purple),
                 HeadKind::Undelivered => (icon::WARN.to_string(), p.yellow, p.yellow),
@@ -3218,7 +3251,12 @@ impl Scene {
                 // spinner frames, or just the elapsed time's pace
                 wake.every(inp.now, if m.on { 0.1 } else { 1.0 });
             }
-            let tok = format!("mg:head/{}", l.target);
+            // a line that goes to no block is the document's own purpose: it folds the head
+            let tok = match (l.kind, l.target.as_str()) {
+                (HeadKind::Purpose, "") => "mg:headfold".to_string(),
+                (_, "") => String::new(),
+                (_, t) => format!("mg:head/{t}"),
+            };
             let text = format!("{}{}", l.text, l.ids.join(", "));
             pen.put(gx, y, &glyph, Style::fg(gc).bold());
             if wrap {
@@ -3247,7 +3285,7 @@ impl Scene {
                         pen.put(edge.saturating_sub(rw as u16), y, &right, Style::fg(p.grey1));
                     }
                     pen.g.pen(pen.ground, Rect::new(tx, y, edge.saturating_sub(tx), 1)).put(tx, y, row, Style::fg(tc));
-                    if !l.target.is_empty() {
+                    if !tok.is_empty() {
                         self.hits.push((1, y, w.saturating_sub(2), tok.clone()));
                     }
                     y += 1;
@@ -3291,7 +3329,7 @@ impl Scene {
                     from += at + id.len();
                     ids.next();
                 }
-                if !l.target.is_empty() {
+                if !tok.is_empty() {
                     self.hits.push((1, y, w.saturating_sub(2), tok.clone()));
                 }
                 y += 1;
@@ -4026,26 +4064,30 @@ mod tests {
             assert_eq!(width(l), 40, "every row of the box is its width: {l:?}\n{t}");
         }
         for l in &lines[head + 1..end] {
-            assert!(l.starts_with("│ ") && l.ends_with(" │"), "a side each end, a blank cell inside it: {l:?}\n{t}");
+            assert!(l.starts_with('│') && l.ends_with('│'), "a side each end: {l:?}\n{t}");
         }
         assert!(lines[head + 1].starts_with("│ The loop has no backoff."), "{t}");
-        assert!(lines[head + 2].starts_with("│ ╭──") && lines[head + 2].ends_with("──╮ │"), "a card inside sits in from the border: {t}");
-        // folded: two rows, the title kept, the count at the right, then the next block
+        assert!(
+            lines[head + 3].starts_with(&format!("│▌ {} f1q Post it?", icon::QUESTION)),
+            "a question card inside: its bar where a focused row's is: {t}"
+        );
+        // folded: one row, a rule with straight ends: the title kept, the count at the right,
+        // then the next block
         let f2 = at("Pager skips Sunday");
-        assert!(lines[f2].starts_with(&format!("╭─ {} Pager skips Sunday ─", icon::RIGHT)) && lines[f2].ends_with("─ 2 items ─╮"), "{t}");
-        assert_eq!((lines[f2 + 1], lines[f2 + 2]), (bottom.as_str(), "after the boxes"), "{t}");
+        assert!(lines[f2].starts_with(&format!("── {} Pager skips Sunday ─", icon::RIGHT)) && lines[f2].ends_with("─ 2 items ──"), "{t}");
+        assert_eq!(width(lines[f2]), 40, "the rule is the box's width\n{t}");
+        assert_eq!(lines[f2 + 1], "after the boxes", "{t}");
         assert!(!t.contains("hidden words"), "{t}");
         let (y, h) = sc.item_pos["f2"];
-        assert_eq!((h, sc.item_pos["~end-f2"]), (1, (y + 1, 1)), "the folded section is two rows");
-        // folding the open one (the view's fold) gives the same two rows
+        assert_eq!((h, sc.item_pos["~end-f2"]), (1, (y + 1, 0)), "the folded section is one row: no bottom border");
+        // folding the open one (the view's fold) gives the same one row
         let mut view = View::default();
         view.folds.insert("f1".into(), true);
         let t = text(&mut Scene::new(&cfg), &view);
         let lines: Vec<&str> = t.lines().map(str::trim).collect();
         let f1 = lines.iter().position(|l| l.contains("Retry storm")).unwrap();
-        assert!(lines[f1].starts_with(&format!("╭─ {} Retry storm ─", icon::RIGHT)), "{t}");
-        assert_eq!(lines[f1 + 1], bottom, "{t}");
-        assert!(lines[f1 + 2].contains("Pager skips Sunday") && !t.contains("no backoff"), "{t}");
+        assert!(lines[f1].starts_with(&format!("── {} Retry storm ─", icon::RIGHT)), "{t}");
+        assert!(lines[f1 + 1].contains("Pager skips Sunday") && !t.contains("no backoff") && !t.contains(&bottom), "{t}");
     }
 
     /// The scene asks `components::boxed`, so a section with `variant: "emphasis"` (and
@@ -4143,8 +4185,8 @@ mod tests {
             t.lines().skip(2).map(|l| l.trim().chars().next().unwrap_or(' ')).take(11).collect::<String>()
         };
         assert_eq!(rows(&[]), "╭│╰ ╭│╰ ╭│╰", "all open: a row apart");
-        assert_eq!(rows(&["o2"]), "╭│╰╭╰╭│╰   ", "a folded one sits tight against both neighbours");
-        assert_eq!(rows(&["o1", "o2", "o3"]), "╭╰╭╰╭╰     ", "all folded: two rows each, nothing between");
+        assert_eq!(rows(&["o2"]), "╭│╰─╭│╰    ", "a folded one sits tight against both neighbours");
+        assert_eq!(rows(&["o1", "o2", "o3"]), "───        ", "all folded: one rule each, nothing between");
     }
 
     /// An open box stands a row apart from whatever is drawn above it, not only from another
@@ -4193,22 +4235,22 @@ mod tests {
         assert_eq!(next(&t, "step"), ' ', "a row then an open box: one blank between\n{t}");
         assert!(t.lines().skip_while(|l| !l.contains("step")).nth(2).unwrap().trim().starts_with('╭'), "and only one\n{t}");
         let (_, t) = rows(json!([todo, boxed("b", true)]));
-        assert_eq!(next(&t, "step"), '╭', "a row then a folded box: none\n{t}");
+        assert_eq!(next(&t, "step"), '─', "a row then a folded box: none\n{t}");
         let (s, t) = rows(json!([boxed("b", false)]));
         assert!(s.starts_with("╭│╰"), "the board's first item: none\n{t}");
         let (_, t) = rows(json!([{"type": "section", "id": "p", "title": "Parent", "children": [boxed("b", false)]}]));
         assert_eq!(next(&t, "Parent"), '╭', "under its parent's header: none\n{t}");
         let (s, t) = rows(json!([boxed("f", true), boxed("b", false)]));
-        assert!(s.starts_with("╭╰╭│╰"), "after a folded box: none\n{t}");
+        assert!(s.starts_with("─╭│╰"), "after a folded box: none\n{t}");
     }
 
-    /// `count: false` on a section takes its count away: the pill after an unbordered title,
-    /// and the "N items" a folded box shows when it has no summary and no note.
+    /// `count: false` on a section takes its count away: the number after a folded unbordered
+    /// title, and the "N items" a folded box shows when it has no summary and no note.
     #[test]
     fn a_section_with_count_false_shows_no_count() {
         let doc = |count: bool| -> Doc {
             serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
-                {"type": "section", "id": "p", "title": "Plain", "count": count, "children": [{"type": "text", "id": "pa", "text": "words"}]},
+                {"type": "section", "id": "p", "title": "Plain", "folded": true, "count": count, "children": [{"type": "text", "id": "pa", "text": "words"}]},
                 {"type": "section", "id": "b", "title": "Boxed", "border": true, "folded": true, "count": count, "children": [{"type": "text", "id": "ba", "text": "words"}]}]}))
             .unwrap()
         };
@@ -4304,11 +4346,11 @@ mod tests {
     }
 
     /// Where a click folds a bordered section: anywhere on its top border (the row is the
-    /// section's, as an unbordered header is), and on the bottom border while it is folded,
-    /// since the two rows are one thing then. An open box's bottom border is not a button: it
-    /// is far from the title, and a stray click there would hide what is being read.
+    /// section's, as an unbordered header is); folded, that rule is all there is of it. An open
+    /// box's bottom border is not a button: it is far from the title, and a stray click there
+    /// would hide what is being read.
     #[test]
-    fn a_bordered_sections_top_border_is_its_row_and_its_folded_bottom_a_button() {
+    fn a_bordered_sections_top_border_is_its_row_and_its_bottom_is_no_button() {
         let (cfg, state, view, doc) = (Config::default(), State::default(), View::default(), findings());
         let inp = Input {
             doc: &doc,
@@ -4333,7 +4375,7 @@ mod tests {
         let row = |id: &str| (sc.view_top as i32 + sc.item_pos[id].0 - sc.scroll) as u16;
         for x in [2, 5, 20, 41] {
             assert_eq!(sc.row_at(x, row("f2")), Some("f2"), "the top border at {x}");
-            assert_eq!(sc.hit_at(x, row("~end-f2")), Some("mg:boxend/f2"), "the folded bottom border at {x}");
+            assert_eq!(sc.item_pos["~end-f2"].1, 0, "a folded box has no bottom border");
             assert_eq!(sc.row_at(x, row("f1")), Some("f1"));
             assert_eq!(sc.hit_at(x, row("~end-f1")), None, "an open box's bottom border at {x}");
         }
@@ -4525,10 +4567,10 @@ mod tests {
         };
         let text = sc.frame(&inp).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
-        // the open step's circle cycles to next; the running step has one stop pill; the finished
+        // the open step's circle cycles to next; the running step has one stop; the finished
         // step has nothing: done is the author's to set, never sulin's
-        assert_eq!(toks, ["mg:todo/o=next", "mg:todo/r=skipped"], "{text}");
-        assert!(text.contains(" stop ") && !text.contains(" done ") && !text.contains(" skip "), "{text}");
+        assert_eq!(toks, ["mg:todo/o=next", "mg:todo/r=skipped", "mg:head/r"], "{text}");
+        assert!(text.contains(" stop") && !text.contains(" done") && !text.contains(" skip"), "{text}");
         let (x, y, _, _) = sc.hits[0].clone();
         assert_eq!(sc.hit_at(x + 1, y), Some("mg:todo/o=next"));
     }
@@ -4576,10 +4618,10 @@ mod tests {
         assert!(!text.contains(icon::RADIO_ON), "no answer is lit before a pick:\n{text}");
         let files = text.lines().find(|l| l.contains("files")).unwrap();
         assert!(
-            files.contains(icon::ROBOT) && !text.contains("default") && !text.contains("wait for me"),
-            "the suggestion is a robot on its answer:\n{text}"
+            files.contains("suggested") && !text.contains("default") && !text.contains("wait for me"),
+            "the suggestion is said on its answer:\n{text}"
         );
-        assert!(sc.hits.iter().any(|h| h.3 == "mg:talk/Q1") && text.contains("talk about this"), "{text}");
+        assert!(sc.hits.iter().any(|h| h.3 == "mg:talk/Q1") && text.contains("talk about it first"), "{text}");
     }
 
     #[test]
@@ -4708,7 +4750,7 @@ mod tests {
         };
         let text = sc.frame(&inp).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
-        assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1"], "{text}");
+        assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1", "mg:needs"], "{text}");
         // once he has a verdict, the verdict pill is the undo
         let asked: State =
             serde_json::from_value(json!({"decisions": {"d1": {"kind": "verdict", "value": "asked", "by": "sulin", "at": ""}}})).unwrap();
@@ -4723,15 +4765,15 @@ mod tests {
         let mut sc = Scene::new(&cfg);
         let text = sc.frame(&Input { state: &earlier, ..inp }).grid.to_text();
         let toks: Vec<&str> = sc.hits.iter().map(|h| h.3.as_str()).collect();
-        assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1"], "{text}");
+        assert_eq!(toks, ["mg:approve/d1", "mg:reject/d1", "mg:ask/d1", "mg:needs"], "{text}");
         assert!(text.contains("you approved an earlier version"), "{text}");
     }
 
-    /// A question card's status line stays inside its ring at the pane widths where it ran into
-    /// the border (56-62): "you picked X · sent · <name> reads it next turn" and "default X
-    /// applies …" wrap or truncate instead of overwriting it.
+    /// A question card's status line stays inside the card at the pane widths where it once ran
+    /// into the card's edge (56-62): "you picked X · sent · <name> reads it next turn" and
+    /// "default X applies …" wrap or truncate, and the card's last cell stays blank.
     #[test]
-    fn question_card_stays_inside_its_ring() {
+    fn a_question_cards_status_line_stays_inside_the_card() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [
             {"type": "question", "id": "Q1", "text": "Which transport should the server use?", "options": ["stdio", "http-sse", "websocket"],
              "default": "stdio", "applies": "at 14:30 if you don't pick"}]}))
@@ -4776,17 +4818,20 @@ mod tests {
                     h: 30,
                     activity: &[],
                 };
-                let text = sc.frame(&inp).grid.to_text();
-                let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
-                let top = rows
-                    .iter()
-                    .position(|r| r.iter().filter(|&&c| c == '╭').count() >= 1 && r.contains(&'╮') && r.iter().position(|&c| c == '╭') > Some(0))
-                    .expect("card top");
-                let edge = rows[top].iter().rposition(|&c| c == '╮').unwrap();
-                let bottom =
-                    (top + 1..rows.len()).find(|&y| rows[y].get(edge) == Some(&'╯')).unwrap_or_else(|| panic!("card bottom at w={w}:\n{text}"));
-                for (y, row) in rows.iter().enumerate().take(bottom).skip(top + 1) {
-                    assert_eq!(row.get(edge), Some(&'│'), "row {y} overran the ring at w={w}:\n{text}");
+                let g = sc.frame(&inp).grid;
+                let text = g.to_text();
+                let (y0, h) = sc.item_pos["Q1"];
+                let top = (sc.view_top as i32 + y0 - sc.scroll) as u16;
+                // the card's last cell: the item grid starts at column 1 and is two short of the pane
+                let edge = w - 2;
+                for y in top..top + h {
+                    let c = g.get(edge, y).unwrap();
+                    assert_eq!(
+                        (c.sym.as_str(&mut [0; 4]), c.style.bg),
+                        (" ", Some(EVERFOREST.bg1)),
+                        "row {y} ran to the card's edge at w={w}:\n{text}"
+                    );
+                    assert_eq!(g.get(1, y).unwrap().sym.as_str(&mut [0; 4]), "▌", "the bar on row {y} at w={w}:\n{text}");
                 }
                 assert!(text.contains(want), "status tail missing at w={w}:\n{text}");
             }
@@ -4975,7 +5020,10 @@ mod tests {
         };
         let marks = |d: &Doc| -> Vec<String> {
             let t = frame_text_w(&mut Scene::new(&Config::default()), d, 0.0, 44);
-            t.lines().filter(|l| l.contains(" step")).map(|l| l.split_whitespace().next().unwrap().to_string()).collect()
+            t.lines()
+                .filter(|l| l.contains(" step") && !l.contains(parts::SPIN_STILL))
+                .map(|l| l.split_whitespace().next().unwrap().to_string())
+                .collect()
         };
         let plain = marks(&doc(json!({})));
         let one = marks(&doc(json!({"c": "b"})));
@@ -5149,7 +5197,7 @@ mod tests {
         };
         let open = State::default();
         let (t, hits) = run(&mk("todo", json!({"applies": "t4"})), &open, 0.0);
-        assert!(t.contains("taken when t4 starts") && t.contains("talk about this"), "{t}");
+        assert!(t.contains("taken when t4 starts") && t.contains("talk about it first"), "{t}");
         assert!(hits.contains(&"mg:talk/Q1".to_string()));
         assert!(t.lines().any(|l| l.contains("t4 build it") && l.contains("? Q1")), "the step links back: {t}");
         let (t, _) = run(&mk("doing", json!({"applies": "t4"})), &open, 0.0);
@@ -5166,7 +5214,7 @@ mod tests {
 
     /// Who is on the board comes through the seam (`present`). Nobody: no consumer's name, no
     /// stop control, no stopped pill, no recap, no workers' block, and no activity for a live
-    /// strip. Somebody: their name in the status bar and on the stop key, and what they are doing.
+    /// strip. Somebody: their name in the foot and on the stop key, and what they are doing.
     #[test]
     fn a_board_nobody_keeps_draws_no_consumer() {
         let doc: Doc =
@@ -5202,7 +5250,7 @@ mod tests {
             sc.frame(&inp).grid.to_text()
         };
         let t = text(&mut sc, &acts, true);
-        for gone in ["is current", "stop ", "STOPPED", "Otto", "Agents", "Workers", "your turn", "Build the pane"] {
+        for gone in ["stop ", "STOPPED", "Otto", "Agents", "Workers", "your turn", "Build the pane"] {
             assert!(!t.contains(gone), "{gone:?} on a board nobody keeps: {t}");
         }
         assert!(t.contains("web is up") && t.contains("quit"), "{t}");
@@ -5226,7 +5274,7 @@ mod tests {
         };
         let acts = sc.present(who);
         let t = text(&mut sc, &acts, true);
-        for must in ["Otto is current", "STOPPED", "Build the pane", "The goal is X.", "Helpers", "Survey the terminals"] {
+        for must in ["STOPPED", "Build the pane", "The goal is X.", "Helpers", "Survey the terminals"] {
             assert!(t.contains(must), "{must:?}: {t}");
         }
         // the live strip sits on the keys' row; with the session quiet the keys name whom S stops
@@ -5763,7 +5811,7 @@ mod tests {
     /// (it was, even with a later step waiting on it in turn), and comes into the count when
     /// what it waits on finishes.
     #[test]
-    fn the_head_counts_a_step_of_theirs_only_once_what_it_waits_on_is_finished() {
+    fn the_foot_counts_a_step_of_theirs_only_once_what_it_waits_on_is_finished() {
         let cfg = Config::default();
         let doc = |build: &str, review: &str| -> Doc {
             let mut blocks = vec![json!({"type": "section", "id": "next", "title": "Next", "children": [
@@ -5781,54 +5829,100 @@ mod tests {
             t.lines().find(|l| l.contains("need you") || l.contains("needs you")).map(|l| l.trim().to_string()).unwrap_or_default()
         };
         // u1 waits on c1 and c2: not counted while either is open, though c3 waits on u1
-        assert!(needs(&doc("doing", "todo")).contains("2 need you: u2, u3"), "{}", needs(&doc("doing", "todo")));
-        assert!(needs(&doc("done", "todo")).contains("2 need you: u2, u3"), "one of two finished is not enough");
+        assert!(needs(&doc("doing", "todo")).contains("2 need you"), "{}", needs(&doc("doing", "todo")));
+        assert!(needs(&doc("done", "todo")).contains("2 need you"), "one of two finished is not enough");
         // both finished (done, or skipped): now it is theirs to do
-        assert!(needs(&doc("done", "done")).contains("3 need you: u1, u2, u3"), "{}", needs(&doc("done", "done")));
-        assert!(needs(&doc("done", "skipped")).contains("3 need you: u1, u2, u3"), "{}", needs(&doc("done", "skipped")));
+        assert!(needs(&doc("done", "done")).contains("3 need you"), "{}", needs(&doc("done", "done")));
+        assert!(needs(&doc("done", "skipped")).contains("3 need you"), "{}", needs(&doc("done", "skipped")));
     }
 
-    /// The head (goal, running step, what needs him) shows only when the content overflows the
-    /// view, stays put while the content scrolls under it, and its lines are buttons; rows under
-    /// it still map to their blocks.
+    /// The step in hand and what waits on him are in one place, the pane's last row, whether the
+    /// board scrolls or not; the head is what the pane is for. A purpose taken from the goal
+    /// section shows only when that section can scroll away; it stays put while the content
+    /// scrolls under it, is a button, and rows under it still map to their blocks.
     #[test]
-    fn the_head_shows_on_overflow_and_does_not_scroll() {
+    fn the_foot_says_the_work_and_the_head_what_it_is_for() {
         let cfg = Config::default();
-        // everything on screen: the head would repeat it
+        let last = |t: &str| t.lines().last().unwrap().trim().to_string();
+        // everything on screen: the goal section says the goal
         let mut sc = Scene::new(&cfg);
         let t = frame_text(&mut sc, &head_doc(0), 0.0);
-        assert!(!t.contains("need you") && sc.head_h == 0, "{t}");
-        // overflowing: three lines and a rule, markup stripped, the second running step a count
+        assert_eq!(t.matches("need you").count(), 1, "said once: {t}");
+        assert!(last(&t).contains("wire the head  +1") && last(&t).ends_with(&format!("{} 2 need you", icon::BELL)), "{t}");
+        // overflowing: the goal and a rule, markup stripped, and the same foot
         let doc = head_doc(30);
         let mut sc = Scene::new(&cfg);
         let t = frame_text(&mut sc, &doc, 0.0);
-        let head = |t: &str| t.lines().skip(2).take(4).map(String::from).collect::<Vec<_>>();
+        let head = |t: &str| t.lines().skip(2).take(2).map(String::from).collect::<Vec<_>>();
         let h0 = head(&t);
-        assert!(h0[0].contains("See where the work stands at a glance"), "{t}");
-        assert!(h0[1].contains("wire the head") && h0[1].contains("+1"), "{t}");
-        assert!(h0[2].contains("2 need you: Q1, t3"), "{t}");
-        assert!(h0[3].contains("─────"), "{t}");
-        assert_eq!((sc.head_h, sc.view_top), (4, 6));
-        // a head line is a button, an id on the needs line its own; the head is no block's row
+        assert!(h0[0].contains("See where the work stands at a glance") && h0[1].contains("─────"), "{t}");
+        assert!(last(&t).contains("wire the head  +1") && last(&t).contains("2 need you"), "{t}");
+        assert_eq!((sc.head_h, sc.view_top), (2, 4));
+        // the head's line goes to its block, the foot's step to its own; the head is no block's
+        // row; and the count walks what waits, one more each press, around
+        let foot = t.lines().count() as u16 - 1;
         assert_eq!(sc.hit_at(10, 2), Some("mg:head/g"));
-        assert_eq!(sc.hit_at(10, 3), Some("mg:head/t1"));
-        let x3 = h0[2].chars().position(|c| c == 't').unwrap() as u16;
-        assert_eq!(sc.hit_at(x3, 4), Some("mg:head/t3"));
-        assert_eq!(sc.item_at(4), None);
-        assert_eq!(sc.item_at(6), Some("goal"));
+        assert_eq!(sc.hit_at(10, foot), Some("mg:head/t1"));
+        let x = width(t.lines().last().unwrap().split("need you").next().unwrap()) as u16;
+        assert_eq!(sc.hit_at(x, foot), Some("mg:needs"));
+        assert_eq!([sc.next_need(), sc.next_need(), sc.next_need()].map(Option::unwrap), ["Q1", "t3", "Q1"]);
+        assert_eq!(sc.item_at(2), None);
+        assert_eq!(sc.item_at(4), Some("goal"));
         // scrolled: the head holds, the content moved under it, and rows still map to blocks
         sc.scroll_by(14);
         let t = frame_text(&mut sc, &doc, 1.0);
         assert_eq!(head(&t), h0, "{t}");
         assert!(!t.contains("cli or mcp?"), "{t}");
-        let first = t.lines().nth(6).unwrap().to_string();
-        let id = sc.item_at(6).unwrap().to_string();
+        let first = t.lines().nth(4).unwrap().to_string();
+        let id = sc.item_at(4).unwrap().to_string();
         assert!(first.contains(doc.find(&id).unwrap().s("text")), "{id}: {first}");
         // a click on a head line brings its block to the top of the view
         sc.goto("Q1");
         frame_text(&mut sc, &doc, 2.0);
-        assert_eq!(sc.item_at(6), Some("Q1"));
+        assert_eq!(sc.item_at(4), Some("Q1"));
         assert_eq!(sc.focus.as_deref(), Some("Q1"));
+    }
+
+    /// An open question and a diff are worked through, so each stands a row apart from its
+    /// neighbours; the rows around them stay a list, and answered, a question is a row of it.
+    #[test]
+    fn what_he_works_through_stands_a_row_apart() {
+        let doc: Doc =
+            serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": [{"type": "section", "id": "s", "title": "Needs you", "children": [
+            {"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"]},
+            {"type": "claim", "id": "A1", "text": "one caller"},
+            {"type": "claim", "id": "A2", "text": "no migration"},
+            {"type": "diff", "id": "d1", "path": "a.rs", "text": "@@ -1 +1 @@\n-a\n+b"}]}]}))
+            .unwrap();
+        let cfg = Config::default();
+        let blank_above = |state: &State| -> Vec<bool> {
+            let view = View::default();
+            let inp = Input {
+                doc: &doc,
+                state,
+                view: &view,
+                delivered: 9,
+                unread: 0,
+                now: 0.0,
+                wall: 0.0,
+                cfg: &cfg,
+                kitty: false,
+                cell: (10, 20),
+                focused_pane: false,
+                mouse: true,
+                project: "p",
+                w: 46,
+                h: 40,
+                activity: &[],
+            };
+            let t = Scene::new(&cfg).frame(&inp).grid.to_text();
+            let rows: Vec<&str> = t.lines().collect();
+            ["Q1", "A1", "A2", "a.rs"].iter().map(|n| rows[rows.iter().position(|r| r.contains(n)).unwrap() - 1].trim().is_empty()).collect()
+        };
+        assert_eq!(blank_above(&State::default()), [false, true, false, true]);
+        let picked: State =
+            serde_json::from_value(json!({"decisions": {"Q1": {"kind": "pick", "value": "cli", "by": "sulin", "at": "", "seq": 1}}})).unwrap();
+        assert_eq!(blank_above(&picked), [false, false, false, true], "decided, it is a row of the list");
     }
 
     /// A watched table (a status table: it has a `state` column) stays a table at 46 cells, one
@@ -5890,8 +5984,8 @@ mod tests {
     /// under it: the first by default, another once the view names it. The switch swaps the
     /// content in one frame; the sections' own headers never draw; a change in a section out of
     /// view counts on its tab.
-    /// A document's `purpose` is the head's first line, shown even when nothing scrolls; the
-    /// running and needs lines still wait for an overflow. It replaces the derived goal line.
+    /// A document's `purpose` is the head, shown even when nothing scrolls. It replaces the
+    /// derived goal line.
     #[test]
     fn the_purpose_line_always_shows_and_replaces_the_goal_line() {
         let cfg = Config::default();
@@ -5904,18 +5998,17 @@ mod tests {
         let t = frame_text(&mut sc, &doc, 0.0);
         let rows: Vec<&str> = t.lines().collect();
         assert!(rows[2].contains("Ship the head so the work reads at a glance"), "{t}");
-        assert!(rows[3].contains("─────") && !t.contains("need you"), "nothing scrolls: the purpose alone: {t}");
+        assert!(rows[3].contains("─────"), "{t}");
         assert_eq!(sc.head_h, 2);
-        assert_eq!(sc.hit_at(10, 2), None, "the document's own line goes to no block");
-        // overflowing: the purpose first, then running and needs; the goal section's text is not
-        // said twice
+        assert_eq!(sc.hit_at(10, 2), Some("mg:headfold"), "the document's own line goes to no block: it folds");
+        // overflowing: the same; the goal section's text is not said twice
         let mut doc = head_doc(30);
         doc.purpose = "Ship the head".into();
         let mut sc = Scene::new(&cfg);
         let t = frame_text(&mut sc, &doc, 0.0);
         let rows: Vec<&str> = t.lines().collect();
-        assert!(rows[2].contains("Ship the head") && rows[3].contains("wire the head") && rows[4].contains("2 need you"), "{t}");
-        assert_eq!(sc.head_h, 4);
+        assert!(rows[2].contains("Ship the head") && rows[3].contains("─────") && !rows[4].contains("See where"), "{t}");
+        assert_eq!(sc.head_h, 2);
         // a document without one still derives the line from its goal section
         let t = frame_text(&mut Scene::new(&cfg), &head_doc(30), 0.0);
         assert!(t.lines().nth(2).unwrap().contains("See where the work stands at a glance"), "{t}");
@@ -5969,7 +6062,7 @@ mod tests {
             let x = rows[y].iter().position(|c| *c == 'W').unwrap();
             assert_eq!(x, 2, "flush with the title's rule: {text}");
             assert!(rows[y][..x].iter().all(|c| *c == ' '), "no pin: {text}");
-            assert_eq!(at(x, y as u16).fg, Some(p.grey1));
+            assert_eq!(at(x, y as u16).fg, Some(p.fg));
         }
     }
 
@@ -6135,20 +6228,33 @@ mod tests {
         assert_eq!(sc.hit_at(2, 0), Some("mg:tab/prev"));
     }
 
-    /// The status bar names the project as `--project` takes it, never as a made-up path.
     /// A copy is green, one that went nowhere red, and the words say which.
     #[test]
-    fn the_status_bar_s_copy_note_says_what_became_of_it() {
+    fn the_foot_s_copy_note_says_what_became_of_it() {
         let p = &EVERFOREST;
-        let (green, red) = (p.green.mix(LIPGLOSS_STATUS.bar_bg, 0.45), p.red.mix(LIPGLOSS_STATUS.bar_bg, 0.45));
-        assert_eq!(copied_nugget("osc52", p), ("copied".to_string(), green));
-        assert_eq!(copied_nugget("wl-copy", p), ("copied".to_string(), green));
-        assert_eq!(copied_nugget("none", p), ("not copied".to_string(), red));
-        assert_eq!(copied_nugget("too long", p), ("too long to copy".to_string(), red));
+        assert_eq!(copied_note("osc52", p), ("copied".to_string(), p.green));
+        assert_eq!(copied_note("wl-copy", p), ("copied".to_string(), p.green));
+        assert_eq!(copied_note("none", p), ("not copied".to_string(), p.red));
+        assert_eq!(copied_note("too long", p), ("too long to copy".to_string(), p.red));
     }
 
+    /// What gives way as the foot narrows: its words to their floor, then the notes, whole, from
+    /// the first; the last note (what waits on him, or a copy just made) goes last.
     #[test]
-    fn the_status_bar_names_the_project_not_a_path() {
+    fn the_foot_s_notes_give_way_whole_and_from_the_first() {
+        let notes = [7, 10]; // "1 stale", "2 need you"
+        assert_eq!(foot_notes(&notes, 30, 60), (0, 21), "room for both");
+        assert_eq!(foot_notes(&notes, 30, 28), (0, 21), "the words are at their floor");
+        assert_eq!(foot_notes(&notes, 30, 27), (1, 12), "the first goes");
+        assert_eq!(foot_notes(&notes, 30, 19), (1, 12));
+        assert_eq!(foot_notes(&notes, 30, 18), (2, 0), "then the last: the words have the row");
+        assert_eq!(foot_notes(&notes, 3, 15), (1, 12), "short words need no more than themselves");
+        assert_eq!(foot_notes(&[], 30, 4), (0, 0));
+    }
+
+    /// The foot names the project as `--project` takes it, never as a made-up path.
+    #[test]
+    fn the_foot_names_the_project_not_a_path() {
         assert_eq!(project_label("jobs"), "jobs");
         assert_eq!(project_label("home-me-project"), "home-me-project");
         let long = project_label("home-someone-work-clients-acme-dashboards");
@@ -6386,7 +6492,7 @@ mod tests {
         assert_eq!((rule, sc.view_top + sc.view_h), (19, 19), "{t}");
         assert!(l[20].contains("Fix the scheduler") && l[21].contains("row · r1"), "{t}");
         assert!(l[23].contains("Fails one run in five on main."), "{t}");
-        assert!(l[28].contains("j/k move") && l[29].contains("MARGIN"), "{t}");
+        assert!(l[28].contains("? more") && !l[29].contains("? more"), "{t}");
         // the list above it is whole and full width
         assert!(l[3].contains("Fix the scheduler") && l[3].contains("mg:open/r1") || l[3].contains("Fix the scheduler"), "{t}");
         assert_eq!(sc.row_at(10, 3), Some("r1"));
@@ -6402,7 +6508,7 @@ mod tests {
     }
 
     /// The artifact's reminders sit above the key hints, wrap rather than cut, take the list's
-    /// last rows (never a row of their own from the status bar), and go in glance mode and in a
+    /// last rows (never a row of their own from the foot), and go in glance mode and in a
     /// short pane. Without reminders the frame is what it was.
     #[test]
     fn hints_row_sits_above_the_key_hints() {
@@ -6437,7 +6543,7 @@ mod tests {
         let (t, bottom) = frame(&doc, 60, 20);
         let l: Vec<&str> = t.lines().collect();
         assert_eq!(l[17].trim(), "r re-request review • merge queue freezes Fri 3pm", "{t}");
-        assert!(l[18].contains("j/k move") && l[19].contains("MARGIN"), "{t}");
+        assert!(l[18].contains("? more") && !l[19].contains("? more"), "{t}");
         assert_eq!(bottom, bottom0 - 1, "the list gives up one row");
         assert!(l[16].trim().is_empty(), "a blank row between the list and the reminders: {t}");
         assert!(plain.lines().nth(17).unwrap().trim().is_empty(), "{plain}");
@@ -6451,7 +6557,7 @@ mod tests {
         assert_eq!(l[21], "    release branch is cut on Thursday", "{t}");
         assert!(!t.contains('…') || !l[18..22].iter().any(|r| r.contains('…')), "{t}");
         // glance mode and a short pane drop them
-        assert!(!frame(&doc, 30, 24).0.contains("re-request"));
+        assert!(!frame(&doc, 27, 24).0.contains("re-request"));
         assert!(!frame(&doc, 60, 13).0.contains("re-request"));
     }
 
@@ -6498,22 +6604,22 @@ mod tests {
             let f = sc.frame(&inp);
             (f.grid.to_text(), sc.view_top + sc.view_h, sc.hits.iter().filter(|h| h.3.starts_with("mg:act/")).count())
         };
-        // the rows between the list and the status bar, as text
+        // the rows between the list and the foot, as text
         let help = |t: &str, bottom: u16| {
             t.lines()
                 .skip(bottom as usize)
-                .take_while(|l| !l.contains("MARGIN"))
+                .take_while(|l| !l.starts_with("  a p"))
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         };
         let (t, bottom, buttons) = frame(100, false);
-        assert_eq!(help(&t, bottom), ["enter open the review", "A approve • R rerun CI • j/k move • d detail • ? more"], "{t}");
+        assert_eq!(help(&t, bottom), ["enter open the review", "A approve • R rerun CI • d detail • ? more"], "{t}");
         assert_eq!(buttons, 2, "the actions are still buttons");
         // 44 columns: the pairs wrap whole, and the list ends a row higher for it
         let (t, bottom44, _) = frame(44, false);
-        assert_eq!(help(&t, bottom44), ["enter open the review", "A approve • R rerun CI • j/k move", "d detail • ? more"], "{t}");
+        assert_eq!(help(&t, bottom44), ["enter open the review", "A approve • R rerun CI • d detail", "? more"], "{t}");
         // every key of the open help, each pair whole, at a width that cannot hold them on a row
         let (t, bottom, _) = frame(100, true);
         let rows = help(&t, bottom);
@@ -6578,8 +6684,8 @@ mod tests {
         assert_eq!(hint_flow(&many, 40).len(), 9);
     }
 
-    /// The head's lines are authored text: they wrap rather than cut, at any width. The elapsed
-    /// time stays on the running line's first row, and the list starts under the wrapped head.
+    /// The head is authored text: it wraps rather than cuts, at any width, and the list starts
+    /// under it.
     #[test]
     fn the_head_wraps_long_lines() {
         let cfg = Config::default();
@@ -6617,27 +6723,20 @@ mod tests {
         let flat = head.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(!flat.contains('…'), "{t}");
         assert!(flat.contains(goal), "the whole goal: {t}");
-        // the running step's first row ends in the count; its text continues on the next row
-        let first = head.iter().position(|l| l.contains("Wire the wrapped head")).unwrap();
-        assert!(head[first].trim_end().ends_with("+1"), "{t}");
-        let step_text = format!("{} {}", head[first].replace("+1", "").trim(), head[first + 1].trim());
-        assert!(step_text.split_whitespace().collect::<Vec<_>>().join(" ").ends_with(step), "{t}");
         assert!(head.last().unwrap().contains("─────"), "{t}");
-        // goal 2 rows, step 2, needs 1, the rule: the list starts under them, and maps rows right
-        assert_eq!((sc.head_h, sc.view_top), (6, 8), "{t}");
-        assert_eq!(sc.item_at(7), None);
-        assert_eq!(sc.item_at(8), Some("goal"));
-        // the needs line's id is still its own target
-        let ny = 2 + head.iter().position(|l| l.contains("need")).unwrap() as u16;
-        let nx = head[(ny - 2) as usize].chars().position(|c| c == 'Q').unwrap() as u16;
-        assert_eq!(sc.hit_at(nx, ny), Some("mg:head/Q1"));
+        // goal 2 rows and the rule: the list starts under them, and maps rows right
+        assert_eq!((sc.head_h, sc.view_top), (3, 5), "{t}");
+        assert_eq!(sc.item_at(4), None);
+        assert_eq!(sc.item_at(5), Some("goal"));
+        // the foot is one row, whatever the step's length
+        assert!(t.lines().last().unwrap().contains("Wire the wrapped head") && t.lines().last().unwrap().contains("1 needs you"), "{t}");
     }
 
     /// The head folds (`zh`, a click on its rule): open, a long line wraps to three rows at most;
     /// folded, each line is one row, cut. The list follows the head's height, its lines still
     /// jump to their rows, and the fold is the view's, so it comes back with the view file.
     #[test]
-    fn the_folded_head_is_two_rows_and_still_says_what_needs_you() {
+    fn the_folded_head_is_two_rows() {
         let cfg = Config::default();
         let goal = "The purpose of this whole dashboard, said at such length that at sixty columns it needs more than three rows to say: where every review stands, who is waiting on whom, what broke overnight, and which of them is yours to move today";
         let mut blocks = vec![json!({"type": "section", "id": "goal", "title": "Goal", "children": [
@@ -6677,51 +6776,21 @@ mod tests {
             l[2].contains("The purpose of this whole dashboard") && l[4].trim_end().ends_with('…') && !l[2].contains('…') && !l[3].contains('…'),
             "{t}"
         );
-        assert!(l[5].contains("wire the head") && l[6].contains("1 needs you: Q1"), "{t}");
-        assert!(l[7].contains(icon::DOWN) && l[7].contains("─────"), "{t}");
-        assert_eq!((sc.head_h, sc.view_top), (6, 8));
+        assert!(l[5].contains("─────") && !l[5].contains(icon::DOWN), "{t}");
+        assert_eq!((sc.head_h, sc.view_top), (4, 6));
         assert_eq!(sc.hit_at(10, 4), Some("mg:head/g"), "every row of a wrapped line is its button");
-        assert_eq!(sc.hit_at(10, 5), Some("mg:head/t1"));
-        assert_eq!(sc.hit_at(30, 7), Some("mg:headfold"));
-        assert_eq!(sc.item_at(8), Some("goal"));
-        // folded: two rows, the first line cut and the rule; the other lines are hidden, and
-        // the rule's right end still says that something waits on him
+        assert_eq!(sc.hit_at(30, 5), Some("mg:headfold"));
+        assert_eq!(sc.item_at(6), Some("goal"));
+        // folded: two rows, the line cut and the rule
         view.head_folded = true;
         let t = frame(&mut sc, &view);
         let l: Vec<&str> = t.lines().collect();
         assert!(l[2].contains("The purpose of this whole dashboard") && l[2].trim_end().ends_with('…'), "{t}");
-        assert!(l[3].contains(icon::CHEVRON_UP) && l[3].contains("─────") && l[3].contains(" 1 needs you "), "{t}");
-        assert!(!t.contains("1 needs you: Q1") && !l[4].contains("wire the head"), "{t}");
+        assert!(l[3].contains("─────") && l.last().unwrap().contains("1 needs you"), "{t}");
         assert_eq!((sc.head_h, sc.view_top), (2, 4));
         assert_eq!(sc.hit_at(10, 2), Some("mg:head/g"));
         assert_eq!(sc.hit_at(30, 3), Some("mg:headfold"));
         assert_eq!(sc.item_at(4), Some("goal"));
-        // with no purpose the running step is the line; with neither, the needs line itself,
-        // and then the rule has nothing more to say
-        let only: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": std::iter::once(json!({"type": "question", "id": "Q1", "text": "cli or mcp?", "options": ["cli", "mcp"]}))
-            .chain((0..40).map(|i| json!({"type": "text", "id": format!("r{i}"), "text": format!("filler row {i}")}))).collect::<Vec<_>>()})).unwrap();
-        let inp = Input {
-            doc: &only,
-            state: &state,
-            view: &view,
-            delivered: 0,
-            unread: 0,
-            now: 0.0,
-            wall: 0.0,
-            cfg: &cfg,
-            kitty: false,
-            cell: (10, 20),
-            focused_pane: false,
-            mouse: false,
-            project: "p",
-            w: 60,
-            h: 30,
-            activity: &[],
-        };
-        let mut sc2 = Scene::new(&cfg);
-        let t = sc2.frame(&inp).grid.to_text();
-        let l: Vec<&str> = t.lines().collect();
-        assert!(l[2].contains("1 needs you: Q1") && !l[3].contains("needs you") && sc2.head_h == 2, "{t}");
         // the fold is in the view file's JSON, and only when set
         let json = serde_json::to_string(&view).unwrap();
         let back: View = serde_json::from_str(&json).unwrap();
@@ -6831,30 +6900,30 @@ mod tests {
         assert_eq!(sc.change_step(true).as_deref(), Some("r9"));
     }
 
-    /// Narrower than 40 columns the pane is a strip: the title bar and the head, wrapped to the
-    /// width, with no rows, key hints or status bar.
+    /// Narrower than 28 columns the pane is a strip: the title bar and the head, wrapped to the
+    /// width, with no rows, key hints or foot.
     #[test]
     fn glance_mode_is_the_title_and_the_wrapped_head() {
         let cfg = Config::default();
         let doc = head_doc(0);
         let mut sc = Scene::new(&cfg);
-        let t = frame_text_w(&mut sc, &doc, 0.0, 30);
+        let t = frame_text_w(&mut sc, &doc, 0.0, 27);
         let l: Vec<&str> = t.lines().collect();
         assert!(l[0].contains("plan"), "{t}");
         assert!(l[2].contains("See where the work") && l[3].contains("at a glance"), "{t}");
         assert!(l[4].contains("wire the head") && l[4].contains("+1"), "{t}");
         assert!(l[5].contains("2 need you: Q1, t3"), "{t}");
-        assert!(!t.contains("MARGIN") && !t.contains("j/k") && !t.contains("cli or mcp?") && !t.contains("Goal"), "{t}");
+        assert!(!t.contains("? more") && !t.contains("cli or mcp?") && !t.contains("Goal"), "{t}");
         assert_eq!(sc.hit_at(8, 3), Some("mg:head/g"));
         assert_eq!(sc.item_at(6), None);
-        // at 40 the rows are back
-        let t = frame_text_w(&mut Scene::new(&cfg), &doc, 0.0, 40);
-        assert!(t.contains("MARGIN") && t.contains("mg:todo/t1"), "{t}");
+        // at 28 the rows are back, and the foot keeps what waits on him
+        let t = frame_text_w(&mut Scene::new(&cfg), &doc, 0.0, 28);
+        assert!(t.contains("? more") && t.contains("cli or mcp?") && t.lines().last().unwrap().contains("2 need you"), "{t}");
     }
 
     /// Glance mode never shows a stale step as live work: the head's running line skips a stale
     /// `doing` step (and does not count it in its `+N`), and the strip gains a grey `◷ N stale`
-    /// line, since glance mode has no status bar to say it. With only a stale step doing, there
+    /// line, since glance mode has no foot to say it. With only a stale step doing, there
     /// is no running line at all. (Review 2026-12-18, finding 5: at 20 columns a step stale by
     /// an hour drew in colour with its spinner, and nothing said it was old.)
     #[test]
@@ -6871,11 +6940,11 @@ mod tests {
                 {"type": "section", "id": "goal", "title": "Goal", "children": kids}]}))
             .unwrap()
         };
-        let t = stale_frame(&mut Scene::new(&Config::default()), &board(true), &View::default(), 0.0, ten_07(), 30, false, "off").grid.to_text();
+        let t = stale_frame(&mut Scene::new(&Config::default()), &board(true), &View::default(), 0.0, ten_07(), 26, false, "off").grid.to_text();
         assert!(t.contains("tag the build") && !t.contains("agent that died") && !t.contains("+1"), "the fresh step is the one running:\n{t}");
         let (_, l) = row_of(&t, "1 stale");
         assert!(l.contains('◷'), "{t}");
-        let f = stale_frame(&mut Scene::new(&Config::default()), &board(false), &View::default(), 0.0, ten_07(), 30, false, "off");
+        let f = stale_frame(&mut Scene::new(&Config::default()), &board(false), &View::default(), 0.0, ten_07(), 26, false, "off");
         let t = f.grid.to_text();
         assert!(!t.contains("agent that died"), "a stale step is not live work:\n{t}");
         let (y, l) = row_of(&t, "1 stale");
@@ -7073,13 +7142,13 @@ mod tests {
         assert!(!t.contains("web1 deploying"), "{t}");
     }
 
-    /// A block that expires with no section around it leaves a trace: the status bar says `+N
+    /// A block that expires with no section around it leaves a trace: the foot says `+N
     /// expired` (the board's top-level blocks, and the cells of a top-level `columns` block, which
     /// have no header to count them), absent while none has. A block that expired inside a
     /// section is its header's to count, not the bar's. (Review 2026-12-18, finding 12: a
     /// board whose only section expired drew an empty list and nothing else.)
     #[test]
-    fn a_top_level_block_that_expires_is_counted_in_the_status_bar() {
+    fn a_top_level_block_that_expires_is_counted_in_the_foot() {
         let doc: Doc = serde_json::from_value(json!({"id": "a", "rev": 1, "updated": "1970-01-01T00:00:00Z", "blocks": [
             {"type": "section", "id": "ag", "title": "agent a", "expires": "1970-01-01T02:00:00Z", "children": [
                 {"type": "row", "id": "a1", "text": "step 9 of 9"}]},
@@ -7187,8 +7256,8 @@ mod tests {
 
     /// A muted card is muted to its border: every row of a muted bordered section (its top
     /// border with the title, its sides beside each row, its bottom border) and of a muted
-    /// question card is its unmuted twin's row through the mute pass, once, and its border
-    /// cells differ from the twin's. Folded too: the header row and the bottom border.
+    /// question card (its bar is its border) is its unmuted twin's row through the mute pass,
+    /// once, and its border cells differ from the twin's. Folded too: the one rule.
     #[test]
     fn a_muted_card_mutes_its_border_once() {
         let card = |id: &str, muted: bool| {
@@ -7213,16 +7282,17 @@ mod tests {
             let f = stale_frame(&mut sc, &doc, &view, 0.0, ten_07(), 60, false, "off");
             let t = f.grid.to_text();
             let lines: Vec<&str> = t.lines().collect();
-            let tops: Vec<usize> = (0..lines.len()).filter(|y| lines[*y].contains('╭')).collect();
-            let bots: Vec<usize> = (0..lines.len()).filter(|y| lines[*y].contains('╰')).collect();
-            assert_eq!((tops.len(), bots.len()), (2, 2), "{what}: two cards in\n{t}");
+            // each twin's first row holds its title; a card's edge is its border (a folded
+            // one's rule), a question's is its bar
+            let tops: Vec<usize> = (0..lines.len()).filter(|y| lines[*y].contains("Incident") || lines[*y].contains("Ship today?")).collect();
+            assert_eq!(tops.len(), 2, "{what}: two cards in\n{t}");
             let off = tops[1] - tops[0];
-            for y in tops[0]..=bots[0] {
+            for y in (tops[0]..tops[1]).filter(|y| !lines[*y].trim().is_empty()) {
                 let my = (y + off) as u16;
                 // (a question shows its id, `qa` beside `qb`: the same width)
                 assert_eq!(lines[y].replace("qa", "qb"), lines[my as usize], "{what}: the twins' rows match\n{t}");
                 assert_eq!(styles(&f.grid, my as usize), muted_row(&f.grid, y as u16, 0), "{what}: row {y} muted once\n{t}");
-                let edge = lines[y].chars().position(|c| "╭│╰".contains(c)).unwrap_or_else(|| panic!("{what}: no border on row {y}\n{t}"));
+                let edge = lines[y].chars().position(|c| "╭│╰─▌".contains(c)).unwrap_or_else(|| panic!("{what}: no border on row {y}\n{t}"));
                 let x = width(&lines[y].chars().take(edge).collect::<String>()) as u16;
                 let (n, m) = (f.grid.get(x, y as u16).unwrap().style.fg, f.grid.get(x, my).unwrap().style.fg);
                 assert_ne!(n, m, "{what}: the border on row {y} is quieter\n{t}");
@@ -7741,9 +7811,9 @@ mod tests {
         assert!(ts.lines().last().unwrap().contains("◷ 1 stale"), "{ts}");
     }
 
-    /// The status bar counts the stale blocks that are not containers: `◷ N stale`, absent at 0.
+    /// The foot counts the stale blocks that are not containers: `◷ N stale`, absent at 0.
     #[test]
-    fn the_status_bar_counts_stale_blocks() {
+    fn the_foot_counts_stale_blocks() {
         let doc = stale_board();
         let mut sc = Scene::new(&Config::default());
         let t = stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), 80, false, "off").grid.to_text();
@@ -9005,7 +9075,7 @@ mod tests {
 
     /// Two cards as the cells of a `columns` block: each a closed box in its own column, its
     /// four sides drawn, the shorter one closing under its last row while the taller runs on;
-    /// and each folds to its two rows in its column while the other holds still.
+    /// and each folds to its one rule in its column while the other holds still.
     #[test]
     fn two_cards_side_by_side_each_close_on_four_sides() {
         let doc = cols_doc(json!({"id": "k", "rev": 1, "title": "k", "blocks": [
@@ -9040,14 +9110,21 @@ mod tests {
         assert!(bb < ab, "the shorter card closes under its own last row");
         assert_eq!(sc.item_pos["T"].0, sc.item_pos["~end-A"].0 + 1, "the next block under the taller");
         assert_eq!(sc.item_pos["A"].0, sc.item_pos["lead"].0 + 1 + 1, "an open box stands a row apart from the row above it");
-        // folded, A is its two borders in its column; B holds still
+        // folded, A is one rule in its column; B holds still
         let mut view = View::default();
         view.folds.insert("A".into(), true);
         let b = (sc.item_pos["B"], sc.item_pos["b1"]);
         let mut sc = Scene::new(&Config::default());
         let f = cols_frame(&mut sc, &doc, &view, 0.0, 80, 40);
-        let (at, ab) = check(&sc, &f.grid, "A", 1, 1 + 38);
-        assert_eq!(ab, at + 1, "folded: two rows\n{}", f.grid.to_text());
+        let ay = screen_y(&sc, "A") + sc.item_pos["A"].1 - 1;
+        let rule: String = (1..1 + 38).map(|x| sym_at(&f.grid, x, ay)).collect::<String>().trim().to_string();
+        assert!(
+            rule.starts_with("──") && rule.ends_with("──") && rule.contains("Running"),
+            "folded: one rule in its column: {rule:?}\n{}",
+            f.grid.to_text()
+        );
+        assert_eq!(sc.item_pos["~end-A"].1, 0, "and no bottom border\n{}", f.grid.to_text());
+        assert!((1..1 + 38).all(|x| sym_at(&f.grid, x, ay + 1) == " "), "nothing under it\n{}", f.grid.to_text());
         assert_eq!((sc.item_pos["B"], sc.item_pos["b1"]), b, "B held still");
         check(&sc, &f.grid, "B", 1 + 40, 79);
     }

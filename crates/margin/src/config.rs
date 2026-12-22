@@ -51,7 +51,7 @@ pub struct Config {
     pub ring: String,
     /// Seconds per lap of the flowing ring.
     pub ring_period: f32,
-    /// Breaths a card that needs sulin pulses when it appears or regains attention (0 = no pulse).
+    /// Breaths the bar of a card that needs sulin takes when it appears or regains attention (0 = no pulse).
     pub pulse_breaths: f32,
     pub pulse_period: f32,
     /// Start with mouse reporting on: the wheel scrolls, a click on a section header folds it and

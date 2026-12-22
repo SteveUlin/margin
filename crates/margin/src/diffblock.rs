@@ -533,6 +533,9 @@ fn lines(cx: &Ctx, b: &Block, rs: &[Row], rest: Rgb, maxw: usize) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     // the lines of the current run that went and that came, until something else ends the run
     let (mut went, mut came): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
+    // a number names a line of the file as it is now, so one that went has none: two countings
+    // in one column read as 130, 129, 131. A file that went whole has only the old ones
+    let gone_whole = rs.iter().all(|r| r.r.is_none());
     for (i, r) in rs.iter().enumerate() {
         let touched = r.lc.is_some() || r.rc.is_some();
         let both = r.lt.as_ref().zip(r.rt.as_ref());
@@ -571,7 +574,7 @@ fn lines(cx: &Ctx, b: &Block, rs: &[Row], rest: Rgb, maxw: usize) -> Vec<Line> {
             // with no other side is new or gone whole: its own tint says all of it
             let against = |spans: &Option<Vec<Span>>| if both.is_some() { spans.clone().unwrap_or_default() } else { vec![] };
             if r.lt.is_some() {
-                went.push(line('-', r.l, p.bg_red, whole(&r.lt, &lcol[i], &against(&r.lc), p.bg_red, p.hl_red)));
+                went.push(line('-', r.l.filter(|_| gone_whole), p.bg_red, whole(&r.lt, &lcol[i], &against(&r.lc), p.bg_red, p.hl_red)));
             }
             if r.rt.is_some() {
                 came.push(line('+', r.r, p.bg_green, whole(&r.rt, &rcol[i], &against(&r.rc), p.bg_green, p.hl_green)));
@@ -680,7 +683,7 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     pen.put(x + 1, 0, &dels, Style::fg(p.red));
     let mut y = 1;
     for l in &why {
-        rich(&mut pen, cx, ind + TX, y, l, p.fg, false, true);
+        rich(&mut pen, cx, ind + TX, y, l, p.fg, true);
         y += 1;
     }
     y = put_lines(&mut pen, &ls, (x0, y, cw), numw, p);
@@ -934,13 +937,13 @@ mod tests {
             lines,
             [
                 "  4   fn f() {",
-                "  5 -   old(a)",
+                "    -   old(a)",
                 "  5 + let a = 1;",
                 "  6 + new(b)",
                 "  7   }",
                 "  8 + // added alone",
                 "  9   end",
-                "  8 - gone",
+                "    - gone",
                 " 10 + x"
             ],
             "no blank line at an end\n{t}"

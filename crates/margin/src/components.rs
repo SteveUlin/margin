@@ -56,11 +56,9 @@ icons! {
     IMAGE = "\u{f03e}" => "▣",
     LINK = "\u{f0c1}" => "↗",
     SEND = "\u{f1d8}" => "➤",
-    LEAF = "\u{f06c}" => "❧",
     PLAN = "\u{f0ae}" => "≡",
     DIFF = "\u{f440}" => "±",
     RADIO_ON = "\u{f192}" => "◉",
-    RADIO_OFF = "\u{f10c}" => "○",
     WARN = "\u{f071}" => "⚠",
     BELL = "\u{f0f3}" => "!",
     LOCK = "\u{f023}" => "⊠",
@@ -77,8 +75,6 @@ icons! {
     WAITS = "\u{f28b}" => "‖",
     /// The next step, in the circle family the other step statuses are drawn in.
     NEXT = "\u{f0a9}" => "→",
-    /// The up chevron of DOWN and RIGHT's family: a folded head.
-    CHEVRON_UP = "\u{f077}" => "▲",
 }
 
 /// The shapes outside the icon set that are Nerd Font glyphs too: a pill's round caps (the tab
@@ -299,7 +295,7 @@ pub struct Drawn {
     pub picture: Option<vellum::image::Picture>,
     /// The block keeps moving on its own (spinner, timer): ask for frames at this period.
     pub tick: Option<f64>,
-    /// A card ring that pulses: ask for frames while it breathes.
+    /// A question card's bar while it pulses (a `Ring` holds the breath): ask for frames while it breathes.
     pub ring: Option<Ring>,
     /// Clickable buttons: (x, y, width, token) relative to the block grid; a click inside one
     /// applies the token.
@@ -666,7 +662,7 @@ fn note_line(cx: &Ctx, text: &str, w: u16, ind: u16) -> Drawn {
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
     for (i, l) in lines.iter().take(6).enumerate() {
-        pen.put(ind, i as u16, l, Style::fg(p.grey1).italic());
+        pen.put(ind, i as u16, l, Style::fg(p.grey1));
     }
     Drawn { grid: Some(g), ..Default::default() }
 }
@@ -1147,23 +1143,28 @@ pub fn unmarked(s: &str) -> String {
 /// has a color that means something (a tone, a warning, a finished step's dim): there bold stays
 /// in the line's own color, so the one emphasis color never overrides a meaning. Written through
 /// the pen, on its ground.
-// eight arguments: the line's place and its three looks (base color, italic, emphasis) vary
+// No caller can ask for a whole line in italic (the argument went 2026-12-21): a sentence or
+// anything an author wrote as prose is drawn upright, because sulin's terminal font draws
+// italic as a script, and a paragraph of it (a question's why, a `note` aside, a reply) was
+// the least legible text on the board. Italic is left for a word or two: a span the author
+// marked `*so*`, and the short refs after a step (`A1`).
+// seven arguments: the line's place and its two looks (base color, emphasis) vary
 // independently across its callers, and a struct for them would be built once per call
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool) -> u16 {
-    rich_linked(pen, cx, x, y, line, base, italic, emph, 0)
+pub(crate) fn rich(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, emph: bool) -> u16 {
+    rich_linked(pen, cx, x, y, line, base, emph, 0)
 }
 
 /// `rich`, with the line's link spans carrying the hyperlink `href` (a `Grid::link` number; 0:
 /// none), so a terminal that knows OSC 8 opens the block's one URL from its label.
-// nine arguments: `rich`'s eight and the link it carries
+// eight arguments: `rich`'s seven and the link it carries
 #[allow(clippy::too_many_arguments)]
-fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, italic: bool, emph: bool, href: u16) -> u16 {
+fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)], base: Rgb, emph: bool, href: u16) -> u16 {
     let p = cx.p;
     let e = emph.then(|| theme::current().emphasis);
     let mut x = x;
     for (s, sp) in line {
-        let mut st = span_style(p, *sp, base, italic, e);
+        let mut st = span_style(p, *sp, base, e);
         if *sp == Span::Link {
             st.link = href;
         }
@@ -1174,16 +1175,16 @@ fn rich_linked(pen: &mut Pen, cx: &Ctx, x: u16, y: u16, line: &[(String, Span)],
 
 /// A span's style, without a ground. Bold is `emph` when given, else the base color. A link is
 /// underlined as a `link` row's label is.
-pub(crate) fn span_style(p: &Palette, sp: Span, base: Rgb, italic: bool, emph: Option<Rgb>) -> Style {
+pub(crate) fn span_style(p: &Palette, sp: Span, base: Rgb, emph: Option<Rgb>) -> Style {
     match sp {
-        Span::Plain => Style::fg(base).italic_if(italic),
+        Span::Plain => Style::fg(base),
         Span::Bold => Style::fg(emph.unwrap_or(base)).bold(),
         Span::Code => Style::fg(p.aqua),
         Span::Who(c) => Style::fg(c),
         Span::Italic => Style::fg(base).italic(),
         Span::BoldItalic => Style::fg(emph.unwrap_or(base)).bold().italic(),
-        Span::Strike => Style::fg(base).italic_if(italic).strike(),
-        Span::Link => Style::fg(base).italic_if(italic).underline(vellum::style::Underline::Single, Some(p.bg4)),
+        Span::Strike => Style::fg(base).strike(),
+        Span::Link => Style::fg(base).underline(vellum::style::Underline::Single, Some(p.bg4)),
     }
 }
 
@@ -1378,7 +1379,37 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         d.grid = Some(g2);
         d.buttons.extend(btns);
     }
+    if !first && d.lead == 0 && apart(cx, b) {
+        lower(&mut d, cx.p.bg0);
+    }
     d
+}
+
+/// Is this block a thing to work through rather than a row to read past: an open question, a
+/// diff? Each stands a row apart from its neighbours. Tight against each other, a question, a
+/// claim and a diff read as one wall (sulin's boards at 46 columns, 2026-12-21).
+fn stands_alone(cx: &Ctx, b: &Block) -> bool {
+    (b.kind == "question" && !question_resolved(cx, b)) || b.kind == "diff"
+}
+
+/// Does a blank row belong above `b`: it or the sibling above it stands alone. A section keeps
+/// its own row above its header, and a note's rows are `prose_gap`'s.
+fn apart(cx: &Ctx, b: &Block) -> bool {
+    let (par, prev) = family(cx, b);
+    let Some(prev) = prev.filter(|_| b.kind != "section" && !par.is_some_and(|p| p.kind == "columns" || p.flag("prose"))) else {
+        return false;
+    };
+    stands_alone(cx, b) || stands_alone(cx, prev)
+}
+
+/// A drawn block with a blank row above it.
+fn lower(d: &mut Drawn, ground: Rgb) {
+    let Some(g) = d.grid.as_ref() else { return };
+    d.grid = Some(reframe(g, g.h, 1, ground));
+    d.lead += 1;
+    for b in &mut d.buttons {
+        b.1 += 1;
+    }
 }
 
 /// The author's proposal to change one of the person's decisions, under the block it targets: what and why
@@ -1442,7 +1473,8 @@ fn note_ink(p: &Palette, b: &Block) -> Rgb {
     tone(p, b.s("note_tone"), p.grey1)
 }
 
-/// Does the section say how many blocks it holds? Yes, unless its author wrote `count: false`.
+/// Does the section say how many blocks it holds while it is folded and has no `summary`? Yes,
+/// unless its author wrote `count: false`. An open section never counts its own rows.
 fn counted(b: &Block) -> bool {
     b.f.get("count").and_then(|v| v.as_bool()) != Some(false)
 }
@@ -1490,7 +1522,9 @@ pub fn section_box(w: u16, depth: usize) -> (u16, u16) {
 /// The top border of a bordered section, one row: the fold mark, the title, and at the right
 /// end the note while open; folded, the summary, else the note, else how many items are
 /// inside. The sides beside its children and the bottom border are the scene's rows
-/// (scene.rs), since each child is a row of its own in the list.
+/// (scene.rs), since each child is a row of its own in the list. Folded, this row is the whole
+/// section: one rule with straight ends and nothing under it (until 2026-12-21 a bottom border
+/// closed it into an empty box two rows tall).
 fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn {
     let (p, g0) = (cx.p, cx.p.bg0);
     // a blank row above an open box that follows something drawn (the scene says so, `_gap`):
@@ -1538,6 +1572,12 @@ fn section_head(cx: &Ctx, b: &Block, w: u16, depth: usize, open: bool) -> Drawn 
     }
     let ring = section_ring(p, b, cx.focused == Some(b.id.as_str()));
     parts::section_row(&mut pen, x, top, bw, &section_look(p, b, depth, open, &right, &ring), 0, 2, cx.now, cx.m);
+    // folded, the rule runs straight out: a corner would turn down to a side that is not there
+    if !open && bw >= 2 {
+        for ex in [x, x + bw - 1] {
+            pen.put(ex, top, "─", Style::fg(ring.color(0.0, cx.now, cx.m)));
+        }
+    }
     // the border draws its words in one ink: the count takes the quieter one, where it was drawn
     if !gone.is_empty() {
         let row: Vec<String> = (0..w).map(|cx| g.get(cx, top).map(|c| c.sym.as_str(&mut [0; 4]).to_string()).unwrap_or_default()).collect();
@@ -1692,10 +1732,14 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let n = crate::doc::cells_of(&b.children).len();
             // a stale section is one row of old news: its age says it, not how much is inside
             let stale_sec = stale_section_note(b);
-            // the count is a quiet grey number, whole or nothing: one the row has no room for is
-            // left out. Not a chip: a chip beside every header read as a second title
+            // the count stands for what a folded section hides, when no `summary` says it: an
+            // open section's rows are under it, and a number the reader can see by looking is
+            // noise ("Now 3", sulin's board, 2026-12-21). A quiet grey number, whole or nothing:
+            // one the row has no room for is left out. Not a chip: a chip beside every header
+            // read as a second title
             let count = format!("{n}");
-            if n > 0 && counted(b) && !quiet && stale_sec.is_none() && x + 1 + width(&count) as u16 + 2 <= last {
+            let hidden = !open && b.opt("summary").is_none();
+            if n > 0 && hidden && counted(b) && !quiet && stale_sec.is_none() && x + 1 + width(&count) as u16 + 2 <= last {
                 x = pen.put(x + 1, y, &count, Style::fg(p.grey1));
             }
             // without mouse reporting, a double-clicked token is the only pointer route to a fold
@@ -1766,7 +1810,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 }
             }
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(&mut pen, cx, x, gap + i as u16, l, base, style == "note", b.s("tone").is_empty() && style != "warn", link);
+                rich_linked(&mut pen, cx, x, gap + i as u16, l, base, b.s("tone").is_empty() && style != "warn", link);
             }
             let buttons = draw_target(&mut pen, cx, b, x, gap, gap + lines.len() as u16, &url);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
@@ -1890,7 +1934,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let link = href(&mut pen, b);
             pen.put(x, gap, glyph, Style::fg(gc).bold());
             for (i, l) in lines.iter().enumerate() {
-                rich_linked(&mut pen, cx, tx, gap + i as u16, l, tc, false, b.s("tone").is_empty(), link);
+                rich_linked(&mut pen, cx, tx, gap + i as u16, l, tc, b.s("tone").is_empty(), link);
             }
             let buttons = draw_target(&mut pen, cx, b, tx, gap, gap + lines.len() as u16, &url);
             Drawn { grid: Some(g), buttons, lead: gap, ..Default::default() }
@@ -1994,19 +2038,16 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let tokv = |v: &str| short("todo", &b.id, Some(v));
             // done is the author's to set, never sulin's: a running step offers stop, and every
             // other open step cycles from its circle (todo_cycle)
-            let mut btns: Vec<(&str, String, Rgb)> = if cx.mouse && st == "doing" && !mine { vec![("stop", tokv("skipped"), p.red)] } else { vec![] };
-            // a pill is the label plus a space and a cap each side; one cell between pills. On a
-            // narrow pane the text keeps at least 16 cells: drop next, then skip
-            let pills = |v: &[(&str, String, Rgb)]| v.iter().map(|(l, _, _)| width(l) as u16 + 5).sum::<u16>().saturating_sub(1);
-            while btns.len() > 1 && w < ind + TX + 1 + pills(&btns) + 1 + 16 {
-                btns.remove(0);
-            }
-            let bw = pills(&btns);
+            // stop is a word, drawn as `DOUBT` is: his objection, there when he wants it. As a red
+            // pill it was the loudest thing on the row that says what is going well (2026-12-21)
+            // Under 40 cells it goes: the words of the step need its column, and `S` stops anywhere
+            let stop = cx.mouse && st == "doing" && !mine && w >= 40;
+            let bw = width(STOP) as u16;
             let t = short("todo", &b.id, None);
             let tw = width(&t) as u16;
             let show_tok = !cx.mouse && st != "done" && w > tw + 24;
             // the control's cells at the right edge, margin included
-            let ctl_w = if !btns.is_empty() {
+            let ctl_w = if stop {
                 bw + 1
             } else if show_tok {
                 tw + 1
@@ -2064,7 +2105,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     x
                 } else {
                     // a finished step stays dim throughout: its bold keeps the dim
-                    rich(&mut pen, cx, tx, y, runs, base, false, st != "done")
+                    rich(&mut pen, cx, tx, y, runs, base, st != "done")
                 };
             }
             // an icon last on the row draws over the blank after it (two cells), so what follows
@@ -2105,6 +2146,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                     }
                     break;
                 }
+                // (a ref is a word or two, `A1`: the one place italic stays, see `rich_linked`)
                 x = if struck { parts::tag(&mut pen, x + 1, ly, &t, p.red) } else { pen.put(x + 2, ly, &t, Style::fg(p.grey0).italic()) };
                 after_icon = false;
             }
@@ -2148,13 +2190,10 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             if let Some(v) = cycle_for(cx.state, b).filter(|_| cx.mouse) {
                 buttons.push((node_x, 0, 2, tokv(v)));
             }
-            if !btns.is_empty() {
-                let mut bx = w.saturating_sub(bw + 1);
-                for (label, token, c) in btns {
-                    let x0 = bx;
-                    bx = parts::tag(&mut pen, bx, 0, &format!(" {label} "), c) + 1;
-                    buttons.push((x0, 0, bx - 1 - x0, token));
-                }
+            if stop {
+                let x0 = w.saturating_sub(bw + 1);
+                pen.put(x0, 0, STOP, objection(p));
+                buttons.push((x0, 0, bw, tokv("skipped")));
             } else if show_tok {
                 parts::token(&mut pen, w.saturating_sub(tw + 1), 0, &t, p, f);
             }
@@ -2378,7 +2417,7 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     pen.put(ind + TX, y, id, Style::fg(p.green).bold());
     let mut x = tx;
     for (i, l) in lines.iter().enumerate() {
-        x = rich(&mut pen, cx, tx, i as u16, l, p.fg, false, true);
+        x = rich(&mut pen, cx, tx, i as u16, l, p.fg, true);
     }
     if let Some((a, mine)) = answer {
         let (ax, ay) = if ans_below { (tx, rows) } else { (x + 1, rows - 1) };
@@ -2400,7 +2439,6 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
 
 fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let p = cx.p;
-    let g0 = p.bg0;
     let opts = b.strs("options");
     let default = b.s("default").to_string();
     let dec = decision(cx, &b.id).filter(|d| d.kind == "pick");
@@ -2413,62 +2451,20 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         let g = decided_row(cx, 1, &b.id, b.s("text"), Some((&ans, by_you)), by_you, at, w);
         return Drawn { grid: Some(g), ..Default::default() };
     }
-    let ground = p.bg1;
-    let inner = w.saturating_sub(6) as usize;
-    let qlines = wrap(b.s("text"), inner.saturating_sub(width(&b.id) + 3));
-    let why = if b.s("why").is_empty() { vec![] } else { wrap(b.s("why"), inner.saturating_sub(2)) };
-    // the text area ends before `lim` (a pad column, then the ring): every row below wraps or
-    // truncates to it, since a status line that ran into the ring at 56-62 columns broke the card
-    let lim = w.saturating_sub(3);
-    let x0 = 3;
-    let avail = lim.saturating_sub(x0 + 2) as usize;
-    // greedy rows of items, each `width + gap` wide; an item wider than a row gets one to itself
-    let rows_of = |items: &[String], gap: usize| -> Vec<Vec<String>> {
-        let mut rows: Vec<Vec<String>> = vec![vec![]];
-        let mut rw = 0usize;
-        for t in items {
-            if rw + width(t) > avail && !rows.last().unwrap().is_empty() {
-                rows.push(vec![]);
-                rw = 0;
-            }
-            rows.last_mut().unwrap().push(t.clone());
-            rw += width(t) + gap;
-        }
-        rows
-    };
-    // radios (glyph, space, label) and tokens wrap onto as many rows as they need
-    // the answer the author suggests carries a robot after its label; it is a mark, not a selection
-    let suggest = b.s("suggest").to_string();
-    let radio_rows = rows_of(
-        &opts
-            .iter()
-            .map(|o| format!("{} {o}{}", icon::RADIO_ON, if *o == suggest { format!(" {}", icon::ROBOT) } else { String::new() }))
-            .collect::<Vec<_>>(),
-        3,
-    );
-    let toks: Vec<String> = opts.iter().map(|o| short("pick", &b.id, Some(o))).collect();
-    // with the mouse on, the answers themselves are the buttons and the tokens stay off the card
-    let tok_rows = if cx.mouse { vec![] } else { rows_of(&toks, 2) };
+    let head = card_head(b, w);
+    let (x, lim) = (CARD_X + 2, w.saturating_sub(1));
+    let avail = lim.saturating_sub(x) as usize;
     // "talk about this": sulin wants the question discussed in chat before he picks
     let talking = picked.is_none() && decision(cx, &b.id).map(|d| d.kind == "talk").unwrap_or(false);
-    // the status line while nothing is picked: a default only when one was asked for, else that
-    // the card waits
-    let (lead, lead_name) = if !default.is_empty() {
-        (format!("{} default ", icon::HOURGLASS), default.clone())
+    // the status line says what the answers do not: a default and when it is taken, your pick
+    // and that it was sent, a hold, a talk. An unanswered question with no default has none
+    let (lead, lead_name) = if default.is_empty() || picked.is_some() || talking {
+        (String::new(), String::new())
     } else {
-        (format!("{} waiting on your pick", icon::HOURGLASS), String::new())
+        (format!("{} default ", icon::HOURGLASS), default.clone())
     };
-    // the status line: the lead (your pick, or the default) and its tail (sent, or when the
-    // default applies) share a row when they fit, else the tail takes the next row
-    let pill_text = picked
-        .as_ref()
-        .map(|pk| format!(" {} you picked {pk} ", icon::USER))
-        .or_else(|| talking.then(|| format!(" {} you want to talk about this ", icon::USER)))
-        .map(|t| truncate(&t, avail.saturating_sub(2)).into_owned());
-    let lead_w = match &pill_text {
-        Some(t) => width(t) + 2,
-        None => width(&lead) + width(&lead_name),
-    };
+    // the default and when it applies share a row when they fit, else the second takes the next
+    let lead_w = width(&lead) + width(&lead_name);
     // when the author goes ahead (r4): a step ("taken when t4 starts"), a time (a countdown), or prose;
     // held, the author stops there instead
     let held = decision(cx, &b.id).map(|d| d.kind == "hold").unwrap_or(false);
@@ -2508,112 +2504,97 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             _ => (None, false),
         },
     };
-    let tail_split = tail.as_ref().map(|t| lead_w + 1 + width(t) > avail).unwrap_or(false);
-    // "talk about this" (or "never mind", to take it back): a button at the status line's right
-    // where the line's own text fits whole before it, else on a row of its own, the card's last
-    // (the button gives way, never the status: it used to cut the tail to eight cells); a card
-    // too narrow for the label on its own row says "talk". It never just goes: until 2026-12-17
-    // a card under about 60 cells had no way to ask for the talk with the mouse.
-    let talk: Option<(&str, u16, bool)> = (cx.mouse && picked.is_none() && !held).then(|| {
-        let label = if talking { " never mind " } else { " talk about this " };
-        let label = if width(label) + 2 > avail { " talk " } else { label };
-        let bx = lim.saturating_sub(width(label) as u16 + 2);
-        let line = lead_w + tail.as_ref().filter(|_| !tail_split).map(|t| 1 + width(t)).unwrap_or(0);
-        let beside = bx as usize > x0 as usize + 2 + line + 1;
-        (label, if beside { bx } else { bx.max(x0 + 2) }, beside)
-    });
-    let talk = talk.filter(|(label, ..)| width(label) + 2 <= avail);
-    let talk_row = talk.map(|t| !t.2).unwrap_or(false);
-    let content = qlines.len() + why.len() + radio_rows.len() + tok_rows.len() + 1 + tail_split as usize + talk_row as usize;
-    let h = content as u16 + 2;
+    let tail_split = lead_w > 0 && tail.as_ref().map(|t| lead_w + 1 + width(t) > avail).unwrap_or(false);
+    let status = lead_w > 0 || tail.is_some();
+    // the answers, one a row, each behind the key that gives it, the last of them "talk about
+    // it first" (`t`; again takes it back): choices read down, and the whole row is the
+    // button. Until 2026-12-21 they were radio marks run together on a row, and the talk was a
+    // filled pill louder than any of them
+    let suggest = b.s("suggest");
+    const KEY_W: usize = 3;
+    // the word beside the author's suggestion: a mark, never a selection
+    const SUGGESTED: &str = "suggested";
+    let mut answers: Vec<(String, Vec<String>, bool, String)> = opts
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let key = if i < 9 { (i + 1).to_string() } else { "·".into() };
+            (key, wrap(o, avail.saturating_sub(KEY_W).max(1)), o == suggest, short("pick", &b.id, Some(o)))
+        })
+        .collect();
+    if picked.is_none() && !held {
+        answers.push(("t".into(), wrap("talk about it first", avail.saturating_sub(KEY_W).max(1)), false, short("talk", &b.id, None)));
+    }
+    // the word follows its answer's last row where it fits, else has the row under it
+    let under = |lines: &[String]| KEY_W + lines.last().map_or(0, |l| width(l)) + 2 + width(SUGGESTED) > avail;
+    let tall: usize = answers.iter().map(|(_, l, marked, _)| l.len().max(1) + (*marked && under(l)) as usize).sum();
+    // with the mouse on, the answers themselves are the buttons and the tokens stay off the card
+    let mut tok_rows: Vec<Vec<String>> = vec![];
+    if !cx.mouse {
+        let mut rw = 0;
+        for t in opts.iter().map(|o| short("pick", &b.id, Some(o))) {
+            if tok_rows.is_empty() || rw + width(&t) > avail {
+                tok_rows.push(vec![]);
+                rw = 0;
+            }
+            rw += width(&t) + 2;
+            tok_rows.last_mut().unwrap().push(t);
+        }
+    }
+    let h = (head.0.len() + head.1.len() + tall + tok_rows.len() + status as usize + tail_split as usize).max(1) as u16;
     let mut g = Grid::new(w, h);
     let a = g.area();
-    let mut pen = Pen::new(&mut g, a, g0, a);
-    pen.on(ground).fill(Rect::new(1, 0, w.saturating_sub(2), h));
-    // the ring: purple when focused; a calm breath while it waits on sulin, resting on a quiet edge
-    let focused = cx.focused == Some(b.id.as_str());
-    let rest = p.bg3;
-    let ring = if focused {
-        Ring::Plain(p.purple)
-    } else if let Some(&since) = cx.pulse.get(&b.id) {
-        Ring::Pulse { base: rest, peak: p.purple, period: cx.pulse_period, since, breaths: cx.pulse_breaths }
-    } else {
-        Ring::Plain(rest)
-    };
-    parts::frame(&mut pen, Rect::new(1, 0, w.saturating_sub(2), h), &ring, parts::Corners::Round, cx.now, cx.m);
-    // everything inside the ring is on the card's ground
-    let mut card = pen.on(ground);
-    let mut y = 1;
-    for (i, l) in qlines.iter().enumerate() {
-        if i == 0 {
-            card.put(x0, y, icon::QUESTION, Style::fg(p.yellow).bold());
-            let x = card.put(x0 + 2, y, &b.id, Style::fg(p.yellow).bold());
-            card.put(x + 1, y, l, Style::fg(p.fg).bold());
-        } else {
-            card.put(x0 + 3 + width(&b.id) as u16, y, l, Style::fg(p.fg).bold());
-        }
-        y += 1;
-    }
-    for l in &why {
-        card.put(x0 + 2, y, l, Style::fg(p.grey1).italic());
-        y += 1;
-    }
+    let mut card = Pen::new(&mut g, a, p.bg1, a);
+    let (ring, mut y) = draw_card(&mut card, cx, b, &head, cx.focused == Some(b.id.as_str()));
     let mut buttons = Vec::new();
-    let mut oi = opts.iter();
-    for row in &radio_rows {
-        let mut x = x0 + 2;
-        for o in oi.by_ref().take(row.len()) {
-            // nothing is lit until sulin picks: a default or a suggestion is a line below, not a state
-            let chosen = picked.as_deref() == Some(o);
-            let col = if chosen { p.purple } else { p.grey1 };
-            card.put(x, y, if chosen { icon::RADIO_ON } else { icon::RADIO_OFF }, Style::fg(col).bold_if(chosen));
-            // the suggested answer's robot is the information and its label gives way to it: the
-            // label is cut two cells short (a blank, the robot). The icon draws wider than its
-            // cell, and the pad column before the ring is the room for that, so the robot may
-            // stand in the last text cell (until 2026-12-17 it needed a cell more than the rows
-            // were laid out with, and an answer that just fitted its row lost its mark)
-            let marked = *o == suggest;
-            let room = (lim.saturating_sub(x + 2) as usize).saturating_sub(if marked { 2 } else { 0 });
-            let mut e = card.put(x + 2, y, &truncate(o, room), Style::fg(if chosen { p.fg } else { p.grey2 }).bold_if(chosen));
-            if marked && e + 2 <= lim {
-                e = card.put(e + 1, y, icon::ROBOT, Style::fg(p.blue));
-            }
-            if cx.mouse {
-                buttons.push((x, y, e - x, short("pick", &b.id, Some(o))));
-            }
-            x = e + 3;
+    for (key, lines, marked, token) in &answers {
+        let talk = key == "t";
+        // what he chose is lit where it stands, and nothing says it again under it
+        let chosen = if talk { talking } else { picked.is_some() && *token == short("pick", &b.id, picked.as_deref()) };
+        // nothing is lit until sulin picks; then his answer stands and the others step back
+        let ink = match (chosen, talk || picked.is_some() || talking) {
+            (true, _) => p.fg,
+            (_, true) => p.grey1,
+            _ => p.fg,
+        };
+        let top = y;
+        card.put(x, y, if chosen { icon::RADIO_ON } else { key }, Style::fg(if chosen { p.purple } else { p.aqua }).bold());
+        let mut e = x;
+        for l in lines {
+            e = card.put(x + KEY_W as u16, y, l, Style::fg(ink).bold_if(chosen));
+            y += 1;
         }
-        y += 1;
+        if *marked {
+            let (sx, sy) = if under(lines) { (x + KEY_W as u16, y) } else { (e + 2, y - 1) };
+            card.put(sx, sy, SUGGESTED, Style::fg(p.blue));
+            y = y.max(sy + 1);
+        }
+        if cx.mouse {
+            buttons.extend((top..y).map(|r| (1, r, lim - 1, token.clone())));
+        }
     }
     let f = fl(cx, &b.id);
     for row in &tok_rows {
-        let mut x = x0 + 2;
+        let mut tx = x;
         for t in row {
             // the flash lands on the token sulin picked
             let this = picked.as_deref().map(|pk| t.ends_with(&format!("={pk}"))).unwrap_or(false);
-            x = parts::token(&mut card, x, y, t, p, if this { f } else { 0.0 }) + 2;
+            tx = parts::token(&mut card, tx, y, t, p, if this { f } else { 0.0 }) + 2;
         }
         y += 1;
     }
-    let x = x0 + 2;
-    let e = if let Some(pill) = &pill_text {
-        parts::pill(&mut card, x, y, pill, parts::Pill { fill: p.purple, ink: p.bg0 })
-    } else {
-        let e = card.put(x, y, &truncate(&lead, lim.saturating_sub(x) as usize), Style::fg(p.grey1));
+    let e = if lead_w > 0 {
+        let e = card.put(x, y, &truncate(&lead, avail), Style::fg(p.grey1));
         card.put(e, y, &truncate(&lead_name, lim.saturating_sub(e) as usize), Style::fg(p.grey2))
+    } else {
+        x
     };
-    let mut tlim = lim;
-    if let Some((label, bx, beside)) = talk {
-        let ty = if beside { y } else { y + 1 + tail_split as u16 };
-        let x1 = parts::tag(&mut card, bx, ty, label, p.purple);
-        buttons.push((bx, ty, x1 - bx, short("talk", &b.id, None)));
-        if beside {
-            tlim = bx.saturating_sub(1);
-        }
-    }
     if let Some(t) = &tail {
-        let (tx, ty) = if tail_split { (x, y + 1) } else { (e + 1, y) };
-        let lim_here = if ty == y { tlim } else { lim };
+        let (tx, ty) = match (tail_split, lead_w > 0) {
+            (true, _) => (x, y + 1),
+            (_, true) => (e + 1, y),
+            _ => (x, y),
+        };
         let col = if held {
             p.purple
         } else if tail_hot {
@@ -2621,9 +2602,61 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         } else {
             p.grey1
         };
-        card.put(tx, ty, &truncate(t, lim_here.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot));
+        card.put(tx, ty, &truncate(t, lim.saturating_sub(tx) as usize), Style::fg(col).bold_if(tail_hot));
     }
     Drawn { grid: Some(g), ring: Some(ring), buttons, tick, ..Default::default() }
+}
+
+/// Where a question card's mark stands. Its words start two cells on.
+pub(crate) const CARD_X: u16 = 2;
+
+/// Styled text as wrapped rows.
+type Rows = Vec<Vec<(String, Span)>>;
+
+/// A question card's words, wrapped to a card `w` wide: the question, then why it is asked.
+pub(crate) fn card_head(b: &Block, w: u16) -> (Rows, Rows) {
+    let avail = w.saturating_sub(CARD_X + 3) as usize;
+    let why = if b.s("why").is_empty() { vec![] } else { wrap_markup(b.s("why"), avail) };
+    (wrap_markup(b.s("text"), avail.saturating_sub(width(&b.id) + 1)), why)
+}
+
+/// The shape every question card has, answered with a pick or by typing: a block on the raised
+/// ground behind a bar at its left edge, in the column and glyph of the bar a focused row gets
+/// (scene.rs), then the question in bold and why it is asked in the text's own ink. `card` is a
+/// pen on that ground, over the whole card. Returns the bar's ring, for its frames, and the row
+/// after the words. Until 2026-12-21 the card was a ring around a block that did not touch it,
+/// and the why was grey italic, the least legible text on the board.
+pub(crate) fn draw_card(card: &mut Pen, cx: &Ctx, b: &Block, (text, why): &(Rows, Rows), focused: bool) -> (Ring, u16) {
+    let p = cx.p;
+    // the focus bar with the focus; at rest the question's own yellow, and while the card waits
+    // a calm breath of it toward the ground and back. Never toward purple: that is the focus
+    let ring = if focused {
+        Ring::Plain(p.purple)
+    } else if let Some(&since) = cx.pulse.get(&b.id) {
+        Ring::Pulse { base: p.yellow, peak: card.ground.mix(p.yellow, 0.3), period: cx.pulse_period, since, breaths: cx.pulse_breaths }
+    } else {
+        Ring::Plain(p.yellow)
+    };
+    let whole = card.clip;
+    card.fill(whole);
+    for y in 0..whole.h {
+        card.put(0, y, "▌", Style::fg(ring.color(0.0, cx.now, cx.m)));
+    }
+    card.put(CARD_X, 0, icon::QUESTION, Style::fg(p.yellow).bold());
+    card.put(CARD_X + 2, 0, &b.id, Style::fg(p.yellow).bold());
+    let mut y = 0;
+    for l in text {
+        let mut x = CARD_X + 3 + width(&b.id) as u16;
+        for (s, sp) in l {
+            x = card.put(x, y, s, span_style(p, *sp, p.fg, None).bold());
+        }
+        y += 1;
+    }
+    for l in why {
+        rich(card, cx, CARD_X + 2, y, l, p.fg, true);
+        y += 1;
+    }
+    (ring, y)
 }
 
 /// The legend of a graph's counts, right-aligned with them.
@@ -2862,6 +2895,17 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     Drawn { grid: Some(g), buttons, ..Default::default() }
 }
 
+/// The word that strikes a claim.
+const DOUBT: &str = "wrong?";
+/// The word that stops a running step.
+const STOP: &str = "stop";
+
+/// How his objections are written, the words that strike a claim or stop a step: quiet and
+/// underlined, a link beside the text and never louder than it.
+fn objection(p: &Palette) -> Style {
+    Style::fg(p.grey1).underline(vellum::style::Underline::Single, Some(p.bg4))
+}
+
 fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let p = cx.p;
     let g0 = p.bg0;
@@ -2897,7 +2941,13 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let x = ind + TX + id_column(cx, &b.id, &["claim"], false);
     let room = w.saturating_sub(x + 2 + right_w) as usize;
     let lines = text_lines(cx, &markup(b.s("text")), room.max(1));
-    let rows = (lines.len() as u16).max(1);
+    // what a claim asks of its reader, said beside it: an assumption is news only if it is
+    // wrong. The word is the control's label and goes once it is struck, or its own check holds,
+    // or the claim is old news on its one grey row
+    let doubt = cx.mouse && !cx.cut && !struck && !matches!(found, Some((Verdict::Holds | Verdict::Broke, ..)));
+    let last = lines.last().map_or(0, |l| l.iter().map(|(s, _)| width(s)).sum::<usize>());
+    let below = doubt && last + 2 + width(DOUBT) > room;
+    let rows = (lines.len() as u16).max(1) + below as u16;
     // what was found, the reason and the reply wrap in the text's column: each is a sentence whose
     // last word (a host, a line number) is as often the one that matters
     let under = w.saturating_sub(x + 2) as usize;
@@ -2906,7 +2956,7 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         notes.extend(wrap(t, under).into_iter().map(|l| (l, Style::fg(*ink))));
     }
     if let Some(r) = &reason {
-        notes.extend(wrap(&format!("you: “{r}”"), under).into_iter().map(|l| (l, Style::fg(p.purple).italic())));
+        notes.extend(wrap(&format!("you: “{r}”"), under).into_iter().map(|l| (l, Style::fg(p.purple))));
     }
     // the reply hangs after its name
     let name = if cx.consumer.is_empty() { "reply" } else { cx.consumer };
@@ -2925,8 +2975,12 @@ fn draw_claim(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
                 lx = pen.put(lx, i as u16, s, Style::fg(p.grey1).strike());
             }
         } else {
-            rich(&mut pen, cx, x + 1, i as u16, l, p.fg, false, true);
+            rich(&mut pen, cx, x + 1, i as u16, l, p.fg, true);
         }
+    }
+    if doubt {
+        let dx = if below { x + 1 } else { x + 3 + last as u16 };
+        pen.put(dx, rows - 1, DOUBT, objection(p));
     }
     let mut buttons = Vec::new();
     if cx.mouse {
@@ -3059,7 +3113,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     for (i, l) in text.iter().enumerate() {
         let mut e = x;
         for (s, sp) in l {
-            e = pen.put(e, i as u16, s, span_style(p, *sp, tcol, false, emph).bold_if(b.flag("bold") || *sp == Span::Bold));
+            e = pen.put(e, i as u16, s, span_style(p, *sp, tcol, emph).bold_if(b.flag("bold") || *sp == Span::Bold));
         }
         if i == 0 {
             tx = e;
@@ -3078,7 +3132,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
     }
     for l in detail.iter().take(a.h.saturating_sub(y) as usize) {
-        pen.put(ind + TX, y, l, Style::fg(p.grey1).italic());
+        pen.put(ind + TX, y, l, Style::fg(p.grey1));
         y += 1;
     }
     if y < a.h {
@@ -3481,7 +3535,7 @@ fn cell_pieces(cx: &Ctx, th: &Theme, lay: &TableLayout, col: usize, v: Option<&s
     match kind {
         // a column of quantities written as text: padded like numbers, so the points line up
         ColKind::Text if pad.1 > 0 => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
-        ColKind::Text => markup(&cell_text(v)).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect(),
+        ColKind::Text => markup(&cell_text(v)).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, Some(th.emphasis)))).collect(),
         ColKind::Num => vec![(widgets::number_padded(&number_text(v, pad.0), pad.1 as usize), Style::fg(p.fg))],
         ColKind::Diff => diff_counts(v).map(|(a, d)| widgets::diff_pieces(th, a, d, pad.0 as usize, pad.1 as usize)).unwrap_or_default(),
         ColKind::Who => theme::who_pieces(th, &cell_text(v)),
@@ -4017,7 +4071,7 @@ fn draw_table(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     }
     let mut rows = used;
     if let Some(e) = empty {
-        pen.put(lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1).italic());
+        pen.put(lay.ind, used, &truncate(e, w.saturating_sub(lay.ind + 1) as usize), Style::fg(cx.p.grey1));
         rows += 1;
     }
     if rows < a.h {
@@ -4055,7 +4109,7 @@ pub fn draw_table_foot(cx: &Ctx, t: &Block, w: u16, depth: usize) -> Drawn {
                 vec![(widgets::number_padded(s, lay.pad[i].1 as usize), Style::fg(p.fg))]
             }
             Total::Text(s) if lay.kinds[i] == ColKind::Text => {
-                markup(s).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, false, Some(th.emphasis)))).collect()
+                markup(s).into_iter().map(|(s, sp)| (s, span_style(p, sp, p.fg, Some(th.emphasis)))).collect()
             }
             Total::Text(s) => vec![(s.clone(), Style::fg(p.fg))],
         })
@@ -4347,7 +4401,7 @@ fn draw_image(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     let a = g.area();
     let mut pen = Pen::new(&mut g, a, g0, a);
     pen.put(ind, 0, icon::IMAGE, Style::fg(p.blue));
-    let x = pen.put(ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2).italic());
+    let x = pen.put(ind + TX, 0, &truncate(alt, w.saturating_sub(ind + 20) as usize), Style::fg(p.grey2));
     let slot = Rect::new(ind, 1, cols, rows);
     if !cx.kitty {
         vellum::image::halfblocks(pen.g, img, slot, g0, a);
@@ -4540,16 +4594,43 @@ mod dash_tests {
         render_at(doc, w, false, 0.0).0
     }
 
+    /// An open section's header carries no count: its rows are right under it, and a number the
+    /// reader can see by looking is noise ("Now 3", 2026-12-21). Folded, the header says what
+    /// is hidden: its `summary`, else how many blocks.
+    #[test]
+    fn a_section_header_counts_its_blocks_only_while_folded() {
+        let kids = json!([{"type": "text", "id": "a", "text": "x"}, {"type": "text", "id": "b", "text": "y"}]);
+        let row = |extra: serde_json::Value, folded: bool| {
+            let mut sec = json!({"type": "section", "id": "s", "title": "Now", "note": "today", "children": kids.clone()});
+            sec.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let mut d = doc(1, json!([sec]));
+            d.blocks[0].f.insert("_folded".into(), folded.into());
+            let (_, drawn) = render_at(&d, 44, true, 0.0);
+            let g = drawn["s"].grid.clone().unwrap();
+            g.to_text().lines().nth(drawn["s"].lead as usize).unwrap().trim_end().to_string()
+        };
+        let (down, right) = (icon::DOWN, icon::RIGHT);
+        let open = row(json!({}), false);
+        assert!(open.starts_with(&format!(" {down} Now  ")) && open.ends_with("today"), "open: the title and the note, no count: {open:?}");
+        let folded = row(json!({}), true);
+        assert!(folded.starts_with(&format!(" {right} Now 2 ")), "folded: the count says what is hidden: {folded:?}");
+        let said = row(json!({"summary": "both fine"}), true);
+        assert!(said.starts_with(&format!(" {right} Now  ")) && said.ends_with("both fine"), "folded with a summary: the summary says it: {said:?}");
+        let off = row(json!({"count": false}), true);
+        assert!(off.starts_with(&format!(" {right} Now  ")), "count: false still drops it: {off:?}");
+    }
+
     /// A plain section's header stays inside its row, the last cell left free as every row
-    /// leaves it: a count pill that does not fit after the title is left out rather than cut
-    /// at the edge, and a title longer than the row ends in an ellipsis. Seen on the
+    /// leaves it: a folded header's count that does not fit after the title is left out rather
+    /// than cut at the edge, and a title longer than the row ends in an ellipsis. Seen on the
     /// `pr-review` pattern at 44 columns (2026-12-18), where "2  Budget is checked after the
-    /// sleep" drew its count pill half under the scrollbar.
+    /// sleep" drew its count half under the scrollbar.
     #[test]
     fn a_section_header_keeps_its_count_whole_or_leaves_it_out() {
         let kids = json!([{"type": "text", "id": "a", "text": "x"}, {"type": "text", "id": "b", "text": "y"}]);
         let row = |title: &str, w: u16| {
-            let d = doc(1, json!([{"type": "section", "id": "s", "title": title, "children": kids.clone()}]));
+            let mut d = doc(1, json!([{"type": "section", "id": "s", "title": title, "children": kids.clone()}]));
+            d.blocks[0].f.insert("_folded".into(), true.into());
             let (_, drawn) = render_at(&d, w, true, 0.0);
             let g = drawn["s"].grid.clone().unwrap();
             let y = drawn["s"].lead;
@@ -4557,15 +4638,14 @@ mod dash_tests {
             let painted = (0..g.w).filter(|&x| syms[x as usize] != " " || g.get(x, y).unwrap().style.bg.is_some_and(|b| b != EVERFOREST.bg0)).max();
             (syms.concat(), painted, g.w)
         };
-        // the title and its pill fit: both drawn
+        // the title and its count fit: both drawn
         let (t, _, _) = row("Short title", 44);
-        assert!(t.contains("Short title") && t.contains('2'), "{t:?}");
-        // at every width round the title's: the pill whole or gone, the last cell free
+        assert!(t.contains("Short title 2"), "{t:?}");
+        // at every width round the title's: the count whole or gone, the last cell free
         for title in ["2  Budget is checked after the sleep", "1  Backoff overflows after 32 attempts"] {
             for w in 40..=46 {
                 let (t, painted, w) = row(title, w);
                 assert!(t.contains(title) || t.contains('…'), "the title whole or cut with an ellipsis: {t:?}");
-                assert_eq!(t.contains('\u{e0b6}'), t.contains('\u{e0b4}'), "a pill has both caps or none: {t:?}");
                 assert!(painted.is_some_and(|x| x < w - 1), "the last cell free at {w}: {t:?} {painted:?}");
             }
         }
@@ -4772,14 +4852,16 @@ mod dash_tests {
         }
     }
 
-    /// A section's count is a plain grey number one cell after its title, on the row's ground:
-    /// no chip and no caps (a chip beside every header read as a second title).
+    /// A folded section's count is a plain grey number one cell after its title, on the row's
+    /// ground: no chip and no caps (a chip beside every header read as a second title).
     #[test]
     fn a_sections_count_is_a_plain_grey_number() {
         let d = doc(
             1,
             json!([{"type": "section", "id": "s", "title": "Steps", "children": [{"type": "todo", "id": "a", "text": "one"}, {"type": "todo", "id": "b", "text": "two"}]}]),
         );
+        let mut d = d;
+        d.blocks[0].f.insert("_folded".into(), true.into());
         let (_, dr) = render_at(&d, 44, false, 0.0);
         let g = dr["s"].grid.as_ref().unwrap();
         let line: Vec<char> = g.to_text().lines().next().unwrap().chars().collect();
@@ -6063,12 +6145,12 @@ mod note_tests {
         assert_eq!((fg(&grids["plain"], 3, 1), fg(&grids["plain"], 10, 1)), (Some(p.aqua), Some(p.aqua)));
     }
 
-    /// The answer the author suggests keeps its robot at every width: the mark is the
-    /// information, so the label is cut to leave it room, and the card's pad column (the cell
-    /// before the ring) is where the icon may run wide. Seen missing at 46 cells in the first
-    /// board pictures (2026-12-17): the rows were laid out with the robot and drawn without it.
+    /// The answer the author suggests says so at every width, in a word: the mark is the
+    /// information. It follows its own answer, or takes the row under it where the answer fills
+    /// its own. It was a robot glyph that had to be learned (until 2026-12-21), and at 46 cells
+    /// it was missing (2026-12-17).
     #[test]
-    fn a_suggested_answer_keeps_its_robot_at_every_width() {
+    fn a_suggested_answer_says_so_at_every_width() {
         for suggest in ["Wait for the soak", "Ship without the cache"] {
             let d = dash_tests::doc(
                 1,
@@ -6076,24 +6158,11 @@ mod note_tests {
                 "options": ["Ship today", "Wait for the soak", "Ship without the cache"], "suggest": suggest}]),
             );
             for w in 20..=104u16 {
-                let (text, _) = frame(&d, w, None);
-                let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
-                let robot = icon::ROBOT.chars().next().unwrap();
-                let (y, x) = rows
-                    .iter()
-                    .enumerate()
-                    .find_map(|(y, r)| r.iter().position(|&c| c == robot).map(|x| (y, x)))
-                    .unwrap_or_else(|| panic!("no robot at w={w}, suggest {suggest}:\n{text}"));
-                // the robot follows its own answer (cut with … when the row is too short for it)
-                let before: String = rows[y][..x].iter().collect();
-                let label = before.trim_end().rsplit(icon::RADIO_OFF).next().unwrap().trim();
-                assert!(
-                    suggest.starts_with(label.trim_end_matches('…')) && !label.is_empty(),
-                    "the robot is on another answer at w={w}: {label:?}\n{text}"
-                );
-                // and stands inside the card: at most the cell before the pad column, the ring whole
-                assert!(x as u16 <= w - 4, "the robot is in the pad or the ring at w={w}:\n{text}");
-                assert_eq!(rows[y].get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
+                let (text, drawn) = dash_tests::render_at(&d, w, true, 0.0);
+                let rows: Vec<&str> = text.lines().collect();
+                let marked: Vec<_> = drawn["q1"].buttons.iter().filter(|b| rows[b.1 as usize].contains("suggested")).collect();
+                assert_eq!(marked.len(), 1, "once at w={w}:\n{text}");
+                assert_eq!(marked[0].3, short("pick", "q1", Some(suggest)), "on its own answer's button at w={w}:\n{text}");
             }
         }
     }
@@ -6148,43 +6217,102 @@ mod note_tests {
         }
     }
 
-    /// "talk about this" never vanishes without a word: beside the status line where both fit,
-    /// else on a row of its own under it, the card's last, and as "talk" where the card is too
-    /// narrow for the whole label. It is a button at every width. Seen missing at 46 cells in
-    /// the first board pictures (2026-12-17). The status line stays inside the ring throughout.
+    /// The question card is one shape (2026-12-21): a block on the tinted ground with a bar at
+    /// its left edge and no ring, no blank row inside it, and no row that says it waits: an
+    /// open question does that. The why is upright and in the text's ink. The answers read
+    /// down, each behind the key that gives it. The bar is the question's yellow at rest and
+    /// the focus bar with the focus: the glyph and the purple the scene gives a focused row.
     #[test]
-    fn talk_about_this_takes_its_own_row_when_the_status_line_has_no_room() {
-        let with_default = json!({"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?",
-            "options": ["Ship today", "Wait for the soak"], "default": "Wait for the soak", "applies": "at 14:30 if you don't pick"});
-        let waiting = json!({"type": "question", "id": "q1", "text": "Ship 2.4 today?", "options": ["Ship today", "Wait for the soak"]});
-        for (q, status_word) in [(with_default, "default"), (waiting, "waiting")] {
-            let d = dash_tests::doc(1, json!([q]));
-            let at = |w: u16, label: &str| {
-                let (text, drawn) = dash_tests::render_at(&d, w, true, 0.0);
-                let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
-                let find = |s: &str| text.lines().position(|r| r.contains(s));
-                let status = find(status_word).unwrap_or_else(|| panic!("no status line at w={w}:\n{text}"));
-                let talk = find(label).unwrap_or_else(|| panic!("no {label:?} at w={w}:\n{text}"));
-                for r in &rows[1..rows.len() - 1] {
-                    assert_eq!(r.get(w as usize - 2), Some(&'│'), "the ring is broken at w={w}:\n{text}");
+    fn a_question_card_is_one_tinted_block_behind_a_bar() {
+        let p = &EVERFOREST;
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "question", "id": "Q1", "text": "Cap the wait at 30 s or at 5 min?",
+                "why": "The upload client gives up after 60 s, so a longer wait never gets its retry.",
+                "options": ["30 s", "5 min", "No cap"], "suggest": "30 s"}]),
+        );
+        for (focus, bar) in [(None, p.yellow), (Some("Q1"), p.purple)] {
+            let (text, drawn) = dash_tests::render_with(&d, 46, true, 0.0, focus);
+            let g = drawn["Q1"].grid.as_ref().unwrap();
+            vellum::grid::assert_lines(
+                &text,
+                &[
+                    "▌ \u{f059} Q1 Cap the wait at 30 s or at 5 min?",
+                    "▌   The upload client gives up after 60 s, so",
+                    "▌   a longer wait never gets its retry.",
+                    "▌   1  30 s  suggested",
+                    "▌   2  5 min",
+                    "▌   3  No cap",
+                    "▌   t  talk about it first",
+                ],
+            );
+            for y in 0..g.h {
+                let c = g.get(0, y).unwrap();
+                assert_eq!((c.sym.as_str(&mut [0; 4]), c.style.fg, c.style.bg), ("▌", Some(bar), Some(p.bg1)), "the bar on row {y}, focus {focus:?}");
+                for x in 1..g.w {
+                    assert_eq!(g.get(x, y).unwrap().style.bg, Some(p.bg1), "the card's ground at {x},{y}");
                 }
-                let button = drawn["q1"].buttons.iter().find(|b| b.3 == "mg:talk/q1").unwrap_or_else(|| panic!("no talk button at w={w}:\n{text}"));
-                assert_eq!(button.1 as usize, talk, "the button is on the label's row at w={w}:\n{text}");
-                assert!(button.0 + button.2 <= w - 3, "the button ends before the pad column at w={w}:\n{text}");
-                (status, talk, rows.len())
-            };
-            let (status, talk, h) = at(104, "talk about this");
-            assert_eq!((talk, h), (status, status + 2), "wide: on the status line, the card's last row");
-            for w in 27..=70u16 {
-                let (status, talk, h) = at(w, "talk about this");
-                assert!(talk == status || talk == h - 2, "on the status line or the card's last row at w={w}");
             }
-            let (status, talk, _) = at(46, "talk about this");
-            assert!(talk > status, "at 46 cells it has a row of its own");
-            for w in 20..27u16 {
-                let (status, talk, h) = at(w, "talk");
-                assert!(talk > status && talk == h - 2, "the short label on the card's last row at w={w}");
+            for y in 1..3 {
+                let st = g.get(4, y).unwrap().style;
+                assert!(!st.italic && !st.bold && st.fg == Some(p.fg), "the why is upright, in the text's ink: {st:?}");
             }
+        }
+    }
+
+    /// Every answer has its own row at every width, whole, and all of the row is its button:
+    /// choices are compared down a column, and a click needs no aim. Run together on a row they
+    /// were read as one sentence, and at 46 cells the third sat under the first like its
+    /// sub-item (2026-12-21).
+    #[test]
+    fn an_answer_is_a_whole_row_and_the_row_is_its_button() {
+        let options = ["Ship today", "Wait for the soak test to finish on both hosts", "Ship without the cache"];
+        let d = dash_tests::doc(1, json!([{"type": "question", "id": "q1", "text": "Ship 2.4 today?", "options": options}]));
+        for w in 20..=104u16 {
+            let (text, drawn) = dash_tests::render_at(&d, w, true, 0.0);
+            let rows: Vec<&str> = text.lines().collect();
+            for (i, o) in options.iter().enumerate() {
+                let token = short("pick", "q1", Some(o));
+                let hits: Vec<_> = drawn["q1"].buttons.iter().filter(|b| b.3 == token).collect();
+                let said: Vec<&str> = hits.iter().flat_map(|b| rows[b.1 as usize].trim_start_matches('▌').split_whitespace()).collect();
+                assert_eq!(said.join(" "), format!("{} {o}", i + 1), "whole, behind its key, at w={w}:\n{text}");
+                assert!(hits.iter().all(|b| b.0 == 1 && b.0 + b.2 >= w - 1), "the button is the row at w={w}: {hits:?}");
+            }
+        }
+    }
+
+    /// The status line is there only when it says what the answers do not: a default (and when
+    /// it is taken). An unanswered question without one has no such row.
+    #[test]
+    fn a_question_has_a_status_line_only_when_it_has_something_to_say() {
+        let plain = json!({"type": "question", "id": "q1", "text": "Ship 2.4 today?", "options": ["Ship today", "Wait for the soak"]});
+        let mut with_default = plain.clone();
+        with_default["default"] = json!("Wait for the soak");
+        with_default["applies"] = json!("at 14:30 if you don't pick");
+        let rows = |q: &serde_json::Value| dash_tests::render_at(&dash_tests::doc(1, json!([q])), 104, true, 0.0).0;
+        let t = rows(&plain);
+        assert!(!t.contains(icon::HOURGLASS) && t.lines().count() == 4, "the title, two answers, the talk:\n{t}");
+        let t = rows(&with_default);
+        assert!(t.lines().count() == 5 && t.lines().nth(4).unwrap().contains("default Wait for the soak applies at 14:30"), "{t}");
+    }
+
+    /// Talking about it first is the last of the answers at every width, quieter than they are:
+    /// it is what sulin does when none of them fits. Asked for, the same row takes it back.
+    #[test]
+    fn talking_first_is_the_last_answer_at_every_width() {
+        let p = &EVERFOREST;
+        let d = dash_tests::doc(
+            1,
+            json!([{"type": "question", "id": "q1", "text": "Ship 2.4 today or wait for the soak test?", "options": ["Ship today", "Wait"], "default": "Wait"}]),
+        );
+        for w in 20..=104u16 {
+            let (text, drawn) = dash_tests::render_at(&d, w, true, 0.0);
+            let drawn = &drawn["q1"];
+            let row = |t: &str| drawn.buttons.iter().rfind(|b| b.3 == t).unwrap_or_else(|| panic!("no {t} at w={w}:\n{text}")).1;
+            let talk = drawn.buttons.iter().find(|b| b.3 == "mg:talk/q1").unwrap().1;
+            assert_eq!(talk, row("mg:pick/q1=Wait") + 1, "right under the last answer at w={w}:\n{text}");
+            let ink = |y: u16| drawn.grid.as_ref().unwrap().get(7, y).unwrap().style.fg;
+            assert_eq!((ink(talk), ink(talk - 1)), (Some(p.grey1), Some(p.fg)), "at w={w}:\n{text}");
         }
     }
 
@@ -6287,7 +6415,7 @@ mod note_tests {
     fn the_sample_note_renders_as_a_document() {
         let md = "# Title\n\nA paragraph with **bold**, `code` and a [link](https://example.com).\n\n> a quote\n\n- one\n  - nested\n- two\n\n1. first\n2. second\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n### Sub\n\ntext after\n\n- [ ] task open\n- [x] task done\n\n*italic* and ~~struck~~\n";
         let (text, _) = frame(&note(md), 44, None);
-        let want = " ▼ T 9\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▼ Sub 4\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
+        let want = " ▼ T\n   A paragraph with bold, code and a link.\n\n   ▎ a quote\n\n   • one\n     ◦ nested\n   • two\n\n   1. first\n   2. second\n\n   a b\n   ───\n   1 2\n\n   ────────────────────────────────────────\n\n   ▼ Sub\n     text after\n\n     ☐ task open\n     ☑ task done\n\n     italic and struck\n";
         assert_eq!(plain_text(&text), want, "\n{}", plain_text(&text));
     }
 
@@ -6582,6 +6710,26 @@ mod variant_tests {
         let t = g.to_styled_text(&names(p));
         assert_eq!(g.h, 1, "{t}");
         assert!(t.contains(&format!(" {} Logs", icon::RIGHT)) && t.contains("all fine") && t.contains("c = grey2 on ground\n"), "{t}");
+    }
+
+    /// A folded card or emphasis section is one row: its title set in a single rule in the
+    /// section's ring colour, the rule's ends straight. It was the top border and a bottom
+    /// border under it, an empty box two rows tall (2026-12-21); the bottom row is the scene's
+    /// to leave out (scene.rs, `Kind::BoxEnd`).
+    #[test]
+    fn a_folded_box_is_one_rule_with_straight_ends() {
+        let p = &EVERFOREST;
+        let b = sec(json!({"variant": "emphasis", "tone": "red", "summary": "all fine"}));
+        let g = head(&b, 30, true, false, false);
+        let t = g.to_text();
+        let row = t.lines().next().unwrap();
+        assert_eq!(g.h, 1, "{t}");
+        assert_eq!(row, format!(" ── {} Logs ────── all fine ──", icon::RIGHT), "{t}");
+        assert!(!t.contains(['╭', '╮', '╰', '╯', '│']), "no corners, no sides:\n{t}");
+        assert_eq!((g.get(1, 0).unwrap().style.fg, g.get(28, 0).unwrap().style.fg), (Some(p.red), Some(p.red)), "the ends in the ring's colour");
+        // open, the top border keeps its corners: the scene draws the sides and the bottom
+        let open = head(&b, 30, false, false, false).to_text();
+        assert!(open.starts_with(" ╭─") && open.trim_end().ends_with('╮'), "{open}");
     }
 
     /// An emphasis section is a card whose resting ring and title take its tone (yellow when it

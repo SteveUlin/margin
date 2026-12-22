@@ -1537,9 +1537,9 @@ fn a_session_end_cleans_up_and_the_next_session_finds_the_board() {
     let (code, out, _) = hook("prompt", "S1", "");
     assert!(code == 0 && out.contains("margin:"), "{out}");
     assert_eq!(hook("stop", "S1", "").0, 0);
-    // a live, linked session: the board speaks of Claude
+    // a live, linked session: nothing says it ended
     let (_, frame, _) = run(&["render", "plan", "--width", "100"], "");
-    assert!(frame.contains("Claude is current") && !frame.contains("ended at"), "{frame}");
+    assert!(!frame.contains("ended at"), "{frame}");
     // what a live session leaves in the runtime directory
     let rtm = rt.join("margin");
     std::fs::create_dir_all(&rtm).unwrap();
@@ -1573,7 +1573,7 @@ fn a_session_end_cleans_up_and_the_next_session_finds_the_board() {
     let (_, out, _) = hook("start", "S2", "");
     assert!(out.contains("plan") && out.contains("linked to this session"), "{out}");
     let (_, frame, _) = run(&["render", "plan", "--width", "100"], "");
-    assert!(frame.contains("Claude is current") && !frame.contains("ended at"), "a live session keeps it again: {frame}");
+    assert!(!frame.contains("ended at"), "a live session keeps it again: {frame}");
     // and the doctor has nothing stale to report in a store that went through all that
     let (code, out, _) = run(&["doctor"], "");
     assert!(code == 0 && !out.contains("stale "), "{out}");
@@ -2158,7 +2158,7 @@ fn a_plain_dashboard_draws_nothing_of_claude() {
     // linked, the same board names its consumer and shows what it is doing
     assert!(plain(&decoy, &home, &["claude", "link", "services", "--session", "S1"], "").0);
     let linked = render();
-    assert!(linked.contains("Claude is current") && linked.contains("Build the release binary"), "{linked}");
+    assert!(linked.contains("Build the release binary"), "{linked}");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&decoy);
 }

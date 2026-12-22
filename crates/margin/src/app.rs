@@ -130,7 +130,7 @@ struct Picked {
     how: &'static str,
 }
 
-/// How long the status bar says what became of a fresh copy (seconds).
+/// How long the foot says what became of a fresh copy (seconds).
 const COPIED_SECS: f64 = 1.5;
 
 /// Does a double click on a table row or a timeline span with a target open it? False (sulin,
@@ -728,6 +728,15 @@ impl Live {
         }
     }
 
+    /// Ask for a talk about a block, or take the asking back: what its `mg:talk` button does.
+    fn talk(&mut self, id: &str, now: f64) {
+        let tok = select::Token { verb: "talk".into(), artifact: None, id: id.into(), value: None };
+        if select::apply_in(&self.st, &self.art, &tok, "key", &self.cfg).is_ok() {
+            self.scene.flash(id, now);
+            self.reload(now);
+        }
+    }
+
     /// Fire an action on a block (`id` empty: the board): append its event and note it on the
     /// row. The pane runs nothing: whichever handler is registered for the event's name does
     /// the work, and `sent_notes` says on the row what became of it.
@@ -1024,6 +1033,12 @@ impl Live {
         if self.try_action(k, ctrl, now) {
             return;
         }
+        // on a question with answers `t` is the card's last row: talk about it first, or never mind
+        let talks = kind == "question" && fb.as_ref().is_some_and(|b| crate::entry::shape(b).is_none());
+        if let (Key::Char('t'), false, true, true) = (k, ctrl, talks, self.keys.pending().is_empty()) {
+            self.talk(&focus.unwrap(), now);
+            return;
+        }
         // a count typed before this key: `3gt` is the third tab, `gt` the next one
         let counted = self.keys.pending().starts_with(|c: char| c.is_ascii_digit());
         let fed = self.keys.feed(vellum::keymap::Press { key: k, ctrl }, now);
@@ -1117,13 +1132,7 @@ impl Live {
                 self.decide(&id, if struck { "unstrike" } else { "strike" }, json!(!struck), now);
             }
             // a trail's stop: ask whoever wrote it for more
-            Act::Approve if kind == "stop" => {
-                let tok = select::Token { verb: "talk".into(), artifact: None, id: focus.unwrap(), value: None };
-                if select::apply_in(&self.st, &self.art, &tok, "key", &self.cfg).is_ok() {
-                    self.scene.flash(&tok.id, now);
-                    self.reload(now);
-                }
-            }
+            Act::Approve if kind == "stop" => self.talk(&focus.unwrap(), now),
             Act::Approve | Act::Reject if kind == "diff" => {
                 self.decide(&focus.unwrap(), "verdict", json!(if act == Act::Approve { "approved" } else { "rejected" }), now);
             }
@@ -1455,18 +1464,20 @@ impl Live {
             self.view.head_folded = !self.view.head_folded;
             return;
         }
+        // the foot's count walks what waits on him, and each takes the focus: its keys work
+        if button.as_deref() == Some("mg:needs") {
+            if let Some(id) = self.scene.next_need() {
+                self.go_to(&id, now);
+                self.scene.focus = Some(id);
+            }
+            return;
+        }
         if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:head/")).map(String::from) {
             self.go_to(&id, now);
             return;
         }
         // a graph node's fold mark: it folds or opens, and the node takes the focus
         if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:nodefold/")).map(String::from) {
-            self.toggle_fold(&id, None, true);
-            self.scene.focus = Some(id);
-            return;
-        }
-        // the bottom border of a folded bordered section: the loop's second row opens it
-        if let Some(id) = button.as_deref().and_then(|b| b.strip_prefix("mg:boxend/")).map(String::from) {
             self.toggle_fold(&id, None, true);
             self.scene.focus = Some(id);
             return;
@@ -2263,7 +2274,7 @@ impl PaneApp {
     fn draw_scene(&mut self, size: Size, t: f64, wall: f64) -> crate::scene::Frame {
         let lv = self.pn.lv();
         lv.scene.plots = self.plots;
-        // what became of a fresh copy, said in the status bar for `COPIED_SECS`
+        // what became of a fresh copy, said in the foot for `COPIED_SECS`
         lv.scene.copied = lv.picked.as_ref().filter(|p| t < p.at + COPIED_SECS).map(|p| p.how);
         lv.scene.frame(&Input {
             doc: &lv.doc,
@@ -2299,7 +2310,7 @@ impl PaneApp {
             lv.picked = None;
         } else if let Some(p) = &lv.picked {
             vellum::select::highlight(grid, &p.range, p.clip, look);
-            // the note itself is the status bar's (`Scene::copied`, set in `draw_scene`)
+            // the note itself is the foot's (`Scene::copied`, set in `draw_scene`)
             if t < p.at + COPIED_SECS {
                 wake.at(p.at + COPIED_SECS);
             }
@@ -3539,14 +3550,14 @@ mod action_tests {
         assert!(lv.try_action(Key::Char('d'), false, 1.0));
         assert_eq!(n(&st), 1);
         let text = frame(lv, 140).0;
-        let help = text.lines().find(|l| l.contains("j/k move")).expect("the hint row");
+        let help = text.lines().find(|l| l.contains("? more")).expect("the hint row");
         assert!(help.contains("d drop the job") && !help.contains("d detail"), "{help}");
         // the row beside it declares no d: the pane opens the detail panel there
         lv.scene.focus = Some("job-1".into());
         assert!(!lv.try_action(Key::Char('d'), false, 1.0));
         assert_eq!(n(&st), 1);
         let text = frame(lv, 140).0;
-        assert!(text.lines().any(|l| l.contains("j/k move") && l.contains("d detail")), "{text}");
+        assert!(text.lines().any(|l| l.contains("? more") && l.contains("d detail")), "{text}");
         // z then c is the pane's zc, on the row with an action on c too; a count is dropped
         lv.scene.focus = Some("job-2".into());
         lv.keys.feed(vellum::keymap::Press { key: Key::Char('z'), ctrl: false }, 1.0);
@@ -3642,9 +3653,9 @@ mod action_tests {
         at(lv, 11.0);
         let (text, g) = at(lv, 20.0);
         assert!(!text.contains("no backoff"), "{text}");
-        assert_eq!(row(lv, "~end-f1"), row(lv, "f1") + 1, "folded: two rows\n{text}");
-        lv.click(&g, 20, row(lv, "~end-f1"), 20.0);
-        assert_eq!(lv.view.folds.get("f1"), Some(&false), "the folded loop's bottom row opens it");
+        assert_eq!(lv.scene.item_pos["~end-f1"].1, 0, "folded: one row, no bottom border\n{text}");
+        lv.click(&g, 20, row(lv, "f1"), 20.0);
+        assert_eq!(lv.view.folds.get("f1"), Some(&false), "a click on the folded rule opens it");
         at(lv, 20.0);
         let (text, g) = at(lv, 30.0);
         assert!(text.contains("no backoff"), "{text}");
@@ -3661,8 +3672,8 @@ mod action_tests {
         let lv = pn.lv();
         lv.scene.focus = Some("job-1".into());
         let (text, g) = frame(lv, 100);
-        let help = text.lines().find(|l| l.contains("j/k move")).expect("the hint row");
-        assert!(help.trim_start().starts_with("e retry the job • u refresh all • j/k move"), "{help}");
+        let help = text.lines().find(|l| l.contains("? more")).expect("the hint row");
+        assert!(help.trim_start().starts_with("e retry the job • u refresh all • ⏎ open"), "{help}");
         assert!(help.contains("⏎ open"), "{help}");
         let (x, y, _, tok) = lv.scene.hits.iter().find(|h| h.3 == "mg:act/job-1/retry").cloned().expect("the hint is a button");
         assert_eq!(tok, "mg:act/job-1/retry");
@@ -3852,7 +3863,6 @@ mod action_tests {
         crate::claude::link::set(&st, "sess-1", "ci", "explicit");
         lv.reload(1.0);
         let text = frame(lv, 200).0;
-        assert!(text.contains("Claude is current"), "{:?} {text}", crate::claude::link::all(&st).len());
         assert!(text.contains("stop Claude"), "{text}");
         std::fs::remove_dir_all(&st.home).ok();
     }
@@ -4037,7 +4047,7 @@ mod typing_tests {
         assert!(s.send("\r"));
         assert_eq!(s.decided(), vec![("name".into(), "answer".into(), json!("q jG x1 ? 日本語 👍"))]);
         assert_eq!(s.typing(), None);
-        assert!(s.screen().contains("you answered"), "{}", s.screen());
+        assert!(s.screen().contains("sent"), "{}", s.screen());
         // the pane's keys are its own again: j moves on
         assert!(s.send("j"));
         assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("notes"));
@@ -4228,10 +4238,10 @@ mod copy_tests {
         assert_eq!(s.copies(), [""; 0], "and nothing is copied yet");
         s.release((x + 16, y));
         assert_eq!(s.copies(), ["See src/run.rs:42"]);
-        // the status bar says so, and no row of the board does: the note never sits on data
+        // the foot says so, and no row of the board does: the note never sits on data
         let text = s.grid().to_text();
         let said: Vec<usize> = text.lines().enumerate().filter(|(_, l)| l.contains(" copied")).map(|(i, _)| i).collect();
-        assert_eq!(said, [text.lines().count() - 1], "the note is in the status bar only:\n{text}");
+        assert_eq!(said, [text.lines().count() - 1], "the note is in the foot only:\n{text}");
         assert!(text.lines().last().unwrap().trim_end().ends_with(" copied"), "at the bar's right edge:\n{text}");
         assert_eq!(s.lit(), "See src/run.rs:42", "and the selection reads whole under no note");
         // later frames: the range stays, nothing is copied again, and the note goes
@@ -4655,6 +4665,10 @@ mod stale_live_tests {
         fn lines_of(&self, needles: &[&str]) -> usize {
             self.screen().lines().filter(|l| needles.iter().any(|n| l.contains(n))).count()
         }
+        /// The pane's last row.
+        fn foot(&self) -> String {
+            self.screen().lines().last().unwrap_or_default().to_string()
+        }
         /// The line on screen that holds `needle`.
         fn line(&self, needle: &str) -> String {
             let text = self.screen();
@@ -4713,12 +4727,12 @@ mod stale_live_tests {
         assert!((541.0..541.01).contains(&at), "woken just after the rows' moment: {at}");
         s.sleep_until(541.01);
         assert!(!s.screen().contains("worker one") && s.line("workers").contains("◷ stale · 10m"), "folded, with no key pressed:\n{}", s.screen());
-        assert!(s.line("MARGIN").contains("◷ 2 stale"), "{}", s.screen());
+        assert!(s.foot().contains("◷ 2 stale"), "{}", s.screen());
         s.sleep_until(1140.99);
         assert!(s.screen().contains("one-off note") && !s.screen().contains("expired"), "{}", s.screen());
         assert!(s.wake().is_some_and(|at| at <= 1141.0), "woken for the expiry: {:?}", s.wake());
         s.sleep_until(1141.0);
-        assert!(!s.screen().contains("one-off note") && s.line("MARGIN").contains("+1 expired"), "gone, with no key pressed:\n{}", s.screen());
+        assert!(!s.screen().contains("one-off note") && s.foot().contains("+1 expired"), "gone, with no key pressed:\n{}", s.screen());
         // the frames: the title's age (each second for its first minute, then each minute), the
         // stale header's (each 30 s), the two moments; nothing that spins
         let late = s.frames.iter().filter(|t| **t > 61.0).count();
@@ -4766,7 +4780,7 @@ mod stale_live_tests {
         assert_eq!(s.focus().as_deref(), Some("w2"));
         s.sleep_until(542.0);
         assert_eq!(s.focus(), None);
-        assert!(!s.screen().contains("worker") && s.line("MARGIN").contains("+1 expired"), "{}", s.screen());
+        assert!(!s.screen().contains("worker") && s.foot().contains("+1 expired"), "{}", s.screen());
         for k in ["j", "k", "za", "\r", " ", "x"] {
             s.send(k);
         }
