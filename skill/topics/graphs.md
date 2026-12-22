@@ -59,9 +59,9 @@ claim and link it whenever a step only makes sense if the claim holds.
 ## A graph block
 
 **For a map of parts, use a `graph` block, not lanes**: a code base's crates, modules and files,
-and which uses which. Lanes cannot draw a link upward or a cycle, and a wide map at 44 columns
-becomes lines nobody can trace. A graph block draws no edges: it is a tree of what holds what,
-each row with two counts, and the focused part names its links.
+and which uses which. Lanes cannot draw a link upward or a cycle, and a big map becomes lines
+nobody can trace. A graph block draws no edges: it is a tree of what holds what, and each row
+names the parts it uses and the parts that use it.
 
 ```json
 {"type": "graph", "id": "mods", "children": [
@@ -77,19 +77,18 @@ each row with two counts, and the focused part names its links.
   fields: `text` (its name, default the id), `note` (dim: what it is), `uses` (ids of nodes of the
   same graph; an id that names none is ignored, as `after` does), `folded`, `tone`, `target`,
   `detail`, `actions`. The graph takes `empty` and `actions`.
-- **Each row ends in two counts**: `→n`, the parts it uses, and `←n`, the parts that use it. The
-  biggest `←n` is the part everything leans on, the one riskiest to change. A legend over them
-  says so (from 34 cells).
-- **A folded node stands for everything inside it**: its counts are the parts outside it that
+- **Each row names its neighbours** in two columns: `→ uses` and `← used by`, cut with a count of the
+  rest (`+3`) where they are many. The longest `← used by` is the part everything leans on, the one
+  riskiest to change. In a pane under about 100 cells the two columns are counts, `→n` and `←n`.
+- **A folded node stands for everything inside it**: its two columns are the parts outside it that
   its members use, or that use a member, and its name is followed by how many it holds. A tree
   that starts folded still says what leans on what.
-- **The focused node names its links**: a row `→ uses …` and a row `← used by …`, in document
+- **The focused node names in full what its row cuts**: `→ uses …` and `← used by …` under it, in document
   order, three rows at most each; the rows those parts sit in are marked `→`, `←`, or `↔` for
   both, at their left, or the folded row that holds them.
 - **A cycle** (two parts that use each other, or one that uses itself) marks its rows `↻`, and
   the focused one says who it is in the cycle with.
-- Notes share one column; when the pane is too narrow to give them 12 cells, none is drawn. The
-  counts go last. At most 500 rows are drawn; a last row says how many more there are.
+- Notes share one column; when the pane is too narrow to give them 12 cells, none is drawn. At most 500 rows are drawn; a last row says how many more there are.
 - A node with children folds like a section: a click on its mark, enter, or the fold keys.
 
 **A map says what uses what, a trail says why.** Keep one trail a question on the same board

@@ -164,7 +164,7 @@ pub fn dim(g: &mut Grid, p: &Palette) {
 
 /// How far a muted block recedes (doc.rs `muted`): done, needs less attention. Its colours
 /// keep their hue, 30% of the way toward the pane's ground, and text never drops under
-/// 3:1 (vellum `mute::Mute::DONE`; read at 46 and 104 cells in the gallery's `muted` boards).
+/// 3:1 (vellum `mute::Mute::DONE`; read in the gallery's `muted` boards).
 pub const MUTE: vellum::mute::Mute = vellum::mute::Mute::DONE;
 
 /// A muted block's look: the vellum pass over the cells as drawn, on the pane's ground, so it
@@ -466,6 +466,29 @@ pub fn question_resolved(cx: &Ctx, b: &Block) -> bool {
         return true;
     }
     decision(cx, &b.id).map(|d| matches!(d.kind.as_str(), "pick" | "answer") && d.seq > 0 && d.seq <= cx.delivered).unwrap_or(false)
+}
+
+/// What became of an answer he gave, in plain words, and whether he has something to do about
+/// it: handed over, waiting for the session's next step, or kept where nobody will read it. An
+/// answer goes out as it is given: there is no second step, so none is ever named here.
+pub(crate) fn fate(cx: &Ctx, d: Option<&Decision>) -> (String, bool) {
+    let who = if cx.consumer.is_empty() { "the session" } else { cx.consumer };
+    match d {
+        Some(d) if d.seq > 0 && d.seq <= cx.delivered => (format!("{} {who} has it", icon::CHECK), false),
+        _ if cx.linked => (format!("{} {who} gets it at its next step", icon::HOURGLASS), false),
+        _ => (format!("{} kept here: no session is linked to this pane", icon::WARN), true),
+    }
+}
+
+/// How long an answered question says that its answer arrived (seconds): long enough to look
+/// back and see it, then the row is a decision like any other.
+const ARRIVED_FOR: f64 = 600.0;
+
+/// `fate`, while an answer that arrived is news.
+pub(crate) fn arrived(cx: &Ctx, d: Option<&Decision>) -> Option<String> {
+    d.filter(|d| d.seq > 0 && d.seq <= cx.delivered)
+        .filter(|d| parse_rfc3339(&d.at).is_some_and(|t| (0.0..ARRIVED_FOR).contains(&(cx.wall - t))))
+        .map(|d| fate(cx, Some(d)).0)
 }
 
 /// `s` ending one cell before `w`, on the pen's ground; returns where it starts.
@@ -1261,76 +1284,6 @@ fn quote_depth(b: &Block) -> u16 {
     b.num("quote").unwrap_or(0.0).clamp(0.0, 4.0) as u16
 }
 
-/// Wrap a code line into rows of at most `max` cells, breaking between tokens: at the last
-/// place that fits after a run of blanks, or where punctuation meets an identifier (after `(`,
-/// `,`, `.` or `:`, before a `.` or the `-` of `->`). Never inside a run of letters, digits and
-/// `_`, never inside a two-character operator (`->`, `::`, `=>`, `==` and their kin), never
-/// before a blank (blanks at a break end the row before) or a zero-width mark. A token wider
-/// than a whole row is cut where the current row ends, so it never leaves a short keyword alone
-/// on the row above its first piece. The rows are an exact partition of the line's
-/// characters, because the highlighter's roles are looked up by character offset; no hanging
-/// indent, for the same reason. A character wider than `max` takes a row of its own.
-pub(crate) fn code_wrap(s: &str, max: usize) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut at = 0;
-    code_rows(&chars, max)
-        .into_iter()
-        .map(|n| {
-            let r: String = chars[at..at + n].iter().collect();
-            at += n;
-            r
-        })
-        .collect()
-}
-
-/// `code_wrap` on a line's characters: how many characters each row takes (at least one row,
-/// the lengths summing to the line's). For a caller whose cells carry more than a character
-/// (a diff's cells with their tints).
-pub(crate) fn code_rows(chars: &[char], max: usize) -> Vec<usize> {
-    let max = max.max(1);
-    let cw = |c: char| width(c.encode_utf8(&mut [0u8; 4]));
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    // the operators whose two characters stay on one row
-    const PAIRS: [&str; 12] = ["->", "::", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "+=", "-="];
-    // may a row end before chars[i]?
-    let breaks_before = |i: usize| {
-        let (a, b) = (chars[i - 1], chars[i]);
-        if b.is_whitespace() || cw(b) == 0 {
-            return false;
-        }
-        if a.is_whitespace() {
-            return true;
-        }
-        if word(a) && word(b) {
-            return false;
-        }
-        let mut pair = String::from(a);
-        pair.push(b);
-        !PAIRS.contains(&pair.as_str())
-    };
-    let (mut out, mut s, mut used, mut i) = (Vec::new(), 0, 0, 0);
-    while i < chars.len() {
-        let w = cw(chars[i]);
-        if used + w > max && i > s {
-            let b = (s + 1..=i).rev().find(|&b| breaks_before(b)).unwrap_or(i);
-            // the token the next row would start with, up to its own next break (blanks after
-            // it hang): when it is wider than a whole row it is cut anyway, so cut it where this
-            // row ends rather than leave a short keyword alone above it
-            let next = (b + 1..chars.len()).find(|&j| breaks_before(j)).unwrap_or(chars.len());
-            let token_w: usize = chars[b..next].iter().rev().skip_while(|c| c.is_whitespace()).map(|&c| cw(c)).sum();
-            let b = if token_w > max { i } else { b };
-            out.push(b - s);
-            s = b;
-            used = chars[s..i].iter().map(|&c| cw(c)).sum();
-            continue;
-        }
-        used += w;
-        i += 1;
-    }
-    out.push(chars.len() - s);
-    out
-}
-
 /// What a paragraph or bullet with a `target` adds while it has the focus: the URL itself, dim,
 /// wrapped under the text from column `x` (and the `mg:open` token when the mouse is off), so
 /// the address behind a label can always be read. Returns the rows it needs; `draw_target`
@@ -1373,7 +1326,16 @@ fn href(pen: &mut Pen, b: &Block) -> u16 {
 /// Draw one block. `w` is the grid width (content + 2), `depth` its nesting, `first` whether it's
 /// the first top-level item (sections leave a blank row above themselves otherwise).
 pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
-    let mut d = draw_kind(cx, b, w, depth, first);
+    let measured = w.min(measure(b));
+    let mut d = draw_kind(cx, b, measured, depth, first);
+    if measured < w {
+        if let Some(src) = d.grid.take() {
+            let mut g = Grid::new(w, src.h);
+            let a = g.area();
+            Pen::new(&mut g, a, cx.p.bg0, a).g.blit(&src, 0, src.h, 0, 0, a);
+            d.grid = Some(g);
+        }
+    }
     if let (Some(pr), Some(g)) = (crate::select::open_proposal(b, cx.state), d.grid.as_ref()) {
         let (g2, btns) = proposal_strip(cx, &b.id, pr, g, w, if depth > 0 { 3 } else { 1 });
         d.grid = Some(g2);
@@ -1385,9 +1347,58 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
     d
 }
 
+/// The most cells a line of words runs: past this the eye loses its way back to the next line's
+/// start.
+pub(crate) const MEASURE: u16 = 92;
+
+/// The cells a block is drawn in at most, however wide its column: what is read as words, and
+/// what stands at a row's right end (a time, `stop`, a result), stays near the words it belongs
+/// to. Code, tables, plots, maps and the kinds that fill their width have no such limit.
+fn measure(b: &Block) -> u16 {
+    /// A strip's label, up to 18 runs and their count, near each other.
+    const RUNS_W: u16 = 60;
+    match b.kind.as_str() {
+        "runs" if b.f.get("values").and_then(|v| v.as_array()).is_some_and(|v| v.len() <= 18) => RUNS_W,
+        "section" if !boxed(b) => MEASURE,
+        "text" | "bullet" | "claim" | "question" | "todo" | "status" | "decided" | "link" | "progress" | "row" | "runs" => MEASURE,
+        _ => u16::MAX,
+    }
+}
+
+/// The cells a block of words is drawn in, given `w`.
+pub(crate) fn words_w(b: &Block, w: u16) -> u16 {
+    measure(b).min(w)
+}
+
+/// The cells a block's own row takes in `w`, where that is less than all of them: how far the
+/// ground of a focused row runs, so it ends where the row does and not at the pane's far edge.
+pub(crate) fn ground_w(b: &Block, depth: usize, w: u16) -> u16 {
+    let own = match b.kind.as_str() {
+        "stop" => crate::stops::words_end(depth),
+        "tr" => table_drawn_w(&b.id).map_or(w, |t| t + 1),
+        // (as wide as the longest names its map lists; one that shows counts fills its pane)
+        "node" => {
+            b.f.get("_map")
+                .and_then(|v| serde_json::from_value::<crate::depmap::Map>(v.clone()).ok())
+                .and_then(|m| {
+                    let ind = indent(depth.saturating_sub(1 + m.row.level));
+                    graph_names(&m.cols, w, ind).map(|[_, (x, room)]| x + 3 + (m.cols.used_w as u16).min(room.saturating_sub(2)))
+                })
+                .unwrap_or(w)
+        }
+        "code" => {
+            let natural = b.s("text").replace('\t', "    ").lines().map(width).max().unwrap_or(0) + 2;
+            let ind = indent(depth);
+            ind + crate::diffblock::panel(natural, w.saturating_sub(ind + 1))
+        }
+        _ => measure(b),
+    };
+    own.min(w)
+}
+
 /// Is this block a thing to work through rather than a row to read past: an open question, a
 /// diff? Each stands a row apart from its neighbours. Tight against each other, a question, a
-/// claim and a diff read as one wall (sulin's boards at 46 columns, 2026-12-21).
+/// claim and a diff read as one wall (sulin's boards, 2026-12-21).
 fn stands_alone(cx: &Ctx, b: &Block) -> bool {
     (b.kind == "question" && !question_resolved(cx, b)) || b.kind == "diff"
 }
@@ -1828,9 +1839,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             Drawn { grid: Some(g), ..Default::default() }
         }
         "code" => {
-            // monospace lines on a raised ground, a gutter rule, no wrap: a long line ends in …
-            // until the block has the focus, where it wraps at the edge (a dotted gutter marks
-            // the rows that continue a line), so what was cut can be read
+            // monospace lines on a raised ground with a gutter rule: a line of code is a row,
+            // and one longer than the pane ends in `…`
             // a tab is an indent four cells wide here, so tab-indented code keeps its shape
             // (vellum's `put` would draw one blank cell for it: no tab stops in the toolkit)
             let src = b.s("text").replace('\t', "    ");
@@ -1841,46 +1851,31 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let (par, prev) = family(cx, b);
             let top = prose_gap(par, prev, b).unwrap_or(prev.map(|c| c.kind == "code").unwrap_or(false) as u16);
             let room = w.saturating_sub(ind + 4) as usize;
-            let full = in_full(cx, b);
-            // each drawn row: its text, the line it is from, and how many of the line's
-            // characters stand before it (a wrapped line's later rows)
-            let rows: Vec<(String, usize, usize)> = lines
-                .iter()
-                .enumerate()
-                .flat_map(|(n, l)| {
-                    let cut = if full { code_wrap(l, room) } else { vec![truncate(l, room).into_owned()] };
-                    let mut at = 0;
-                    cut.into_iter()
-                        .map(|s| {
-                            let from = at;
-                            at += s.chars().count();
-                            (s, n, from)
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            let mut g = Grid::new(w, rows.len().max(1) as u16 + top);
+            let natural = lines.iter().map(|l| width(l)).max().unwrap_or(0) + 2;
+            let pw = crate::diffblock::panel(natural, w.saturating_sub(ind + 1));
+            let mut g = Grid::new(w, lines.len().max(1) as u16 + top);
             let a = g.area();
             let mut pen = Pen::new(&mut g, a, g0, a);
-            for (i, (l, n, from)) in rows.iter().enumerate() {
-                let y = i as u16 + top;
-                pen.g.tint(Rect::new(ind, y, w.saturating_sub(ind + 1), 1), p.bg1);
+            for (n, whole) in lines.iter().enumerate() {
+                let y = n as u16 + top;
+                let l = &truncate(whole, room);
+                pen.g.tint(Rect::new(ind, y, pw, 1), p.bg1);
                 // the raised ground of the row just tinted
                 let mut raised = pen.on(p.bg1);
-                raised.put(ind, y, if *from == 0 { "▏" } else { "┊" }, Style::fg(p.bg4));
-                match hl.as_ref().and_then(|h| h.get(*n)) {
+                raised.put(ind, y, "▏", Style::fg(p.bg4));
+                match hl.as_ref().and_then(|h| h.get(n)) {
                     None => {
                         raised.put(ind + 2, y, l, Style::fg(p.aqua));
                     }
                     Some(line) => {
-                        // a row is a run of the line's characters (and the … of a cut, which
-                        // stands where a character was and takes the dim of punctuation)
+                        // (the … of a cut stands where a character was and takes the dim of
+                        // punctuation)
                         let roles = crate::highlight::per_char(line);
-                        let whole: Vec<char> = lines[*n].chars().collect();
+                        let whole: Vec<char> = whole.chars().collect();
                         let (mut x, mut run, mut run_role) = (ind + 2, String::new(), crate::highlight::Role::Plain);
                         for (k, c) in l.chars().enumerate() {
-                            let r = match whole.get(from + k) {
-                                Some(&o) if o == c => roles.get(from + k).copied().unwrap_or(crate::highlight::Role::Plain),
+                            let r = match whole.get(k) {
+                                Some(&o) if o == c => roles.get(k).copied().unwrap_or(crate::highlight::Role::Plain),
                                 _ => crate::highlight::Role::Punct,
                             };
                             if r != run_role && !run.is_empty() {
@@ -1897,8 +1892,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             let lang = b.s("language");
             if !lang.is_empty() && !lines.is_empty() {
                 let lw = width(lang) as u16;
-                if w > ind + lw + 12 && width(lines[0]) as u16 + lw + 4 < room as u16 {
-                    pen.on(p.bg1).put(w.saturating_sub(lw + 2), top, lang, Style::fg(p.grey0));
+                if width(lines[0]) as u16 + lw + 4 < pw {
+                    pen.on(p.bg1).put(ind + pw - lw - 1, top, lang, Style::fg(p.grey0));
                 }
             }
             Drawn { grid: Some(g), lead: top, ..Default::default() }
@@ -2156,6 +2151,8 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             // already grey1, so its note goes to grey0 or the two read as one sentence
             let note_ink = if matches!(st.as_str(), "done" | "skipped") { p.grey0 } else { p.grey1 };
             let mut used = ly + 1;
+            // where the step's first line ends, when that is its only one
+            let mut line_end = (ly == 0).then_some(x);
             let mut fx = tx;
             for t in fallen.iter().filter(|_| !cx.cut) {
                 if fx > tx && fx + width(t) as u16 + 4 > edge {
@@ -2173,7 +2170,10 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
                 if width(aside) <= room {
                     if room > 3 {
                         pen.put(x + 1, ly, "·", Style::fg(p.grey0));
-                        pen.put(x + 3, ly, &truncate(aside, room), Style::fg(note_ink));
+                        line_end = line_end.map(|_| pen.put(x + 3, ly, &truncate(aside, room), Style::fg(note_ink)));
+                        if line_end.is_none() {
+                            pen.put(x + 3, ly, &truncate(aside, room), Style::fg(note_ink));
+                        }
                     }
                 } else if !cx.cut {
                     // (cut to one line, a note that does not fit beside the text is dropped
@@ -2190,8 +2190,12 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             if let Some(v) = cycle_for(cx.state, b).filter(|_| cx.mouse) {
                 buttons.push((node_x, 0, 2, tokv(v)));
             }
+            // how long it took and `stop` follow the step's words: at the far edge of a wide row
+            // they stood fifty cells from the step they are about
+            let ctl_x = w.saturating_sub(ctl_w + took_w + (ctl_w > 1) as u16 - 1);
+            let shift = line_end.filter(|_| !show_tok).map_or(0, |e| ctl_x.saturating_sub(e + 3));
             if stop {
-                let x0 = w.saturating_sub(bw + 1);
+                let x0 = w.saturating_sub(bw + 1 + shift);
                 pen.put(x0, 0, STOP, objection(p));
                 buttons.push((x0, 0, bw, tokv("skipped")));
             } else if show_tok {
@@ -2199,7 +2203,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
             }
             if let Some(d) = &took {
                 let dc = if st == "doing" { p.grey1 } else { p.grey0 };
-                pen.put(w.saturating_sub(ctl_w + took_w + (ctl_w > 1) as u16 - 1), 0, d, Style::fg(dc));
+                pen.put(ctl_x - shift, 0, d, Style::fg(dc));
             }
             // under the first row of a step in a chain: only the lanes that pass through
             for y in 1..used {
@@ -2302,7 +2306,7 @@ fn draw_kind(cx: &Ctx, b: &Block, w: u16, depth: usize, first: bool) -> Drawn {
         }
         "decided" => {
             let who = b.s("by");
-            let g = decided_row(cx, ind, &b.id, b.s("text"), None, who == "you" || who == "sulin", b.opt("at"), w);
+            let g = decided_row(cx, ind, &b.id, b.s("text"), None, who == "you" || who == "sulin", b.opt("at"), None, w);
             Drawn { grid: Some(g), ..Default::default() }
         }
         "link" => {
@@ -2396,11 +2400,23 @@ pub fn progress_counts(doc: &Doc, cx: &Ctx, b: &Block) -> (usize, usize) {
 // take a pen, and its two callers (the decided arm, an answered question) give their own answer,
 // author and time
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Option<(&str, bool)>, by_you: bool, at: Option<&str>, w: u16) -> Grid {
+pub(crate) fn decided_row(
+    cx: &Ctx,
+    ind: u16,
+    id: &str,
+    text: &str,
+    answer: Option<(&str, bool)>,
+    by_you: bool,
+    at: Option<&str>,
+    news: Option<String>,
+    w: u16,
+) -> Grid {
     let p = cx.p;
     let g0 = p.bg0;
     let when = at.and_then(parse_rfc3339).map(local_hm).unwrap_or_default();
-    let rw = width(&when) as u16 + 3;
+    // (the news of an answer that arrived gives way to the words in a narrow row)
+    let news = news.filter(|n| width(n) as u16 + 40 < w);
+    let rw = width(&when) as u16 + 3 + news.as_ref().map_or(0, |n| width(n) as u16 + 2);
     // decided rows and answered questions beside each other share one id column
     let tx = ind + TX + id_column(cx, id, &["decided", "question"], false) + 1;
     let room = w.saturating_sub(tx + 1 + rw) as usize;
@@ -2426,8 +2442,13 @@ pub(crate) fn decided_row(cx: &Ctx, ind: u16, id: &str, text: &str, answer: Opti
     }
     let (gl, gc) = if by_you { (icon::USER, p.purple) } else { (icon::ROBOT, p.blue) };
     if !when.is_empty() {
+        // after the words where they are one line, else at the row's end
+        let w = if rows == 1 && answer.is_none() { w.min(x + 3 + rw) } else { w };
         let tx = right(&mut pen, y, &when, Style::fg(p.grey0), w);
         pen.put(tx.saturating_sub(2), y, gl, Style::fg(gc));
+        if let Some(n) = &news {
+            pen.put(tx.saturating_sub(4 + width(n) as u16), y, n, Style::fg(p.green));
+        }
     } else {
         // the mark ends where `right` text ends: Ghostty draws a Nerd Font icon two cells wide
         // when a blank follows, so one cell further in keeps the blank a stale row's age note
@@ -2448,7 +2469,7 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         let by_you = picked.is_some();
         // your pick's time, or when the author took the default
         let at = dec.map(|d| d.at.as_str()).or_else(|| b.opt("applied_at"));
-        let g = decided_row(cx, 1, &b.id, b.s("text"), Some((&ans, by_you)), by_you, at, w);
+        let g = decided_row(cx, 1, &b.id, b.s("text"), Some((&ans, by_you)), by_you, at, arrived(cx, dec), w);
         return Drawn { grid: Some(g), ..Default::default() };
     }
     let head = card_head(b, w);
@@ -2473,10 +2494,10 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let left = b.opt("takes_at").and_then(parse_rfc3339).map(|t| t - cx.wall);
     let mut tick = None;
     let (tail, tail_hot) = match (&picked, held) {
-        (Some(_), _) => (
-            Some(if cx.linked { format!("{} sent · {} reads it next turn", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }),
-            false,
-        ),
+        (Some(_), _) => {
+            let (said, warn) = fate(cx, dec);
+            (Some(said), warn)
+        }
         (None, true) => {
             let at = step.map(|s| format!("at {}", s.id)).or(left.map(|_| "at its time".to_string())).unwrap_or_else(|| "where it applies".into());
             (
@@ -2489,7 +2510,8 @@ fn draw_question(cx: &Ctx, b: &Block, w: u16) -> Drawn {
             )
         }
         (None, false) if talking => {
-            (Some(if cx.linked { format!("{} sent · {} raises it in chat", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) }), false)
+            let (said, warn) = fate(cx, decision(cx, &b.id));
+            (Some(said), warn)
         }
         (None, false) if default.is_empty() => (None, false),
         (None, false) => match (step, left, b.opt("applies")) {
@@ -2678,6 +2700,37 @@ fn graph_cols(c: &crate::depmap::Cols, w: u16, ind: u16) -> (Option<u16>, Option
     (notes, counts)
 }
 
+/// Where a graph's rows name their neighbours, in a pane with room for it: the first cell and the
+/// width of what a node uses, then of what uses it. None: the pane has room for the counts alone
+/// (`graph_cols`). A count says that something leans on a part; the names say what breaks, and
+/// at 220 cells there is room to read them down the whole map with nothing pressed.
+fn graph_names(c: &crate::depmap::Cols, w: u16, ind: u16) -> Option<[(u16, u16); 2]> {
+    const LIST_MIN: u16 = 24;
+    const NOTE_MAX: usize = 56;
+    let (notes, _) = graph_cols(c, w, ind);
+    let at = notes? + (c.note_w.min(NOTE_MAX) + 3) as u16 + if c.cycles { 2 } else { 0 };
+    let room = w.checked_sub(at + 4)?;
+    if !c.any_uses || room < 3 * LIST_MIN {
+        return None;
+    }
+    let uses = (c.uses_w as u16 + 2).clamp(LIST_MIN, room * 3 / 5);
+    Some([(at, uses), (at + uses + 3, room - uses)])
+}
+
+/// Names after an arrow in one row of `room` cells; those that do not fit are counted.
+fn names_cell(names: &[String], room: usize) -> (String, bool) {
+    let all = names.join(", ");
+    if width(&all) <= room {
+        return (all, false);
+    }
+    let fits = |n: &usize| width(&names[..*n].join(", ")) + 2 + width(&format!("… +{}", names.len() - n)) <= room;
+    let n = (1..names.len()).rev().find(fits).unwrap_or(0);
+    if n == 0 {
+        return (truncate(&all, room).into_owned(), true);
+    }
+    (format!("{}, … +{}", names[..n].join(", "), names.len() - n), true)
+}
+
 /// `label`, then `names` separated by commas, wrapped to `w` cells in at most three rows; the
 /// names that do not fit end the third row as `… +N`. Later rows hang under the first name.
 fn name_rows(label: &str, names: &[String], w: usize) -> Vec<String> {
@@ -2726,6 +2779,16 @@ fn draw_graph(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     }
     let cols: crate::depmap::Cols =
         b.f.get("_map").and_then(|m| m.get("cols")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    if let Some([(uses, _), (by, _)]) = graph_names(&cols, w, ind) {
+        let mut g = Grid::new(w, 1);
+        let a = g.area();
+        let mut pen = Pen::new(&mut g, a, p.bg0, a);
+        for (x, arrow, ink, label) in [(uses, "→", p.blue, "uses"), (by, "←", p.orange, "used by")] {
+            pen.put(x, 0, arrow, Style::fg(ink));
+            pen.put(x + 2, 0, label, Style::fg(p.grey1));
+        }
+        return Drawn { grid: Some(g), ..Default::default() };
+    }
     if w < 34 || !cols.any_uses || graph_cols(&cols, w, ind).1.is_none() {
         return Drawn::default();
     }
@@ -2750,6 +2813,20 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     };
     let (r, c) = (&m.row, &m.cols);
     let (notes, counts) = graph_cols(c, w, ind);
+    // the neighbours by name where there is room, in the counts' place
+    let near = graph_names(c, w, ind);
+    let (uses, by) = (&r.uses_names, &r.used_by_names);
+    let lists_near: Vec<(u16, &str, Rgb, String, bool)> = near.map_or_else(Vec::new, |[u, b]| {
+        [(u, "→", p.blue, uses), (b, "←", p.orange, by)]
+            .into_iter()
+            .filter(|x| !x.3.is_empty())
+            .map(|((x, room), arrow, ink, names)| {
+                let (s, cut) = names_cell(names, room.saturating_sub(2) as usize);
+                (x, arrow, ink, s, cut)
+            })
+            .collect()
+    });
+    let counts = counts.map(|x| near.map_or(x, |[u, _]| u.0.saturating_sub(if c.cycles { 2 } else { 0 })));
     let lv = r.level.min(MAX_LEVEL) as u16;
     let kx = ind.saturating_add(2 + 2 * lv);
     let nx = kx.saturating_add(2);
@@ -2786,11 +2863,13 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
     // the focused row's lists: (the arrow, its colour, the label after it, the rows)
     let mut lists: Vec<(&str, Rgb, &str, Vec<String>)> = Vec::new();
     if let Some(f) = r.focus.as_ref().filter(|_| full) {
-        let lw = w.saturating_sub(nx.saturating_add(1)) as usize;
-        if !f.uses.is_empty() {
+        let lw = w.min(MEASURE).saturating_sub(nx.saturating_add(1)) as usize;
+        // (named whole on the row itself, a list is not said again under it)
+        let said = |arrow: &str| lists_near.iter().any(|l| l.1 == arrow && !l.4);
+        if !f.uses.is_empty() && !said("→") {
             lists.push(("→", p.blue, "uses", name_rows("→ uses", &f.uses, lw)));
         }
-        if !f.used_by.is_empty() {
+        if !f.used_by.is_empty() && !said("←") {
             lists.push(("←", p.orange, "used by", name_rows("← used by", &f.used_by, lw)));
         }
         if f.self_use {
@@ -2850,6 +2929,10 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             pen.put(x, i as u16, l, Style::fg(p.grey1));
         }
     }
+    for (x, arrow, ink, names, _) in &lists_near {
+        pen.put(*x, 0, arrow, Style::fg(*ink));
+        pen.put(x + 2, 0, names, Style::fg(p.fg));
+    }
     if let Some(x0) = counts {
         let field = 1 + c.digits as u16;
         let mut x = x0;
@@ -2860,7 +2943,7 @@ fn draw_node(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
             x += 2;
         }
         for (n, arrow, col) in [(r.uses, "→", p.blue), (r.used_by, "←", p.orange)] {
-            if n > 0 {
+            if n > 0 && near.is_none() {
                 let s = format!("{arrow}{n}");
                 pen.put(x.saturating_add(field.saturating_sub(width(&s) as u16)), 0, &s, Style::fg(col));
             }
@@ -3028,12 +3111,37 @@ fn row_glyph(cx: &Ctx, name: &str) -> (String, Rgb, bool) {
     }
 }
 
+/// Where the right-hand ends of a run of rows stand (an aside, an age): as near the words as the
+/// longest row beside it lets them, so the eye does not cross a blank half pane from a name to
+/// what is said of it. One column for all of them, never past `w`.
+fn row_edge(cx: &Ctx, b: &Block, w: u16, ind: u16) -> u16 {
+    // past this many rows, measuring each of them for each of them would show
+    const MANY: usize = 100;
+    if w < MEASURE {
+        return w; // the far edge is near
+    }
+    let siblings: &[Block] = cx.doc.parent_of(&b.id).map(|p| p.children.as_slice()).unwrap_or(cx.doc.blocks.as_slice());
+    let ends = |r: &&Block| r.kind == "row" && !(r.s("aside").is_empty() && r.s("meta").is_empty() && r.opt("since").is_none());
+    if siblings.iter().filter(ends).take(MANY + 1).count() > MANY {
+        return w;
+    }
+    // a tag's caps, a badge's mark, an age's widest ("23h59"), each with its blank
+    let part = |s: &str, more: usize| if s.is_empty() { 0 } else { width(s) + more };
+    let need = |r: &Block| {
+        let end = if r.opt("since").is_some() { 8 } else { part(r.s("meta"), 3) };
+        part(r.s("tag"), 3).min(18) + part(r.s("who"), 3).min(19) + width(r.s("text")) + 3 + part(r.s("aside"), 2) + end
+    };
+    let longest = siblings.iter().filter(ends).map(need).max().unwrap_or(0) as u16;
+    (ind + TX).saturating_add(longest + 1).min(w)
+}
+
 /// One line of a ledger or monitor, written by a handler, an owner or by hand: a state glyph, an optional
 /// tag pill, the text, a grey aside, and a right-aligned live age (`since`) or `meta`. `detail`
 /// wraps under it, dim: `DETAIL_ROWS` rows at most, then cut (the detail panel has all of it).
 /// The age ticks in the renderer, so a handler needn't rewrite a row just because time passed. A
 /// row with a `target` opens it on click.
 fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
+    let edge = row_edge(cx, b, w, ind);
     /// Rows a row's detail takes before it is cut.
     const DETAIL_ROWS: usize = 3;
     let p = cx.p;
@@ -3074,7 +3182,7 @@ fn draw_row(cx: &Ctx, b: &Block, w: u16, ind: u16) -> Drawn {
         }
         None => b.s("meta").to_string(),
     };
-    let rx = w.saturating_sub(width(&right_s) as u16 + 1);
+    let rx = edge.saturating_sub(width(&right_s) as u16 + 1);
     if !right_s.is_empty() {
         let fresh = age.map(|s| s < 10.0).unwrap_or(false);
         pen.put(rx, 0, &right_s, Style::fg(if fresh { p.fg } else { p.grey1 }));
@@ -5708,96 +5816,6 @@ mod dash_tests {
     }
 }
 
-#[cfg(test)]
-mod code_wrap_tests {
-    use super::*;
-
-    /// A code line breaks at the last boundary that fits: after a run of blanks, or where
-    /// punctuation meets an identifier; never inside a word or a two-character operator.
-    #[test]
-    fn a_code_line_breaks_between_tokens() {
-        assert_eq!(code_wrap("pub fn backoff(n: u32, max: Duration) -> Duration {", 38), ["pub fn backoff(n: u32, max: Duration) ", "-> Duration {"]);
-        // the blank before `->` is not there: the break goes before `-`, never between `-` and `>`
-        assert_eq!(code_wrap("fn f(n: u32)->Duration", 13), ["fn f(n: u32)", "->Duration"]);
-        for op in ["->", "::", "=>", "=="] {
-            let s = format!("aaaa{op}bbbb");
-            for max in 2..s.len() {
-                assert!(code_wrap(&s, max).iter().all(|r| !r.ends_with(&op[..1]) || r.ends_with(op)), "{op} cut at {max}: {:?}", code_wrap(&s, max));
-            }
-        }
-        assert_eq!(code_wrap("let answer = compute(the, whole, thing);", 23), ["let answer = compute(", "the, whole, thing);"]);
-        assert_eq!(code_wrap("x.unwrap_or(0)", 9), ["x.", "unwrap_or", "(0)"]);
-        // an identifier longer than the row is cut where the row ends
-        let long = "a".repeat(60);
-        assert_eq!(code_wrap(&long, 20), [&long[..20], &long[20..40], &long[40..]]);
-        // a token that would not fit a row of its own either is cut where the current row ends,
-        // so no row holds only a short keyword above a mid-word cut. Seen in the code board
-        // picture (2026-12-17): "fn" alone, then "the_fifth_retry_waits_thirty_two_second"
-        let id40 = "the_fifth_retry_waits_thirty_two_seconds";
-        assert_eq!(code_wrap(&format!("fn {id40}"), 39), [format!("fn {}", &id40[..36]), id40[36..].to_string()]);
-        // one that fits a row of its own still moves to the next row whole
-        assert_eq!(code_wrap(&format!("let x = {}", &id40[..15]), 20), ["let x = ", &id40[..15]]);
-        // a line that fits, and an empty one, are one row
-        assert_eq!(code_wrap("ok", 20), ["ok"]);
-        assert_eq!(code_wrap("", 20), [""]);
-    }
-
-    /// xorshift64*: a fixed seed, so a failure reproduces.
-    struct Rng(u64);
-
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            (self.next() >> 11) % n.max(1)
-        }
-    }
-
-    /// For any line: the rows are an exact partition of its characters (the highlighter's roles
-    /// are looked up by character offset), no row is wider than the room, and no row breaks
-    /// inside a word unless that word alone is wider than the room.
-    #[test]
-    fn fuzz_code_rows_partition_the_line_and_fit() {
-        let alphabet: Vec<char> = "abcXYZ_09 (),.:;->=<\"'{}[]!&|+*/ \t".chars().chain(['界', '漢', '字', 'ｱ']).collect();
-        let mut rng = Rng(0x5eed_c0de);
-        for case in 0..4000 {
-            let n = rng.below(90) as usize;
-            let s: String = (0..n).map(|_| alphabet[rng.below(alphabet.len() as u64) as usize]).collect();
-            let max = 2 + rng.below(40) as usize;
-            let rows = code_wrap(&s, max);
-            assert_eq!(rows.concat(), s, "case {case}: the rows drop or add characters at {max}: {rows:?}");
-            assert!(!rows.is_empty(), "case {case}");
-            for r in &rows {
-                assert!(width(r) <= max, "case {case}: a row is wider than {max}: {r:?} in {rows:?}");
-            }
-            // each cut, as a character offset into the line; the word around a cut is measured in
-            // the whole line, since a word wider than the row can run across three rows
-            let chars: Vec<char> = s.chars().collect();
-            let word = |c: char| c.is_alphanumeric() || c == '_';
-            let mut k = 0;
-            for r in &rows[..rows.len() - 1] {
-                k += r.chars().count();
-                if word(chars[k - 1]) && word(chars[k]) {
-                    // only a word that alone is wider than the row is cut
-                    let (mut a, mut b) = (k, k);
-                    while a > 0 && word(chars[a - 1]) {
-                        a -= 1;
-                    }
-                    while b < chars.len() && word(chars[b]) {
-                        b += 1;
-                    }
-                    let run_w: usize = chars[a..b].iter().map(|c| width(c.encode_utf8(&mut [0u8; 4]))).sum();
-                    assert!(run_w > max, "case {case}: a word that fits is cut at {max}: {rows:?}");
-                }
-            }
-        }
-    }
-}
-
 /// Notes written by `margin doc`: the inline markup, and a document's blocks drawn together.
 #[cfg(test)]
 mod note_tests {
@@ -6094,7 +6112,7 @@ mod note_tests {
     /// Item 6: italic, strike and link spans, alone and inside bold, drawn with the terminal's
     /// attributes; code keeps what it holds.
     #[test]
-    fn a_code_block_is_colored_by_its_language_cut_or_wrapped() {
+    fn a_code_block_is_colored_by_its_language() {
         let p = &EVERFOREST;
         let code = "// the cap\nstatic const int kCap = 5; const char* kName = \"a string long enough to be cut at the edge\";";
         let d = dash_tests::doc(
@@ -6109,38 +6127,11 @@ mod note_tests {
         // the long line is cut with …, and the cut line still ends inside the pane
         let cut = text.lines().nth(1).unwrap();
         assert!(cut.ends_with('…') && cut.chars().count() <= 40, "{text}");
-        // focused, it wraps: the string keeps its color on the rows it continues on
-        let (full, grids) = frame(&d, 40, Some("c"));
-        let rows: Vec<&str> = full.lines().take_while(|l| !l.contains("static 5")).collect();
-        assert!(rows.len() >= 4 && rows.concat().replace(['▏', '┊', ' '], "").contains("cutattheedge\";"), "{full}");
-        let last = grids["c"].area().h - 1;
-        assert_eq!(fg(&grids["c"], 3, last), Some(p.aqua), "{full}");
-        // every row of the wrapped line after its first is dotted, and each starts where a token
-        // of the source line starts: never inside a word
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let line: Vec<char> = code.lines().nth(1).unwrap().chars().collect();
-        let mut at = 0;
-        for (i, row) in rows[1..].iter().filter(|r| !r.is_empty()).enumerate() {
-            assert!(row.starts_with(if i == 0 { " ▏ " } else { " ┊ " }), "{full}");
-            let t: Vec<char> = row.chars().skip(3).collect();
-            let k = (at..line.len()).find(|&k| line[k..].starts_with(&t)).unwrap_or_else(|| panic!("row {i} is not the line's next run:\n{full}"));
-            assert!(k == 0 || !(word(line[k - 1]) && word(t[0])), "a word is cut before row {i}:\n{full}");
-            at = k + t.len();
-        }
-        // the string keeps its color on every row it runs across, its quotes included
-        let mut inside = false;
-        for y in 1..=last {
-            let row: Vec<char> = full.lines().nth(y as usize).unwrap().chars().collect();
-            for (x, &c) in row.iter().enumerate().skip(3) {
-                if c == '"' {
-                    inside = !inside;
-                }
-                if inside || c == '"' {
-                    assert_eq!(fg(&grids["c"], x as u16, y), Some(p.aqua), "{c:?} at {x},{y} is in the string:\n{full}");
-                }
-            }
-        }
-        assert!(!inside, "{full}");
+        // where it fits, the string has its color to its end
+        let (full, grids) = frame(&d, 120, None);
+        let row: Vec<char> = full.lines().nth(1).unwrap().chars().collect();
+        let (from, to) = (row.iter().position(|&c| c == '"').unwrap(), row.iter().rposition(|&c| c == '"').unwrap());
+        assert!((from..=to).all(|x| fg(&grids["c"], x as u16, 1) == Some(p.aqua)), "{full}");
         // a label that names no language draws as before: one color
         assert_eq!((fg(&grids["plain"], 3, 1), fg(&grids["plain"], 10, 1)), (Some(p.aqua), Some(p.aqua)));
     }
@@ -6186,7 +6177,7 @@ mod note_tests {
         // the name never sits on the code: from where the two would meet, it is gone
         for w in 20..=80u16 {
             let row = first_row(&long, w);
-            assert!(!row.contains("python") || row.contains("float:   "), "the name is against the code at w={w}: {row}");
+            assert!(!row.contains("python") || row.contains("float:  "), "the name is against the code at w={w}: {row}");
         }
     }
 
@@ -6276,7 +6267,7 @@ mod note_tests {
                 let hits: Vec<_> = drawn["q1"].buttons.iter().filter(|b| b.3 == token).collect();
                 let said: Vec<&str> = hits.iter().flat_map(|b| rows[b.1 as usize].trim_start_matches('▌').split_whitespace()).collect();
                 assert_eq!(said.join(" "), format!("{} {o}", i + 1), "whole, behind its key, at w={w}:\n{text}");
-                assert!(hits.iter().all(|b| b.0 == 1 && b.0 + b.2 >= w - 1), "the button is the row at w={w}: {hits:?}");
+                assert!(hits.iter().all(|b| b.0 == 1 && b.0 + b.2 >= w.min(MEASURE) - 1), "the button is the row at w={w}: {hits:?}");
             }
         }
     }
@@ -6421,17 +6412,16 @@ mod note_tests {
 
     /// Items 3 and 10: what a row hides or cuts, the focus shows. A paragraph with a target
     /// shows its URL under the text; a link row shows the address behind its label;
-    /// a code line too long for the pane wraps at the edge.
+    /// a line of code stays one row.
     #[test]
-    fn the_focus_shows_a_target_and_wraps_code() {
+    fn the_focus_shows_a_target_and_cuts_no_row_in_two() {
         let d = note("See the [guide](https://example.com/a/long/path/guide.html) first.\n\n```\nlet answer = compute(the, whole, thing);\nok\n```\n\nBoth [a](https://a.example) and [b](https://b.example).\n");
         let ids: Vec<String> = d.blocks[0].children.iter().map(|b| b.id.clone()).collect();
         let lines = |focus: usize| frame(&d, 30, Some(&ids[focus])).0.lines().map(String::from).collect::<Vec<_>>();
         let rest = lines(4);
         assert_eq!(&rest[1..6], ["   See the guide first.", "", "   ▏ let answer = compute(t…", "   ▏ ok", ""], "{rest:#?}");
         assert_eq!(&lines(0)[1..5], ["   See the guide first.", "   https://example.com/a/long", "   /path/guide.html", ""]);
-        // it breaks between tokens, never inside a word, and the row it continues on is dotted
-        assert_eq!(&lines(1)[3..6], ["   ▏ let answer = compute(", "   ┊ the, whole, thing);", "   ▏ ok"]);
+        assert_eq!(&lines(1)[3..6], &rest[3..6], "a line of code is a row, focused or not");
         let on_link = lines(3);
         assert!(on_link.iter().any(|l| l.trim() == "https://a.example") && !on_link.iter().any(|l| l.trim() == "https://b.example"), "{on_link:#?}");
         // the paragraph opens its one link; each of the other paragraph's two has a row
@@ -6988,12 +6978,28 @@ mod graph_tests {
         assert!(got[1].contains("a-module-with-a-very-lo…"), "{got:#?}");
     }
 
+    /// In a wide pane a node's row names what it uses and what uses it, each list in its own
+    /// column under the legend's word, and the focus does not say them again.
+    #[test]
+    fn a_wide_map_names_the_neighbours_on_the_row() {
+        let g = depmap::fixture();
+        let got = text(&g, 200, &[], None);
+        let col = |l: &str, s: &str| l.find(s).map(|b| l[..b].chars().count());
+        let scene = got.iter().find(|l| l.contains("lays out the pane")).unwrap();
+        assert_eq!(col(scene, "→ grid, pen, components"), col(&got[0], "→ uses"), "{got:#?}");
+        assert_eq!(col(scene, "← components, app"), col(&got[0], "← used by"), "{got:#?}");
+        let focused = text(&g, 200, &[], Some("app"));
+        assert_eq!(focused.len(), got.len(), "nothing is said twice: {focused:#?}");
+        // a list that does not fit says how many it left out
+        assert_eq!(names_cell(&["alpha", "beta", "gamma"].map(String::from), 14), ("alpha, … +2".to_string(), true));
+    }
+
     /// The legend ends where the counts end, whatever their width, and is not drawn under 34
     /// cells or when no node uses another.
     #[test]
     fn the_legend_row_lines_up_with_the_counts() {
         let g = depmap::fixture();
-        for w in [42u16, 60, 78, 118] {
+        for w in [42u16, 60, 78] {
             let got = text(&g, w, &[], None);
             let legend_end = got[0].chars().count();
             let counts_end = got.iter().skip(1).map(|l| l.chars().count()).max().unwrap();

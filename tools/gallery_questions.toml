@@ -152,7 +152,7 @@ pictures = []
 [[question]]
 id = "Q5"
 ask = "When a table is too narrow for all its columns, should its rows become cards, or should it stay a table and hide columns?"
-why = "A margin pane is often about 44 columns wide, so this is how most of your tables will look there."
+why = "Asked when a pane was taken to be about 44 columns wide. Yours is 200 and more (2026-12-21), where a table seldom needs cards."
 applied = "a"
 status = "answered"
 answer = "a"
@@ -233,13 +233,13 @@ where = "crates/margin/src/components.rs: draw_kind, arm \"todo\", the note afte
 key = "a"
 label = "Text · note: a dim dot with one blank each side"
 note = "The note reads as its own phrase on every step; one more mark on the row."
-pictures = ["margin.board--plan--wide", "margin.board--plan--narrow"]
+pictures = ["margin.board--plan--wide"]
 
 [[question.option]]
 key = "b"
 label = "Text, four blanks, note: no mark"
 note = "Quieter, but the gap is the only thing that parts them, and a wrapped step's row can end near it."
-pictures = ["tests/shot/questions/Q8.b.margin.board--plan--wide.png", "tests/shot/questions/Q8.b.margin.board--plan--narrow.png"]
+pictures = ["tests/shot/questions/Q8.b.margin.board--plan--wide.png"]
 
 [[question]]
 id = "Q9"
@@ -256,36 +256,13 @@ where = "crates/margin/src/scene.rs: Scene::frame, the stale pass after componen
 key = "a"
 label = "Keep it, grey and on one line, with its age (◷ 47m)"
 note = "Old news stays readable but cannot alarm or reassure; a section of nothing but stale rows folds to one row."
-pictures = ["margin.board--stale--wide", "margin.board--stale--narrow"]
+pictures = ["margin.board--stale--wide"]
 
 [[question.option]]
 key = "b"
 label = "Hide it, and count it in its section's header"
 note = "A cleaner page, but stale and expired become one state, and what the writer last said is gone from sight. Pictured with the expired count's words."
-pictures = ["tests/shot/questions/Q9.b.margin.board--stale--wide.png", "tests/shot/questions/Q9.b.margin.board--stale--narrow.png"]
-
-[[question]]
-id = "Q10"
-ask = "Two columns in a narrow pane: only when the author says the content is short, with min, or always from 44 columns up?"
-why = "Every columns block in a pane of 44 to 75 columns; a wide pane pairs either way."
-applied = "a"
-status = "answered"
-answer = "a"
-answered = "2026-12-18"
-said = "i took the left answer for all of the qs"
-where = "crates/margin/src/doc.rs: COLUMNS_MIN (the default min, 36); scene.rs: Scene::frame, the columns track"
-
-[[question.option]]
-key = "a"
-label = "Only when the author sets a small min (default 36 cells a column)"
-note = "Short facts pair in a narrow pane; sections and cards stack there, their text whole."
-pictures = ["margin.board--columns--narrow", "margin.board--columns--wide"]
-
-[[question.option]]
-key = "b"
-label = "Always from 44 columns up (default 21 cells a column)"
-note = "More fits in view, but rows of ordinary length end in an ellipsis. Pictured with the default min at 21."
-pictures = ["tests/shot/questions/Q10.b.margin.board--columns--narrow.png"]
+pictures = ["tests/shot/questions/Q9.b.margin.board--stale--wide.png"]
 
 [[question]]
 id = "Q11"
@@ -299,10 +276,10 @@ where = "crates/vellum/src/mute.rs: Mute::DONE (toward); its test muted_text_sta
 key = "a"
 label = "A step back: each colour 30% toward the ground"
 note = "Body text 4.3:1, still easy to read; reads as quieter beside a normal row without looking disabled."
-pictures = ["margin.board--muted--narrow", "mute.region--palette--wide"]
+pictures = ["margin.board--muted--wide", "mute.region--palette--wide"]
 
 [[question.option]]
 key = "b"
 label = "Further back: 40% toward the ground"
 note = "Plainly receded, close to the dim notes; body text 3.5:1."
-pictures = ["tests/shot/questions/Q11.b.margin.board--muted--narrow.png", "tests/shot/questions/Q11.b.mute.region--palette--wide.png"]
+pictures = ["tests/shot/questions/Q11.b.mute.region--palette--wide.png"]

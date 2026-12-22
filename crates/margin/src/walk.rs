@@ -600,7 +600,7 @@ fn excerpt(id: &str, file: &str, all: &[&str], (a, z): (u64, u64)) -> Block {
     serde_json::from_value(json!({"type": "diff", "id": id, "path": file, "adds": 0, "dels": 0, "rows": rows})).expect("a diff block")
 }
 
-/// A diff's rows without the indent all of them share: in a narrow pane it is room the code needs.
+/// A diff's rows without the indent all of them share: it is room the code can use.
 fn dedent(b: &mut Block) {
     let Some(rows) = b.f.get_mut("rows").and_then(|v| v.as_array_mut()) else { return };
     let texts: Vec<&str> = rows.iter().flat_map(|r| [r["lt"].as_str(), r["rt"].as_str()]).flatten().filter(|t| !t.trim().is_empty()).collect();

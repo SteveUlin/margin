@@ -255,6 +255,26 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     Drawn { grid: Some(g), lead: head, ..Default::default() }
 }
 
+/// The room a `strip` gets beside a stop's words: its lanes read across at this and no wider.
+const STRIP_W: usize = 84;
+
+/// The first cell past a stop's words, in a grid the stop is drawn in at `depth`.
+pub fn words_end(depth: usize) -> u16 {
+    indent(depth) + 2 + MEASURE + 1
+}
+
+/// The cells something a stop holds needs to be drawn whole beside its words.
+pub fn held_width(b: &Block) -> usize {
+    match b.kind.as_str() {
+        "diff" => crate::diffblock::natural(b) + 2,
+        "code" => b.s("text").lines().map(|l| width(&l.replace('\t', "    "))).max().unwrap_or(0) + 4,
+        // a drawing of who did what
+        "strip" => STRIP_W,
+        // anything else keeps its place under the words
+        _ => usize::MAX,
+    }
+}
+
 /// The rail beside something a stop holds, over the blank cells left of it.
 pub fn beside(g: &mut Grid, p: &Palette, x: u16, rail: &vellum::trail::Rail) {
     let a = g.area();

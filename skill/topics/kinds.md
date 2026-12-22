@@ -98,7 +98,8 @@ The same rules as every component margin draws, for the same reasons:
 - **Stay in the area.** The pen is clipped to `cx.area`, so a cell written outside it never shows.
   Lay out on `area.w` all the same: text cut by the clip is cut without an ellipsis.
 - **An exact width, whatever the width.** Draw something sensible at every `area.w` from 0 up:
-  the pane is any size, and a narrow one is common (a third of a screen is 46 cells).
+  the pane is 200 columns and more as a rule, so say what your kind does with the room (a line of code is
+  a row; a drawing 200 cells wide is seldom better than one of 90), and a small pane must not break it.
 - **Never panic.** A field may be missing, a list empty, a number huge, zero or negative. A panic
   takes the whole pane down, and every other block with it.
 - **Never read a clock.** Use `cx.now` and `cx.wall`. Why: a frame at a given time is then the

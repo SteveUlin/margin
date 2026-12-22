@@ -44,7 +44,7 @@ margin walk --draft @- --trail ensure > story.json   # a stop for each note, and
 margin walk daemon --map parts > story.json          # from a map: the part, what it uses, what leans on it
 margin walk ensure-walk < story.json                 # --replace writes it again
 margin walk start --in parts < story.json            # onto a standing board, as a folded section
-margin render ensure-walk --width 46                 # read it before you say it is there
+margin render ensure-walk                            # read it before you say it is there
 ```
 
 ```json

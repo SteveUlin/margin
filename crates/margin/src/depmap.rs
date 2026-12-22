@@ -86,6 +86,9 @@ pub struct Row {
     pub later: bool,
     /// its children show
     pub open: bool,
+    /// the names `uses` and `used_by` count
+    pub uses_names: Vec<String>,
+    pub used_by_names: Vec<String>,
     /// the focused row's lists
     pub focus: Option<Focus>,
 }
@@ -105,6 +108,10 @@ pub struct Layout {
     pub any_uses: bool,
     /// rows past `MAX_ROWS`, not laid out
     pub more: usize,
+    /// the widest note, and the widest lists of what a node uses and what uses it, in cells
+    pub note_w: usize,
+    pub uses_w: usize,
+    pub used_w: usize,
 }
 
 /// What every row of one graph lines up by: the graph-wide part of a `Layout`.
@@ -117,6 +124,10 @@ pub struct Cols {
     /// rows laid out
     pub rows: usize,
     pub more: usize,
+    /// the widest note, and the widest lists of what a node uses and what uses it, in cells
+    pub note_w: usize,
+    pub uses_w: usize,
+    pub used_w: usize,
 }
 
 /// One node's row as the scene hands it to the drawing (the block's `_map` field).
@@ -130,7 +141,17 @@ pub struct Map {
 
 impl Layout {
     pub fn cols(&self) -> Cols {
-        Cols { name_end: self.name_end, digits: self.digits, cycles: self.cycles, any_uses: self.any_uses, rows: self.rows.len(), more: self.more }
+        Cols {
+            name_end: self.name_end,
+            digits: self.digits,
+            cycles: self.cycles,
+            any_uses: self.any_uses,
+            rows: self.rows.len(),
+            more: self.more,
+            note_w: self.note_w,
+            uses_w: self.uses_w,
+            used_w: self.used_w,
+        }
     }
 
     /// Each drawn node's `_map` by its id, and the graph's own (`{"cols": …}`) under `graph_id`.
@@ -308,7 +329,9 @@ pub fn layout(graph: &Block, folded: &dyn Fn(&Block) -> bool, focus: Option<&str
             (true, _, _, false) => Conn::Last,
         };
         let inside = if is_folded[i] { members[&i].len() - 1 } else { 0 };
-        let (uses, used_by) = (reach(i, &out).len(), reach(i, &inc).len());
+        let names = |v: Vec<usize>| v.into_iter().map(name).collect::<Vec<_>>();
+        let (uses_names, used_by_names) = (names(reach(i, &out)), names(reach(i, &inc)));
+        let (uses, used_by) = (uses_names.len(), used_by_names.len());
         let mark = match (fr == Some(i), fu.contains(&i), fb.contains(&i)) {
             (true, ..) | (false, false, false) => None,
             (_, true, true) => Some(Rel::Both),
@@ -316,15 +339,14 @@ pub fn layout(graph: &Block, folded: &dyn Fn(&Block) -> bool, focus: Option<&str
             (_, false, true) => Some(Rel::UsedBy),
         };
         let focus = (fr == Some(i)).then(|| {
-            let names = |v: Vec<usize>| v.into_iter().map(name).collect::<Vec<_>>();
             let set = &members[&i];
             let cyc_comps: HashSet<usize> = set.iter().filter(|&&m| cyc[m]).map(|&m| comp[m]).collect();
             let all: Vec<usize> = (0..ns.len()).filter(|&v| cyc[v] && cyc_comps.contains(&comp[v])).collect();
             let outside: Vec<usize> = all.iter().copied().filter(|&v| rep[v] != i).collect();
             let self_use = outside.is_empty() && set.len() == 1 && out[i].contains(&i);
             Focus {
-                uses: names(reach(i, &out)),
-                used_by: names(reach(i, &inc)),
+                uses: uses_names.clone(),
+                used_by: used_by_names.clone(),
                 cycle_inside: outside.is_empty() && !self_use && !all.is_empty(),
                 cycle: names(if outside.is_empty() && !self_use { all } else { outside }),
                 self_use,
@@ -334,6 +356,9 @@ pub fn layout(graph: &Block, folded: &dyn Fn(&Block) -> bool, focus: Option<&str
         let nm = name(i);
         let end = 4 + 2 * lv + width(&nm) + if inside > 0 { 1 + digits(inside) } else { 0 };
         lay.name_end = lay.name_end.max(end);
+        lay.note_w = lay.note_w.max(width(n.b.s("note")));
+        lay.uses_w = lay.uses_w.max(width(&uses_names.join(", ")));
+        lay.used_w = lay.used_w.max(width(&used_by_names.join(", ")));
         lay.rows.push(Row {
             id: n.b.id.clone(),
             name: nm,
@@ -343,6 +368,8 @@ pub fn layout(graph: &Block, folded: &dyn Fn(&Block) -> bool, focus: Option<&str
             inside,
             uses,
             used_by,
+            uses_names,
+            used_by_names,
             cycle: members[&i].iter().any(|&m| cyc[m]),
             mark,
             later: n.later,

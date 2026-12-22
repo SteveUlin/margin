@@ -386,7 +386,6 @@ mod tests {
         ("tabs", "a comment"),
         ("mdoc", "a comment"),
         ("util", "a comment"),
-        ("diffblock", "the parked diff block's \"Claude reads it next turn\", drawn only on a linked board"),
         ("vellum/parts", "a comment"),
     ];
 

@@ -93,6 +93,117 @@ enum Kind {
 /// Two blank cells between the columns of a `columns` block, and nothing in them (rule 5).
 const COLUMNS_GAP: u16 = 2;
 
+/// The narrowest list that is laid out in two columns (`Spread`): under it each would be too
+/// narrow for what it holds, and the board is one column.
+const SPREAD_MIN: u16 = 140;
+/// The blank cells between those columns: more than between a `columns` block's, whose cells are
+/// one thing side by side, where these are two.
+const SPREAD_GAP: u16 = 4;
+/// The words' column beside the work's: a readable measure, a third of the pane between these.
+const RAIL: (u16, u16) = (64, 76);
+/// The least the words give way to when a line of code needs the room.
+const RAIL_LEAST: u16 = 52;
+/// The blank cells between a stop's words and its code.
+const STOP_GAP: u16 = 3;
+/// The widest a board is drawn that has one thing on it to read.
+const ALONE_W: u16 = 110;
+
+/// How a whole board stands in a wide pane: what he reads and answers (the plan, the questions,
+/// what was assumed) in a column at the left, the work it is about (changes, code, trails, maps,
+/// tables, plots) beside it. A board that holds only one of the two takes two equal columns, in
+/// the order it was written. Until 2026-12-21 a wide pane drew the board of a narrow one: a
+/// column of short lines at the left, an empty half at the right, and the changes a screen below
+/// the plan they were part of.
+///
+/// None where the board is one column: a pane under `SPREAD_MIN`; a board that lays itself out
+/// (a `columns` or a `tabs` anywhere on it); changes, code and trails alone, which use the whole
+/// width themselves.
+#[derive(Debug, PartialEq)]
+struct Spread {
+    /// The widths of the two columns.
+    split: (u16, u16),
+    /// Every top-level block's place: 0 left, 1 right, 2 under both and as wide as the pane.
+    side: HashMap<String, usize>,
+}
+
+impl Spread {
+    fn of(doc: &Doc, iw: u16) -> Option<Spread> {
+        if iw < SPREAD_MIN || doc.blocks.is_empty() {
+            return None;
+        }
+        let (mut own, mut state) = (false, false);
+        // each block: is it work (does it, or anything in it, need room to be read in), and the
+        // cells its longest line of code takes
+        let mut works: Vec<(bool, Option<usize>)> = Vec::new();
+        for b in &doc.blocks {
+            let (mut work, mut code) = (false, None);
+            walk(std::slice::from_ref(b), &mut |x, _, depth| {
+                let ind = components::indent(depth) as usize;
+                let mut line = |w: usize| code = code.max(Some(ind + w));
+                match x.kind.as_str() {
+                    "columns" | "tabs" => own = true,
+                    "diff" => line(crate::diffblock::natural(x) + 2),
+                    "code" => line(x.s("text").lines().map(|l| width(&l.replace('\t', "    "))).max().unwrap_or(0) + 4),
+                    "stops" => line(0),
+                    "table" | "graph" | "timeline" | "plot" | "image" | "feed" => work = true,
+                    "section" | "text" | "bullet" | "link" => {}
+                    _ => state |= !work && code.is_none(),
+                }
+            });
+            works.push((work || code.is_some(), code));
+        }
+        // nothing but prose beside the work: the prose introduces it, and stands above it
+        if own || (!state && works.iter().any(|w| w.0)) {
+            return None;
+        }
+        // a line of code is a row, and whole: work whose longest needs more than the words can
+        // give way to stands under both columns, across the pane
+        let most = iw - SPREAD_GAP - RAIL_LEAST;
+        let mut under: Vec<bool> = works.iter().map(|w| w.1.is_some_and(|c| c > most as usize)).collect();
+        let n = works.len();
+        // what closes the board after such work (a rule, a last line) stays after it
+        if let Some(last) = under.iter().rposition(|u| *u) {
+            if doc.blocks[last + 1..].iter().all(|b| matches!(b.kind.as_str(), "rule" | "text" | "link")) {
+                under[last + 1..].fill(true);
+            }
+        }
+        let place =
+            |side: &dyn Fn(usize) -> usize| doc.blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), if under[i] { 2 } else { side(i) })).collect();
+        let level = |i: &usize| !under[*i];
+        let at_work = (0..n).filter(level).filter(|&i| works[i].0).count();
+        let words = (0..n).filter(level).count() - at_work;
+        if at_work > 0 && words > 0 {
+            let code_w = (0..n).filter(level).filter_map(|i| works[i].1).max().unwrap_or(0) as u16;
+            let rail = (iw / 3).clamp(RAIL.0, RAIL.1).min(iw - SPREAD_GAP - code_w);
+            return Some(Spread { split: (rail, iw - SPREAD_GAP - rail), side: place(&|i| works[i].0 as usize) });
+        }
+        if words == 0 && works.iter().any(|w| w.1.is_some()) {
+            return None;
+        }
+        // one kind of thing: two equal columns. The board parts between sections, never inside a
+        // run of blocks that stand under no header of their own, where the taller of the two
+        // columns is shortest
+        let weigh = |b: &Block| {
+            let mut n = 2;
+            walk(&b.children, &mut |x, _, _| n += if x.kind == "question" { 6 } else { 1 });
+            n
+        };
+        let weights: Vec<usize> = doc.blocks.iter().zip(&under).map(|(b, u)| if *u { 0 } else { weigh(b) }).collect();
+        let total: usize = weights.iter().sum();
+        let cuts = (1..n).filter(level).filter(|&i| doc.blocks[i].kind == "section");
+        let cut = cuts.min_by_key(|&i| {
+            let left: usize = weights[..i].iter().sum();
+            left.max(total - left)
+        });
+        let Some(cut) = cut else {
+            // nowhere to part it: words alone are not drawn across a whole pane
+            return (at_work == 0).then(|| Spread { split: (ALONE_W, iw - SPREAD_GAP - ALONE_W), side: place(&|_| 0) });
+        };
+        let half = (iw - SPREAD_GAP) / 2;
+        Some(Spread { split: (half, iw - SPREAD_GAP - half), side: place(&|i| (i >= cut) as usize) })
+    }
+}
+
 /// The widths of a `columns` block's two columns in `inner` cells with `gap` between them, split
 /// in the ratio `weights` (each 1 to 9, `doc::check_columns_block`); None when either would be
 /// narrower than `min`, and the block stacks. The left column takes the whole part of its share
@@ -104,6 +215,14 @@ fn column_widths(inner: u16, gap: u16, weights: (u16, u16), min: u16) -> Option<
     let wl = (avail as u32 * a / (a + b)) as u16;
     let wr = avail - wl;
     (wl >= min && wr >= min).then_some((wl, wr))
+}
+
+/// The part of the view (`clip`) an item paints: its own column where it stands beside another.
+fn column_of(tracks: &HashMap<String, (u16, u16)>, id: &str, clip: Rect) -> Rect {
+    match tracks.get(id) {
+        Some(&(from, to)) => clip.intersect(Rect::new(clip.x + from, clip.y, to.saturating_sub(from), clip.h)),
+        None => clip,
+    }
 }
 
 /// Which cell of which `columns` block an item belongs to (`Scene::flatten`).
@@ -122,6 +241,11 @@ struct CellOf {
     /// The block may pair: nothing in it that rule 3 refuses (a board edited by hand may hold
     /// one; that block stacks).
     ok: bool,
+    /// The left column's width and the blanks after it, where they are not the block's own to
+    /// split (`Spread`; a stop of a trail beside its code). The right column has the rest.
+    split: Option<(u16, u16)>,
+    /// Its cells are paragraphs alone, names and values as a rule: read across, so kept together.
+    words: bool,
 }
 
 #[derive(Clone)]
@@ -129,6 +253,15 @@ struct Item {
     id: String,
     kind: Kind,
     focusable: bool,
+}
+
+impl Item {
+    fn depth(&self) -> usize {
+        match &self.kind {
+            Kind::Block { depth, .. } => *depth,
+            _ => 0,
+        }
+    }
 }
 
 /// Where an item sits among the bordered sections around it (`chain`: outermost first, each
@@ -955,7 +1088,7 @@ impl Scene {
 
     // the frame's inputs, passed straight through from its one caller; a struct for them would be built once and taken apart once
     #[allow(clippy::too_many_arguments)]
-    fn flatten(&mut self, doc: &Doc, view: &View, state: &State, now: f64, m: Motion, first_frame: bool, delivered: u64) -> Vec<Item> {
+    fn flatten(&mut self, doc: &Doc, view: &View, state: &State, now: f64, m: Motion, first_frame: bool, delivered: u64, iw: u16) -> Vec<Item> {
         let t = self.retained.timings;
         // which blocks are logically visible (not inside a folded section)
         let mut logical: HashSet<String> = HashSet::new();
@@ -1073,8 +1206,9 @@ impl Scene {
                 let min =
                     b.num("min").map(|m| m.clamp(crate::doc::COLUMNS_MIN.0, crate::doc::COLUMNS_MIN.1) as u16).unwrap_or(crate::doc::COLUMNS_MIN.2);
                 let weights = crate::doc::columns_weights(b);
+                let words = b.children.iter().all(|c| c.kind == "text");
                 for (idx, c) in b.children.iter().enumerate() {
-                    let cell = |root: bool| CellOf { col: b.id.clone(), depth, min, weights, n: b.children.len(), idx, root, ok };
+                    let cell = |root: bool| CellOf { col: b.id.clone(), depth, min, weights, n: b.children.len(), idx, root, ok, split: None, words };
                     walk(std::slice::from_ref(c), &mut |x, _, _| {
                         out.insert(x.id.clone(), cell(x.id == c.id));
                         if x.kind == "section" && components::boxed(x) {
@@ -1129,7 +1263,7 @@ impl Scene {
                     kind: Kind::Block { depth, folded, level, gap: bullet && level == 0 && i > 0 && !b.children.is_empty() },
                     // (a table's own item is its header: its rows, `tr`, take the focus; a timeline's item is its chart: its spans take it)
                     // (a graph's item is its legend: its nodes take the focus)
-                    // (a paragraph or bullet with a `target` opens it; a code block wraps its cut lines under the focus)
+                    // (a paragraph or bullet with a `target` opens it; a code block takes the focus to be copied)
                     // (a kind behind the trait answers for itself: kinds.rs `Kind::focusable`)
                     focusable: crate::kinds::focusable(b).unwrap_or_else(|| {
                         !(matches!(b.kind.as_str(), "text" | "bullet" | "table" | "runs" | "timeline" | "meter" | "graph")
@@ -1254,7 +1388,89 @@ impl Scene {
                 items.push(Item { id: format!("~orphan-{o}"), kind: Kind::Orphan(o), focusable: false });
             }
         }
-        items
+        match Spread::of(doc, iw) {
+            Some(s) => self.spread_items(doc, items, s),
+            None => {
+                if iw >= SPREAD_MIN {
+                    self.stops_beside(&doc.blocks, 0, iw);
+                }
+                items
+            }
+        }
+    }
+
+    /// A trail in a wide pane: each stop's words, and the code it is about on the same rows at
+    /// their right, where all of it fits there. The words of every stop then follow one another
+    /// down the left, which is the argument, and the code is beside the sentence that needs it.
+    fn stops_beside(&mut self, bs: &[Block], depth: usize, iw: u16) {
+        for b in bs {
+            let flat = matches!(b.kind.as_str(), "columns" | "stops");
+            if b.kind == "stop" {
+                let left = crate::stops::words_end(depth);
+                let held: Vec<&Block> = b.children.iter().filter(|c| c.kind != "stop").collect();
+                let need = held.iter().map(|c| crate::stops::held_width(c)).max();
+                let k = self.boxes.get(&b.id).map_or(0, |c| c.len());
+                let room = iw.saturating_sub(left + STOP_GAP + 3 * k as u16) as usize;
+                if need.is_some_and(|need| need <= room) {
+                    let cell = |idx, root| CellOf {
+                        col: format!("~stop-{}", b.id),
+                        depth: depth + idx,
+                        min: 0,
+                        weights: (1, 1),
+                        n: 2,
+                        idx,
+                        root,
+                        ok: true,
+                        split: Some((left, STOP_GAP)),
+                        words: false,
+                    };
+                    self.cells.insert(b.id.clone(), cell(0, true));
+                    for c in held {
+                        walk(std::slice::from_ref(c), &mut |x, _, _| {
+                            self.cells.insert(x.id.clone(), cell(1, x.id == c.id));
+                        });
+                    }
+                }
+            }
+            self.stops_beside(&b.children, depth + !flat as usize, iw);
+        }
+    }
+
+    /// A board's items in its two columns (`Spread`): the left column's, then the right's, each
+    /// in the board's order, so the focus runs down one column and then the other.
+    fn spread_items(&mut self, doc: &Doc, items: Vec<Item>, s: Spread) -> Vec<Item> {
+        let mut root: HashMap<&str, usize> = HashMap::new();
+        for b in &doc.blocks {
+            let side = s.side.get(&b.id).copied().unwrap_or(0);
+            walk(std::slice::from_ref(b), &mut |x, _, _| {
+                root.insert(x.id.as_str(), side);
+            });
+        }
+        let (mut cols, mut last): ([Vec<Item>; 3], usize) = Default::default();
+        for it in items {
+            let of = match &it.kind {
+                Kind::BoxEnd(id) | Kind::TableFoot(id, _) => id.as_str(),
+                // a block on its way out leaves from the column it was in
+                Kind::Ghost(_) => "",
+                _ => it.id.as_str(),
+            };
+            let side = match (&it.kind, root.get(of)) {
+                (_, Some(&side)) => side,
+                (Kind::Ghost(_), None) => last,
+                // the recap, the workers, the decisions left over: words
+                _ => 0,
+            };
+            last = side;
+            cols[side].push(it);
+        }
+        let split = Some((s.split.0, SPREAD_GAP));
+        for (idx, col) in cols.iter().enumerate().take(2) {
+            for (i, it) in col.iter().enumerate() {
+                let (root, col) = (i == 0, "~board".to_string());
+                self.cells.insert(it.id.clone(), CellOf { col, depth: 0, min: 0, weights: (1, 1), n: 2, idx, root, ok: true, split, words: false });
+            }
+        }
+        cols.into_iter().flatten().collect()
     }
 
     pub fn frame(&mut self, inp: &Input) -> Frame {
@@ -1286,7 +1502,6 @@ impl Scene {
         }
         let first_frame = self.visible_last.is_empty() && self.item_pos.is_empty();
         self.set_doc(inp.doc, inp.state, now, m);
-        let items = self.flatten(inp.doc, inp.view, inp.state, now, m, first_frame, inp.delivered);
 
         // geometry
         let status_y = h - 1;
@@ -1372,6 +1587,7 @@ impl Scene {
             self.heights.clear();
             self.heights_w = iw;
         }
+        let items = self.flatten(inp.doc, inp.view, inp.state, now, m, first_frame, inp.delivered, iw);
         self.view_top = top + self.head_h;
         self.view_h = vbot_full.saturating_sub(self.view_top);
         // what changed, for the title bar: how many blocks changed since he looked (latched in
@@ -1536,6 +1752,9 @@ impl Scene {
             // each side's last item so far is a folded box's bottom row
             folded: [bool; 2],
             outer: Vec<(String, u16, u16)>,
+            // the row is a stop beside its code: the trail's line, drawn on beside a stop
+            // shorter than its code
+            rail: Option<(u16, vellum::trail::Rail)>,
         }
         let mut open: Option<Open> = None;
         let mut tracks: HashMap<String, (u16, u16)> = HashMap::new();
@@ -1573,7 +1792,8 @@ impl Scene {
             rows.push((o.top, end, o.spans));
             for side in 0..2 {
                 let short = (end - o.end[side]) as u16;
-                if short == 0 || o.outer.is_empty() {
+                let rail = o.rail.as_ref().filter(|_| side == 0);
+                if short == 0 || (o.outer.is_empty() && rail.is_none()) {
                     continue;
                 }
                 let mut gg = Grid::new(iw, short);
@@ -1590,6 +1810,9 @@ impl Scene {
                 }
                 let outer: Vec<(&str, u16, u16)> = o.outer.iter().map(|(s, l, r)| (s.as_str(), *l, *r)).collect();
                 mute_sides(pen.g, &outer, short);
+                if let Some((x, rail)) = rail {
+                    crate::stops::beside(pen.g, p, *x, rail);
+                }
                 let id = format!("~pad-{}-{}-{side}", o.col, o.row);
                 tracks.insert(id.clone(), o.spans[side]);
                 drawn.push((
@@ -1619,12 +1842,19 @@ impl Scene {
             let track = cell.as_ref().filter(|c| c.ok && c.n >= 2).and_then(|c| {
                 let k = chain.iter().position(|(_, d)| *d >= c.depth).unwrap_or(chain.len());
                 let (ox0, cw0, base0, around0) = box_place(&chain[..k], iw);
-                let (wl, wr) = column_widths(cw0, COLUMNS_GAP, c.weights, c.min)?;
-                let rx = ox0 + wl + COLUMNS_GAP;
+                let (wl, wr, gap) = match c.split {
+                    Some((l, gap)) => (l, cw0.checked_sub(l + gap)?, gap),
+                    // names beside their values: read across, so they stay near each other
+                    None => column_widths(if c.words { cw0.min(ALONE_W) } else { cw0 }, COLUMNS_GAP, c.weights, c.min)
+                        .map(|(l, r)| (l, r, COLUMNS_GAP))?,
+                };
+                let rx = ox0 + wl + gap;
                 let side = c.idx % 2;
                 let (x, w) = if side == 0 { (ox0, wl) } else { (rx, wr) };
                 let outer = around0.iter().map(|(s, l, r)| (s.to_string(), *l, *r)).collect();
-                Some(Track { k, x, w, base: base0, side, spans: [(0, ox0 + wl), (rx, iw)], outer })
+                // (the code at a stop's right starts at that column's own left edge)
+                let base = if side == 1 && c.col.starts_with("~stop-") { c.depth } else { base0 };
+                Some(Track { k, x, w, base, side, spans: [(0, ox0 + wl), (rx, iw)], outer })
             });
             // the boxes around this item: each one's id, first and last column; then the
             // item's own place inside the innermost, and the depth that box's content starts at
@@ -1682,7 +1912,16 @@ impl Scene {
                         _ => false,
                     });
                     y += gap as i32;
-                    open = Some(Open { col: c.col.clone(), row, top: y, end: [y, y], folded: [false; 2], spans: t.spans, outer: t.outer.clone() });
+                    open = Some(Open {
+                        col: c.col.clone(),
+                        row,
+                        top: y,
+                        end: [y, y],
+                        folded: [false; 2],
+                        spans: t.spans,
+                        outer: t.outer.clone(),
+                        rail: None,
+                    });
                 }
                 item_y = open.as_ref().map(|o| o.end[t.side]).unwrap_or(y);
             } else if let Some(o) = open.take() {
@@ -1712,6 +1951,9 @@ impl Scene {
             {
                 cx.plots = Default::default();
             }
+            // the rows that are no block's are as wide as the column they stand in
+            let full_w = iw;
+            let iw = if track.is_some() && it.id.starts_with('~') && !matches!(it.kind, Kind::BoxEnd(_)) { cw } else { iw };
             let d = match &it.kind {
                 Kind::Block { depth, .. } if inp.doc.find(&it.id).map(|b| b.kind == "tabs").unwrap_or(false) => {
                     let d = self.draw_subtabs(inp, inp.doc.find(&it.id).unwrap(), iw, *depth, first_top);
@@ -2146,6 +2388,7 @@ impl Scene {
                 // (filler rows are made by `close`, never listed)
                 Kind::Pad => components::Drawn::default(),
             };
+            let iw = full_w;
             // the rows a block brings beside its own (a box's bottom border, a table's totals, a
             // block on its way out) are muted with it; a block's own rows were muted above
             let mut d = d;
@@ -2203,9 +2446,14 @@ impl Scene {
                 }
             }
             // inside a stop of a trail: the trail's line runs on beside it
-            if let (Some((place, sdepth)), Some(g)) = (railed.get(&it.id), d.grid.as_mut()) {
+            // (not beside the code at a stop's right)
+            let beside_stop = track.as_ref().is_some_and(|t| t.side == 1) && cell.as_ref().is_some_and(|c| c.col.starts_with("~stop-"));
+            if let (Some((place, sdepth)), Some(g)) = (railed.get(&it.id).filter(|_| !beside_stop), d.grid.as_mut()) {
                 let chain = self.boxes.get(&place.stop).map(|c| c.as_slice()).unwrap_or(&[]);
-                let (ox, _, base, _) = box_place(chain, iw);
+                let (ox, _, base, _) = match &track {
+                    Some(t) => box_place_in(&chain[t.k.min(chain.len())..], t.x, t.w, t.base),
+                    None => box_place(chain, iw),
+                };
                 let x = ox + components::indent(sdepth.saturating_sub(base)).saturating_sub(2 * place.level as u16);
                 crate::stops::beside(g, p, x, &place.rail);
             }
@@ -2260,10 +2508,17 @@ impl Scene {
             if let Some(r) = &d.ring {
                 r.wake(now, m, &mut wake);
             }
+            let d_lead = d.lead;
             drawn.push((it.clone(), d, item_y, rows));
             match (&track, open.as_mut()) {
                 (Some(t), Some(o)) => {
                     o.end[t.side] = item_y + rows as i32;
+                    if let (Some(place), true) = (places.get(&it.id), o.col.starts_with("~stop-")) {
+                        // the code starts on the row of the stop's title
+                        o.end[1] = item_y + d_lead.min(rows) as i32;
+                        let x = ox + components::indent(it.depth().saturating_sub(base)).saturating_sub(2 * place.level as u16);
+                        o.rail = Some((x, place.rail.clone()));
+                    }
                     o.folded[t.side] = matches!(&it.kind, Kind::BoxEnd(sid) if is_folded(sid));
                 }
                 _ => y = item_y + rows as i32,
@@ -2416,12 +2671,8 @@ impl Scene {
             let sy = vtop as i32 + *iy + off - self.scroll;
             // an item of a side-by-side `columns` block paints its own column only: its row is the
             // item grid's width, and must not reach the other column (nor the two cells between)
-            let (cut, mark_x) = match self.tracks.get(&it.id) {
-                Some(&(from, to)) => {
-                    (clip.intersect(Rect::new(ix + from, clip.y, to.saturating_sub(from), clip.h)), if from > 0 { ix + from - 1 } else { gx })
-                }
-                None => (clip, gx),
-            };
+            let cut = column_of(&self.tracks, &it.id, clip);
+            let mark_x = if cut.x > ix { cut.x - 1 } else { gx };
             pen.g.blit(src, 0, *rows, ix, sy, cut);
             for (bx, by, bw, tok) in &d.buttons {
                 let yy = sy + *by as i32;
@@ -2441,6 +2692,14 @@ impl Scene {
                 .unwrap_or(false);
             if is_focus && !is_card {
                 let kind = inp.doc.find(&it.id).map(|b| b.kind.as_str());
+                let tint_w = inp.doc.find(&it.id).map_or(rw, |b| match maps.get(&b.id).filter(|_| b.kind == "node") {
+                    Some(m) => {
+                        let mut n = b.clone();
+                        n.f.insert("_map".into(), m.clone());
+                        components::ground_w(&n, it.depth(), rw)
+                    }
+                    None => components::ground_w(b, it.depth(), rw),
+                });
                 let fr = if matches!(kind, Some("diff")) { d.lead + 1 } else { *rows };
                 // a table's rows are striped with the ground every other focus takes, so a
                 // focused row takes the theme's selection ground: it reads on either stripe
@@ -2454,7 +2713,7 @@ impl Scene {
                         let stripe = matches!(kind, Some("tr")).then(|| crate::theme::current().zebra_ground);
                         // a muted row's stripe is the stripe muted: still the row's ground
                         let stripe_m = stripe.map(|s| components::MUTE.ground(s, p.bg0));
-                        for x in rx..rx.saturating_add(rw) {
+                        for x in rx..rx.saturating_add(tint_w) {
                             if pen
                                 .g
                                 .get(x, yy as u16)
@@ -2508,8 +2767,11 @@ impl Scene {
                         }),
                 };
                 if let Some((t, col)) = note {
-                    let t = truncate(&t, rw.saturating_sub(4) as usize).into_owned();
-                    let x = (rx + rw).saturating_sub(width(&t) as u16 + 1);
+                    // it stands where the row ends, not at the far edge of a pane the row does not fill
+                    let block = inp.doc.find(&it.id);
+                    let row_w = block.map_or(rw, |b| (components::words_w(b, rw) + self.stale_reserve(inp.doc, b, inp.wall)).min(rw));
+                    let t = truncate(&t, row_w.saturating_sub(4) as usize).into_owned();
+                    let x = (rx + row_w).saturating_sub(width(&t) as u16 + 1);
                     // a table's own age, and its rows', two cells after the table: at the pane's
                     // edge it sat a screen away from a narrow table, and the eye could not tie it
                     // to its row. The table gave up the note's cells, so it fits there whenever
@@ -2573,8 +2835,9 @@ impl Scene {
             {
                 continue;
             }
-            pen.g.blit(src, 0, *rows, ix, at, clip);
-            self.hits.retain(|h| !((h.1 as i32) >= at && h.1 < vbot && h.0 >= ix && h.0 < ix.saturating_add(iw)));
+            let col = column_of(&self.tracks, &it.id, clip);
+            pen.g.blit(src, 0, *rows, ix, at, col);
+            self.hits.retain(|h| !((h.1 as i32) >= at && h.1 < vbot && h.0 >= col.x && h.0 < col.right()));
             self.stuck.push((at as u16, *rows, it.id.clone()));
         }
         // a table whose header has scrolled above the view while its rows are still in it: the
@@ -2610,9 +2873,10 @@ impl Scene {
             if first >= last {
                 continue;
             }
-            pen.g.blit(src, d.lead, hdr, ix, at, clip);
+            let col = column_of(&self.tracks, &it.id, clip);
+            pen.g.blit(src, d.lead, hdr, ix, at, col);
             // what the header covers can no longer be pressed; the header's own buttons can
-            self.hits.retain(|h| !((h.1 as i32) >= first && (h.1 as i32) < last && h.0 >= ix && h.0 < ix.saturating_add(iw)));
+            self.hits.retain(|h| !((h.1 as i32) >= first && (h.1 as i32) < last && h.0 >= col.x && h.0 < col.right()));
             for (bx, by, bw, tok) in &d.buttons {
                 let yy = at + *by as i32 - d.lead as i32;
                 if *by >= d.lead && yy >= first && yy < last {
@@ -4795,7 +5059,7 @@ mod tests {
         );
         let cfg = Config::default();
         let view = View::default();
-        for (state, want) in [(State::default(), "applies"), (picked, "reads it")] {
+        for (state, want) in [(State::default(), "applies"), (picked, "gets it")] {
             for w in 56..=62u16 {
                 let mut sc = Scene::new(&cfg);
                 sc.linked = true;
@@ -7537,9 +7801,108 @@ mod tests {
         assert!(rest.contains("surely") && rest.contains("note here") && !rest.contains('…'), "{t}");
     }
 
+    fn wide_frame(board: serde_json::Value, w: u16, view: &View) -> (Scene, String) {
+        let mut b = json!({"id": "a", "rev": 1, "updated": "2026-12-01T10:00:00Z"});
+        for (k, v) in board.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let doc: Doc = serde_json::from_value(b).unwrap();
+        let mut sc = Scene::new(&Config::default());
+        let t = stale_frame(&mut sc, &doc, view, 0.0, ten_07(), w, true, "off").grid.to_text();
+        (sc, t)
+    }
+
+    /// The board a session keeps, in the pane it is read in (200 columns and more): the words
+    /// left in a readable measure, the work beside them from the same row, a line of code whole.
+    #[test]
+    fn a_wide_pane_puts_the_plan_beside_the_changes() {
+        let long = format!("    let total = {};", ["compute(first, second)"; 4].join(" + "));
+        let board = json!({"title": "t", "blocks": [
+            {"type": "section", "id": "now", "title": "Now", "children": [
+                {"type": "todo", "id": "t1", "text": "Reproduce it", "status": "doing"},
+                {"type": "claim", "id": "A1", "text": "Only one caller"}]},
+            {"type": "section", "id": "chg", "title": "Changes", "children": [
+                {"type": "diff", "id": "D1", "path": "src/a.rs", "adds": 1, "dels": 0, "text": format!("@@ -1,1 +1,2 @@\n fn f() {{\n+{long}")}]},
+            {"type": "section", "id": "next", "title": "Next", "children": [{"type": "todo", "id": "t2", "text": "Ship it"}]}]});
+        for w in [200, 220, 240] {
+            let (sc, t) = wide_frame(board.clone(), w, &View::default());
+            let (words, work) = (sc.tracks["t1"], sc.tracks["D1"]);
+            assert!(words.1 <= RAIL.1 && work.0 > words.1 && work.1 == w - 2, "{w}: {words:?} {work:?}\n{t}");
+            assert_eq!(sc.tracks["t2"], words, "{w}: what is next stands under what is now\n{t}");
+            assert_eq!(sc.item_pos["now"].0, sc.item_pos["chg"].0, "{w}: level\n{t}");
+            assert!(t.contains(long.trim()), "{w}: a line of code is whole\n{t}");
+            let order: Vec<&str> = sc.focusable.iter().map(String::as_str).collect();
+            assert_eq!(order, ["now", "t1", "A1", "next", "t2", "chg", "D1"], "down one column, then the other");
+        }
+        // under SPREAD_MIN, one column
+        assert!(wide_frame(board, 120, &View::default()).0.tracks.is_empty());
+    }
+
+    /// A line of code longer than the work's column takes cells from the words; a board of words alone parts between its sections; prose over a change is
+    /// its introduction and stands above it.
+    #[test]
+    fn how_a_wide_board_parts() {
+        let of = |blocks: serde_json::Value, iw: u16| {
+            Spread::of(&serde_json::from_value(json!({"id": "a", "rev": 1, "blocks": blocks})).unwrap(), iw).map(|s| {
+                let mut at: Vec<(String, usize)> = s.side.into_iter().collect();
+                at.sort();
+                (s.split, at.into_iter().map(|x| x.1).collect::<Vec<_>>())
+            })
+        };
+        let code = |n: usize| json!({"type": "code", "id": "z", "text": "x".repeat(n)});
+        let todo = |id: &str| json!({"type": "todo", "id": id, "text": "a step"});
+        let section = |id: &str, n: usize| json!({"type": "section", "id": id, "title": id, "children": (0..n).map(|i| todo(&format!("{id}{i}"))).collect::<Vec<_>>()});
+        assert_eq!(of(json!([todo("a"), code(80)]), 218), Some(((72, 142), vec![0, 1])));
+        assert_eq!(of(json!([todo("a"), code(150)]), 218), Some(((59, 155), vec![0, 1])));
+        // (past that it stands under both, across the pane)
+        assert_eq!(of(json!([section("a", 1), section("b", 1), code(170)]), 218), Some(((107, 107), vec![0, 1, 2])));
+        assert_eq!(of(json!([section("a", 6), section("b", 2), section("c", 2)]), 218), Some(((107, 107), vec![0, 1, 1])));
+        assert_eq!(of(json!([section("a", 6)]), 218).map(|x| x.0 .0), Some(ALONE_W));
+        assert_eq!(of(json!([{"type": "text", "id": "a", "text": "why"}, code(80)]), 218), None);
+        assert_eq!(of(json!([code(80)]), 218), None);
+        assert_eq!(of(json!([{"type": "columns", "id": "c", "children": [todo("a"), todo("b")]}, code(80)]), 218), None);
+    }
+
+    /// A trail in a wide pane: a stop's code starts on the row of its title, right of its words,
+    /// and the trail's line runs on beside the longer of the two.
+    #[test]
+    fn a_stops_code_stands_beside_its_words() {
+        let board: serde_json::Value = serde_json::from_str(include_str!("../../../tests/shot/boards/trail-parts.json")).unwrap();
+        let (_, t) = wide_frame(board.clone(), 220, &View::default());
+        let row = t.lines().find(|l| l.contains("stays up to look")).unwrap_or_else(|| panic!("{t}"));
+        assert!(row.contains("if handler ||"), "{t}");
+        let (_, t) = wide_frame(board, 120, &View::default());
+        let row = t.lines().find(|l| l.contains("stays up to look")).unwrap();
+        assert!(!row.contains("if handler"), "no room beside: under\n{t}");
+    }
+
+    /// Every fixture board draws at every width a pane may have, the focus on each of its blocks
+    /// at the widths he uses.
+    #[test]
+    fn every_board_draws_at_every_width() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shot/boards");
+        for f in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "json")) {
+            let mut board: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            board["id"] = json!("a");
+            board["rev"] = json!(1);
+            let Ok(doc) = serde_json::from_value::<Doc>(board) else { continue };
+            for w in (20..=300u16).step_by(7).chain([200, 220, 240]) {
+                let mut sc = Scene::new(&Config::default());
+                stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), w, true, "off");
+                for id in if w >= 200 { sc.focusable.clone() } else { vec![] } {
+                    sc.focus = Some(id);
+                    stale_frame(&mut sc, &doc, &View::default(), 0.0, ten_07(), w, true, "off");
+                }
+                for (id, &(from, to)) in &sc.tracks {
+                    assert!(from < to && to <= sc.list_w - 2, "{f:?} {id} at {w}: {from}..{to}");
+                }
+            }
+        }
+    }
+
     /// A stale table row's age sits two cells after the table's drawn width, beside the row it
-    /// dates, not at the pane's right edge a screen away from a narrow table. Other kinds keep
-    /// the right edge. (Review 2026-12-18, finding 7: at 104 columns a 28-cell table's
+    /// dates, not at the pane's right edge a screen away from a narrow table. A row of words has it
+    /// at the end of its measure. (Review 2026-12-18, finding 7: at 104 columns a 28-cell table's
     /// `◷ 57m` ended at column 102.)
     #[test]
     fn a_stale_table_rows_age_sits_just_after_the_table() {
@@ -7556,7 +7919,7 @@ mod tests {
         let at = width(&bench[..bench.find('◷').unwrap()]);
         assert_eq!(at, table_end + 2, "two cells after the table's last column:\n{t}");
         let (_, row) = row_of(&t, "a stale row");
-        assert!(row.trim_end().ends_with("◷ 57m") && width(row.trim_end()) >= 100, "a row keeps the right edge:\n{t}");
+        assert!(row.trim_end().ends_with("◷ 57m") && width(row.trim_end()) >= 96, "a row's age ends the row:\n{t}");
     }
 
     /// A stale paragraph, bullet or claim is cut to one line as a stale row is: its text ends in

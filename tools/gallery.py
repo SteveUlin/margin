@@ -20,9 +20,9 @@ compares each with its golden in tests/shot/gallery/, and writes one static HTML
 
 margin's board components (line items, tables, diffs, code, questions) are pictures too, one
 whole pane each: every board in tests/shot/boards/ is written into a store of its own at one
-pinned time and shot in `margin view` at a later one, at a wide and a narrow pane width
+pinned time and shot in `margin view` at a later one, in a pane as wide as margin is read in
 (`margin.board--plan--wide`). They are new, matched, changed, listed and blessed like any other
-picture. A board is a JSON document (`margin schema`); a new file there is two new pictures,
+picture. A board is a JSON document (`margin schema`); a new file there is a new picture,
 and needs its line under `[margin::board]` in tools/gallery_notes.txt. NAME.state beside it is
 the board's state.json, for what a document does not carry (a strike, what a check found). A board can also name
 the binaries that write and draw it (KIND_BOARDS): a block kind added from outside margin is
@@ -92,13 +92,15 @@ EXIT_FAIL, EXIT_USAGE, EXIT_DIFFERS = 1, 2, 3
 MOTION_STEP, MOTION_FRAMES = 0.15, 16
 # Boards: margin's components, which only draw as part of a board in a pane. Each fixture is
 # written at BOARD_T0 and drawn at BOARD_T1 (MARGIN_NOW), so the title's age and every timer
-# are chosen: "7m ago". The widths are panes, not clips: 104 cells is past the 100 where a diff
-# goes side by side, and 46 is about a third of a screen, where a table turns into cards.
+# are chosen: "7m ago". The width is a pane, not a clip: sulin reads margin at 200 columns and
+# more. Until 2026-12-21 the boards were shot at 104 and 46, so a design for 46 was approved
+# picture by picture and the pane he has was never looked at. A small pane needs only not to
+# break, and a test holds that (`every_board_draws_at_every_width`).
 BOARDS = os.path.join(REPO, "tests", "shot", "boards")
 BOARD = "margin::board"  # the component name every fixture is a state of
 BOARD_T0, BOARD_T1 = "2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z"
-BOARD_WIDTHS = (("wide", 104), ("narrow", 46))
-BOARD_ROWS = (10, 90)  # the least and the most rows of a board's pane
+BOARD_WIDTHS = (("wide", 220),)
+BOARD_ROWS = (12, 90)  # the least and the most rows of a board's pane (under 12 it drops its hint row)
 # Boards holding a block kind added from outside margin: (component, state, fixture, the binary
 # that writes it, the binary whose pane is shot). margin-burndown is margin with one more kind
 # (examples/burndown); the stock binary draws a block of that kind as a warning row. Why both:
@@ -692,7 +694,7 @@ def note_gaps(m: dict, notes: tuple[dict, dict]) -> list[str]:
     return out
 
 
-WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow", "narrow": "narrow"}
+WIDTH_WORDS = {"wide": "wide", "natural": "natural", "too-narrow": "too narrow"}
 MARKS = {"matches": "matches its golden", "new": "● new, no reviewer yet", "changed": "▲ changed"}
 
 

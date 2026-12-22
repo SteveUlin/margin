@@ -9,17 +9,19 @@ margin diff plan d1 --rev @- src/retry.cc --why "A retry gives up inside the cli
 margin diff plan d1 --rev @-- --to @- src/retry.cc   # one jj revision against another
 ```
 
-- **Always give `--why`**: one or two sentences over the change, saying what is different for
+- **Always give `--why`**: one or two sentences, drawn beside the change, saying what is different for
   whoever uses the code and what went wrong before. **Why:** the lines show what changed; nothing
   in them says what for, and that is what {{user}} needs to judge them. Don't retell the lines.
 - **One idea a diff.** A file changed for two reasons is two blocks, or one block and a sentence
   in chat for the rest. **Why:** a verdict answers one question.
 
 - The block shows the changed lines with two lines of context, in the language's colors. A small
-  edit is drawn inside its line: what went struck through on red, what came on green, once. A line
-  that mostly changed is two lines, `-` red and `+` green, the changed tokens in a stronger tint.
+  edit is drawn inside its line: what went struck through on red, what came on green, once. Lines
+  that mostly changed stand side by side, old left and new right, the changed tokens in a stronger
+  tint; where one of them is too long for half the room, the old stand above the new. A line that did
+  not change is drawn once, across both.
   `margin render` prints text without colour, so there `x = 30 60;` on a `~` row is 30 struck and 60 new.
-- Every line is whole at every width: a long one wraps under its own indent. 16 rows show
+- A line of code is one row: it never wraps, and in a pane too small for it it ends in `…`. 16 rows show
   (`max_rows`), and all of them with the focus on the block.
 - Running it again with the same id replaces the block in place. `--path` is the label in the
   header; `--parent` is the section it goes in.
@@ -33,6 +35,6 @@ margin diff plan d1 --rev @-- --to @- src/retry.cc   # one jj revision against a
   never counts as waiting for {{user}}.
 - margin runs difftastic (`difft`) to compute the diff and does not include it: `$MARGIN_DIFFT`,
   else `difft` on PATH, else the config key `difft`, else the path the nix build compiled in.
-  Without it `margin diff` fails with one line that says so, and writes nothing.
+  Without it the change is a plain line diff.
 - A block with no `rows` and a `text` field draws that text as a plain unified diff: for a patch
   that came from somewhere else.

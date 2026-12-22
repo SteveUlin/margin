@@ -57,8 +57,8 @@ handler, a script following the log, or a session's hooks can act on.
   (a click on its title, or `s` on a row), takes a totals row, draws a status as a pill and a
   share as a small bar in a cell, and in a pane too narrow for its columns draws each row as a
   card. A `columns` block sets short facts or two sections side by side where each column gets
-  at least its `min` cells (`"min": 18` pairs a status page's facts in a 44-column pane), and
-  draws them one after another anywhere narrower.
+  at least its `min` cells, and draws them one after another anywhere narrower. A board without one
+  is laid out by the pane: what you read and answer at the left, the changes, maps and tables beside it.
 - **Trails.** `margin walk` explains something as stops on one line: why a change is so (what was
   wrong, the idea, the dead ends branching off it), how its parts connect (one concrete thing
   followed from part to part, each saying what it hands on), or how something works. A stop says
@@ -136,7 +136,7 @@ every run (a test, a picture), hand it the time: `margin render agents --now 202
 (also on `margin view`), or `MARGIN_NOW=…` for every command, which stamps writes with that time
 too. `margin help config`, "The clock", has the details. The boards in `tests/shot/boards/`
 (a plan, a table, a diff, code, a mixed board) are drawn that way as pictures: `tools/gallery`
-shoots each in `margin view` at a wide and a narrow pane, and `tools/check --gallery` holds
+shoots each in `margin view` at 220 columns, and `tools/check --gallery` holds
 every later change to the pictures a reviewer approved.
 
 Creating and changing are different commands: `margin new` creates a board and refuses one
@@ -210,9 +210,19 @@ uses none of them, newest first.
 
 **2026-12-21**
 
-- A diff draws a small edit inside its line (what went struck through, what came beside it) and
-  wraps every long line, focused or not. No side-by-side form. New field `why`, and `margin diff
-  --why`: what the change is for, over the lines.
+- **The pane is laid out for 200 columns and more.** What you read and answer (the plan, questions,
+  assumptions) stands left, the changes, trails, maps and tables beside it; a board of sections alone
+  parts in two. Prose keeps a measure of 92 cells. A board with `columns` or `tabs` is laid out as
+  its author wrote it. `margin render` draws 200 columns unless `--width` says else (it was 62).
+- A line of code is one row and never wraps, in a code block or a diff.
+- A diff draws a small edit inside its line (what went struck through, what came beside it). Rewritten
+  lines stand side by side, old left and new right, where they fit whole; a line that did not change is
+  drawn once. New field `why`, and `margin diff --why`: what the change is for, beside the code.
+- A trail's code stands beside its words, and a wide map names what a part uses and what uses it
+  where it had two counts.
+- What ends a row (an aside, an age, `stop`, who decided and when) stands near its words, not at the far edge.
+- An answered card says what became of the answer: who has it, who gets it at its next step, or that no
+  session is linked to the pane. A draft you left says it is not sent yet.
 - A question is one tinted card: the why upright, one answer a row, `talk about it first` last. A
   click on the row picks it, a second click takes it back.
 - The bottom line says the step under way and how many blocks wait on you; a click on that walks

@@ -4047,7 +4047,7 @@ mod typing_tests {
         assert!(s.send("\r"));
         assert_eq!(s.decided(), vec![("name".into(), "answer".into(), json!("q jG x1 ? 日本語 👍"))]);
         assert_eq!(s.typing(), None);
-        assert!(s.screen().contains("sent"), "{}", s.screen());
+        assert!(s.screen().contains("kept here: no session is linked"), "{}", s.screen());
         // the pane's keys are its own again: j moves on
         assert!(s.send("j"));
         assert_eq!(s.app.pn.lv().scene.focus.as_deref(), Some("notes"));
@@ -4059,7 +4059,7 @@ mod typing_tests {
         s.send("\rhalf an answer");
         assert!(s.send(ESC));
         assert_eq!(s.typing(), None);
-        assert!(s.screen().contains("half an answer") && s.screen().contains("draft kept"), "{}", s.screen());
+        assert!(s.screen().contains("half an answer") && s.screen().contains("not sent yet"), "{}", s.screen());
         assert_eq!(s.decided(), vec![]);
         // back in: the draft goes on; control keys edit (C-w takes the last word, C-a home)
         s.send("j");
@@ -4119,7 +4119,7 @@ mod typing_tests {
         let row = s.screen().lines().position(|l| l.contains("ship it")).unwrap();
         s.send(&format!("\x1b[<0;12;{}M\x1b[<0;12;{}m", row + 1, row + 1));
         assert_eq!(s.typing(), None, "the focus left the card");
-        assert!(s.screen().contains("typed") && s.screen().contains("draft kept"), "{}", s.screen());
+        assert!(s.screen().contains("typed") && s.screen().contains("not sent yet"), "{}", s.screen());
     }
 }
 

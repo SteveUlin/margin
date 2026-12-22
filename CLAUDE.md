@@ -26,6 +26,24 @@ built on it. `README.md` says what it does; the reference ships in the binary (`
   `margin help`), and a dozen comments went on citing a `research.md` nobody could open. The old
   notes are in history: `jj file show -r 'osxqrryxrlwp-' docs/research.md`.
 
+## The width margin is read at
+
+**sulin's pane is 200 columns and more. Design, judge and picture margin there (220), and spend
+nothing on narrow panes: they need only not to panic** (`every_board_draws_at_every_width`). Why: a
+round of work in December 2026 took 46 columns for his width, from this file and the goldens, and
+wrapped code, stacked everything and approved it picture by picture; his words were "if you are
+wrapping code, then the view is too narrow, this is not my usecase and do not optimize for it".
+
+- **A line of code is one row, never wrapped.** Work whose longest line needs more than the column
+  beside the words takes the whole pane (`scene.rs`, `Spread`).
+- **Prose keeps a measure** (`components::MEASURE`, 92 cells). Why: a line 200 cells long is lost on
+  the way back to its start.
+- **Width is for putting things that belong together side by side**: what he reads and answers left,
+  the work it is about right; a change's reason beside its code; a trail's words beside their delta.
+  An empty right half and a stretched column are both failures.
+- vellum's components still draw at three widths, the too narrow one included: a cell of a table is
+  narrow in any pane.
+
 ## Changing vellum: the spec comes first
 
 **Intent.** A session changes vellum without sulin looking at the result. That only works when
@@ -304,7 +322,8 @@ component that read a clock would make its golden fail on the next run, which is
 software rendering): goldens are valid for one Ghostty rev, one Zellij version, one config and
 one scale (2). margin's board components are in it as whole boards:
 `tools/gallery.py` `board_entries` shoots every fixture in `tests/shot/boards/` with `margin
-view` at a pinned clock as `margin.board--<name>--wide|narrow` (104 and 46 cells). To add one,
+view` at a pinned clock as `margin.board--<name>--wide`, 220 cells across: the width margin is
+read at ("The width margin is read at" above). To add one,
 write a JSON board there and its line under `[margin::board]` in `tools/gallery_notes.txt`.
 
 ## Seeing what vellum draws: `tools/shot`

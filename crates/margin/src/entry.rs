@@ -539,16 +539,15 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
     let body = draft.map(|d| d.rows(bw)).or(answer.as_ref().map(|a| a.len() as u16)).unwrap_or(0);
     // the status line: what the card waits for, and the keys while he types
     let refused = cx.entry.filter(|_| typing).and_then(|e| e.refused.clone());
-    let sent = if cx.linked { format!("{} sent · {} reads it next turn", icon::SEND, cx.consumer) } else { format!("{} sent", icon::SEND) };
     let (line, hot) = match (&answer, typing, kept.is_some()) {
-        (Some(_), _, _) => (sent, false),
+        (Some(_), _, _) => components::fate(cx, decision(cx, &b.id)),
         (None, true, _) => match (refused, shape) {
             (Some(r), _) => (r, true),
             (None, Shape::Line) => ("enter sends · esc leaves".into(), false),
             (None, Shape::Lines(_)) => ("alt-enter sends · esc leaves".into(), false),
             (None, Shape::Form) => ("tab next · shift-tab back · esc leaves".into(), false),
         },
-        (None, false, true) => (format!("{} draft kept · enter to go on", icon::HOURGLASS), false),
+        (None, false, true) => (format!("{} not sent yet · enter to go on", icon::WARN), true),
         // how to start, in the words of where he is: the row is always there, so the card keeps
         // its height when the focus reaches it
         (None, false, false) if cx.focused == Some(b.id.as_str()) => ("enter to type".into(), false),
@@ -597,7 +596,18 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16) -> Drawn {
         put_rows(&mut g, rows, bx, y, bw, bg.with_fg(p.grey1), bg.with_fg(p.purple).bold());
     }
     y += body;
-    g.put(bx, y, &truncate(&line, lim.saturating_sub(bx) as usize), bg.with_fg(if hot { p.red } else { p.grey1 }));
+    g.put(
+        bx,
+        y,
+        &truncate(&line, lim.saturating_sub(bx) as usize),
+        bg.with_fg(if hot && answer.is_none() && typing {
+            p.red
+        } else if hot {
+            p.yellow
+        } else {
+            p.grey1
+        }),
+    );
     Drawn { grid: Some(g), ring: Some(ring), buttons, ..Default::default() }
 }
 
@@ -608,13 +618,26 @@ fn resolved(cx: &Ctx, b: &Block, dec: Option<&Decision>, w: u16) -> Drawn {
     let p = cx.p;
     let at = dec.map(|d| d.at.as_str()).or_else(|| b.opt("applied_at"));
     let Some(d) = dec else {
-        return Drawn { grid: Some(components::decided_row(cx, 1, &b.id, b.s("text"), None, false, at, w)), ..Default::default() };
+        return Drawn { grid: Some(components::decided_row(cx, 1, &b.id, b.s("text"), None, false, at, None, w)), ..Default::default() };
     };
     let short = d.value.as_str().filter(|t| !t.contains('\n') && width(t) <= 24);
     if let Some(t) = short {
-        return Drawn { grid: Some(components::decided_row(cx, 1, &b.id, b.s("text"), Some((t, true)), true, at, w)), ..Default::default() };
+        return Drawn {
+            grid: Some(components::decided_row(
+                cx,
+                1,
+                &b.id,
+                b.s("text"),
+                Some((t, true)),
+                true,
+                at,
+                components::arrived(cx, decision(cx, &b.id)),
+                w,
+            )),
+            ..Default::default()
+        };
     }
-    let head = components::decided_row(cx, 1, &b.id, b.s("text"), None, true, at, w);
+    let head = components::decided_row(cx, 1, &b.id, b.s("text"), None, true, at, components::arrived(cx, decision(cx, &b.id)), w);
     let (x, rw) = (1 + TX + 2, w.saturating_sub(1 + TX + 3));
     let mut rows = answer_rows(b, &d.value, rw as usize);
     let all = rows.len();
@@ -936,7 +959,7 @@ mod tests {
         let st = answered("q1", json!("v2 日本語 👍"), 7);
         vellum::grid::assert_lines(
             &text(&card(&b, &st, None, false, 0, 56)),
-            &["▌ ? q1 What should the release be called?", "▌   It goes on the tag", "▌   v2 日本語 👍", "▌   ➤ sent · Otto reads it next turn"],
+            &["▌ ? q1 What should the release be called?", "▌   It goes on the tag", "▌   v2 日本語 👍", "▌   ⧗ Otto gets it at its next step"],
         );
         // read: a decided row with the answer on it
         let t = text(&card(&b, &st, None, false, 7, 56));

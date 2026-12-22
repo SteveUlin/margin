@@ -5,7 +5,7 @@ description: Keep the state of the work in a margin pane beside the chat (Zellij
 
 # margin: the state beside the chat
 
-margin is a pane next to this chat, often 46 cells wide. You write typed components with the
+margin is a wide pane next to this chat, 200 columns and more. You write typed components with the
 `margin` CLI; {{user}} reads it at a glance and acts on it with clicks or keys; what they do comes
 back to you as `margin:` lines. **Binary:** `margin` when it is on PATH, else `{{bin}}`.
 
@@ -64,8 +64,8 @@ different for people when this is done.
   and promote the next. A question is answered: fold the answer into the content it affects, then
   `margin rm` the card. A rule changes: rewrite its bullet in place, never a second one beside it.
   Long writing is replaced: write the new text under the same id.
-- **Authored text wraps, so never pre-truncate it.** Write the whole sentence and keep it short;
-  whatever the pane cuts opens in full on focus.
+- **The pane lays itself out; don't fit things to a width.** What they read and answer stands left, the
+  changes, maps and tables beside it; a line of code is one row. So never cut a sentence short or break a code line.
 - **Color only where it tells things apart.** `tone` goes on the block that differs in kind from its
   neighbors, never for decoration. A counted list is bullets whose text starts `1.`, `2.`: the pane
   draws the number in place of the bullet.
@@ -107,7 +107,7 @@ margin set plan t3 status=doing && margin move plan t4 --parent now && margin rm
    10 tool calls with no pane write the hook nudges you. **Why:** a standalone call re-reads the whole context.
 4. **`new` creates a board and refuses one that exists; every other write refuses one that doesn't**,
    so a typo never makes a second board. `margin schema [type]` lists a block's fields; `margin apply` takes many changes as JSON.
-5. **Look once at what you made** (`margin render <board> --width 46 --height 90`) before you say it is
+5. **Look once at what you made** (`margin render <board>`) before you say it is
    there; what falls below row 40 is a scroll away for them.
 
 ## Reading back what they did

@@ -73,7 +73,7 @@ margin new reviews <<'EOF'
   {"type": "table", "id": "queue", "empty": "nothing to review",
    "columns": [{"key": "pr", "title": "PR", "kind": "id"}, {"key": "title", "title": "Title"}]}]}
 EOF
-margin render reviews --width 100 --height 40     # one frame as text: check it without a pane
+margin render reviews                             # one frame as text: check it without a pane
 margin render plan --section done                 # a `tabs` block's other section (default: its first)
 margin render reviews --focus pr-4812 --focused   # the focus on a block (in a hidden section: it comes on show)
 margin render reviews --now 2026-12-01T10:02:05Z  # at a fixed time: the same output every run (margin help config, "The clock")
@@ -283,10 +283,11 @@ cells; and `weights` (two whole numbers 1 to 9, default `[1, 1]`), how the two c
 width, left then right. The pane pairs the cells only where each of its two columns gets at least
 `min` (its share of the width less two blank cells between them) and there are two cells to pair; anywhere narrower the
 block draws exactly as its children written in its place, so it never squeezes text into a
-column too narrow to read. The recipe for a status page's top in a 44-column pane: short facts
-(a status, a timer, a meter, a one-line row) with `"min": 18`, which pairs them there and halves
-the rows they take. Lists and sections keep the default and stack at 44, pairing from about 76
-cells up ("Running" beside "Waits on you"). A cell is any block but a `table`, `tabs`,
+column too narrow to read. The recipe for a status page's top: short facts (a status, a timer, a meter, a one-line row) with
+`"min": 18`, which halves the rows they take; lists and sections ("Running" beside "Waits on you")
+keep the default. **You seldom need it**: a wide pane already stands what is read and answered left
+and the changes, maps and tables beside it, and parts a board of sections in two. A board with a
+`columns` or a `tabs` on it is laid out by you, all of it: write one only to pair what the pane would not. A cell is any block but a `table`, `tabs`,
 `timeline`, `diff`, `question`, `graph` or another `columns` (each keeps a header, an entry or
 a side-by-side form of its own; refused anywhere inside, a section's children included), and
 may be a section or a card holding such blocks. The focus, a click, a fold, a stale or expired
@@ -307,8 +308,8 @@ If a value is cut (`2 need…`) at the width the pane has, the cells are not sho
 **Unequal columns**: `"weights": [2, 1]` gives the left column two thirds of the width, for a
 list of rows beside a column of short facts; `[1, 3]` a narrow label column beside long text. The
 left takes the whole part of its share and the right the rest, in the width equal columns use.
-The narrower column must still reach `min`, so a weighted block stacks sooner: with `"min": 18`,
-`[1, 1]` pairs from a 40-column pane, `[2, 1]` from 56 and `[1, 3]` from 76. A click, the focus
+The narrower column must still reach `min`, so a weighted block stacks sooner. A block of `text`
+cells alone (names beside their values) is at most 110 cells wide, so the two stay near each other. A click, the focus
 and a drag follow the columns as drawn.
 
 ```json

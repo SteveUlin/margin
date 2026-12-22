@@ -47,7 +47,7 @@ margin new box --title "This machine" --purpose "Is it safe to start a build?" <
 margin source add load --every 30s -- ./load.sh           # the kind of watcher
 margin watch add box load load 8 --for never              # one row of it: LIMIT is 8
 margin source run load 8                                  # what one run prints and what it becomes
-sleep 2; margin render box --width 46                     # the board as text, at a phone's width
+sleep 2; margin render box                                # the board as text, 200 columns wide
 ```
 
 A set of rows is the same source with one step more: it writes the rows as their **owner**, then
@@ -69,7 +69,7 @@ margin add box - section disks title=Disks                # the layout is yours,
 margin owner add df --board box --owns disk
 margin source add disks --every 5m -- ./disks.sh
 margin watch add box space disks --for never
-sleep 2; margin render box --width 46
+sleep 2; margin render box
 ```
 
 - **`--for never`** on a standing board. **Why:** a watch stops asking after a day unless told otherwise.
@@ -96,8 +96,9 @@ Done trying: `margin watch rm box load`, `margin watch rm box space`; the daemon
   write over the block to change it.
 - **Ask for attention once.** A state that needs somebody is a row that stands there (`fail`,
   `waiting`). No repeated toasts, no reminders.
-- **Write for 46 cells**: a third of a screen. The first words of `text` carry the meaning; `aside`
-  and `result` are a few words. `margin render B --width 46` before you call it done.
+- **Write for a wide pane that is read at a glance.** The pane is 200 columns and more: a line of code is
+  one row, and prose keeps a measure of 92 cells however wide the pane is. The first words of `text` carry the
+  meaning; `aside` and `result` are a few words. `margin render B` before you call it done.
 
 ## Draw with vellum
 
@@ -197,11 +198,11 @@ that must be learned. Nothing moves unless something is running.
 
 Tests hold the text; only a picture shows a wrong glyph, a grey you cannot read, a row that shouts.
 
-1. **As text**: `margin render B --width 46`, then 30 and 104 (40 rows unless `--height` says more). For a kind, `margin::lines`; for vellum,
+1. **As text**: `margin render B` (200 columns and 40 rows, unless `--width` and `--height` say more). For a kind, `margin::lines`; for vellum,
    `Grid::to_text`, and `to_styled_text` when the colour is the point.
 2. **At a fixed time**: `margin render B --now 2026-12-01T10:07:00Z`, or `MARGIN_NOW` for writes too. Ages
    and timers then draw the same every run.
-3. **As a picture**, in a checkout of the repository: `tools/shot -o out.png --size 46x40 --scale 2 --
+3. **As a picture**, in a checkout of the repository: `tools/shot -o out.png --size 220x50 --scale 2 --
    margin view B` runs the real terminal off screen, with the environment you give it (`MARGIN_HOME`,
    `MARGIN_MOTION=off`); `--do type:j --do click:10,5` plays keys and clicks first. Open the picture and look at it.
 4. **The empty, the broken and the late**: no rows, a source that exits 1, a row past its
