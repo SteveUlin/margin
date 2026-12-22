@@ -2197,7 +2197,11 @@ impl PaneApp {
         // the moment the next one would
         lv.scene.stale = crate::owner::stale_on(&lv.st, &lv.art, wall);
         // a trail's stops say when the code they cite has changed: files' times, now and then
-        let cited_due = crate::stops::cites(&lv.doc).then(|| {
+        let cites = crate::stops::cites(&lv.doc);
+        if !cites {
+            lv.scene.outdated.clear();
+        }
+        let cited_due = cites.then(|| {
             if t >= lv.cited.1 {
                 lv.scene.outdated = lv.cited.0.outdated(&lv.doc);
                 lv.cited.1 = t + CITED_EVERY;

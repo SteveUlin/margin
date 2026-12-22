@@ -258,6 +258,18 @@ pub struct Changed {
     pub adds: usize,
     pub dels: usize,
     pub hunks: Vec<(usize, usize)>,
+    /// each edit by itself: the new file's lines it wrote, or `(n, 0)`, lines taken out after `n`
+    pub edits: Vec<(usize, usize)>,
+}
+
+/// Whether the change edits these lines of a file, or the file when none are named.
+fn edits(files: &[Changed], file: &str, lines: Option<(u64, u64)>) -> bool {
+    files.iter().filter(|f| f.path == file).any(|f| {
+        lines.is_none_or(|(a, z)| {
+            let (a, z) = (a as usize, z as usize);
+            f.edits.iter().any(|&(at, n)| if n == 0 { a <= at && at < z } else { at <= z && at + n > a })
+        })
+    })
 }
 
 /// The files of a git-format diff with no context lines.
@@ -277,7 +289,7 @@ fn changed(diff: &str) -> Vec<Changed> {
         } else if let Some(r) = l.strip_prefix("diff --git ") {
             // the new name: after the last ` b/` (an added binary file has no +++ line)
             let path = r.rsplit_once(" b/").map(|x| x.1).unwrap_or(r).trim_end_matches('"');
-            out.push(Changed { path: path.into(), adds: 0, dels: 0, hunks: vec![] });
+            out.push(Changed { path: path.into(), adds: 0, dels: 0, hunks: vec![], edits: vec![] });
         } else if let Some(r) = l.strip_prefix("@@ -") {
             let span = |s: &str| -> (usize, usize) {
                 let (a, n) = s.split_once(',').unwrap_or((s, "1"));
@@ -289,6 +301,7 @@ fn changed(diff: &str) -> Vec<Changed> {
             new = n;
             let (a, b) = (at.max(1), (at + n.max(1) - 1).max(1));
             if let Some(f) = out.last_mut() {
+                f.edits.push((at, n));
                 match f.hunks.last_mut() {
                     Some(h) if a <= h.1 + 8 => h.1 = b,
                     _ => f.hunks.push((a, b)),
@@ -433,12 +446,15 @@ impl Repo {
         let text = String::from_utf8_lossy(&new).into_owned();
         let all: Vec<&str> = text.lines().collect();
         let within = lines_of(&all, s)?;
-        let changed = files.iter().any(|f| f.path == s.file);
+        let mut changed = edits(files, &s.file, within);
         let mut b = match (rev.filter(|_| changed), within) {
             (Some(rev), r) => match self.code(id, rev, &s.file, r) {
                 Ok(b) => b,
-                // lines the change left alone, in a file it edits
-                Err(e) if e.contains(NO_CHANGE) => excerpt(id, &s.file, &all, r.unwrap()),
+                // an edit that changes no code (a reindent): what is drawn says so too
+                Err(e) if e.contains(NO_CHANGE) => {
+                    changed = false;
+                    excerpt(id, &s.file, &all, r.unwrap())
+                }
                 Err(e) => return Err(e),
             },
             (None, Some(r)) => excerpt(id, &s.file, &all, r),
@@ -456,7 +472,13 @@ impl Repo {
     fn now(&self, rev: Option<&str>, file: &str) -> Result<Vec<u8>, String> {
         match rev {
             Some(r) => self.sides(r, file).map(|x| x.1),
-            None => std::fs::read(self.root.join(file)).map_err(|e| format!("{file}: {e}")),
+            None => {
+                let p = crate::stops::inside(&self.root, file).ok_or_else(|| format!("{file}: name a file of this repository, from its root"))?;
+                match std::fs::metadata(&p) {
+                    Ok(m) if !m.is_file() => Err(format!("{file}: not a file")),
+                    _ => std::fs::read(&p).map_err(|e| format!("{file}: {e}")),
+                }
+            }
         }
     }
 
@@ -466,28 +488,30 @@ impl Repo {
         let text = String::from_utf8_lossy(&new).into_owned();
         let all: Vec<&str> = text.lines().collect();
         let of = |a: u64, z: u64| all.iter().take(z as usize).skip(a as usize - 1).copied().collect::<Vec<_>>().join("\n");
-        let texts = match (&s.at, lines_of(&all, s)?) {
+        let lines = lines_of(&all, s)?;
+        let texts = match (&s.at, lines) {
             // words name one line; the code around it may change without the claim changing
             (At::Words(_), Some((a, _))) => vec![of(a, a)],
             (_, Some((a, z))) => vec![of(a, z)],
             _ => vec![],
         };
-        Ok(Shown { block: None, texts, changed: files.iter().any(|f| f.path == s.file) })
+        Ok(Shown { block: None, texts, changed: edits(files, &s.file, lines) })
     }
 
-    /// The files that say one of `words`, those in `not` left out: what may lean on a changed
-    /// name. A search, not an analysis; the bool is false when it ran out of its time (`SEARCH`).
-    fn mentions(&self, words: &[String], not: &[&str]) -> (Vec<String>, bool) {
+    /// For each file and the names it defines, the other files that say one of them: what may lean
+    /// on a changed name. A search, not an analysis: one pass over the repository for all of
+    /// them, and the bool is false when it ran out of its time (`SEARCH`).
+    fn mentions(&self, of: &[(&str, Vec<String>)]) -> (Vec<Vec<String>>, bool) {
         let t0 = std::time::Instant::now();
-        let mut out = Vec::new();
-        if words.is_empty() {
+        let mut out = vec![Vec::new(); of.len()];
+        if of.iter().all(|x| x.1.is_empty()) {
             return (out, true);
         }
         let list = match self.jj {
             true => self.text(&["file", "list", "--color", "never"]),
             false => self.text(&["ls-files"]),
         };
-        for f in list.unwrap_or_default().lines().filter(|f| !not.contains(f)) {
+        for f in list.unwrap_or_default().lines() {
             if t0.elapsed() > SEARCH {
                 return (out, false);
             }
@@ -495,7 +519,7 @@ impl Repo {
             if std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
                 let s = std::fs::read(&p).unwrap_or_default();
                 let s = String::from_utf8_lossy(&s);
-                if words.iter().any(|w| says(&s, w)) {
+                for (out, _) in out.iter_mut().zip(of).filter(|(_, x)| x.0 != f && x.1.iter().any(|w| says(&s, w))) {
                     out.push(f.to_string());
                 }
             }
@@ -513,7 +537,7 @@ pub struct Shown {
     /// what draws it; none for code that is only cited
     pub block: Option<Block>,
     pub texts: Vec<String>,
-    /// the change edits its file
+    /// the change edits these lines
     pub changed: bool,
 }
 
@@ -553,6 +577,10 @@ fn lines_of(all: &[&str], s: &Spot) -> Result<Option<(u64, u64)>, String> {
                     // the line that closes the block belongs to it (one further out closes another)
                     if indent(l) == indent(all[a]) && l.trim_start().starts_with(['}', ')', ']']) {
                         z = i;
+                        // `) -> u8 {`: the end of a signature, and the body is still to come
+                        if l.trim_end().ends_with(['{', '(', '[', ':']) {
+                            continue;
+                        }
                     }
                     break;
                 }
@@ -745,6 +773,19 @@ struct Maker<'a> {
     changed: bool,
     warnings: Vec<String>,
     words: usize,
+    /// what a stop cannot hold, for after the trail
+    after: Vec<Value>,
+}
+
+/// The components of a stop's `show`. Columns and tabs have no one rail to stand beside, so what
+/// they hold is drawn one under the other, as a narrow pane draws columns anyway.
+fn stacked(show: &[Value]) -> Vec<Value> {
+    show.iter()
+        .flat_map(|v| match (v["type"].as_str(), v["children"].as_array()) {
+            (Some("columns" | "tabs"), Some(kids)) => stacked(kids),
+            _ => vec![v.clone()],
+        })
+        .collect()
 }
 
 impl Maker<'_> {
@@ -810,8 +851,7 @@ impl Maker<'_> {
             self.warnings.push(format!("{at}: its why is {why} words; {WHY_WARN} is long for one stop"));
         }
         let mut kids = Vec::new();
-        for v in &b.show {
-            let mut v = v.clone();
+        for mut v in stacked(&b.show) {
             let m = v.as_object_mut().ok_or_else(|| format!("{at}: show is a list of components, {{\"type\": …}}"))?;
             if let Some(own) = m.get("id").and_then(|x| x.as_str()) {
                 self.ids.insert(own.to_string());
@@ -820,7 +860,8 @@ impl Maker<'_> {
                 m.insert("id".into(), json!(own));
             }
             self.words += drawn_words(&v);
-            kids.push(v);
+            // a question is answered in a card of its own
+            if v["type"] == "question" { &mut self.after } else { &mut kids }.push(v);
         }
         let mut changed: Option<bool> = None;
         for (s, draw) in code.iter().map(|s| (s, true)).chain(cited.iter().map(|s| (s, false))) {
@@ -849,7 +890,7 @@ impl Maker<'_> {
             match (role.as_str(), changed) {
                 ("", Some(c)) => role = if c { "changed" } else { "through" }.into(),
                 ("changed", Some(false)) => {
-                    return Err(format!("{at}: said to be changed, and {} does not change its code", f.id));
+                    return Err(format!("{at}: said to be changed, and {} does not change the lines it names; name the ones it does", f.id));
                 }
                 _ => {}
             }
@@ -861,7 +902,8 @@ impl Maker<'_> {
         if linked && !checked && !b.guess {
             self.warnings.push(format!("{at}: drawn as a guess; name the code that shows the link, \"at\": \"src/x.rs: words of the line\""));
         }
-        let rebuilt = THOUGHT.contains(&role.as_str()) && !recorded && w.facts.is_some();
+        // with no change to look in, a comment in the code is where a reason is recorded
+        let rebuilt = THOUGHT.contains(&role.as_str()) && !recorded && (w.facts.is_some() || changed.is_none());
         if rebuilt {
             self.warnings.push(format!(
                 "{at}: cites no note, pick or quote from the time, so it is drawn as rebuilt; what you ran or read now does not say what was thought then"
@@ -939,6 +981,7 @@ pub fn build(story: &Story, w: &World) -> Result<Walk, String> {
         changed: false,
         warnings: Vec::new(),
         words: words(&story.gist),
+        after: Vec::new(),
     };
     let stops = line.iter().map(|s| m.stop(s, None)).collect::<Result<Vec<_>, _>>()?;
     let mut blocks = vec![
@@ -947,7 +990,8 @@ pub fn build(story: &Story, w: &World) -> Result<Walk, String> {
         json!({"type": "text", "id": "gist", "text": story.gist}),
         json!({"type": "stops", "id": "trail", "children": stops}),
     ];
-    let Maker { mut warnings, words: count, told, changed, .. } = m;
+    let Maker { mut warnings, words: count, told, changed, after, .. } = m;
+    blocks.extend(after);
     let mut risk = false;
     each(&line, &mut |s| risk |= s.risk.is_some());
     if changed && !risk {
@@ -1008,22 +1052,52 @@ fn list(v: &[&str], n: usize) -> String {
 /// A walk as one folded section of a standing board, its ids led by the section's: what a map's
 /// trails are.
 pub fn as_section(w: &Walk, id: &str) -> Value {
-    fn lead(v: &mut Value, by: &str) {
+    fn ids(v: &Value, out: &mut HashSet<String>) {
         match v {
             Value::Object(m) => {
-                if m.contains_key("type") {
-                    if let Some(Value::String(s)) = m.get_mut("id") {
-                        *s = format!("{by}-{s}");
+                out.extend(m.get("id").filter(|_| m.contains_key("type")).and_then(|x| x.as_str()).map(String::from));
+                m.values().for_each(|v| ids(v, out));
+            }
+            Value::Array(a) => a.iter().for_each(|v| ids(v, out)),
+            _ => {}
+        }
+    }
+    // an id, and every link to one of the walk's own; an id of the board it joins stays as it is
+    fn link(v: &mut Value, by: &str, own: &HashSet<String>) {
+        match v {
+            Value::String(s) if own.contains(s.as_str()) => *s = format!("{by}-{s}"),
+            Value::Array(a) => a.iter_mut().for_each(|v| link(v, by, own)),
+            Value::Object(m) => m.values_mut().for_each(|v| link(v, by, own)),
+            _ => {}
+        }
+    }
+    fn lead(v: &mut Value, by: &str, own: &HashSet<String>) {
+        match v {
+            Value::Object(m) => {
+                let block = m.contains_key("type");
+                for (k, v) in m.iter_mut() {
+                    match (k.as_str(), v) {
+                        ("id", v) if block => link(v, by, own),
+                        ("uses" | "after" | "rests_on", v) => link(v, by, own),
+                        ("target", Value::String(s)) => {
+                            let t =
+                                s.strip_prefix("mg:").and_then(|r| r.split_once('/')).map(|(verb, r)| (verb, r.split('=').next().unwrap_or(r), r));
+                            if let Some((verb, _, rest)) = t.filter(|t| own.contains(t.1)) {
+                                *s = format!("mg:{verb}/{by}-{rest}");
+                            }
+                        }
+                        (_, v) => lead(v, by, own),
                     }
                 }
-                m.values_mut().for_each(|v| lead(v, by));
             }
-            Value::Array(a) => a.iter_mut().for_each(|v| lead(v, by)),
+            Value::Array(a) => a.iter_mut().for_each(|v| lead(v, by, own)),
             _ => {}
         }
     }
     let mut kids = w.doc["blocks"].clone();
-    lead(&mut kids, id);
+    let mut own = HashSet::new();
+    ids(&kids, &mut own);
+    lead(&mut kids, id, &own);
     // the section's title is the walk's
     kids.as_array_mut().unwrap().remove(0);
     json!({"type": "section", "id": id, "title": w.doc["title"], "count": false, "folded": true, "children": kids})
@@ -1040,7 +1114,7 @@ pub fn compile(st: &Store, story: &Story, notes: &[Note], cwd: &Path) -> Result<
         None => repo.cite(rev, files, s),
     };
     let here = |file: &str, text: &str| {
-        let now = crate::stops::squash(&String::from_utf8_lossy(&std::fs::read(repo.root.join(file)).unwrap_or_default()));
+        let now = crate::stops::squash(&String::from_utf8_lossy(&repo.now(None, file).unwrap_or_default()));
         crate::stops::holds(&now, &crate::stops::squash(text)).then(|| repo.root.to_string_lossy().into_owned())
     };
     let w = World { facts: f.as_ref(), notes, other: &|r| repo.facts(r), pick: &|n, asked| crate::why::pick(st, n, asked), code: &code, here: &here };
@@ -1081,20 +1155,25 @@ pub fn draft(st: &Store, rev: &str, trail: Option<(&str, &[Note])>, cwd: &Path) 
         let text = format!("{}, not {}.", p.answer, p.others.join(", "));
         json!({"role": "dead-end", "title": "", "why": text, "decision": p.name, "asked": p.question})
     }));
-    let mut whole = true;
+    let mut parts: Vec<(Vec<String>, Vec<String>)> = Vec::new();
     for x in &f.files {
-        let name = Path::new(&x.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let hunks: Vec<String> = x.hunks.iter().map(|(a, b)| format!("{}:{a}-{b}", x.path)).collect();
         let (old, new) = repo.sides(rev, &x.path).unwrap_or_default();
+        let hunks: Vec<String> = match new.is_empty() && !old.is_empty() {
+            // a file the change removes has no lines left to name
+            true => vec![x.path.clone()],
+            false => x.hunks.iter().map(|(a, b)| format!("{}:{a}-{b}", x.path)).collect(),
+        };
         let new = String::from_utf8_lossy(&new).into_owned();
         let old = String::from_utf8_lossy(&old).into_owned();
         // the names this file's changed lines define: a line that is not on the other side
         let olds: HashSet<&str> = old.lines().collect();
         let news: HashSet<&str> = new.lines().collect();
         let edited = new.lines().filter(|l| !olds.contains(l)).chain(old.lines().filter(|l| !news.contains(l))).collect::<Vec<_>>().join("\n");
-        let names = defined(&edited);
-        let (used, all) = if whole { repo.mentions(&names, &[&x.path]) } else { (vec![], false) };
-        whole &= all;
+        parts.push((hunks, defined(&edited)));
+    }
+    let (used, whole) = repo.mentions(&f.files.iter().zip(&parts).map(|(x, p)| (x.path.as_str(), p.1.clone())).collect::<Vec<_>>());
+    for ((x, (hunks, names)), used) in f.files.iter().zip(parts).zip(used) {
+        let name = Path::new(&x.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut s = json!({"name": name, "title": "TODO", "why": "TODO", "takes": "TODO", "code": hunks});
         if !used.is_empty() {
             s["_names"] = json!(names);
@@ -1173,7 +1252,7 @@ mod tests {
     }
 
     fn facts() -> Facts {
-        let f = |p: &str| Changed { path: p.into(), adds: 69, dels: 2, hunks: vec![(3, 9)] };
+        let f = |p: &str| Changed { path: p.into(), adds: 69, dels: 2, hunks: vec![(3, 9)], edits: vec![(3, 7)] };
         Facts {
             id: "pxqtspzl".into(),
             message: MESSAGE.into(),
@@ -1267,11 +1346,32 @@ mod tests {
         assert_eq!(d.find("pane").unwrap().f["source"], json!([{"file": "src/pane.rs", "code": "a\nc", "root": "/repo"}]));
         assert!(d.find("pane").unwrap().children.is_empty(), "cited, not drawn");
         let err = |s: Value| walk(json!({"stops": [s]}), &[]).err().expect("refused");
-        assert!(err(json!({"name": "x", "role": "changed", "why": "t", "at": "src/pane.rs:4"})).contains("does not change its code"));
+        assert!(err(json!({"name": "x", "role": "changed", "why": "t", "at": "src/pane.rs:4"})).contains("does not change the lines it names"));
         assert!(err(json!({"name": "x", "why": "t", "at": "gone.rs:4"})).contains("no such file"));
         assert!(err(json!({"why": "t"})).contains("needs a title"));
         assert!(err(json!({"title": "x"})).contains("says nothing"));
         assert!(err(json!({"title": "x", "why": "t", "joins": true})).contains("only a branch"));
+    }
+
+    /// What an older story showed still compiles: columns stand one under the other, a question
+    /// after the trail. On a map, the links inside a picture go with its ids.
+    #[test]
+    fn what_a_stop_shows_keeps_its_parts_and_links() {
+        let w = walk(
+            json!({"beats": [{"beat": "before", "show": [
+                {"type": "columns", "children": [{"type": "text", "id": "l", "text": "x"}, {"type": "text", "text": "y"}]},
+                {"type": "question", "id": "Q", "text": "Which?", "options": ["a", "b"]},
+                {"type": "graph", "id": "g", "children": [{"type": "node", "id": "p", "uses": ["q", "host"], "target": "mg:head/q"}, {"type": "node", "id": "q"}]}]}]}),
+            &[],
+        )
+        .unwrap();
+        let d = board(&w);
+        assert_eq!(d.find("before").unwrap().children.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["l", "before-show", "g"]);
+        assert!(d.parent_of("Q").is_none() && d.find("Q").is_some());
+        let s: Block = serde_json::from_value(as_section(&w, "how")).unwrap();
+        let d: crate::doc::Doc = serde_json::from_value(json!({"id": "m", "blocks": [s]})).unwrap();
+        let p = d.find("how-p").unwrap();
+        assert_eq!((p.strs("uses"), p.s("target")), (vec!["how-q".to_string(), "host".into()], "mg:head/how-q"));
     }
 
     /// With no change there is nothing to have edited: no part is marked, and no line at the end.
@@ -1281,6 +1381,9 @@ mod tests {
         let d = board(&w);
         assert_eq!((d.find("pane").unwrap().s("role"), end(&w).as_str()), ("", ""));
         assert!(w.warnings.is_empty(), "{:?}", w.warnings);
+        let why = |at: Value| walk(json!({"change": null, "stops": [{"role": "dead-end", "title": "x", "why": "t", "at": at}]}), &[]).unwrap();
+        let rebuilt = |at: Value| board(&why(at)).find("dead-end").unwrap().flag("rebuilt");
+        assert!(rebuilt(json!([])) && !rebuilt(json!("src/pane.rs:4")), "a comment in the code is a source");
         assert!(walk(json!({"change": null, "stops": [{"title": "x", "why": "t", "quote": "q"}]}), &[])
             .err()
             .unwrap()
@@ -1385,6 +1488,8 @@ mod tests {
         let of = |s: &str| lines_of(&all, &spot(s).unwrap());
         assert_eq!(of("b.rs: fn up"), Ok(Some((2, 6))), "to the line that closes its block");
         assert_eq!(of("b.rs: fn down"), Ok(Some((7, 7))));
+        let sig: Vec<&str> = "fn up(\n    a: u8,\n) -> u8 {\n    a + 1\n}\nfn down()".lines().collect();
+        assert_eq!(lines_of(&sig, &spot("b.rs: fn up(").unwrap()), Ok(Some((1, 5))), "a signature of several lines and its body");
         assert!(of("b.rs:7-9").is_err() && of("b.rs: fn gone").is_err());
     }
 
@@ -1399,8 +1504,23 @@ mod tests {
         let d = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,1 +1,2 @@\n--- gone\n+one\n+two\n@@ -9,0 +10,1 @@\n+near\n@@ -90 +95 @@\n-a\n+b\n\
                  diff --git a/d.md b/d.md\ndeleted file mode 100644\n--- a/d.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n\
                  diff --git a/p.png b/p.png\nnew file mode 100644\nBinary files differ\n";
-        let f = |path: &str, adds, dels, hunks: &[(usize, usize)]| Changed { path: path.into(), adds, dels, hunks: hunks.to_vec() };
-        assert_eq!(changed(d), [f("x.rs", 4, 2, &[(1, 10), (95, 95)]), f("d.md", 0, 2, &[(1, 1)]), f("p.png", 0, 0, &[])]);
+        let v = changed(d);
+        let of: Vec<_> = v.iter().map(|f| (f.path.as_str(), f.adds, f.dels, f.hunks.clone(), f.edits.clone())).collect();
+        assert_eq!(
+            of,
+            [
+                ("x.rs", 4, 2, vec![(1, 10), (95, 95)], vec![(1, 2), (10, 1), (95, 1)]),
+                ("d.md", 0, 2, vec![(1, 1)], vec![(0, 0)]),
+                ("p.png", 0, 0, vec![], vec![])
+            ]
+        );
+        // changed is said of the lines named, not of their file
+        let x = |a, z| edits(&v, "x.rs", Some((a, z)));
+        assert_eq!((x(2, 2), x(3, 9), x(9, 12), x(96, 99)), (true, false, true, false));
+        assert!(edits(&v, "p.png", None) && !edits(&v, "y.rs", None));
+        let cut = changed("diff --git a/x b/x\n@@ -5,2 +4,0 @@\n-a\n-b\n");
+        let x = |a, z| edits(&cut, "x", Some((a, z)));
+        assert_eq!((x(1, 4), x(3, 5), x(5, 9)), (false, true, false), "lines taken out change what they stood in");
     }
 
     #[test]

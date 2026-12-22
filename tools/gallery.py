@@ -98,7 +98,7 @@ BOARDS = os.path.join(REPO, "tests", "shot", "boards")
 BOARD = "margin::board"  # the component name every fixture is a state of
 BOARD_T0, BOARD_T1 = "2026-12-01T10:00:00Z", "2026-12-01T10:07:00Z"
 BOARD_WIDTHS = (("wide", 104), ("narrow", 46))
-BOARD_ROWS = (10, 70)  # the least and the most rows of a board's pane
+BOARD_ROWS = (10, 90)  # the least and the most rows of a board's pane
 # Boards holding a block kind added from outside margin: (component, state, fixture, the binary
 # that writes it, the binary whose pane is shot). margin-burndown is margin with one more kind
 # (examples/burndown); the stock binary draws a block of that kind as a warning row. Why both:

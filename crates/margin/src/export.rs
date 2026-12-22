@@ -217,7 +217,11 @@ impl Writer<'_> {
                     (n, t) => format!("**{n}** {t}"),
                 };
                 let word = if b.flag("guess") { "guess" } else { b.s("role") };
-                let word = if word.is_empty() || word == "through" { String::new() } else { format!(" _({word})_") };
+                let word = match (word, b.flag("rebuilt")) {
+                    ("" | "through", false) => String::new(),
+                    ("" | "through", true) => " _(rebuilt afterwards)_".into(),
+                    (w, r) => format!(" _({w}{})_", if r { ", rebuilt afterwards" } else { "" }),
+                };
                 let takes = b.opt("takes").map(|t| format!("↓ {} — ", one_line(t))).unwrap_or_default();
                 self.item(depth, &format!("{takes}{head}{word}"));
                 for l in b.s("why").lines().chain(b.opt("risk")).filter(|l| !l.trim().is_empty()) {

@@ -131,7 +131,9 @@ pub fn fields(b: &Block, state: &State, wall: f64) -> Vec<(String, String)> {
     let named = name(b);
     for (k, v) in &b.f {
         // the target closes the list, beside the hint that opens it
-        if k.starts_with('_') || SKIP.contains(&k.as_str()) || k == "target" || (k == "status" && b.kind == "todo") {
+        // (a stop's citations are for whoever is asked about it: `margin show` has them)
+        let kept = (k == "status" && b.kind == "todo") || (k == "source" && matches!(b.kind.as_str(), "stop" | "stops"));
+        if k.starts_with('_') || SKIP.contains(&k.as_str()) || k == "target" || kept {
             continue;
         }
         if let (true, Value::Object(cells)) = (k == "cells", v) {

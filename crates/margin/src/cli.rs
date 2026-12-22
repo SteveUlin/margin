@@ -1421,6 +1421,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let art = a.pos(0, "board")?;
             // before version control is asked: whether this board may be written is the first thing
             let on = a.get("--in").map(|b| st.load(b)).transpose()?;
+            if let Some((d, b)) = on.as_ref().and_then(|d| Some((d, d.find(art).filter(|b| b.kind != "section")?))) {
+                return Err(format!("{art} is a {} of {} already: give the walk another name", b.kind, d.id));
+            }
             let there = on.as_ref().map_or_else(|| st.exists(art), |d| d.find(art).is_some());
             match (there, a.has("--replace")) {
                 (true, false) if on.is_some() => return Err(format!("{} has a {art} already; --replace writes the walk in its place", on.unwrap().id)),

@@ -56,10 +56,10 @@ margin render ensure-walk --width 46                 # read it before you say it
    "code": "crates/margin/src/daemon.rs: if handler || crate::watched::any_live"},
   {"name": "checks", "takes": "ok or fail", "title": "decides when \"broken\" is news",
    "why": "A file caught half written looks broken for a moment, so one bad answer only brings a second look.",
-   "risk": "Make every run an event and the log fills with lines that say nothing new.",
+   "risk": "If every run were an event, the log would fill with lines that say nothing new.",
    "at": "crates/margin/src/checks.rs: let event = match",
-   "stops": [{"role": "leans", "name": "pane", "risk": "A step turns red by reading this answer.",
-              "code": "crates/margin/src/components.rs: let fell ="}]}]}
+   "stops": [{"role": "leans", "name": "pane", "why": "A step turns red by reading this answer.",
+              "at": "crates/margin/src/components.rs: let fell ="}]}]}
 ```
 
 A stop:
@@ -70,7 +70,7 @@ A stop:
 | `why` | what it is for, why this shape. Under 45 words |
 | `code` | **drawn**: the change's delta there, or the lines as they are where nothing changed |
 | `at` | **not drawn**: the code that shows what you say is so |
-| `risk` | one sentence: what would break, and for whom, if this changed |
+| `risk` | one sentence that starts with "If": what would break, and for whom, if this were changed |
 | `takes` | what the stop before hands it |
 | `stops` | branches: a `dead-end`, what `leans` on it; `"joins": true` when it comes back to the line |
 | `show` | components (`margin schema`): a `strip` for who did what when, a small `table` of cases, a `meter` |
@@ -79,11 +79,11 @@ A stop:
 `code` and `at` name a place as `src/x.rs:12-20`, or better by words of its first line, `src/x.rs: fn up(`:
 margin finds the line and takes what is indented under it. Either takes a list.
 
-What margin decides: **changed** or passed through (from the change itself); **guess** for a link
+What margin decides: **changed** or passed through (whether the change edits the lines you name, not their file); **guess** for a link
 with no `code` or `at` behind it; **rebuilt afterwards** for a dead end or a surprise nobody
 recorded: rather leave those out, or look in the message, the comments the diff removes and earlier
-changes first. A citation that is not there is refused. When cited code changes later, the stop says
-**outdated**. The files no stop mentions are one grey line for the reader and named to you.
+changes first. A citation that is not there is refused. When the lines a stop shows or cites
+are later no longer in their file, it says **outdated** (a whole file, cited by its path alone, is not compared). The files no stop mentions are one grey line for the reader and named to you.
 
 A press of `a` on a stop is {{user}} asking for more: you get a line saying which one. Tell them more in chat, from the
 stop's `source` (`margin show <board> <stop>`) and the code, with an example.
@@ -107,6 +107,10 @@ stop's `source` (`margin show <board> <stop>`) and the code, with an example.
 - **Say the purpose, then what goes wrong without it.** "It lets 5 quiet seconds pass, because a
   click is often taken back", never "calls wait_quiet()".
 - **Explain a word where it first stands.** A part's own jargon is what stops a new reader.
-- One `risk` for each part that something leans on: the nearby change that would be a mistake.
+- One `risk` for each part that something leans on: the nearby change that would be a mistake. Write "If it
+  watched the file itself, …", never "Watch the file itself and …": a fresh reader and a reviewer both read
+  that as an order to do the wrong thing.
+- **A branch is one sentence, without code.** What `leans` on a part says in `why` what it does with it, and
+  has a `risk` only when something would break. A side case that leans on nothing has no role.
 - **Test it on yourself:** could someone who read only this say what it is for, predict a case it does not
   mention, and see why the obvious simplification is wrong?

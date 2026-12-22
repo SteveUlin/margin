@@ -10,7 +10,7 @@
 use crate::components::{icon, indent, Ctx, Drawn};
 use crate::doc::{walk, Block, Doc};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use vellum::color::{Palette, Rgb};
 use vellum::style::Style;
@@ -150,8 +150,10 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
     let title = if named && !text.is_empty() { format!("{name}\u{a0} {text}") } else { format!("{name}{text}") };
     // a title keeps clear of the word on its first row; so do the rows under it, which reads
     // as a column and costs a short title nothing
-    let title_room = if tag_w > 0 && room >= tag_w + 12 { room - tag_w - 1 } else { room };
+    let title_room = if tag_w > 0 && room >= tag_w + 12 { room - tag_w - 2 } else { room };
     let titles = crate::components::wrap_markup(&title, title_room);
+    // how many characters of it are the name's, its markup taken off
+    let mut naming: usize = crate::components::wrap_markup(&name, 1000).iter().flatten().map(|s| s.0.chars().count()).sum();
     let handed: Vec<String> = takes.map(|t| wrap(t, room.saturating_sub(if guess { 6 } else { 0 }).max(1))).unwrap_or_default();
     let plain = Style::fg(look.body);
     let mut paras: Vec<Para> = Vec::new();
@@ -222,16 +224,15 @@ pub fn draw(cx: &Ctx, b: &Block, w: u16, depth: usize) -> Drawn {
         let mut at = x;
         for (s, sp) in l {
             let st = crate::components::span_style(p, *sp, look.title, false, None);
-            at = pen.put(at, y, s, if named { st } else { st.bold() });
+            // the name leads the title, so that both wrap as one; its characters have its ink
+            let (of_name, rest) = s.split_at(s.char_indices().nth(naming).map_or(s.len(), |c| c.0));
+            naming -= of_name.chars().count();
+            at = pen.put(at, y, of_name, Style::fg(look.name).bold());
+            at = pen.put(at, y, rest, if named { st } else { st.bold() });
         }
         y += 1;
     }
-    if named {
-        // the name was laid out with the title, so that both wrap as one; its ink goes over it
-        for (i, l) in wrap(&name, title_room).iter().enumerate() {
-            pen.put(x, head + i as u16, l, Style::fg(look.name).bold());
-        }
-    }
+
     if tag_w > 0 && room >= tag_w + 12 {
         let tx = edge.saturating_sub(tag_w as u16);
         if chip {
@@ -295,6 +296,15 @@ pub struct Cited {
     files: HashMap<PathBuf, (Option<(SystemTime, u64)>, String)>,
 }
 
+/// The most bytes of a file that are read to look for cited code.
+const CITED_MAX: u64 = 4 << 20;
+
+/// Where `file` is in a repository: none when it would leave it.
+pub fn inside(root: &Path, file: &str) -> Option<PathBuf> {
+    use std::path::Component::{CurDir, Normal};
+    Path::new(file).components().all(|c| matches!(c, Normal(_) | CurDir)).then(|| root.join(file))
+}
+
 /// Lines without their indents and blanks at the ends: a reindent changes nothing a stop says.
 pub fn squash(s: &str) -> String {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
@@ -313,13 +323,19 @@ pub fn holds(text: &str, code: &str) -> bool {
 }
 
 impl Cited {
-    fn text(&mut self, p: &PathBuf) -> &str {
-        let at = std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    /// A file's squashed text, empty when it is gone; none for what is not read here: a pipe would
+    /// hold the pane, and a huge file its next frame.
+    fn text(&mut self, p: &PathBuf) -> Option<&str> {
+        let meta = std::fs::metadata(p).ok();
+        if meta.as_ref().is_some_and(|m| !m.is_file() || m.len() > CITED_MAX) {
+            return None;
+        }
+        let at = meta.and_then(|m| Some((m.modified().ok()?, m.len())));
         if self.files.get(p).is_none_or(|f| f.0 != at) {
             let s = if at.is_some() { std::fs::read(p).map(|b| squash(&String::from_utf8_lossy(&b))).unwrap_or_default() } else { String::new() };
             self.files.insert(p.clone(), (at, s));
         }
-        &self.files[p].1
+        Some(&self.files[p].1)
     }
 
     pub fn outdated(&mut self, d: &Doc) -> HashSet<String> {
@@ -327,11 +343,16 @@ impl Cited {
         walk(&d.blocks, &mut |b, _, _| {
             for c in b.f.get("source").filter(|_| b.kind == "stop").and_then(|v| v.as_array()).into_iter().flatten() {
                 if let (Some(r), Some(f), Some(t)) = (c["root"].as_str(), c["file"].as_str(), c["code"].as_str()) {
-                    cites.push((b.id.clone(), PathBuf::from(r), PathBuf::from(r).join(f), squash(t)));
+                    let root = PathBuf::from(r);
+                    cites.extend(inside(&root, f).map(|p| (b.id.clone(), root, p, squash(t))));
                 }
             }
         });
-        cites.into_iter().filter(|(_, root, file, code)| root.is_dir() && !code.is_empty() && !holds(self.text(file), code)).map(|c| c.0).collect()
+        cites
+            .into_iter()
+            .filter(|(_, root, file, code)| root.is_dir() && !code.is_empty() && self.text(file).is_some_and(|t| !holds(t, code)))
+            .map(|c| c.0)
+            .collect()
     }
 }
 
@@ -428,7 +449,23 @@ mod tests {
         let mut sc = Scene::new(&Config::default());
         sc.outdated = out;
         assert_eq!(frame(&mut sc, &d, 46).matches("↻ outdated").count(), 2);
+        // outside the repository, or not a plain file: not read, and so not called outdated
+        set(&mut d, "open", json!([{"file": "../x.py", "code": "gone", "root": &dir}, {"file": "/etc/hostname", "code": "gone", "root": &dir}]));
+        set(&mut d, "pane", json!([{"file": "pipe", "code": "gone", "root": &dir}]));
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("pipe")).status().unwrap().success());
+        assert_eq!(c.outdated(&d), HashSet::from(["daemon".to_string()]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A name may hold markup: the marks are not drawn and the title stands clear of it.
+    #[test]
+    fn a_name_with_markup_keeps_its_title() {
+        let d: Doc = serde_json::from_value(json!({"id": "a", "blocks": [{"type": "stops", "id": "t", "children": [
+            {"type": "stop", "id": "s", "name": "`daemon.rs`", "text": "does **two** things"}]}]}))
+        .unwrap();
+        let t = frame(&mut Scene::new(&Config::default()), &d, 60);
+        let l = t.lines().find(|l| l.contains("daemon.rs")).unwrap();
+        assert!(l.split_whitespace().collect::<Vec<_>>().ends_with(&["daemon.rs", "does", "two", "things"]), "{l:?}");
     }
 
     #[test]

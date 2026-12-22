@@ -3,8 +3,8 @@
  ▌○ pane  draws the board
   │
   ↓ a click
-  ● daemon  starts and waits until  CHANGED
-  │ it is up
+  ● daemon  starts and waits        CHANGED
+  │ until it is up
   │ Nobody meets it half started.
   │   def up():
   │ +     wait()

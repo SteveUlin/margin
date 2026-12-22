@@ -396,7 +396,7 @@
           "text": "Wait for a sign only the new daemon can give",
           "why": "It writes its own process id just after it takes the lock, so that id means \"up\". An id from an earlier daemon is another number and fools nobody.",
           "role": "idea",
-          "risk": "Write the id any earlier, before the lock is held, and every caller is told \"up\" too soon again.",
+          "risk": "If it wrote the id before it held the lock, every caller would be told \"up\" too soon again.",
           "source": [
             {
               "file": "crates/margin/src/daemon.rs",
@@ -619,7 +619,7 @@
         {
           "type": "stop",
           "id": "open",
-          "text": "No answer still means two things",
+          "text": "\"Not up\" still means two things",
           "why": "Another daemon was already there, or this one was not up in time. The caller cannot tell which.",
           "role": "open"
         }

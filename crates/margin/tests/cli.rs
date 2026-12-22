@@ -2350,6 +2350,37 @@ fn a_walk_is_drafted_from_a_trail_and_written_from_a_story() {
     let (_, out, _) = run(&["render", "w", "--width", "46"], "");
     assert_eq!(out.matches("↻ outdated").count(), 1, "{out}");
 
+    // a file outside the repository is not read into a board
+    let out = |code: &str| serde_json::json!({"title": "T", "gist": "G.", "stops": [{"name": "x", "why": "y", "code": code}]}).to_string();
+    for code in ["/etc/hostname:1", "../x:1"] {
+        let (ok, _, err) = run(&["walk", "o"], &out(code));
+        assert!(!ok && err.contains("a file of this repository"), "{err}");
+    }
+    // a walk named as a part of the map it goes on
+    assert!(run(&["new", "map"], r#"{"title":"M","blocks":[{"type":"graph","id":"g","children":[{"type":"node","id":"a"}]}]}"#).0);
+    for id in ["a", "g"] {
+        let (ok, _, err) = run(&["walk", id, "--in", "map", "--replace"], &out("a.py:3"));
+        assert!(!ok && err.contains("give the walk another name"), "{err}");
+    }
+    // a part is marked changed by its own lines: `import os` stood before the edit and stands after
+    if has("difft") {
+        let line = serde_json::json!({"change": "HEAD", "title": "T", "gist": "G.", "stops": [
+            {"name": "top", "why": "y", "code": "a.py: import os"}, {"name": "up", "why": "y", "code": "a.py: def up"}]});
+        let (ok, _, err) = run(&["walk", "lines"], &line.to_string());
+        assert!(ok, "{err}");
+        let (_, out, _) = run(&["render", "lines", "--width", "46"], "");
+        let l = |s: &str| out.lines().find(|l| l.contains(s)).unwrap_or_else(|| panic!("no {s:?} in\n{out}")).to_string();
+        assert!(l("○ top").trim_end().ends_with("top") && l("● up").contains("CHANGED"), "{out}");
+    }
+    // a removed file has no lines to name: its draft compiles as it stands
+    git(&["rm", "-qf", "a.py"]);
+    git(&["commit", "-qm", "drop a.py"]);
+    let (ok, out, err) = run(&["walk", "--draft", "HEAD"], "");
+    assert!(ok, "{err}");
+    let last: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(last["stops"].as_array().unwrap().last().unwrap()["code"], serde_json::json!(["a.py"]));
+    git(&["reset", "-q", "--hard", "HEAD^"]);
+
     let (ok, _, err) = run(&["walk", "w"], &story.to_string());
     assert!(!ok && err.contains("--replace"), "{err}");
     assert!(run(&["walk", "w", "--replace"], &story.to_string()).0);

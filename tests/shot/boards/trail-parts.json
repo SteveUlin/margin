@@ -139,9 +139,9 @@
           "id": "source",
           "name": "source",
           "text": "reads the file and answers",
-          "why": "The runner margin already had for live rows on a dashboard: it brings the timeout and kills what hangs.",
+          "why": "margin already had a runner for rows that keep themselves current: it brings the timeout and kills what hangs.",
           "role": "through",
-          "takes": "\"has\", the file, the words",
+          "takes": "the file, and the words it must hold",
           "source": [
             {
               "file": "crates/margin/src/source.rs",
@@ -216,219 +216,10 @@
             {
               "type": "stop",
               "id": "pane",
-              "children": [
-                {
-                  "type": "diff",
-                  "id": "pane-code",
-                  "path": "crates/margin/src/components.rs",
-                  "language": "Rust",
-                  "adds": 1,
-                  "dels": 1,
-                  "rows": [
-                    {
-                      "l": 436,
-                      "r": 437,
-                      "lt": "let struck = state.decisions.get(&c).map(|d| d.kind == \"strike\").unwrap_or(false);",
-                      "rt": "let fell = struck(state, &c) || crate::checks::broke(state, &c);",
-                      "lc": [
-                        [
-                          4,
-                          10,
-                          "normal"
-                        ],
-                        [
-                          18,
-                          19,
-                          "normal"
-                        ],
-                        [
-                          19,
-                          28,
-                          "normal"
-                        ],
-                        [
-                          28,
-                          29,
-                          "normal"
-                        ],
-                        [
-                          29,
-                          32,
-                          "normal"
-                        ],
-                        [
-                          32,
-                          33,
-                          "delimiter"
-                        ],
-                        [
-                          35,
-                          36,
-                          "delimiter"
-                        ],
-                        [
-                          36,
-                          37,
-                          "normal"
-                        ],
-                        [
-                          37,
-                          40,
-                          "normal"
-                        ],
-                        [
-                          40,
-                          41,
-                          "delimiter"
-                        ],
-                        [
-                          41,
-                          42,
-                          "delimiter"
-                        ],
-                        [
-                          42,
-                          43,
-                          "normal"
-                        ],
-                        [
-                          43,
-                          44,
-                          "delimiter"
-                        ],
-                        [
-                          45,
-                          46,
-                          "normal"
-                        ],
-                        [
-                          46,
-                          47,
-                          "normal"
-                        ],
-                        [
-                          47,
-                          51,
-                          "normal"
-                        ],
-                        [
-                          52,
-                          54,
-                          "normal"
-                        ],
-                        [
-                          55,
-                          63,
-                          "string"
-                        ],
-                        [
-                          63,
-                          64,
-                          "delimiter"
-                        ],
-                        [
-                          64,
-                          65,
-                          "normal"
-                        ],
-                        [
-                          65,
-                          74,
-                          "normal"
-                        ],
-                        [
-                          75,
-                          80,
-                          "keyword"
-                        ]
-                      ],
-                      "rc": [
-                        [
-                          4,
-                          8,
-                          "normal"
-                        ],
-                        [
-                          11,
-                          17,
-                          "normal"
-                        ],
-                        [
-                          17,
-                          18,
-                          "delimiter"
-                        ],
-                        [
-                          23,
-                          24,
-                          "normal"
-                        ],
-                        [
-                          27,
-                          28,
-                          "delimiter"
-                        ],
-                        [
-                          29,
-                          31,
-                          "normal"
-                        ],
-                        [
-                          32,
-                          37,
-                          "keyword"
-                        ],
-                        [
-                          37,
-                          39,
-                          "normal"
-                        ],
-                        [
-                          39,
-                          45,
-                          "normal"
-                        ],
-                        [
-                          45,
-                          47,
-                          "normal"
-                        ],
-                        [
-                          47,
-                          52,
-                          "normal"
-                        ],
-                        [
-                          53,
-                          58,
-                          "normal"
-                        ],
-                        [
-                          58,
-                          59,
-                          "normal"
-                        ],
-                        [
-                          60,
-                          61,
-                          "keyword"
-                        ],
-                        [
-                          61,
-                          62,
-                          "normal"
-                        ]
-                      ]
-                    }
-                  ],
-                  "asks": false,
-                  "bare": true
-                }
-              ],
               "name": "pane",
               "text": "leans on checks",
+              "why": "A step turns red by reading this answer, as it does when you strike the claim. It never looks at the file.",
               "role": "leans",
-              "risk": "A step turns red by reading this answer, as it does when you strike the claim. It never looks at the file.",
               "source": [
                 {
                   "file": "crates/margin/src/components.rs",
@@ -441,7 +232,7 @@
           "text": "decides when \"broken\" is news",
           "why": "A file caught half written looks broken for a moment, so one bad answer only brings a second look 3 s later. What is left after that is compared with the last answer, and only a difference is news.",
           "role": "changed",
-          "risk": "Make every run an event and the log fills with hundreds of lines a day that say nothing new.",
+          "risk": "If every run were an event, the log would fill with hundreds of lines a day that say nothing new.",
           "takes": "ok or fail",
           "source": [
             {
@@ -453,22 +244,11 @@
         {
           "type": "stop",
           "id": "hook",
-          "children": [
-            {
-              "type": "stop",
-              "id": "export",
-              "name": "export",
-              "text": "leans on hook",
-              "role": "leans",
-              "risk": "A board saved as Markdown says broken too.",
-              "guess": true
-            }
-          ],
           "name": "hook",
           "text": "tells the chat at its next turn",
           "why": "It never wakes the chat: a check can fail at 3 am, and nothing a person did waits for an answer.",
           "role": "changed",
-          "risk": "Let a check wake the session and a flapping file starts turns nobody asked for.",
+          "risk": "If a check woke the session, a flapping file would start turns nobody asked for.",
           "takes": "a broke event",
           "source": [
             {
