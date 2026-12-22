@@ -59,12 +59,15 @@ handler, a script following the log, or a session's hooks can act on.
   card. A `columns` block sets short facts or two sections side by side where each column gets
   at least its `min` cells (`"min": 18` pairs a status page's facts in a 44-column pane), and
   draws them one after another anywhere narrower.
-- **Walks.** `margin walk` explains one change in the order a reader needs: what was wrong, what is
-  true now, what was tried or turned down, the proof, the surprise, what is still open, and only
-  then the code. `margin trail add` keeps the reasons while the change is being made, stamped by
-  margin; the walk cites them, or the change's message, and margin checks each citation. A reason
-  with no record is drawn as `rebuilt`. `margin walk --draft REV` starts one from any jj or git change
-  (`margin help walks`).
+- **Trails.** `margin walk` explains something as stops on one line: why a change is so (what was
+  wrong, the idea, the dead ends branching off it), how its parts connect (one concrete thing
+  followed from part to part, each saying what it hands on), or how something works. A stop says
+  what the part is for and shows the delta itself; changed parts wear a mark, parts only passed through are grey,
+  and what leans on a part says what would break. `a` on a stop asks Claude for more about it. margin
+  checks what each stop cites, keeps that out of sight, and marks only what to trust less: a
+  guessed link, a reason rebuilt afterwards, code that has changed since. `margin walk --draft REV`
+  starts one from a jj or git change, `margin walk PART --map BOARD` from a map
+  (`margin help walks`). `margin trail add` keeps the reasons while the change is being made.
 - **Shipped scripts** (`providers/`): a jj change ledger, a monitor of Claude Code sessions, a board
   of queued messages, a turn ledger, a timeline of one session's turns and subagents with the
   tokens they used. Each one's header gives the lines that register it: a handler for a refresh
@@ -229,8 +232,9 @@ uses none of them, newest first.
   `margin why plan` lists every pick and assumption, and the files written while no step was doing.
   Where nothing was recorded it says so. Lines are known from this version on, by a hash of each
   line the session writes (`edits.jsonl` in the store; never the code).
-- New commands `margin trail` and `margin walk`: one change explained, reasons included (`margin
-  help walks`). It can cite a pick the log holds (`"decision": "plan.Q1"`). New kind `strip`: who did what, in which order, as lanes on shared columns. A section
+- New commands `margin walk` and `margin trail`: a change, or how something works, explained as a
+  trail of stops (`margin help walks`); new kinds `stops` and `stop`. A story written as beats still
+  compiles, and a walk already on a board stays as it was. New kind `strip`: who did what, in which order, as lanes on shared columns. A section
   takes `note_tone`, its note's color. A diff with `asks` false is there to be read: no buttons, and it
   does not count as waiting for you.
 

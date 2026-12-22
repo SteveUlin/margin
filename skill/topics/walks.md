@@ -1,8 +1,19 @@
-# walks: `margin walk`, one change explained as a journey: the problem, what was turned down, the proof, the surprise, then the code
+# walks: `margin walk`, an explanation as a trail: why a change is so, how its parts connect, or how something works
 
-A diff shows what changed and in which file. It cannot show why this shape, what was tried first
-or what is still doubtful, and that is what a reader is missing. A walk tells those in reading
-order, as a board. Two steps: note the reasons while you work, then write the walk from the notes.
+A trail is one line of stops, read top to bottom. It is there so that {{user}} understands: what a
+thing is for, why it has this shape, what would go wrong without it. **It is not the place to prove
+things.** No line numbers, commands, counts of evidence or a source for each sentence: margin checks
+your citations as it writes and keeps them on the stop, so you can answer when they ask. **Why:** a reader
+who meets a proof in every line loses the thought; {{user}} asks when a point matters to them. When they want
+to check a change, that is another job with its own tools: `margin diff` and its verdicts, `margin why`.
+
+Three uses, one story:
+
+- **Why is this change so?** Stops with a `role`: `wrong`, `idea`, `surprise`, `open`, `later`,
+  and `dead-end` as a branch off the idea it lost to.
+- **How do the parts of this change connect?** Stops with a `name`. Follow one concrete thing (a
+  click, one request, one row) through the parts; each stop `takes` what the one before hands it.
+- **How does this work?** The same with no `change`. One question a trail.
 
 ## 1. While you work: `margin trail`
 
@@ -10,95 +21,92 @@ Note a reason in the minute it happens. **Why:** nothing else keeps it. The diff
 and an account written afterwards cannot tell what you thought from what sounds good.
 
 ```fish
-margin trail add ensure before "daemon started prints before the daemon holds its lock; a stop in the gap finds nothing" --known ran --cmd "run-200 stop_after_add"
 margin trail add ensure rejected "probe the lock with try_lock: the probe can take it first, and the daemon exits" --known argued
 margin trail add ensure surprise "41 of the 42 failures were this race; 1 was a second one in the test" --known ran --cmd "run-200 stop_after_add"
-margin trail add ensure proof "42 of 200 runs failed, now 0 of 200" --known ran --cmd "run-200 stop_after_add"
 margin trail add ensure open "ensure() answers None for two different things" --known read
 margin trail add ensure landed "pxqtspzl"
 margin trail show ensure          # margin trail ls: every trail of the project
 ```
 
 - Chain a note onto the command that taught it to you; it is one line, never a call of its own.
-- Five kinds are worth the line: an attempt you dropped (`tried`), an alternative you turned down
-  (`rejected`), a result that was not what you expected (`surprise`), what you ran and what came out
-  (`proof`), what you are leaving uncertain (`open`). `before` and `after` are optional.
-- `--known` says how you know: `ran` (needs `--cmd`), `read` (the code or a document says so),
-  `argued` (reasoned, not checked).
-- Don't note what {{user}} picked, or which step a line is for: margin records both (`margin why`), and a
-  walk cites a pick as it is.
+- Worth the line: an attempt you dropped (`tried`), an alternative you turned down (`rejected`), a
+  result you did not expect (`surprise`), what you ran and what came out (`proof`), what you leave
+  uncertain (`open`). `before` and `after` are optional.
+- `--known`: `ran` (needs `--cmd`), `read` (the code or a document says so), `argued` (not checked).
+- Don't note what {{user}} picked, or which step a line is for: margin records both.
 - Notes are append-only and margin writes the time. After `landed`, a note counts as later.
 
-## 2. The walk: `margin walk`
+## 2. The trail: `margin walk`
 
 ```fish
-margin walk --draft @- --trail ensure > story.json   # the facts, the hunks, a beat for each note
-$EDITOR story.json                                   # or write it with your own tools
+margin walk --draft @- --trail ensure > story.json   # a stop for each note, and for each file its hunks
+                                                     # and who mentions the names it defines
+margin walk daemon --map parts > story.json          # from a map: the part, what it uses, what leans on it
 margin walk ensure-walk < story.json                 # --replace writes it again
-margin open ensure-walk
+margin walk start --in parts < story.json            # onto a standing board, as a folded section
+margin render ensure-walk --width 46                 # read it before you say it is there
 ```
 
 ```json
-{"change": "pxqtspzl", "title": "ensure() returns once the daemon is up", "trail": "ensure",
- "gist": "\"daemon started\" could print before the daemon held its lock. A stop in that gap found nothing. Then the daemon came up.",
- "beats": [
-  {"beat": "before", "show": [{"type": "strip", "lanes": [
-    {"name": "cli", "steps": [{"at": 0, "text": "add"}, {"at": 1, "text": "stop", "tone": "red"}, {"at": 2, "text": "finds nothing", "look": "say"}]},
-    {"name": "daemon", "steps": [{"at": 0, "to": 2, "text": "starting", "look": "soft"}, {"at": 2, "text": "up", "look": "solid"}]}]}]},
-  {"beat": "rejected", "title": "probe the lock", "text": "The probe can take the lock first; the daemon then exits. The check would cause the failure.", "from": [2]},
-  {"beat": "proof", "text": "42 of 200 runs failed; now 0 of 200, same load.", "from": [4]},
-  {"beat": "open", "text": "None still means two things: left, or not up within 5 s.", "from": [5]}],
- "code": [{"file": "crates/margin/src/daemon.rs", "lines": "128-135", "say": "ensure() waits for the child"}]}
+{"change": "tnrrnyyl", "title": "How an assumption checks itself",
+ "gist": "A plan used to go wrong quietly. Now a claim can carry a check. Follow one until the chat hears it broke.",
+ "stops": [
+  {"name": "daemon", "title": "stays up to look",
+   "why": "Something must look when neither the pane nor the chat is open.",
+   "code": "crates/margin/src/daemon.rs: if handler || crate::watched::any_live"},
+  {"name": "checks", "takes": "ok or fail", "title": "decides when \"broken\" is news",
+   "why": "A file caught half written looks broken for a moment, so one bad answer only brings a second look.",
+   "risk": "Make every run an event and the log fills with lines that say nothing new.",
+   "at": "crates/margin/src/checks.rs: let event = match",
+   "stops": [{"role": "leans", "name": "pane", "risk": "A step turns red by reading this answer.",
+              "code": "crates/margin/src/components.rs: let fell ="}]}]}
 ```
 
-- **margin puts the beats in reading order**: before, after, tried, rejected, proof, surprise, open,
-  later, then the code. A beat has a `text`, a `show` (components: `margin schema`), or both: the picture is
-  drawn first, the text under it. A title is a few words: with the kind and the word at the right it
-  has 38 characters.
-- **Say where each beat comes from.** `from`: numbers of the trail's notes. `quote`: words of the
-  change's message or of a comment it adds or removes, exactly; `"in": "REV"` looks them up in
-  another change. `decision`: `"plan.Q1"` with `asked`, the question's words, a pick of {{user}}'s: the source of a `rejected` beat about the
-  options it turned down (`--draft` offers those behind the steps of this change). A pick records which,
-  never why: give a reason only from a note or a quote. margin checks each one and refuses a false one. The reason or the surprise is
-  often in a comment the diff **removes** or in an earlier change's message: look there
-  (`jj log -r 'files("src/x.rs")'`, `git log -- src/x.rs`) before you leave it out.
-- **Say how it is known** with `known`: `ran`, `read` or `argued`, for a quoted beat too (a message
-  that says "42 of 200 failed" records a run). A proof needs it. `cmd` with `known: ran` is what you
-  ran just now, for a check of your own.
-- **A proof has an edge: say what it does not cover**, as `open`: the platform not tried, the case no
-  test can see, the run after the fix that nobody made. Readers of a walk without it cannot find the
-  risk; the diff would have shown them.
-- **Never write a reason nobody recorded.** An alternative, an attempt or a surprise with no source
-  is drawn as `rebuilt`: it is your reconstruction. Prefer to leave it out: margin then says
-  "Not told here: an alternative" at the end, which is true.
-- The word at a header's right is how the beat is known: ran, read, `argued, not run`; `message` or
-  `diff` when it is quoted and you gave no `known`; `rebuilt` when there is no record.
+A stop:
 
-## Clear and short
+| field | what it is |
+|---|---|
+| `name`, `title` | the part, and what it does in a few words; or a title alone |
+| `why` | what it is for, why this shape. Under 45 words |
+| `code` | **drawn**: the change's delta there, or the lines as they are where nothing changed |
+| `at` | **not drawn**: the code that shows what you say is so |
+| `risk` | one sentence: what would break, and for whom, if this changed |
+| `takes` | what the stop before hands it |
+| `stops` | branches: a `dead-end`, what `leans` on it; `"joins": true` when it comes back to the line |
+| `show` | components (`margin schema`): a `strip` for who did what when, a small `table` of cases, a `meter` |
+| `from`, `quote` + `in`, `decision` + `asked`, `cmd`, `known` | where a reason was recorded: note numbers, words of the change's message or of a comment it adds or removes, a pick of {{user}}'s (`plan.Q1`), what you ran |
 
-- **Gist: two or three sentences** a reader who stops there can use. What went wrong or was missing,
-  for whom, and what is true now. Name the thing that failed, never "an issue".
-- **State the mechanism, not the edit.** "A stop in that gap found nothing", never "updated ensure()".
-- **Draw what has a shape**, in `show`. Nothing with a shape: no picture; one sentence is better than
-  a decorative one. A picture's words are not repeated under it.
-  - Order between two actors: `strip`, the same lanes before and after, so the one difference
-    shows. In a pane of 46 it holds about 28 characters of step text side by side; past that it
-    turns into a list, so write one or two words a step.
-  - A count out of a total: `meter`, `{"type": "meter", "label": "before", "used": 42, "limit": 200}`. A full
-    meter is red, as a spent budget is; for a score, where full is good, use bars.
-  - Amounts with no total (ms, bytes): `plot`, `{"type": "plot", "kind": "bars", "labels": ["idle, ms", "loaded, ms"], "series": [{"label": "ms", "values": [14.5, 25.5]}]}`.
-  - Cases, old against new: one `table` in `after`: `{"type": "table", "columns": [{"key": "c", "title": "daemon"},
-    {"key": "b", "title": "before"}, {"key": "a", "title": "now"}], "children": [{"type": "tr", "id": "r1",
-    "cells": {"c": "not up", "b": "nothing", "a": "an error"}}]}`.
-  - Parts and who calls whom: `graph`.
-- **Contrast**: say before and after with the same words but the ones that changed.
-- **A refactor or a chore is short**: a gist, the proof that behavior is the same, one hunk.
-  Three beats are a full walk; don't fill the others.
-- **Code last, few hunks, in the order to read them**: the one that carries the idea first and open,
-  the rest folded. `say` tells what the hunk does, not its name, in 37
-  characters. 16 rows of a hunk show, so name the lines of code and skip a long comment above them.
-  Leave out imports and renames.
-- Aim under 220 words, 45 a beat; margin prints the count, warns there, and refuses a walk
-  past 320.
-- Read it back with `margin render <board> --width 46` before you say it is there: could someone who
-  has not seen the change say what was wrong, why this way, and what is still open?
+`code` and `at` name a place as `src/x.rs:12-20`, or better by words of its first line, `src/x.rs: fn up(`:
+margin finds the line and takes what is indented under it. Either takes a list.
+
+What margin decides: **changed** or passed through (from the change itself); **guess** for a link
+with no `code` or `at` behind it; **rebuilt afterwards** for a dead end or a surprise nobody
+recorded: rather leave those out, or look in the message, the comments the diff removes and earlier
+changes first. A citation that is not there is refused. When cited code changes later, the stop says
+**outdated**. The files no stop mentions are one grey line for the reader and named to you.
+
+A press of `a` on a stop is {{user}} asking for more: you get a line saying which one. Tell them more in chat, from the
+stop's `source` (`margin show <board> <stop>`) and the code, with an example.
+
+## Show the delta, say the why
+
+- **A change can be read; don't describe it.** Put the delta that carries the idea in `code` and let the
+  words say what it can't: why, what for, what leans on it.
+- **Few lines, and readable by someone who has not seen the file.** A line full of unknown names
+  teaches nothing (two fresh readers asked for exactly those to be cut, and kept the ones that read as a
+  sentence: a `match` of cases, a condition that grew an `||`). No imports, renames or repeats.
+  No such line: leave the code out and cite it with `at`.
+- With no change, show code only where it is the clearest explanation.
+
+## Short and clear
+
+- **Gist: two or three sentences** a reader who stops there can use: what was wrong and what is true
+  now, or the answer to the question.
+- **Four to six stops, each worth reading.** A part that only hands things on may be a name, a title and
+  `takes`. margin warns past seven, and past 240 words in all; 360 is refused.
+- **Say the purpose, then what goes wrong without it.** "It lets 5 quiet seconds pass, because a
+  click is often taken back", never "calls wait_quiet()".
+- **Explain a word where it first stands.** A part's own jargon is what stops a new reader.
+- One `risk` for each part that something leans on: the nearby change that would be a mistake.
+- **Test it on yourself:** could someone who read only this say what it is for, predict a case it does not
+  mention, and see why the obvious simplification is wrong?

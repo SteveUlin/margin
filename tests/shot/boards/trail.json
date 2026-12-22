@@ -1,0 +1,635 @@
+{
+  "title": "Starting the daemon returns once it is up",
+  "kind": "walk",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "title",
+      "text": "**Starting the daemon returns once it is up**"
+    },
+    {
+      "type": "text",
+      "id": "gist",
+      "text": "margin said \"daemon started\" while the daemon was still starting. A stop in that gap found nothing to stop, and then the daemon came up. Now the start waits for it."
+    },
+    {
+      "type": "stops",
+      "id": "trail",
+      "children": [
+        {
+          "type": "stop",
+          "id": "wrong",
+          "children": [
+            {
+              "type": "strip",
+              "id": "wrong-show",
+              "lanes": [
+                {
+                  "name": "cli",
+                  "steps": [
+                    {
+                      "at": 0,
+                      "text": "start",
+                      "tone": "blue"
+                    },
+                    {
+                      "at": 1,
+                      "text": "stop",
+                      "tone": "red"
+                    },
+                    {
+                      "at": 2,
+                      "text": "finds nothing",
+                      "look": "say",
+                      "tone": "red"
+                    }
+                  ]
+                },
+                {
+                  "name": "daemon",
+                  "steps": [
+                    {
+                      "at": 0,
+                      "to": 2,
+                      "text": "starting",
+                      "look": "soft",
+                      "tone": "yellow"
+                    },
+                    {
+                      "at": 2,
+                      "text": "up",
+                      "look": "solid",
+                      "tone": "green"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "text": "The answer came before the fact",
+          "why": "Whoever is told \"started\" acts on it at once. Under load a test did, and failed in 42 of 200 runs.",
+          "role": "wrong",
+          "source": [
+            {
+              "quote": "42 of 200 runs failed under load",
+              "in": "pxqtspzl"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "idea",
+          "children": [
+            {
+              "type": "diff",
+              "id": "idea-code",
+              "path": "crates/margin/src/daemon.rs",
+              "language": "Rust",
+              "adds": 3,
+              "dels": 0,
+              "rows": [
+                {
+                  "l": null,
+                  "r": 150,
+                  "lt": null,
+                  "rt": "if std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok()) == Some(child.id()) {",
+                  "lc": null,
+                  "rc": [
+                    [
+                      0,
+                      2,
+                      "keyword"
+                    ],
+                    [
+                      3,
+                      6,
+                      "normal"
+                    ],
+                    [
+                      6,
+                      8,
+                      "normal"
+                    ],
+                    [
+                      8,
+                      10,
+                      "normal"
+                    ],
+                    [
+                      10,
+                      12,
+                      "normal"
+                    ],
+                    [
+                      12,
+                      26,
+                      "normal"
+                    ],
+                    [
+                      26,
+                      27,
+                      "delimiter"
+                    ],
+                    [
+                      27,
+                      28,
+                      "keyword"
+                    ],
+                    [
+                      28,
+                      32,
+                      "normal"
+                    ],
+                    [
+                      32,
+                      33,
+                      "delimiter"
+                    ],
+                    [
+                      33,
+                      34,
+                      "normal"
+                    ],
+                    [
+                      34,
+                      36,
+                      "normal"
+                    ],
+                    [
+                      36,
+                      37,
+                      "delimiter"
+                    ],
+                    [
+                      37,
+                      38,
+                      "delimiter"
+                    ],
+                    [
+                      38,
+                      39,
+                      "normal"
+                    ],
+                    [
+                      39,
+                      47,
+                      "normal"
+                    ],
+                    [
+                      47,
+                      48,
+                      "delimiter"
+                    ],
+                    [
+                      48,
+                      49,
+                      "delimiter"
+                    ],
+                    [
+                      49,
+                      50,
+                      "normal"
+                    ],
+                    [
+                      50,
+                      51,
+                      "delimiter"
+                    ],
+                    [
+                      52,
+                      53,
+                      "normal"
+                    ],
+                    [
+                      53,
+                      54,
+                      "normal"
+                    ],
+                    [
+                      54,
+                      58,
+                      "normal"
+                    ],
+                    [
+                      58,
+                      59,
+                      "delimiter"
+                    ],
+                    [
+                      59,
+                      60,
+                      "delimiter"
+                    ],
+                    [
+                      60,
+                      61,
+                      "normal"
+                    ],
+                    [
+                      61,
+                      66,
+                      "normal"
+                    ],
+                    [
+                      66,
+                      68,
+                      "normal"
+                    ],
+                    [
+                      68,
+                      69,
+                      "delimiter"
+                    ],
+                    [
+                      69,
+                      72,
+                      "type"
+                    ],
+                    [
+                      72,
+                      73,
+                      "delimiter"
+                    ],
+                    [
+                      73,
+                      74,
+                      "delimiter"
+                    ],
+                    [
+                      74,
+                      75,
+                      "delimiter"
+                    ],
+                    [
+                      75,
+                      76,
+                      "normal"
+                    ],
+                    [
+                      76,
+                      78,
+                      "normal"
+                    ],
+                    [
+                      78,
+                      79,
+                      "delimiter"
+                    ],
+                    [
+                      79,
+                      80,
+                      "delimiter"
+                    ],
+                    [
+                      80,
+                      81,
+                      "delimiter"
+                    ],
+                    [
+                      82,
+                      84,
+                      "normal"
+                    ],
+                    [
+                      85,
+                      89,
+                      "type"
+                    ],
+                    [
+                      89,
+                      90,
+                      "delimiter"
+                    ],
+                    [
+                      90,
+                      95,
+                      "normal"
+                    ],
+                    [
+                      95,
+                      96,
+                      "normal"
+                    ],
+                    [
+                      96,
+                      98,
+                      "normal"
+                    ],
+                    [
+                      98,
+                      99,
+                      "delimiter"
+                    ],
+                    [
+                      99,
+                      100,
+                      "delimiter"
+                    ],
+                    [
+                      100,
+                      101,
+                      "delimiter"
+                    ],
+                    [
+                      102,
+                      103,
+                      "delimiter"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 151,
+                  "lt": null,
+                  "rt": "    return true;",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      10,
+                      "keyword"
+                    ],
+                    [
+                      11,
+                      15,
+                      "keyword"
+                    ],
+                    [
+                      15,
+                      16,
+                      "normal"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 152,
+                  "lt": null,
+                  "rt": "}",
+                  "lc": null,
+                  "rc": [
+                    [
+                      0,
+                      1,
+                      "delimiter"
+                    ]
+                  ]
+                }
+              ],
+              "asks": false,
+              "bare": true
+            },
+            {
+              "type": "stop",
+              "id": "dead-end",
+              "text": "Ask the lock itself",
+              "why": "The obvious test. But to ask is to try to take it: the question could win the lock, and the starting daemon would leave because \"another one runs\".",
+              "role": "dead-end",
+              "source": [
+                {
+                  "quote": "probing the lock while the child starts could take it first and make the child leave",
+                  "in": "pxqtspzl"
+                }
+              ]
+            }
+          ],
+          "text": "Wait for a sign only the new daemon can give",
+          "why": "It writes its own process id just after it takes the lock, so that id means \"up\". An id from an earlier daemon is another number and fools nobody.",
+          "role": "idea",
+          "risk": "Write the id any earlier, before the lock is held, and every caller is told \"up\" too soon again.",
+          "source": [
+            {
+              "file": "crates/margin/src/daemon.rs",
+              "code": "        if std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok()) == Some(child.id()) {\n            return true;\n        }"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "idea-2",
+          "children": [
+            {
+              "type": "diff",
+              "id": "idea-2-code",
+              "path": "crates/margin/src/daemon.rs",
+              "language": "Rust",
+              "adds": 3,
+              "dels": 0,
+              "rows": [
+                {
+                  "l": null,
+                  "r": 153,
+                  "lt": null,
+                  "rt": "if !matches!(child.try_wait(), Ok(None)) || t.elapsed() >= limit {",
+                  "lc": null,
+                  "rc": [
+                    [
+                      0,
+                      2,
+                      "keyword"
+                    ],
+                    [
+                      3,
+                      4,
+                      "normal"
+                    ],
+                    [
+                      4,
+                      11,
+                      "normal"
+                    ],
+                    [
+                      11,
+                      12,
+                      "normal"
+                    ],
+                    [
+                      12,
+                      13,
+                      "delimiter"
+                    ],
+                    [
+                      13,
+                      18,
+                      "normal"
+                    ],
+                    [
+                      18,
+                      19,
+                      "normal"
+                    ],
+                    [
+                      19,
+                      27,
+                      "normal"
+                    ],
+                    [
+                      27,
+                      28,
+                      "delimiter"
+                    ],
+                    [
+                      28,
+                      29,
+                      "delimiter"
+                    ],
+                    [
+                      29,
+                      30,
+                      "normal"
+                    ],
+                    [
+                      31,
+                      33,
+                      "type"
+                    ],
+                    [
+                      33,
+                      34,
+                      "delimiter"
+                    ],
+                    [
+                      34,
+                      38,
+                      "type"
+                    ],
+                    [
+                      38,
+                      39,
+                      "delimiter"
+                    ],
+                    [
+                      39,
+                      40,
+                      "delimiter"
+                    ],
+                    [
+                      41,
+                      43,
+                      "normal"
+                    ],
+                    [
+                      44,
+                      45,
+                      "normal"
+                    ],
+                    [
+                      45,
+                      46,
+                      "normal"
+                    ],
+                    [
+                      46,
+                      53,
+                      "normal"
+                    ],
+                    [
+                      53,
+                      54,
+                      "delimiter"
+                    ],
+                    [
+                      54,
+                      55,
+                      "delimiter"
+                    ],
+                    [
+                      56,
+                      58,
+                      "normal"
+                    ],
+                    [
+                      59,
+                      64,
+                      "normal"
+                    ],
+                    [
+                      65,
+                      66,
+                      "delimiter"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 154,
+                  "lt": null,
+                  "rt": "    return false;",
+                  "lc": null,
+                  "rc": [
+                    [
+                      4,
+                      10,
+                      "keyword"
+                    ],
+                    [
+                      11,
+                      16,
+                      "keyword"
+                    ],
+                    [
+                      16,
+                      17,
+                      "normal"
+                    ]
+                  ]
+                },
+                {
+                  "l": null,
+                  "r": 155,
+                  "lt": null,
+                  "rt": "}",
+                  "lc": null,
+                  "rc": [
+                    [
+                      0,
+                      1,
+                      "delimiter"
+                    ]
+                  ]
+                }
+              ],
+              "asks": false,
+              "bare": true
+            }
+          ],
+          "text": "Give up when it left, or after 5 s",
+          "why": "A daemon that finds another one running exits, which is no failure: one is up. The limit only matters on a machine too loaded for waiting to help.",
+          "role": "idea",
+          "source": [
+            {
+              "file": "crates/margin/src/daemon.rs",
+              "code": "        if !matches!(child.try_wait(), Ok(None)) || t.elapsed() >= limit {\n            return false;\n        }"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "surprise",
+          "text": "A second race hid behind the first",
+          "why": "One failure of the 42 was the test's own: it read a handler's status before that was written. Easy to miss among 41 of the other kind.",
+          "role": "surprise",
+          "source": [
+            {
+              "quote": "The same test had a second, rarer race (1 of the 200)",
+              "in": "pxqtspzl"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "open",
+          "text": "No answer still means two things",
+          "why": "Another daemon was already there, or this one was not up in time. The caller cannot tell which.",
+          "role": "open"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "end",
+      "text": "change pxqtspzl · also touched: 1 file the trail leaves out",
+      "style": "dim"
+    }
+  ]
+}

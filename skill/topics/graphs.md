@@ -92,6 +92,11 @@ each row with two counts, and the focused part names its links.
   counts go last. At most 500 rows are drawn; a last row says how many more there are.
 - A node with children folds like a section: a click on its mark, enter, or the fold keys.
 
+**A map says what uses what, a trail says why.** Keep one trail a question on the same board
+(`margin walk start --in parts`): the focused part then lists the trails it is on (`● How does it start?`;
+enter or a click goes to its stop). `margin walk <part> --map parts` drafts one from the
+part's links (`margin help walks`).
+
 ## From real data
 
 **A dependency tool already knows the graph: import it rather than write the nodes.** `margin

@@ -1,0 +1,489 @@
+{
+  "title": "How an assumption checks itself",
+  "kind": "walk",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "title",
+      "text": "**How an assumption checks itself**"
+    },
+    {
+      "type": "text",
+      "id": "gist",
+      "text": "A plan used to go wrong quietly: an assumption stopped being true and nobody looked. Now a claim can carry a check. Follow one of them, that consumer.yaml says \"idempotent: true\", until the chat hears it broke."
+    },
+    {
+      "type": "stops",
+      "id": "trail",
+      "children": [
+        {
+          "type": "stop",
+          "id": "store",
+          "name": "store",
+          "text": "writes down what to run",
+          "why": "A board is text that anyone may write, so a claim names a check margin already knows and never a command. A bad one is refused before the board is saved.",
+          "role": "changed",
+          "source": [
+            {
+              "file": "crates/margin/src/store.rs",
+              "code": "        let is = crate::checks::synced(r.clone(), a, d.as_deref(), new);"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "daemon",
+          "children": [
+            {
+              "type": "diff",
+              "id": "daemon-code",
+              "path": "crates/margin/src/daemon.rs",
+              "language": "Rust",
+              "adds": 1,
+              "dels": 1,
+              "rows": [
+                {
+                  "l": 189,
+                  "r": 189,
+                  "lt": "if handler || crate::watched::any_live(&dir) {",
+                  "rt": "if handler || crate::watched::any_live(&dir) || crate::checks::any(&dir) {",
+                  "lc": [],
+                  "rc": [
+                    [
+                      45,
+                      47,
+                      "normal"
+                    ],
+                    [
+                      48,
+                      53,
+                      "keyword"
+                    ],
+                    [
+                      53,
+                      55,
+                      "normal"
+                    ],
+                    [
+                      55,
+                      61,
+                      "normal"
+                    ],
+                    [
+                      61,
+                      63,
+                      "normal"
+                    ],
+                    [
+                      63,
+                      66,
+                      "normal"
+                    ],
+                    [
+                      66,
+                      67,
+                      "delimiter"
+                    ],
+                    [
+                      67,
+                      68,
+                      "keyword"
+                    ],
+                    [
+                      68,
+                      71,
+                      "normal"
+                    ],
+                    [
+                      71,
+                      72,
+                      "delimiter"
+                    ]
+                  ]
+                },
+                {
+                  "l": 190,
+                  "r": 190,
+                  "lt": "    let _ = ensure(st);",
+                  "rt": "    let _ = ensure(st);",
+                  "lc": null,
+                  "rc": null
+                },
+                {
+                  "l": 191,
+                  "r": 191,
+                  "lt": "}",
+                  "rt": "}",
+                  "lc": null,
+                  "rc": null
+                }
+              ],
+              "asks": false,
+              "bare": true
+            }
+          ],
+          "name": "daemon",
+          "text": "stays up to look",
+          "why": "Something must look when neither the pane nor the chat is open, and the daemon is what is left.",
+          "role": "changed",
+          "takes": "checks.json changed",
+          "source": [
+            {
+              "file": "crates/margin/src/daemon.rs",
+              "code": "    if handler || crate::watched::any_live(&dir) || crate::checks::any(&dir) {\n        let _ = ensure(st);\n    }"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "source",
+          "name": "source",
+          "text": "reads the file and answers",
+          "why": "The runner margin already had for live rows on a dashboard: it brings the timeout and kills what hangs.",
+          "role": "through",
+          "takes": "\"has\", the file, the words",
+          "source": [
+            {
+              "file": "crates/margin/src/source.rs",
+              "code": "pub fn run_once(src: &Source, args: &[String], ctx: &Ctx, timeout: Option<f64>, interrupts: &[i32], stop: &dyn Fn() -> bool) -> Option<Ran> {"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "checks",
+          "children": [
+            {
+              "type": "diff",
+              "id": "checks-code",
+              "path": "crates/margin/src/checks.rs",
+              "language": "Rust",
+              "adds": 6,
+              "dels": 0,
+              "rows": [
+                {
+                  "l": null,
+                  "r": 231,
+                  "lt": null,
+                  "rt": "let event = match (before.as_str(), is) {",
+                  "lc": null,
+                  "rc": []
+                },
+                {
+                  "l": null,
+                  "r": 232,
+                  "lt": null,
+                  "rt": "    (\"broke\", \"broke\") => None,",
+                  "lc": null,
+                  "rc": []
+                },
+                {
+                  "l": null,
+                  "r": 233,
+                  "lt": null,
+                  "rt": "    (_, \"broke\") => Some(\"broke\"),",
+                  "lc": null,
+                  "rc": []
+                },
+                {
+                  "l": null,
+                  "r": 234,
+                  "lt": null,
+                  "rt": "    (\"broke\", \"holds\") => Some(\"held\"),",
+                  "lc": null,
+                  "rc": []
+                },
+                {
+                  "l": null,
+                  "r": 235,
+                  "lt": null,
+                  "rt": "    _ => None,",
+                  "lc": null,
+                  "rc": []
+                },
+                {
+                  "l": null,
+                  "r": 236,
+                  "lt": null,
+                  "rt": "};",
+                  "lc": null,
+                  "rc": []
+                }
+              ],
+              "asks": false,
+              "bare": true
+            },
+            {
+              "type": "stop",
+              "id": "pane",
+              "children": [
+                {
+                  "type": "diff",
+                  "id": "pane-code",
+                  "path": "crates/margin/src/components.rs",
+                  "language": "Rust",
+                  "adds": 1,
+                  "dels": 1,
+                  "rows": [
+                    {
+                      "l": 436,
+                      "r": 437,
+                      "lt": "let struck = state.decisions.get(&c).map(|d| d.kind == \"strike\").unwrap_or(false);",
+                      "rt": "let fell = struck(state, &c) || crate::checks::broke(state, &c);",
+                      "lc": [
+                        [
+                          4,
+                          10,
+                          "normal"
+                        ],
+                        [
+                          18,
+                          19,
+                          "normal"
+                        ],
+                        [
+                          19,
+                          28,
+                          "normal"
+                        ],
+                        [
+                          28,
+                          29,
+                          "normal"
+                        ],
+                        [
+                          29,
+                          32,
+                          "normal"
+                        ],
+                        [
+                          32,
+                          33,
+                          "delimiter"
+                        ],
+                        [
+                          35,
+                          36,
+                          "delimiter"
+                        ],
+                        [
+                          36,
+                          37,
+                          "normal"
+                        ],
+                        [
+                          37,
+                          40,
+                          "normal"
+                        ],
+                        [
+                          40,
+                          41,
+                          "delimiter"
+                        ],
+                        [
+                          41,
+                          42,
+                          "delimiter"
+                        ],
+                        [
+                          42,
+                          43,
+                          "normal"
+                        ],
+                        [
+                          43,
+                          44,
+                          "delimiter"
+                        ],
+                        [
+                          45,
+                          46,
+                          "normal"
+                        ],
+                        [
+                          46,
+                          47,
+                          "normal"
+                        ],
+                        [
+                          47,
+                          51,
+                          "normal"
+                        ],
+                        [
+                          52,
+                          54,
+                          "normal"
+                        ],
+                        [
+                          55,
+                          63,
+                          "string"
+                        ],
+                        [
+                          63,
+                          64,
+                          "delimiter"
+                        ],
+                        [
+                          64,
+                          65,
+                          "normal"
+                        ],
+                        [
+                          65,
+                          74,
+                          "normal"
+                        ],
+                        [
+                          75,
+                          80,
+                          "keyword"
+                        ]
+                      ],
+                      "rc": [
+                        [
+                          4,
+                          8,
+                          "normal"
+                        ],
+                        [
+                          11,
+                          17,
+                          "normal"
+                        ],
+                        [
+                          17,
+                          18,
+                          "delimiter"
+                        ],
+                        [
+                          23,
+                          24,
+                          "normal"
+                        ],
+                        [
+                          27,
+                          28,
+                          "delimiter"
+                        ],
+                        [
+                          29,
+                          31,
+                          "normal"
+                        ],
+                        [
+                          32,
+                          37,
+                          "keyword"
+                        ],
+                        [
+                          37,
+                          39,
+                          "normal"
+                        ],
+                        [
+                          39,
+                          45,
+                          "normal"
+                        ],
+                        [
+                          45,
+                          47,
+                          "normal"
+                        ],
+                        [
+                          47,
+                          52,
+                          "normal"
+                        ],
+                        [
+                          53,
+                          58,
+                          "normal"
+                        ],
+                        [
+                          58,
+                          59,
+                          "normal"
+                        ],
+                        [
+                          60,
+                          61,
+                          "keyword"
+                        ],
+                        [
+                          61,
+                          62,
+                          "normal"
+                        ]
+                      ]
+                    }
+                  ],
+                  "asks": false,
+                  "bare": true
+                }
+              ],
+              "name": "pane",
+              "text": "leans on checks",
+              "role": "leans",
+              "risk": "A step turns red by reading this answer, as it does when you strike the claim. It never looks at the file.",
+              "source": [
+                {
+                  "file": "crates/margin/src/components.rs",
+                  "code": "            let fell = struck(state, &c) || crate::checks::broke(state, &c);"
+                }
+              ]
+            }
+          ],
+          "name": "checks",
+          "text": "decides when \"broken\" is news",
+          "why": "A file caught half written looks broken for a moment, so one bad answer only brings a second look 3 s later. What is left after that is compared with the last answer, and only a difference is news.",
+          "role": "changed",
+          "risk": "Make every run an event and the log fills with hundreds of lines a day that say nothing new.",
+          "takes": "ok or fail",
+          "source": [
+            {
+              "file": "crates/margin/src/checks.rs",
+              "code": "    let event = match (before.as_str(), is) {\n        (\"broke\", \"broke\") => None,\n        (_, \"broke\") => Some(\"broke\"),\n        (\"broke\", \"holds\") => Some(\"held\"),\n        _ => None,\n    };"
+            }
+          ]
+        },
+        {
+          "type": "stop",
+          "id": "hook",
+          "children": [
+            {
+              "type": "stop",
+              "id": "export",
+              "name": "export",
+              "text": "leans on hook",
+              "role": "leans",
+              "risk": "A board saved as Markdown says broken too.",
+              "guess": true
+            }
+          ],
+          "name": "hook",
+          "text": "tells the chat at its next turn",
+          "why": "It never wakes the chat: a check can fail at 3 am, and nothing a person did waits for an answer.",
+          "role": "changed",
+          "risk": "Let a check wake the session and a flapping file starts turns nobody asked for.",
+          "takes": "a broke event",
+          "source": [
+            {
+              "file": "crates/margin/src/claude/hook.rs",
+              "code": "/// passes one. It rides along with what a hook says anyway: no check wakes a session."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "end",
+      "text": "change tnrrnyyl · also touched: 21 files the trail leaves out",
+      "style": "dim"
+    }
+  ]
+}
